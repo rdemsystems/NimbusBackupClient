@@ -342,10 +342,17 @@ func deleteShadow(id string) bool {
 		return false
 	}
 	if err := deleteShadowVSS(bare); err != nil {
-		fmt.Printf("VSS: could not delete shadow %s (will retry at next start): %v\n", id, err)
-		return false
+		if !shadowAlreadyGone(err) {
+			fmt.Printf("VSS: could not delete shadow %s (will retry at next start): %v\n", id, err)
+			return false
+		}
+		// Windows 7 removes a non-persistent backup shadow itself when the
+		// backup's VSS session is released, so there is nothing left to
+		// delete: that is the outcome wanted, not a failure to retry.
+		fmt.Printf("VSS: shadow %s already removed by Windows\n", id)
+	} else {
+		fmt.Printf("VSS: deleted shadow %s\n", id)
 	}
-	fmt.Printf("VSS: deleted shadow %s\n", id)
 	if appData, err := getAppDataFolder(); err == nil {
 		_ = os.Remove(filepath.Join(appData, "VSS", "{"+strings.ToUpper(bare)+"}"))
 		_ = os.Remove(filepath.Join(appData, "VSS", bare))
@@ -358,6 +365,13 @@ func deleteShadow(id string) bool {
 // ("Snapshots were found, but they were outside of your allowed context.
 // Try removing them with the backup application which created them").
 // COM state is per OS thread, so the whole call stays on one.
+// shadowAlreadyGone reports whether a delete failed only because the shadow
+// copy no longer exists (VSS_E_OBJECT_NOT_FOUND, 0x80042308).
+func shadowAlreadyGone(err error) bool {
+	s := err.Error()
+	return strings.Contains(s, "VSS_E_OBJECT_NOT_FOUND") || strings.Contains(strings.ToLower(s), "0x80042308")
+}
+
 func deleteShadowVSS(bare string) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
