@@ -364,7 +364,7 @@ func checkWriteSettingsFile(be Backend, stdout, stderr io.Writer) int {
 }
 
 // checkWriteServer adds, changes and deletes a temporary server (never the
-// default, and nothing connects to it).
+// default while there are others, and nothing connects to it).
 func checkWriteServer(be Backend, stdout, stderr io.Writer) int {
 	const name = "__tui-selftest-server__"
 	id := fmt.Sprintf("tuiselftest%d", time.Now().Unix())
@@ -388,7 +388,10 @@ func checkWriteServer(be Backend, stdout, stderr io.Writer) int {
 			found = &list[i]
 		}
 	}
-	if found == nil || found.Default {
+	// On a computer with no other server the first one saved becomes the
+	// default by design (found on a fresh Windows 7 install); with others it
+	// must not take that over.
+	if found == nil || (found.Default && len(list) > 1) {
 		sayln(stderr, "server create: the new server is missing or became the default")
 		return 1
 	}
