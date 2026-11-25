@@ -56,6 +56,18 @@ The builds are not code signed. Windows SmartScreen or Defender may warn about a
 
 Only one copy of the GUI runs at a time on Windows. Starting it again brings the running copy forward.
 
+#### Windows 7 (a separate build, best effort)
+
+Go, which Salvanza is written in, stopped running on Windows 7, 8 and Server 2008 R2 and 2012 with Go 1.21. For those systems there is a separate build, `Salvanza-<version>-win7-x64.msi` (and the command line alone, `salvanza-cli-<version>-win7.exe`), made from the same source with [go-legacy-win7](https://github.com/thongtech/go-legacy-win7), a community build of the same Go release with that support put back. Everything else is the regular installer: the app, the background service and the command line, installed the same way.
+
+* **Best effort.** It is tested on Windows 7 Professional SP1 (64-bit, with no updates beyond SP1): the installer, the background service, folder backups with shadow copies (VSS), encrypted backups and restores, Undelete, Roll back, the command line, the text-mode window and the app. It is not the main build: a problem that only shows there may wait for a later release. Windows 7 itself has had no security updates since January 2020 (2023 with the paid extended updates); keep such a computer off the open internet.
+* **The app needs the WebView2 Runtime, version 109**, the last one for Windows 7 (January 2023). Microsoft's current WebView2 installer no longer starts on Windows 7 (error 0x8007007F). Version 109 is in the [Microsoft Update Catalog](https://www.catalog.update.microsoft.com/Search.aspx?q=webview2%20109): download "Microsoft Edge-WebView2 Runtime Version 109 Update for x64 based Editions (Build 109.0.1518.140)" and run it from a command prompt opened as administrator:
+  ```
+  microsoftedgestandaloneinstallerx64_<...>.exe /silent /install "appguid={F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}&appname=Microsoft%20Edge%20WebView2%20Runtime&needsadmin=true"
+  ```
+  It installs in a minute or two (it then tries to reach Microsoft's update service, which is no longer there for Windows 7; that does no harm). The background service, the scheduled backups and the command line (with `salvanza-cli tui`, the text-mode window) work without it; only the app's window needs it.
+* Install it only on Windows 7, 8 and 8.1, Server 2008 R2 and 2012 (R2). On Windows 10 and later use the regular installer, which follows Go's own security fixes first.
+
 ### Linux
 
 * **Packages**: `.deb` (Debian, Ubuntu, Mint), `.rpm` (Fedora) and an Arch package (built from [packaging/arch/PKGBUILD](../../packaging/arch/PKGBUILD) with `make pkgarch`), package name `salvanza`. They install the app in `/usr/lib/salvanza/` (started by `/usr/bin/salvanza-gui`), the command line `salvanza-cli` ([CLI.md](CLI.md)), the manuals, the background service (turned on by a fresh install) and one menu entry, **Salvanza for Proxmox Backup Server**, which starts the app as you. With the service it asks for your password once to connect to it ([section 15](#connecting-to-the-background-service)). For the few things that need the app itself as root (machine backups without the service, restoring into folders only root may write), the app offers **Restart as administrator**, which runs `salvanza-gui-root` (pkexec from the desktop, sudo from a terminal). The `salvanza` package replaces the earlier `proxmoxbackupclient` (and `pbsgo`) package; the service moves the earlier settings, `/var/lib/proxmoxbackupclient`, to `/var/lib/salvanza` the first time it starts, and the app moves each user's `~/.proxmox-backup-guardian` to `~/.salvanza`, keeping a copy of the settings files in a `pre-salvanza-<date>` folder there.

@@ -1,7 +1,7 @@
 # Salvanza for Proxmox Backup Server - build system
 # Builds the command line (salvanza-cli), the app (salvanza-gui) and the service (salvanza-svc)
 
-.PHONY: all cli gui deb pkgarch pkgfedora service-archive stage-source msi clonezilla clean test help install-deps
+.PHONY: all cli gui deb pkgarch pkgfedora service-archive stage-source msi msi-win7 clonezilla clean test help install-deps
 
 # Version from git tag (exact match) or git short SHA
 # Falls back to wails.json if not in a git repo
@@ -144,6 +144,14 @@ pkgfedora:
 msi:
 	@echo "🪟 Building MSI installers (version $(VERSION))..."
 	@bash installer/wix/build_msi_linux.sh $(BUILD_DIR)
+
+# The separate Windows 7 installers (<Brand>-<version>-win7-x64.msi) and the
+# command line on its own (salvanza-cli-<version>-win7.exe), built with
+# go-legacy-win7 (pinned, checksum checked). Best effort: see the GUI manual,
+# "Windows 7". The regular installers above stay on the official Go.
+msi-win7:
+	@echo "🪟 Building the Windows 7 MSI installers (version $(VERSION))..."
+	@WIN7=1 bash installer/wix/build_msi_linux.sh $(BUILD_DIR)
 
 # Download a stock Clonezilla live ISO, inject the PBS-NBD scripts and apply
 # clonezilla-patch/patches/*.patch, producing a bootable recovery ISO.

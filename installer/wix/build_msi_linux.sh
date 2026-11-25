@@ -20,11 +20,26 @@
 # The SVC exe is the SAME binary for all brands, named <brand>-svc.exe; the
 # command line, salvanza-cli.exe, is shared by every brand.
 
+#
+# WIN7=1 builds the separate Windows 7 installers instead
+# (<Brand>-<version>-win7-x64.msi): the same app, service and command line,
+# compiled with go-legacy-win7, a community build of the same Go release with
+# the Windows 7 / Server 2008 R2 support that Go dropped in 1.21 put back. The
+# regular installers stay on the official Go. Its download is pinned and its
+# SHA-256 checked; the binaries go to gui/build/bin-win7, never to the regular
+# gui/build/bin. See docs/manual/GUI.md, "Windows 7".
+
 set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$SCRIPT_DIR/../.." && pwd)
 OUT_DIR=${1:-$ROOT/dist}
+WIN7=${WIN7:-0}
+# go-legacy-win7 for Linux x86-64, the same Go release as the golang:1.25
+# image (bump both together). From
+# https://github.com/thongtech/go-legacy-win7/releases, SHA-256 as published.
+GO_WIN7_VERSION=1.25.14-1
+GO_WIN7_SHA256=d5562f538a2c1f02978f14257595e2ec89ed5c41a431e1080286122303163442
 # Absolutize: the output dir is bind-mounted into the wine container and wine
 # addresses it as Z:/out/...; docker also rejects relative -v sources. A
 # relative OUT_DIR (e.g. the Makefile passing "dist") must therefore be turned
@@ -114,9 +129,15 @@ echo "==> Preparing build artifacts in $WORK"
 # ---- 1. Build GUI (once), SVC and CLI via Docker (golang:1.25) ----
 # The docker build must mount the WHOLE repo because gui/go.mod has
 # replace directives pointing to sibling directories (machinebackuplib, pbscommon, etc.)
-GUI_EXE="$ROOT/gui/build/bin/salvanza-gui.exe"
-SVC_EXE="$ROOT/gui/build/bin/salvanza-svc.exe"
-CLI_EXE="$ROOT/gui/build/bin/salvanza-cli.exe"
+BIN_DIR="$ROOT/gui/build/bin"
+MSI_SUFFIX=""
+if [ "$WIN7" = 1 ]; then
+    BIN_DIR="$ROOT/gui/build/bin-win7"
+    MSI_SUFFIX="-win7"
+fi
+GUI_EXE="$BIN_DIR/salvanza-gui.exe"
+SVC_EXE="$BIN_DIR/salvanza-svc.exe"
+CLI_EXE="$BIN_DIR/salvanza-cli.exe"
 
 # is_windows_pe <file> - true if the file is a Windows PE executable.
 # Guards against packaging a Linux ELF as the Windows service: Windows cannot
@@ -174,6 +195,13 @@ for d in cli directorybackup machinebackup machinebackuplib clientcommon pbscomm
     [ -d "$ROOT/$d" ] && CLI_SOURCES+=("$ROOT/$d")
 done
 source_is_newer "$CLI_EXE" "${CLI_SOURCES[@]}" && { NEED_CLI=1; echo "==> CLI sources are newer than $CLI_EXE: rebuild required"; }
+# The Windows 7 binaries are always built afresh: whether one in bin-win7 was
+# made with the right toolchain cannot be told from its date.
+if [ "$WIN7" = 1 ]; then
+    NEED_GUI=1; NEED_SVC=1; NEED_CLI=1
+    mkdir -p "$BIN_DIR"
+    echo "==> Windows 7 build: go-legacy-win7 $GO_WIN7_VERSION, binaries in $BIN_DIR"
+fi
 
 if [ "$NEED_GUI" = 0 ] && [ "$NEED_SVC" = 0 ] && [ "$NEED_CLI" = 0 ]; then
     echo "==> Using up-to-date GUI, SVC and CLI binaries"
@@ -188,12 +216,31 @@ else
     -e NEED_CLI="$NEED_CLI" \
     -e VERSION="$VERSION" \
     -e WAILS_CLI_VERSION="$WAILS_CLI_VERSION" \
+    -e WIN7="$WIN7" \
+    -e GO_WIN7_VERSION="$GO_WIN7_VERSION" \
+    -e GO_WIN7_SHA256="$GO_WIN7_SHA256" \
+    -e BIN_REL="${BIN_DIR#"$ROOT"/gui/}" \
     -v "$ROOT:/src" \
     -w /src \
     golang:1.25 \
     bash -c '
         set -euo pipefail
+        if [ "${WIN7:-0}" = "1" ]; then
+            # The Windows 7 toolchain, checked against its published SHA-256,
+            # ahead of the image s own Go on the PATH. GOTOOLCHAIN=local keeps
+            # go from fetching another release.
+            t=/tmp/go-legacy-win7.tar.gz
+            curl -fsSL -o "$t" "https://github.com/thongtech/go-legacy-win7/releases/download/v${GO_WIN7_VERSION}/go-legacy-win7-${GO_WIN7_VERSION}.linux_amd64.tar.gz"
+            echo "${GO_WIN7_SHA256}  $t" | sha256sum -c - >/dev/null || { echo "go-legacy-win7 checksum mismatch" >&2; exit 1; }
+            mkdir -p /opt/gowin7
+            tar -xzf "$t" -C /opt/gowin7
+            gobin=$(dirname "$(find /opt/gowin7 -maxdepth 3 -path "*/bin/go" -type f | head -n1)")
+            export PATH="$gobin:$PATH" GOTOOLCHAIN=local
+            unset GOROOT
+            echo "==> $(go version) from $gobin"
+        fi
         cd /src/gui
+        mkdir -p "$BIN_REL"
         if [ "${NEED_GUI:-0}" = "1" ]; then
             # wails compiles the React frontend: golang:1.25 has no node/npm
             if ! command -v npm >/dev/null 2>&1; then
@@ -208,6 +255,12 @@ else
                 export PATH="$PATH:$(go env GOPATH)/bin"
             fi
             wails build -clean -platform windows/amd64 -ldflags "-X main.appVersion=$VERSION"
+            if [ "${WIN7:-0}" = "1" ]; then
+                # wails always writes build/bin: move the Windows 7 app out, so
+                # the regular installer never picks it up as up to date.
+                mkdir -p "$BIN_REL"
+                mv build/bin/salvanza-gui.exe "$BIN_REL/salvanza-gui.exe"
+            fi
         fi
         if [ "${NEED_SVC:-0}" = "1" ]; then
             # The bind-mounted repo is owned by a different uid than the
@@ -222,7 +275,7 @@ else
             GOOS=windows GOARCH=amd64 CGO_ENABLED=0 GOWORK=off \
                 go build -tags service -trimpath -buildmode=pie -buildvcs=false \
                 -ldflags "-s -w -X main.appVersion=$VERSION" \
-                -o build/bin/salvanza-svc.exe .
+                -o "$BIN_REL/salvanza-svc.exe" .
         fi
         if [ "${NEED_CLI:-0}" = "1" ]; then
             git config --global --add safe.directory /src 2>/dev/null || true
@@ -230,7 +283,7 @@ else
             GOOS=windows GOARCH=amd64 CGO_ENABLED=0 GOWORK=off \
                 go build -trimpath -buildvcs=false \
                 -ldflags "-s -w -X main.version=$VERSION" \
-                -o ../gui/build/bin/salvanza-cli.exe .
+                -o "../gui/$BIN_REL/salvanza-cli.exe" .
         fi
     '
     # The container runs as root on a bind mount, so everything it writes
@@ -386,10 +439,10 @@ for ENTRY in $BRANDS; do
         -ext WixUIExtension \
         -ext WixUtilExtension \
         -sval \
-        -out "Z:/out/${BRAND}-${VERSION}-x64.msi" \
+        -out "Z:/out/${BRAND}-${VERSION}${MSI_SUFFIX}-x64.msi" \
         "Z:/work/installer/wix/${BRAND}.wixobj"
 
-    echo "    built $OUT_DIR/${BRAND}-${VERSION}-x64.msi"
+    echo "    built $OUT_DIR/${BRAND}-${VERSION}${MSI_SUFFIX}-x64.msi"
 done
 
 # The wine containers run as root; hand the results back to the invoking user
@@ -397,5 +450,10 @@ done
 docker run --rm -v "$WORK:/work" -v "$OUT_DIR:/out" --entrypoint chown \
     "$WINE_IMAGE" -R "$(id -u):$(id -g)" /work /out || true
 
+if [ "$WIN7" = 1 ]; then
+    # The command line on its own too, for a computer that only needs that.
+    cp "$CLI_EXE" "$OUT_DIR/salvanza-cli-${VERSION}-win7.exe"
+fi
+
 echo "==> All MSIs built in $OUT_DIR"
-ls -la "$OUT_DIR"/*.msi
+ls -la "$OUT_DIR"/*"${MSI_SUFFIX}"-x64.msi

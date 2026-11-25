@@ -17,7 +17,9 @@ system.
 | Arch Linux (x86_64) | .pkg.tar.zst | Tested |
 | Devuan 5 (sysvinit, amd64) | .deb | The service tested; the app expected to work |
 | Alpine 3.23 (OpenRC), Slackware 15 (x86_64) | Service archive | The service and the command line tested; no app package |
-| Windows 7, 8 and 8.1, Server 2008 and 2012, XP and 2003 | | Not supported: Go, which the client is built with, no longer runs there, and the app needs WebView2 |
+| Windows 7 SP1 (x64) | MSI, `-win7` build | Tested, best effort: a separate build ([Windows 7](manual/GUI.md#windows-7-a-separate-build-best-effort)); the app needs WebView2 Runtime 109 |
+| Windows 8 and 8.1, Server 2008 R2 and 2012 (R2) (x64) | MSI, `-win7` build | Expected to work with the Windows 7 build |
+| Windows Vista, Server 2008, XP and 2003 | | Not supported: Go, which the client is built with, does not run there |
 | Windows on ARM | | No build |
 
 On Linux the app needs WebKitGTK, and polkit to connect to the service. The
@@ -83,7 +85,9 @@ ISOs still restore them. Unencrypted backups are read by every version.
 
 ## Older Windows
 
-For Windows XP to Server 2012, back the folders up from outside: share them over
-SMB and run the Linux command line on a small VM, for example in Proxmox VE. XP,
-2000 and 2003 need SMB1, so keep that on an isolated network. There are no
-shadow copies that way, so run it while the programs are idle.
+Windows 7, 8 and 8.1 and Server 2008 R2 and 2012 have the separate Windows 7
+build (above). For Windows XP, Vista, 2003 and Server 2008, back the folders up
+from outside: share them over SMB and run the Linux command line on a small VM,
+for example in Proxmox VE. XP and 2003 need SMB1, so keep that on an isolated
+network. There are no shadow copies that way, so run it while the programs are
+idle.
