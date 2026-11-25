@@ -90,13 +90,17 @@ body {
 
 /* Divider between the tasks (Backup ... Roll back) and Reports / Message Log.
    Tinted with the theme's accent so it suits every theme and brand; the plain
-   grey is the fallback where color-mix() is not supported. */
+   grey is the fallback where color-mix() is not supported (WebView2 109 on
+   Windows 7). The tint sits in @supports: with var() in it, an older engine
+   does not drop the line but falls back to the text colour. */
 .nav-sep {
     flex: 0 0 auto;
     margin: 8px 14px;
     border-top: 2px solid #4a4a4a;
-    border-top-color: color-mix(in srgb, var(--accent) 45%, #3a3a3a);
     border-radius: 1px;
+}
+@supports (color: color-mix(in srgb, red 50%, white)) {
+    .nav-sep { border-top-color: color-mix(in srgb, var(--accent) 45%, #3a3a3a); }
 }
 
 .app-main {
@@ -834,17 +838,27 @@ body {
 
 /* WizardSteps.jsx: the Restore, Undelete and Roll back pages' steps. Steps
    before or after the current one that are open show done; steps not open
-   yet are greyed and say what they need on hover. */
+   yet are greyed and say what they need on hover.
+   The tints are the accent under a white veil: the same colour as
+   color-mix(in srgb, accent N%, white), and drawn by WebView2 109 too (the
+   last one for Windows 7, which has no color-mix(): the steps had no
+   background there). The text colour is the accent itself there, and the
+   darker mix only where color-mix() works: a color-mix() with var() in it is
+   not dropped by an older engine but makes the colour fall back to the
+   inherited one, so a plain line before it is no fallback. */
 .chev.wiz.done {
-    background: color-mix(in srgb, var(--accent) 18%, #ffffff);
-    color: color-mix(in srgb, var(--accent) 70%, #000000);
+    background: linear-gradient(rgba(255, 255, 255, 0.82), rgba(255, 255, 255, 0.82)), var(--accent);
+    color: var(--accent);
 }
-.chev.wiz.done:hover { background: color-mix(in srgb, var(--accent) 26%, #ffffff); }
+.chev.wiz.done:hover { background: linear-gradient(rgba(255, 255, 255, 0.74), rgba(255, 255, 255, 0.74)), var(--accent); }
 .chev.wiz.open {
-    background: color-mix(in srgb, var(--accent) 7%, #ffffff);
-    color: color-mix(in srgb, var(--accent) 70%, #000000);
+    background: linear-gradient(rgba(255, 255, 255, 0.93), rgba(255, 255, 255, 0.93)), var(--accent);
+    color: var(--accent);
 }
-.chev.wiz.open:hover { background: color-mix(in srgb, var(--accent) 16%, #ffffff); }
+@supports (color: color-mix(in srgb, red 50%, white)) {
+    .chev.wiz.done, .chev.wiz.open { color: color-mix(in srgb, var(--accent) 70%, #000000); }
+}
+.chev.wiz.open:hover { background: linear-gradient(rgba(255, 255, 255, 0.84), rgba(255, 255, 255, 0.84)), var(--accent); }
 .status.wiz-result { margin: 0 0 12px; }
 .list-pager {
     display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px;
@@ -879,9 +893,12 @@ body {
 .wiz-summary {
     display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px;
     padding: 10px 14px; margin-bottom: 14px; font-size: 13px;
-    background: color-mix(in srgb, var(--accent) 8%, #ffffff);
-    border: 1px solid color-mix(in srgb, var(--accent) 25%, #ffffff);
+    background: linear-gradient(rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0.92)), var(--accent);
+    border: 1px solid #d5dde5;
     border-radius: 8px;
+}
+@supports (color: color-mix(in srgb, red 50%, white)) {
+    .wiz-summary { border-color: color-mix(in srgb, var(--accent) 25%, #ffffff); }
 }
 .wiz-summary span { min-width: 0; overflow-wrap: anywhere; }
 .wiz-link {
@@ -981,7 +998,9 @@ body {
         margin: 8px 4px;
         border-top: none;
         border-left: 2px solid #4a4a4a;
-        border-left-color: color-mix(in srgb, var(--accent) 45%, #3a3a3a);
+    }
+    @supports (color: color-mix(in srgb, red 50%, white)) {
+        .nav-sep { border-left-color: color-mix(in srgb, var(--accent) 45%, #3a3a3a); }
     }
 
     .hero {
