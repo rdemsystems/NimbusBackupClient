@@ -159,12 +159,25 @@ func (a *App) GetServiceStatus() ServiceStatus {
 		if c, err := s.Config(); err == nil {
 			st.StartType = startTypeName(c.StartType)
 			st.ExePath = strings.Trim(strings.SplitN(c.BinaryPathName, `" `, 2)[0], `"`)
-			st.OtherExe = !strings.EqualFold(filepath.Clean(st.ExePath), filepath.Clean(expected))
+			st.OtherExe = !sameProgram(st.ExePath, expected)
 		}
 		s.Close()
 		break
 	}
 	return st
+}
+
+// sameProgram: the two paths name the same file. Compared as text first
+// (Windows paths ignore case), then as files, so the app started as
+// C:\PROGRA~1\Salvanza\salvanza-gui.exe still finds the service in
+// C:\Program Files\Salvanza its own (found on Windows 7, 25/11/2026).
+func sameProgram(a, b string) bool {
+	if strings.EqualFold(filepath.Clean(a), filepath.Clean(b)) {
+		return true
+	}
+	fa, errA := os.Stat(a)
+	fb, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(fa, fb)
 }
 
 func needAdmin() error {
