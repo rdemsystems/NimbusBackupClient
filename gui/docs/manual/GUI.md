@@ -67,6 +67,7 @@ Go, which Salvanza is written in, stopped running on Windows 7, 8 and Server 200
   ```
   It installs in a minute or two (it then tries to reach Microsoft's update service, which is no longer there for Windows 7; that does no harm). The background service, the scheduled backups and the command line (with `salvanza-cli tui`, the text-mode window) work without it; only the app's window needs it.
 * Install it only on Windows 7, 8 and 8.1, Server 2008 R2 and 2012 (R2). On Windows 10 and later use the regular installer, which follows Go's own security fixes first.
+* **Symbols such as ✅ and ⭐ show as empty boxes** until Windows 7 has Microsoft's update [KB2729094](https://www.catalog.update.microsoft.com/Search.aspx?q=KB2729094) (a newer Segoe UI Symbol font; "Update for Windows 7 for x64-based Systems", then restart). With it they show in black and white. The pause symbol on a running backup's Pause button stays a box: it is newer than any font for Windows 7. The buttons work all the same.
 
 ### Linux
 
