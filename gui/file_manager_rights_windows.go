@@ -2,8 +2,6 @@
 
 package main
 
-import "golang.org/x/sys/windows"
-
 // fileManagerLacksOurRights: would File Explorer, started from here, be
 // without this process's administrator rights?
 //
@@ -17,7 +15,11 @@ import "golang.org/x/sys/windows"
 //
 // A variable so a test can set it.
 var fileManagerLacksOurRights = func() bool {
-	token := windows.GetCurrentProcessToken()
+	token, err := openProcessToken()
+	if err != nil {
+		return false
+	}
+	defer func() { _ = token.Close() }()
 	if !token.IsElevated() {
 		return false
 	}

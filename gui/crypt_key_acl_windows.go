@@ -14,7 +14,7 @@ import (
 // BUILTIN\Users read access, so any local account could copy it. SYSTEM stays
 // in because the background service reads the key.
 func restrictKeyAccess(path string, isDir bool) error {
-	tokenUser, err := windows.GetCurrentProcessToken().GetTokenUser()
+	tokenUser, err := processTokenUser()
 	if err != nil {
 		return fmt.Errorf("reading current user: %w", err)
 	}

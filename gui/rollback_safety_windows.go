@@ -56,8 +56,7 @@ func userHomeOf(dir string) (string, bool) {
 // there). Files and folders made inside later get the same. Hidden, as it is
 // not the user's own folder.
 func secureSafetyFolder(path string) error {
-	tok := windows.GetCurrentProcessToken()
-	u, err := tok.GetTokenUser()
+	u, err := processTokenUser()
 	if err != nil {
 		return fmt.Errorf("securing %s: %w", path, err)
 	}
