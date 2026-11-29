@@ -38,6 +38,7 @@ Shared code: `pbscommon` (PBS protocol, pxar, chunking, encryption), `clientcomm
 - `make gui`, then `make service` - The GUI and the background service into `gui/build/bin` (`make all` does the command line, the GUI and the service)
 - `make msi` - The Windows installers, one per brand, built on Linux with Docker and Wine (`installer/wix/build_msi_linux.sh`); on Windows use `installer/wix/build-msi.ps1` (see BUILD.md)
 - `make clonezilla` - The bare-metal recovery ISO (see PATCH-CLONEZILLA.md); not part of `make all`
+- `make clonezilla-i686` - The same ISO for 32-bit PCs, on Clonezilla 3.2.0-5-i686 (GOARCH=386 helpers); not part of `make all` or the release
 
 ## Important Notes
 

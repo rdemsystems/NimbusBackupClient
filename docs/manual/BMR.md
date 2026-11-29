@@ -17,6 +17,7 @@ The restore copies the disk image block for block, so it works the same whatever
 9. [Troubleshooting](#9-troubleshooting)
 10. [Backing up a whole computer from the ISO](#10-backing-up-a-whole-computer-from-the-iso)
 11. [Server details on a USB stick](#11-server-details-on-a-usb-stick)
+12. [The 32-bit ISO, for computers without 64-bit support](#12-the-32-bit-iso-for-computers-without-64-bit-support)
 
 ## 1. Which restore do you need?
 
@@ -68,6 +69,8 @@ The restore never offers the stick it booted from as the disk to restore to, a V
 The ISO boots on both legacy BIOS and UEFI machines. It can also be network-booted like any Clonezilla Live image; setting that up is not covered here.
 
 You can build your own ISO from a stock Clonezilla Live ISO with `patch-clonezilla.sh`. See [PATCH-CLONEZILLA.md](../../PATCH-CLONEZILLA.md).
+
+The ISO needs a 64-bit (x86-64) processor. On a computer with a 32-bit-only processor it stops at once with "This kernel requires an x86-64 CPU, but only detected an i686 CPU": use the 32-bit ISO there ([section 12](#12-the-32-bit-iso-for-computers-without-64-bit-support)).
 
 ## 4. Automated restore, step by step
 
@@ -462,3 +465,20 @@ Both wizards can keep the server details in a file on a USB stick, `salvanza-ser
 The restore wizard does not check the server's certificate, so it saves no fingerprint of its own (one loaded with the details for the same server is kept). The backup wizard asks for the certificate to be confirmed the first time, and saves the fingerprint.
 
 The file is written by `salvanza-cli server-details`. A protected file is encrypted with AES-256-GCM, under a key made from its password with scrypt, so it cannot be read, or changed unnoticed, without the password. It can also be made or read on any computer with the command line ([CLI.md](CLI.md)): the values go through the environment, never on the command line.
+
+## 12. The 32-bit ISO, for computers without 64-bit support
+
+Some older computers, such as many with a Pentium 4, Pentium M, Celeron M, early Atom or Athlon XP, have a processor that cannot run 64-bit programs. The ISO above does not start on them ("This kernel requires an x86-64 CPU"). For these there is a separate 32-bit ISO, `Salvanza-BMR-<version>-i686.iso`, with the same two wizards: the restore wizard ([section 4](#4-automated-restore-step-by-step)), including onto a smaller disk ([section 8](#8-restoring-onto-a-smaller-disk)), the Full Computer Backup Wizard ([section 10](#10-backing-up-a-whole-computer-from-the-iso)) and the server details on a USB stick ([section 11](#11-server-details-on-a-usb-stick)). A computer with Windows XP and a 64-bit-capable processor can use either ISO; the 64-bit one is the better choice there.
+
+Things to know:
+
+* It is built on Clonezilla Live 3.2.0-5 (October 2024), Clonezilla's last 32-bit release: Debian, which Clonezilla is built on, has since dropped 32-bit PC support, so this base no longer gets updates. Its drivers and tools are those of late 2024.
+* It is meant for legacy BIOS, which a computer old enough to need it has. It also carries Clonezilla's 32-bit UEFI loader, for the few computers with 32-bit UEFI firmware, but that has not been tested. A computer with 64-bit UEFI has a 64-bit processor: use the 64-bit ISO there.
+* It is the plain i686 build, so it also starts on processors without PAE.
+* With 1 GB of memory it backs up and restores; a restore onto a smaller disk keeps the data it moves in memory only when that is small, and otherwise asks for scratch space on a USB stick ([8.4](#84-scratch-space)).
+* Backups it makes are ordinary machine backups, and either ISO restores them.
+* A restore onto a smaller disk is slower than with the 64-bit ISO: the shrink step runs on one 32-bit processor.
+
+Tested on a VM whose processor has no 64-bit support, with 1 GB of memory and BIOS: Windows XP backed up with the Full Computer Backup Wizard (16 GiB disk, 1 min 24 s), then restored onto a 12 GiB disk (the copy took 9 minutes) and onto a 16 GiB disk (2 to 3 minutes), each started to its logon screen; server details loaded from a stick with a password and saved to one. The 64-bit ISO, started on the same VM, stops with "This kernel requires an x86-64 CPU".
+
+It is not part of every release: it is built when asked for, by `make clonezilla-i686`, or by running the "Build Bare Metal Restore ISO" workflow by hand with the architecture **i686**. Ask on the project's issues page if you need one and cannot build it.

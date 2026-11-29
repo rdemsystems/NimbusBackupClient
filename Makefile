@@ -1,7 +1,7 @@
 # Salvanza for Proxmox Backup Server - build system
 # Builds the command line (salvanza-cli), the app (salvanza-gui) and the service (salvanza-svc)
 
-.PHONY: all cli gui deb pkgarch pkgfedora service-archive stage-source msi msi-win7 clonezilla clean test help install-deps
+.PHONY: all cli gui deb pkgarch pkgfedora service-archive stage-source msi msi-win7 clonezilla clonezilla-i686 clean test help install-deps
 
 # Version from git tag (exact match) or git short SHA
 # Falls back to wails.json if not in a git repo
@@ -61,6 +61,7 @@ help:
 	@echo "  stage-source - Stage the source tarball used by pkgarch"
 	@echo "  msi          - Build the Windows MSI installers on Linux (docker + wine)"
 	@echo "  clonezilla   - Download + patch the Clonezilla live ISO (not in 'all')"
+	@echo "  clonezilla-i686 - The same for 32-bit PCs, on Clonezilla 3.2.0-5 (not in 'all')"
 	@echo "  test         - Run all tests"
 	@echo "  clean        - Remove build artifacts"
 	@echo "  install-deps - Install build dependencies"
@@ -162,8 +163,32 @@ msi-win7:
 #   make clonezilla                       # stable 3.3.3-37 (what the patches target)
 #   CLONEZILLA_VER=3.3.4-6 make clonezilla
 #   CLONEZILLA_MIRROR=<url> make clonezilla
-CLONEZILLA_VER ?= 3.3.3-37
+#   make clonezilla-i686                  # the 32-bit ISO, for PCs without 64-bit support
+#
+# The 32-bit ISO: Clonezilla's last 32-bit release is 3.2.0-5 (October 2024;
+# from 3.2.0-8 on it is amd64 only, as Debian dropped the i386 kernel), so
+# CLONEZILLA_ARCH=i686 builds on that, with 32-bit (GOARCH=386) helpers, into
+# Salvanza-BMR-<version>-i686.iso. It is the plain i686 build, not i686-pae,
+# so it also starts on processors without PAE. It starts with BIOS (it also
+# has Clonezilla's 32-bit UEFI loader, which is untested here).
 CLONEZILLA_ARCH ?= amd64
+ifeq ($(CLONEZILLA_ARCH),amd64)
+CLONEZILLA_VER ?= 3.3.3-37
+CLONEZILLA_GOARCH   := amd64
+CLONEZILLA_SUFFIX   :=
+CLONEZILLA_CACHE    := $(BUILD_DIR)/clonezilla
+else ifeq ($(CLONEZILLA_ARCH),i686)
+CLONEZILLA_VER ?= 3.2.0-5
+CLONEZILLA_GOARCH   := 386
+CLONEZILLA_SUFFIX   := -i686
+CLONEZILLA_CACHE    := $(BUILD_DIR)/clonezilla/i686
+# SHA-256 of clonezilla-live-3.2.0-5-i686.iso (387,973,120 bytes). The release
+# publishes no checksum file; this download matched SourceForge's own MD5 for
+# it, 6816a78cab30f2b4a0c3000a8ce9c5ab, from the folder's RSS feed.
+CLONEZILLA_SHA256_FIXED ?= $(if $(filter 3.2.0-5,$(CLONEZILLA_VER)),6361384bf0d6a71341b53e106f2b3247b57abcfab6b5b0a8eea33a34c5927113)
+else
+$(error CLONEZILLA_ARCH must be amd64 or i686, not $(CLONEZILLA_ARCH))
+endif
 # SourceForge mirrors the official releases (osdn.net, the upstream default,
 # is frequently unreachable). The path layout is <mirror>/<ver>/<iso>.
 CLONEZILLA_MIRROR ?= https://downloads.sourceforge.net/project/clonezilla/clonezilla_live_stable
@@ -171,9 +196,8 @@ CLONEZILLA_MIRROR ?= https://downloads.sourceforge.net/project/clonezilla/clonez
 # Empty = skip verification (SourceForge does not publish one).
 CLONEZILLA_SHA256 ?=
 
-CLONEZILLA_CACHE    := $(BUILD_DIR)/clonezilla
 CLONEZILLA_STOCK    := $(CLONEZILLA_CACHE)/clonezilla-live-$(CLONEZILLA_VER)-$(CLONEZILLA_ARCH).iso
-CLONEZILLA_OUT      := $(BUILD_DIR)/Salvanza-BMR-$(VERSION).iso
+CLONEZILLA_OUT      := $(BUILD_DIR)/Salvanza-BMR-$(VERSION)$(CLONEZILLA_SUFFIX).iso
 CLONEZILLA_PBSNBD   := $(CLONEZILLA_CACHE)/pbsnbd
 CLONEZILLA_CLI      := $(CLONEZILLA_CACHE)/salvanza-cli
 CLONEZILLA_SCRIPTS  := clonezilla-patch/ocs-pbs-nbd clonezilla-patch/ocs-pbs-bare-metal-restore clonezilla-patch/pbs-shrink-restore \
@@ -184,21 +208,24 @@ CLONEZILLA_DEPS     := patch-clonezilla.sh $(CLONEZILLA_PATCHES) $(CLONEZILLA_SC
 clonezilla: $(CLONEZILLA_OUT)
 	@echo "✅ Built: $(CLONEZILLA_OUT)"
 
+clonezilla-i686:
+	$(MAKE) clonezilla CLONEZILLA_ARCH=i686
+
 # Static binary, same flags as .github/workflows/build-clonezilla-iso.yml so
 # it runs on any live environment regardless of the host libc.
-$(CLONEZILLA_PBSNBD): $(wildcard nbd/*.go nbd/cmd/pbsnbd/*.go) nbd/go.mod nbd/go.sum
-	@echo "🔨 Building pbsnbd (static linux/amd64)..."
+$(CLONEZILLA_PBSNBD): $(shell find nbd -name '*.go' -o -name go.mod -o -name go.sum 2>/dev/null)
+	@echo "🔨 Building pbsnbd (static linux/$(CLONEZILLA_GOARCH))..."
 	@mkdir -p $(CLONEZILLA_CACHE)
-	cd nbd && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" \
-		-o ../$(CLONEZILLA_PBSNBD) ./cmd/pbsnbd
+	cd nbd && CGO_ENABLED=0 GOOS=linux GOARCH=$(CLONEZILLA_GOARCH) go build -trimpath -ldflags="-s -w" \
+		-o $(abspath $(CLONEZILLA_PBSNBD)) ./cmd/pbsnbd
 
 # The command line, static like pbsnbd: the backup wizard runs its
 # backup-disk, and both wizards its server-details.
 $(CLONEZILLA_CLI): $(shell find cli clientcommon directorybackup machinebackup machinebackuplib pbscommon snapshot nbd tui gui/api pkg/retry pkg/security -name '*.go' -o -name go.mod -o -name go.sum 2>/dev/null)
-	@echo "🔨 Building salvanza-cli (static linux/amd64)..."
+	@echo "🔨 Building salvanza-cli (static linux/$(CLONEZILLA_GOARCH))..."
 	@mkdir -p $(CLONEZILLA_CACHE)
-	cd cli && GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.version=$(VERSION)" \
-		-o ../$(CLONEZILLA_CLI) .
+	cd cli && GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=$(CLONEZILLA_GOARCH) go build -trimpath -ldflags="-s -w -X main.version=$(VERSION)" \
+		-o $(abspath $(CLONEZILLA_CLI)) .
 
 # Stock ISO, downloaded once and cached in dist/clonezilla/.
 $(CLONEZILLA_STOCK):
@@ -208,7 +235,10 @@ $(CLONEZILLA_STOCK):
 	  url="$(CLONEZILLA_MIRROR)/$(CLONEZILLA_VER)/clonezilla-live-$(CLONEZILLA_VER)-$(CLONEZILLA_ARCH).iso"; \
 	  echo "   $$url"; \
 	  curl -fL --retry 3 -o "$@.tmp" "$$url"; \
-	  if [ -n "$(CLONEZILLA_SHA256)" ]; then \
+	  if [ -n "$(CLONEZILLA_SHA256_FIXED)" ]; then \
+	    echo "   verifying sha256"; \
+	    echo "$(CLONEZILLA_SHA256_FIXED)  $@.tmp" | sha256sum -c -; \
+	  elif [ -n "$(CLONEZILLA_SHA256)" ]; then \
 	    echo "   verifying sha256"; \
 	    curl -fL --retry 3 -o "$(CLONEZILLA_CACHE)/sha256sum.txt" "$(CLONEZILLA_SHA256)"; \
 	    grep "clonezilla-live-$(CLONEZILLA_VER)-$(CLONEZILLA_ARCH).iso" "$(CLONEZILLA_CACHE)/sha256sum.txt" | (cd "$(CLONEZILLA_CACHE)" && sha256sum -c -); \

@@ -231,6 +231,16 @@ done
 # Apply any unified diffs (e.g. the PBS-NBD main-menu option) diff-based,
 # so upstream files are patched in place instead of being replaced.
 apply_unified_patches
+# The menu patches' entries carry the live system's host name of the
+# Clonezilla they were made for (hostname=cl-3.3.3-37). On another Clonezilla,
+# such as 3.2.0-5 for the 32-bit ISO, give them that one's own version.
+CZV="$(grep -oE '[0-9]+\.[0-9]+\.[0-9]+-[0-9]+' "$TREE/Clonezilla-Live-Version" 2>/dev/null | head -n1 || true)"
+if [ -n "$CZV" ] && [ "$CZV" != "3.3.3-37" ]; then
+  for f in "$TREE/syslinux/syslinux.cfg" "$TREE/syslinux/isolinux.cfg" "$TREE/boot/grub/grub.cfg"; do
+    [ -f "$f" ] && sed -i "/ocs-pbs-/s/hostname=cl-3\.3\.3-37/hostname=cl-$CZV/" "$f"
+  done
+  echo "        menu entries: hostname=cl-$CZV"
+fi
 if [ "$COMP" = "xz" ]; then
   ( cd "$ROOTFS" && fakeroot mksquashfs . "$NEW_SQFS" -all-root -b "$BLOCK" -comp xz -Xbcj x86 >/dev/null 2>&1 )
 else

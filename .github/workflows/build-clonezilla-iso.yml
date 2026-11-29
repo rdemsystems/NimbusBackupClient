@@ -20,7 +20,7 @@ on:
         required: false
         default: '3.3.3-37'
       clonezilla_arch:
-        description: 'Architecture (amd64 or i686)'
+        description: 'Architecture: amd64, or i686 for the 32-bit ISO (built on Clonezilla 3.2.0-5, its last 32-bit release, when clonezilla_version is left at the amd64 default)'
         type: string
         required: false
         default: 'amd64'
@@ -55,9 +55,13 @@ on:
         required: true
         default: '3.3.3-37'
       clonezilla_arch:
-        description: 'Architecture (amd64 or i686)'
+        description: 'Architecture: amd64, or i686 for the 32-bit ISO (with the default version, Clonezilla 3.2.0-5 is used, its last 32-bit release)'
         required: true
         default: 'amd64'
+        type: choice
+        options:
+          - amd64
+          - i686
       patch_dir:
         description: 'Patch directory (relative to repo root)'
         required: false
@@ -97,6 +101,31 @@ jobs:
           go-version: '1.25'
           cache-dependency-path: "**/go.sum"
 
+      # amd64, or i686 for the 32-bit ISO: Clonezilla's last 32-bit release is
+      # 3.2.0-5 (from 3.2.0-8 on it is amd64 only), so an i686 build left at
+      # the amd64 default version uses that, with 32-bit helpers and its own
+      # known SHA-256 (keep in step with the Makefile).
+      - name: Clonezilla version and architecture
+        run: |
+          ver="$CLONEZILLA_VER"
+          case "$CLONEZILLA_ARCH" in
+            amd64) goarch=amd64; suffix=""; sha="" ;;
+            i686)
+              goarch=386; suffix="-i686"
+              [ "$ver" = "3.3.3-37" ] && ver=3.2.0-5
+              sha=""
+              [ "$ver" = "3.2.0-5" ] && sha=6361384bf0d6a71341b53e106f2b3247b57abcfab6b5b0a8eea33a34c5927113
+              ;;
+            *) echo "clonezilla_arch must be amd64 or i686, not $CLONEZILLA_ARCH" >&2; exit 1 ;;
+          esac
+          {
+            echo "CZ_VER=$ver"
+            echo "ISO_GOARCH=$goarch"
+            echo "ISO_SUFFIX=$suffix"
+            echo "STOCK_SHA256=$sha"
+          } >> "$GITHUB_ENV"
+          echo "Clonezilla $ver-$CLONEZILLA_ARCH, helpers GOARCH=$goarch"
+
       - name: ISO file name
         id: iso
         env:
@@ -109,25 +138,25 @@ jobs:
             if [ -z "$version" ]; then
               version=$(sed -n 's/.*"productVersion"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' gui/wails.json)
             fi
-            name="Salvanza-BMR-${version}.iso"
+            name="Salvanza-BMR-${version}${ISO_SUFFIX}.iso"
           fi
           echo "name=$name" >> "$GITHUB_OUTPUT"
           echo "ISO: $name"
 
       # The ISO keeps its own small pbsnbd (nbd/cmd/pbsnbd, the same code as
       # salvanza-cli attach-nbd): the Clonezilla scripts call it by that name.
-      - name: Build pbsnbd binary (linux/amd64 static)
+      - name: Build pbsnbd binary (static linux)
         run: |
           cd nbd
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o pbsnbd ./cmd/pbsnbd
+          CGO_ENABLED=0 GOOS=linux GOARCH="$ISO_GOARCH" go build -trimpath -ldflags="-s -w" -o pbsnbd ./cmd/pbsnbd
 
       # The command line too: the backup wizard runs salvanza-cli backup-disk,
       # and both wizards its server-details (the details saved on a stick).
-      - name: Build salvanza-cli binary (linux/amd64 static)
+      - name: Build salvanza-cli binary (static linux)
         run: |
           version=$(sed -n 's/.*"productVersion"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' gui/wails.json)
           cd cli
-          GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.version=${version}" -o salvanza-cli .
+          GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH="$ISO_GOARCH" go build -trimpath -ldflags="-s -w -X main.version=${version}" -o salvanza-cli .
 
       # The stock ISO is about 500 MB and the same for every build of one
       # Clonezilla version, so it is kept in the Actions cache rather than
@@ -137,7 +166,7 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: ${{ env.STOCK_DIR }}
-          key: clonezilla-live-${{ inputs.clonezilla_version }}-${{ inputs.clonezilla_arch }}
+          key: clonezilla-live-${{ env.CZ_VER }}-${{ inputs.clonezilla_arch }}
 
       - name: Download Clonezilla ISO
         if: steps.stock-cache.outputs.cache-hit != 'true'
@@ -145,7 +174,7 @@ jobs:
           mkdir -p "$STOCK_DIR"
           # osdn.net (the upstream default) no longer resolves; the official
           # releases are mirrored on SourceForge under clonezilla_live_stable.
-          ISO_URL="https://downloads.sourceforge.net/project/clonezilla/clonezilla_live_stable/${CLONEZILLA_VER}/clonezilla-live-${CLONEZILLA_VER}-${CLONEZILLA_ARCH}.iso"
+          ISO_URL="https://downloads.sourceforge.net/project/clonezilla/clonezilla_live_stable/${CZ_VER}/clonezilla-live-${CZ_VER}-${CLONEZILLA_ARCH}.iso"
           echo "Downloading $ISO_URL"
           curl -fL --retry 3 -o "$STOCK_DIR/clonezilla-live.iso" "$ISO_URL"
           # The download's own SHA-256 goes into the cache with it, so a later
@@ -157,11 +186,15 @@ jobs:
       - name: Verify the stock Clonezilla ISO
         run: |
           ( cd "$STOCK_DIR" && sha256sum -c clonezilla-live.iso.sha256 )
+          # The 32-bit 3.2.0-5 ISO has a known SHA-256 (see the step above).
+          if [ -n "$STOCK_SHA256" ]; then
+            echo "$STOCK_SHA256  $STOCK_DIR/clonezilla-live.iso" | sha256sum -c -
+          fi
           # SourceForge does not publish a checksum file: verify only if the
           # upstream sha256sum.txt happens to be reachable (it lives on osdn.net).
           if curl -fsSL --retry 1 "https://osdn.net/projects/clonezilla/downloads/79926/sha256sum.txt" -o sha256sum.txt; then
-            grep "clonezilla-live-${CLONEZILLA_VER}-${CLONEZILLA_ARCH}.iso" sha256sum.txt \
-              | sed "s|clonezilla-live-${CLONEZILLA_VER}-${CLONEZILLA_ARCH}.iso|$STOCK_DIR/clonezilla-live.iso|" \
+            grep "clonezilla-live-${CZ_VER}-${CLONEZILLA_ARCH}.iso" sha256sum.txt \
+              | sed "s|clonezilla-live-${CZ_VER}-${CLONEZILLA_ARCH}.iso|$STOCK_DIR/clonezilla-live.iso|" \
               | sha256sum -c -
           else
             echo "warning: sha256sum.txt unreachable, skipping checksum verification" >&2

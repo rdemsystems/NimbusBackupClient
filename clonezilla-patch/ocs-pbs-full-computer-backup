@@ -215,7 +215,13 @@ if [ "${PBSFCB_RESTART:-0}" != "1" ]; then
     dev="$(basename "$nic")"
     [ "$dev" = "lo" ] && continue
     echo "> Looking for a network address on ${dev} (DHCP)..."
-    dhcpcd -t 15 "$dev" >/dev/null 2>&1
+    # dhcpcd on the 64-bit ISO; the 32-bit one (Clonezilla 3.2.0-5) has
+    # only isc-dhcp-client's dhclient.
+    if command -v dhcpcd >/dev/null 2>&1; then
+      dhcpcd -t 15 "$dev" >/dev/null 2>&1
+    elif command -v dhclient >/dev/null 2>&1; then
+      timeout 20 dhclient -1 "$dev" >/dev/null 2>&1
+    fi
   done
 fi
 network_config_if_necessary

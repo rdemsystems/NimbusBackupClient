@@ -31,3 +31,7 @@ require (
 replace pbscommon => ../pbscommon
 
 replace retry => ../pkg/retry
+
+// go-nbd v0.3.2 with its ioctl numbers built for 32-bit Linux too, for the
+// i686 recovery ISO; see third_party/go-nbd/README.md.
+replace github.com/pojntfx/go-nbd => ./third_party/go-nbd
