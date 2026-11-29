@@ -225,7 +225,8 @@ sd_read() {
 
 # sd_offer_load: at the start of a wizard, before the server boxes. Looks
 # for a details file on every stick and disk, and offers to use it. Returns
-# 0 with the SD_* values set when one was read.
+# 0 with the SD_* values set when one was read, 1 when the details are to be
+# typed in (also on Cancel or Esc).
 sd_offer_load() {
   local menu i c t lbl
   [ -x "$SALVANZA_CLI" ] || return 1
@@ -246,8 +247,10 @@ sd_offer_load() {
     else
       t="No saved server details (${SD_NAME}) were found on a USB stick or disk.\n\nTo use details saved earlier, plug in the stick that holds them and choose Look again."
     fi
+    # Cancel or Esc here types the details in, as before this question
+    # existed: it never stops the wizard.
     dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - saved server details" \
-      --menu "$t" $(menu_hw "$t" "${menu[@]}") "${menu[@]}" 2> "$DIA_TMP" || return 2
+      --menu "$t" $(menu_hw "$t" "${menu[@]}") "${menu[@]}" 2> "$DIA_TMP" || return 1
     c="$(cat "$DIA_TMP")"
     case "$c" in
       t) return 1 ;;
@@ -267,7 +270,7 @@ sd_offer_load() {
 # out of the file unless the person confirms twice that it goes in.
 sd_offer_save() {
   local server="$1" user="$2" pass="$3" dsns="$4" fp="$5" ex="$6"
-  local t menu devs fss i c dev fs pw pw2 savepw="" lbl prot rc mode
+  local t menu devs fss i c dev fs size disk label pw pw2 savepw="" lbl prot rc mode
   [ -x "$SALVANZA_CLI" ] || return 0
   # The same details read from a file: nothing new to save.
   if [ -n "$SD_FROM_DEV" ] && [ "$server" = "$SD_SERVER" ] && [ "$user" = "$SD_USER" ] && \

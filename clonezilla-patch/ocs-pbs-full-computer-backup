@@ -251,11 +251,10 @@ done
 SAVED_SERVER="${PBSFCB_SERVER:-}"; SAVED_USER="${PBSFCB_USER:-}"; SAVED_DSNS="${PBSFCB_DSNS:-}"
 # "Start again" hands the details over: they are not looked for again.
 if [ -z "$SAVED_SERVER" ]; then
-  sd_offer_load
-  case $? in
-    0) SAVED_SERVER="$SD_SERVER"; SAVED_USER="$SD_USER"; SAVED_DSNS="$SD_DSNS" ;;
-    2) stopped ;;
-  esac
+  # Never stops the wizard: Cancel or Esc types the details in.
+  if sd_offer_load; then
+    SAVED_SERVER="$SD_SERVER"; SAVED_USER="$SD_USER"; SAVED_DSNS="$SD_DSNS"
+  fi
 fi
 
 ask_="true"

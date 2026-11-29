@@ -281,6 +281,8 @@ release_image() {
 RELEASE_ON_EXIT=0
 on_exit() {
   rm -f "$DIA_TMP" "$LIST_TMP" "$LIST_ERR"
+  # A stick the server details helper still has open (stopped mid-save).
+  command -v sd_umount >/dev/null 2>&1 && sd_umount
   if [ "$RELEASE_ON_EXIT" = "1" ]; then
     echo "Letting go of the backup's disk image ..."
     release_image
@@ -438,11 +440,10 @@ sleep 1
 
 # 4. the server details from a USB stick, when some were saved there.
 if [ -z "$SAVED_SERVER" ] && command -v sd_offer_load >/dev/null 2>&1; then
-  sd_offer_load
-  case $? in
-    0) SAVED_SERVER="$SD_SERVER"; SAVED_USER="$SD_USER"; SAVED_DSNS="$SD_DSNS" ;;
-    2) stopped ;;
-  esac
+  # Never stops the wizard: Cancel or Esc types the details in.
+  if sd_offer_load; then
+    SAVED_SERVER="$SD_SERVER"; SAVED_USER="$SD_USER"; SAVED_DSNS="$SD_DSNS"
+  fi
 fi
 
 # 4a. PBS server URL

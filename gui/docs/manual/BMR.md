@@ -449,7 +449,7 @@ Tested: Windows XP (BIOS, IDE), Slackware Linux (BIOS, encrypted backup with its
 
 Both wizards can keep the server details in a file on a USB stick, `salvanza-server.json` in its top folder, so they need not be typed in each time. The stick can be any FAT32, exFAT, NTFS or ext4 stick, or the Ventoy stick the ISO is on: its data partition is used, beside the ISO files. A stick written with the ISO itself (with dd, Rufus in DD mode or balenaEtcher) has no room for the file and is not offered.
 
-**Loading.** At the start, before the server boxes, the wizard looks on every stick and disk and offers each file it finds ("Use the details saved on /dev/sdb1 exFAT 29.3G VENTOY, the start-up stick"), or **Type in the server details**, or **Look again** after plugging a stick in. A protected file asks for its password, up to three times; after that, or with Cancel, the details are typed in. The boxes are then filled in and can be changed.
+**Loading.** At the start, before the server boxes, the wizard looks on every stick and disk and offers each file it finds ("Use the details saved on /dev/sdb1 exFAT 29.3G VENTOY, the start-up stick"), or **Type in the server details** (Cancel or Esc does the same), or **Look again** after plugging a stick in. The question never stops the wizard. A protected file asks for its password, up to three times; after that, or with Cancel, the details are typed in. The boxes are then filled in and can be changed.
 
 **Saving.** After the sign-in has worked (the backups listed, in the restore wizard; at the end of a backup, in the backup wizard), the wizard asks "Save these server details to a USB stick?". **Do not save** is highlighted. Then:
 
