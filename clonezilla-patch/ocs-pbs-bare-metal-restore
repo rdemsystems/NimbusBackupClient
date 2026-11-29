@@ -1,8 +1,8 @@
 #!/bin/bash
 # ocs-pbs-bare-metal-restore - fully automated PBS bare-metal restore.
 #
-# Launched directly at boot (via the "Salvanza - PBS Bare Metal Restore"
-# GRUB/isolinux menu entry's ocs_live_run= boot parameter),
+# Launched directly at boot (via the "Salvanza - PBS Bare Metal Restore
+# Wizard" GRUB/isolinux menu entry's ocs_live_run= boot parameter),
 # BEFORE Clonezilla's own interactive language/keyboard prompts or main menu
 # ever appear (those are also skipped via that same menu entry's
 # locales=/keyboard-layouts= boot params). Walks straight through: network
@@ -44,7 +44,7 @@ ATTACH_LOG="/tmp/pbsbmr-attach-$$.log"
 # What the terminal shows when the wizard stops before the restore starts.
 STOPPED="PBS Bare Metal Restore stopped. Nothing has been written to any disk."
 # Every dialog's title starts with this.
-TITLE="PBS Bare Metal Restore"
+TITLE="PBS Bare Metal Restore Wizard"
 # For "Start again" in the menu shown after a stop.
 SELF="$(readlink -f "$0" 2>/dev/null || echo "$0")"
 ARGS=("$@")
@@ -381,10 +381,17 @@ load_credentials() {
   return 0
 }
 
-echo "=== PBS Bare Metal Restore (fully automated) ==="
+echo "=== PBS Bare Metal Restore Wizard ==="
 
 load_credentials
 
+# The server details saved on a USB stick (pbs-server-details.sh, shared
+# with the backup wizard): offered first, unless "Start again" handed the
+# details over.
+SD_PASS=""
+if [ -f /usr/local/sbin/pbs-server-details.sh ]; then
+  . /usr/local/sbin/pbs-server-details.sh
+fi
 # 1. network up. Auto-attempt DHCP on every detected NIC FIRST, silently --
 # network_config_if_necessary (below) only runs Clonezilla's own interactive
 # ocs-live-netcfg wizard (which is where BOTH the "DHCP or static?" choice
@@ -428,6 +435,15 @@ if ! modprobe nbd max_part=0; then
   stopped
 fi
 sleep 1
+
+# 4. the server details from a USB stick, when some were saved there.
+if [ -z "$SAVED_SERVER" ] && command -v sd_offer_load >/dev/null 2>&1; then
+  sd_offer_load
+  case $? in
+    0) SAVED_SERVER="$SD_SERVER"; SAVED_USER="$SD_USER"; SAVED_DSNS="$SD_DSNS" ;;
+    2) stopped ;;
+  esac
+fi
 
 # 4a. PBS server URL
 # Cancel (or Esc) in any of these boxes stops the wizard.
@@ -473,7 +489,14 @@ echo "PBS username    : $PBS_USER"
 # The password box always starts empty. Filled in from the last run (shown as
 # stars), what was typed was added to the old password and the sign-in
 # failed. The server, user name and datastore are filled in: they can be seen.
+# A password saved with the details on a stick is used, for the same server
+# and user only, and the box is not shown.
 ask_="true"
+if [ -n "$SD_PASS" ] && [ "$PBS_SERVER" = "$SD_SERVER" ] && [ "$PBS_USER" = "$SD_USER" ]; then
+  PBS_PASS="$SD_PASS"
+  ask_="false"
+fi
+SD_PASS=""
 while [ "$ask_" = "true" ]; do
   T="Password for ${PBS_USER} on the backup server:"
   dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - password" \
@@ -488,7 +511,7 @@ while [ "$ask_" = "true" ]; do
     [ "$?" = "0" ] || stopped
   fi
 done
-echo "PBS password    : (entered)"
+echo "PBS password    : (entered or saved)"
 
 # 4c. datastore (optionally with a namespace after the first "/")
 ask_="true"
@@ -554,7 +577,9 @@ case "$KEY_CHOICE" in
     while read -r dev fstype size label; do
       [ -n "$dev" ] || continue
       PARTS+=("$dev" "${fstype} ${size} ${label}")
-    done < <(lsblk -rpno NAME,FSTYPE,SIZE,LABEL,TYPE 2>/dev/null | awk '$5=="part" && $2!="" && $1 !~ /nbd/ {print $1, $2, $3, $4}')
+    # TYPE first and LABEL last: an empty label (a field of nothing) would
+    # shift TYPE out of its column, and the partition was left out.
+    done < <(lsblk -rpno TYPE,NAME,FSTYPE,SIZE,LABEL 2>/dev/null | awk '$1=="part" && $3!="" && $2 !~ /nbd/ {print $2, $3, $4, $5}')
     if [ ${#PARTS[@]} -eq 0 ]; then
       dia --backtitle "$msg_nchc_free_software_labs" --title "$KEY_TITLE" \
         --msgbox "No USB stick or disk with a readable partition was found, so the key file cannot be loaded.\n\nNothing has been written to any disk.\n\nPlug in the USB stick that holds the key file and start the restore again." 0 0 $DIA_ESC
@@ -574,6 +599,8 @@ case "$KEY_CHOICE" in
     KEYMENU=()
     while read -r f; do
       [ -n "$f" ] || continue
+      # The saved server details are a .json too, but never a key.
+      [ "$(basename "$f")" = "salvanza-server.json" ] && continue
       KEYMENU+=("$f" "")
     done < <(find "$KEY_MNT" -maxdepth 3 -type f -name '*.json' -size -8k 2>/dev/null | sort)
     if [ ${#KEYMENU[@]} -eq 0 ]; then
@@ -656,6 +683,17 @@ while ! PBS_PASSWORD="$PBS_PASS" PBS_ENCRYPTION_PASSWORD="$KEYPASS" \
   --msgbox "$T" $(box_hw "$T") $DIA_ESC
   stopped
 done
+# The sign-in worked: offer to save the details to a stick for next time
+# (not onto a start-up stick made from the ISO itself). The certificate is
+# not checked by this wizard, so no new fingerprint is saved: one loaded with
+# the details for the same server is kept, otherwise the backup wizard asks
+# for it to be confirmed the first time.
+if command -v sd_offer_save >/dev/null 2>&1; then
+  KEEP_FP=""
+  [ "$PBS_SERVER" = "$SD_SERVER" ] && KEEP_FP="$SD_FP"
+  sd_offer_save "$PBS_SERVER" "$PBS_USER" "$PBS_PASS" "$PBS_DS_NS" "$KEEP_FP" " $(sd_iso_disks | tr '\n' ' ') "
+fi
+
 # -sizes starts each line with the image's size in bytes and a tab: the sizes
 # are kept apart (FSIZE, by path) for the disk image menu, and LIST_TMP keeps
 # the lines as they were.

@@ -512,11 +512,11 @@ jobs:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           # What goes into the ISO: the Clonezilla scripts and menu patches,
-          # the script that patches the ISO, pbsnbd (nbd/) and the local
-          # modules it is built from (nbd/go.mod: pbscommon, pkg/retry), the
-          # Go workspace it is built in, the ISO workflow itself, and the
+          # the script that patches the ISO, pbsnbd (nbd/) and salvanza-cli
+          # (cli/, for the backup wizard) with the local modules they are
+          # built from, the Go workspace, the ISO workflow itself, and the
           # Makefile (its clonezilla target is the local build of the same ISO).
-          iso_paths='^(clonezilla-patch/|nbd/|pbscommon/|pkg/retry/|patch-clonezilla\.sh$|go\.work(\.sum)?$|Makefile$|\.github/workflows/build-clonezilla-iso\.yml$)'
+          iso_paths='^(clonezilla-patch/|nbd/|cli/|clientcommon/|directorybackup/|machinebackup/|machinebackuplib/|snapshot/|tui/|gui/api/|pbscommon/|pkg/retry/|pkg/security/|patch-clonezilla\.sh$|go\.work(\.sum)?$|Makefile$|\.github/workflows/build-clonezilla-iso\.yml$)'
           has_commit() { git cat-file -e "$1^{commit}" 2>/dev/null; }
           build=false
           range=""

@@ -167,7 +167,9 @@ CLONEZILLA_CACHE    := $(BUILD_DIR)/clonezilla
 CLONEZILLA_STOCK    := $(CLONEZILLA_CACHE)/clonezilla-live-$(CLONEZILLA_VER)-$(CLONEZILLA_ARCH).iso
 CLONEZILLA_OUT      := $(BUILD_DIR)/Salvanza-BMR-$(VERSION).iso
 CLONEZILLA_PBSNBD   := $(CLONEZILLA_CACHE)/pbsnbd
-CLONEZILLA_SCRIPTS  := clonezilla-patch/ocs-pbs-nbd clonezilla-patch/ocs-pbs-bare-metal-restore clonezilla-patch/pbs-shrink-restore
+CLONEZILLA_CLI      := $(CLONEZILLA_CACHE)/salvanza-cli
+CLONEZILLA_SCRIPTS  := clonezilla-patch/ocs-pbs-nbd clonezilla-patch/ocs-pbs-bare-metal-restore clonezilla-patch/pbs-shrink-restore \
+                       clonezilla-patch/ocs-pbs-full-computer-backup clonezilla-patch/pbs-server-details.sh
 CLONEZILLA_PATCHES  := $(wildcard clonezilla-patch/patches/*.patch)
 CLONEZILLA_DEPS     := patch-clonezilla.sh $(CLONEZILLA_PATCHES) $(CLONEZILLA_SCRIPTS)
 
@@ -181,6 +183,14 @@ $(CLONEZILLA_PBSNBD): $(wildcard nbd/*.go nbd/cmd/pbsnbd/*.go) nbd/go.mod nbd/go
 	@mkdir -p $(CLONEZILLA_CACHE)
 	cd nbd && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" \
 		-o ../$(CLONEZILLA_PBSNBD) ./cmd/pbsnbd
+
+# The command line, static like pbsnbd: the backup wizard runs its
+# backup-disk, and both wizards its server-details.
+$(CLONEZILLA_CLI): $(shell find cli clientcommon directorybackup machinebackup machinebackuplib pbscommon snapshot nbd tui gui/api pkg/retry pkg/security -name '*.go' -o -name go.mod -o -name go.sum 2>/dev/null)
+	@echo "🔨 Building salvanza-cli (static linux/amd64)..."
+	@mkdir -p $(CLONEZILLA_CACHE)
+	cd cli && GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.version=$(VERSION)" \
+		-o ../$(CLONEZILLA_CLI) .
 
 # Stock ISO, downloaded once and cached in dist/clonezilla/.
 $(CLONEZILLA_STOCK):
@@ -199,7 +209,7 @@ $(CLONEZILLA_STOCK):
 	  fi; \
 	  mv "$@.tmp" "$@"
 
-$(CLONEZILLA_OUT): $(CLONEZILLA_STOCK) $(CLONEZILLA_PBSNBD) $(CLONEZILLA_DEPS)
+$(CLONEZILLA_OUT): $(CLONEZILLA_STOCK) $(CLONEZILLA_PBSNBD) $(CLONEZILLA_CLI) $(CLONEZILLA_DEPS)
 	@command -v 7z >/dev/null || { echo "error: 7z not installed (apt install 7zip p7zip-full)" >&2; exit 1; }
 	@command -v xorriso >/dev/null || { echo "error: xorriso not installed (apt install xorriso)" >&2; exit 1; }
 	@command -v unsquashfs >/dev/null || { echo "error: unsquashfs not installed (apt install squashfs-tools)" >&2; exit 1; }
@@ -208,7 +218,7 @@ $(CLONEZILLA_OUT): $(CLONEZILLA_STOCK) $(CLONEZILLA_PBSNBD) $(CLONEZILLA_DEPS)
 	@echo "🧩 Patching Clonezilla ISO (PBS NBD scripts + main/first-boot menus)..."
 	PATCH_DIR="$(abspath clonezilla-patch/patches)" ISO_SQFS=/live/filesystem.squashfs \
 		./patch-clonezilla.sh -o "$@" "$(CLONEZILLA_STOCK)" \
-		"$(CLONEZILLA_PBSNBD)" $(CLONEZILLA_SCRIPTS)
+		"$(CLONEZILLA_PBSNBD)" "$(CLONEZILLA_CLI)" $(CLONEZILLA_SCRIPTS)
 	@echo "✅ Built: $@"
 
 # GUI Build

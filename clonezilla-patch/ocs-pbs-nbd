@@ -261,7 +261,9 @@ case "$KEY_CHOICE" in
     while read -r dev fstype size label; do
       [ -n "$dev" ] || continue
       PARTS+=("$dev" "${fstype} ${size} ${label}")
-    done < <(lsblk -rpno NAME,FSTYPE,SIZE,LABEL,TYPE 2>/dev/null | awk '$5=="part" && $2!="" && $1 !~ /nbd/ {print $1, $2, $3, $4}')
+    # TYPE first and LABEL last: an empty label would shift TYPE out of its
+    # column, and the partition was left out.
+    done < <(lsblk -rpno TYPE,NAME,FSTYPE,SIZE,LABEL 2>/dev/null | awk '$1=="part" && $3!="" && $2 !~ /nbd/ {print $2, $3, $4, $5}')
     if [ ${#PARTS[@]} -eq 0 ]; then
       $DIA --backtitle "$msg_nchc_free_software_labs" --title "$KEY_TITLE" \
         --msgbox "No disk partition with a filesystem was found. Plug in the USB stick that holds the key file and run this again." 0 0 $DIA_ESC

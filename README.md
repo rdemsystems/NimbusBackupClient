@@ -46,6 +46,7 @@ The big additions:
 
 - **A text-mode window: `salvanza-cli tui`.** The app in a terminal, for servers, SSH sessions and computers without a desktop, the Linux text console included. Backup Sets for folders and whole disks (run, pause, stop, edit, add), Restore (encrypted backups too), Undelete and Roll back, PBS servers and encryption keys, network shares, preferences, history, the Message Log and log files. See the [text-mode window manual](docs/manual/TUI.md).
 - **Bare-metal restore onto a smaller disk.** A machine backup used to need a disk at least as large as the one backed up. The restore ISO now checks whether the data fits, shows the plan, shrinks a partition on the way, keeps the disk and partition IDs, and never writes to the backup. Windows and Linux, MBR and GPT, UEFI and BIOS. The restore wizard is plainer too, and every release has its own ISO. See [Restoring onto a smaller disk](docs/manual/BMR.md#8-restoring-onto-a-smaller-disk).
+- **Back up a whole computer from the recovery ISO.** For a computer that cannot run Salvanza (Windows XP, an old Linux) or will not start: the ISO's second menu entry backs its disks up as an ordinary machine backup that the restore wizard lists. Both wizards can keep the server details on a USB stick, protected by a password. See [Backing up a whole computer from the ISO](docs/manual/BMR.md#10-backing-up-a-whole-computer-from-the-iso).
 - **Backup Sets run on triggers, and laptops back up at night.** A set's **When to run** tab (the Schedule tab before) lists its triggers, and a timed schedule is one kind among three:
   - **At set times**: schedules as before, several per set, each with its own choice to wake the computer from sleep or hibernate for its runs, to wait for the server when it cannot be reached at the time, and to run only on some networks.
   - **When the server can be reached**: a laptop backs up when it is next home or on the VPN, at most every N hours, optionally only on some networks or kinds of connection and not on metered ones.
@@ -614,9 +615,10 @@ Legacy single-PBS configuration is automatically migrated to a `default` server 
 
 ### 💿 Bare-metal restore ISO
 
-The restore ISO, Salvanza-BMR, is a stock Clonezilla Live ISO patched with the `pbsnbd` binary (the code of `salvanza-cli attach-nbd`, built on its own from `nbd/cmd/pbsnbd`) plus two menu entries. It boots from CD, from a USB stick (written with `dd`, or from a Ventoy stick), and on UEFI or BIOS machines:
+The restore ISO, Salvanza-BMR, is a stock Clonezilla Live ISO patched with the `pbsnbd` binary (the code of `salvanza-cli attach-nbd`, built on its own from `nbd/cmd/pbsnbd`), a static `salvanza-cli`, and three menu entries. It boots from CD, from a USB stick (written with `dd`, or from a Ventoy stick), and on UEFI or BIOS machines:
 
 - **`ocs-pbs-bare-metal-restore`**: the first, default boot menu entry, **PBS Bare Metal Restore**. It skips Clonezilla's language and keyboard prompts and goes straight from PBS credentials to a completed restore: DHCP first (a static-IP prompt only if that fails), an encryption key from a USB stick if the backup is encrypted, and target disk detection that never offers the stick it booted from. It restores Windows and Linux backups alike (the restore is at block level), onto bare metal or into an empty VM.
+- **`ocs-pbs-full-computer-backup`**: the second boot menu entry, **PBS Full Computer Backup Wizard**. It backs the computer's disks up with `salvanza-cli backup-disk`, for computers that cannot run the client. Both wizards share `pbs-server-details.sh`, which loads and saves the server details on a USB stick.
 - **`ocs-pbs-nbd`**: a **pbs-nbd** entry in Clonezilla's own mode-selection menu. It asks for your PBS connection details and the snapshot, attaches it to `/dev/nbd0`, then hands off to Clonezilla's normal disk-restore wizard for you to drive by hand.
 
 ```bash

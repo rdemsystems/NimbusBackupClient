@@ -65,7 +65,8 @@ func loadConfig() (*machinebackuplib.Config, clientcommon.SpeedLimits, clientcom
 	authIDFlag := flag.String("authid", "", "Authentication ID (PBS Api token)")
 	secretFlag := flag.String("secret", "", "Secret for authentication")
 	pbsUsernameFlag := flag.String("pbsusername", "", "PBS username for ticket login (with -pbspassword; overrides -authid/-secret)")
-	pbsPasswordFlag := flag.String("pbspassword", "", "PBS password for ticket login (with -pbsusername)")
+	pbsPasswordFlag := flag.String("pbspassword", "", "PBS password for ticket login (with -pbsusername; default $PBS_PASSWORD)")
+	commentFlag := flag.String("comment", "", "Comment for the snapshot, shown in PBS's Comment column and by the restore wizard (for example the computer's name)")
 	datastoreFlag := flag.String("datastore", "", "Datastore name")
 	namespaceFlag := flag.String("namespace", "", "Namespace (optional)")
 	backupIDFlag := flag.String("backup-id", "", "Backup ID (optional - if not specified, the hostname is used as the default)")
@@ -155,6 +156,15 @@ func loadConfig() (*machinebackuplib.Config, clientcommon.SpeedLimits, clientcom
 	}
 	if *pbsPasswordFlag != "" {
 		config.PBSPassword = *pbsPasswordFlag
+	}
+	// The ticket password can come from the environment, as for pbsnbd and the
+	// official client, so a caller such as the recovery ISO's backup wizard
+	// need not put it on the command line, where ps shows it.
+	if config.PBSUsername != "" && config.PBSPassword == "" {
+		config.PBSPassword = os.Getenv("PBS_PASSWORD")
+	}
+	if *commentFlag != "" {
+		config.Comment = *commentFlag
 	}
 	if *datastoreFlag != "" {
 		config.Datastore = *datastoreFlag

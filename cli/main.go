@@ -45,6 +45,7 @@ func commands() []command {
 			[]string{"proxmoxbackup-nbd", "pbsnbd"}},
 		{"install-snapshot-module", "build and load elastio-snap for disk snapshots (Linux, root)", installSnapshotModule, nil},
 		{"tui", "text window for Backup Sets, running backups and history (administrator or root)", runTUI, nil},
+		{"server-details", "save or read the recovery ISO's server details file (USB stick)", serverDetailsMain, nil},
 	}
 }
 

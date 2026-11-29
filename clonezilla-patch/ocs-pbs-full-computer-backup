@@ -1,0 +1,783 @@
+#!/bin/bash
+# ocs-pbs-full-computer-backup - back up a whole computer from the recovery
+# ISO to a Proxmox Backup Server.
+#
+# Launched at boot by the "Salvanza - PBS Full Computer Backup Wizard" menu
+# entry (its ocs_live_run= boot parameter), before Clonezilla's own prompts
+# and menus, as the restore wizard is. Meant for a computer that cannot run
+# the Salvanza client (Windows XP and other old systems) or one that will not
+# start: the computer's own system is not running, so nothing on its disks is
+# in use and no snapshot is needed. The disks are only read.
+#
+# Walks through: network up, the server details (typed in, or loaded from a
+# USB stick, pbs-server-details.sh), the server's certificate, an optional
+# encryption key, the disks to back up, the backup's name, a summary, then
+# salvanza-cli backup-disk. The result is the normal machine backup
+# (host/<name>) that the restore wizard lists, with the computer's name as
+# its comment.
+#
+# Same look and wording as ocs-pbs-bare-metal-restore, whose helpers are
+# copied here rather than shared: that script is proven on many machines and
+# is not touched beyond loading and saving the server details.
+#
+# Usage: ocs-pbs-full-computer-backup
+
+DRBL_SCRIPT_PATH="${DRBL_SCRIPT_PATH:-/usr/share/drbl}"
+. $DRBL_SCRIPT_PATH/sbin/drbl-conf-functions
+. /etc/drbl/drbl-ocs.conf
+. $DRBL_SCRIPT_PATH/sbin/ocs-functions
+[ -e "/etc/ocs/ocs-live.conf" ] && . /etc/ocs/ocs-live.conf
+
+check_if_root
+check_if_in_clonezilla_live
+ask_and_load_lang_set
+mkdir -p $ocs_log_dir
+check_DIA_set_ESC $DIA
+
+PBSNBD="/usr/local/sbin/pbsnbd"
+SALVANZA_CLI="/usr/local/sbin/salvanza-cli"
+DIA_TMP="$(mktemp /tmp/pbsfcb-dia.XXXXXX)"
+LIST_ERR="$(mktemp /tmp/pbsfcb-err.XXXXXX)"
+GROUPS_TMP="$(mktemp /tmp/pbsfcb-groups.XXXXXX)"
+# What the terminal shows when the wizard stops before the backup starts.
+STOPPED="PBS Full Computer Backup stopped. Nothing has been sent to the backup server."
+# Every dialog's title starts with this.
+TITLE="PBS Full Computer Backup Wizard"
+SELF="$(readlink -f "$0" 2>/dev/null || echo "$0")"
+ARGS=("$@")
+WIZ_LOG="${ocs_log_dir:-/var/log/clonezilla}"
+WIZ_LOG="${WIZ_LOG%/}/pbs-full-computer-backup.log"
+RUN_LOG="${ocs_log_dir:-/var/log/clonezilla}"
+RUN_LOG="${RUN_LOG%/}/pbs-full-computer-backup-run.log"
+HOSTMNT="/run/pbs-fcb-probe"
+
+gib() { numfmt --to=iec-i --suffix=B --format=%.1f "${1:-0}" 2>/dev/null | sed -E 's/\.0([KMGTP]iB)$/\1/; s/([0-9])([KMGTP]?i?B)$/\1 \2/'; }
+readable() {
+  grep -vE '\.go:[0-9]|goroutine|^[[:space:]]|^[A-Za-z0-9_./*()-]+\(.*\)( \.\.\.)?$|^$' "$1" 2>/dev/null |
+    sed -E 's#^[0-9]{4}/[0-9]{2}/[0-9]{2} [0-9:]{8}(\.[0-9]+)? ##; s/^panic: //'
+}
+collapse() { sed -E ':a; s/(^|: )([^:]+): \2: /\1\2: /; ta'; }
+# plain_error TEXT: a known failure in plain words, or nothing.
+plain_error() {
+  local e="$1" host="${PBS_SERVER#https://}"
+  host="${host%%/*}"
+  if grep -qiE 'ticket' <<<"$e" && grep -qiE '401|permission check failed|authentication|unauthori[sz]ed' <<<"$e"; then
+    echo "The server refused the user name or password."
+  elif grep -qiE 'x509|certificate|tls: ' <<<"$e"; then
+    echo "A secure connection to the server at ${host} could not be made: the server's certificate was not accepted."
+  elif grep -qiE 'HTTP response to HTTPS client' <<<"$e"; then
+    echo "The server at ${host} did not answer as a secure (https) server. Check the port in the address; a Proxmox Backup Server uses 8007."
+  elif grep -qiE 'connection refused|no route to host|network is unreachable|host is unreachable|timed out|timeout|deadline exceeded|no such host|server misbehaving|dial tcp|connection reset' <<<"$e"; then
+    echo "The server could not be reached at ${host}."
+  elif grep -qiE 'namespace not found' <<<"$e"; then
+    echo "There is no namespace called ${PBS_NS} in datastore ${PBS_DS} on that server."
+  elif grep -qiE 'HTTP error: 404|HTTP 404|does not exist|no such datastore|datastore .*not found' <<<"$e"; then
+    echo "There is no datastore called ${PBS_DS} on that server."
+  elif grep -qiE '401|unauthori[sz]ed' <<<"$e"; then
+    echo "The server refused the user name or password."
+  elif grep -qiE '403|permission check failed|permission denied' <<<"$e"; then
+    echo "The user ${PBS_USER} may not make backups in datastore ${PBS_DS}${PBS_NS:+ (namespace ${PBS_NS})}, or there is no such datastore on that server. The user needs the DatastoreBackup role there."
+  fi
+  return 0
+}
+
+SCRCOLS="$(tput cols 2>/dev/null || echo 80)"
+SCRLINES="$(tput lines 2>/dev/null || echo 25)"
+BOXW=70
+[ "$BOXW" -gt $((SCRCOLS - 4)) ] && BOXW=$((SCRCOLS - 4))
+text_rows() { printf '%b\n' "$1" | fold -s -w $(( ${2:-$BOXW} - 6 )) | wc -l; }
+box_hw() {
+  local h=$(( $(text_rows "$1") + 7 ))
+  [ "$h" -gt $((SCRLINES - 2)) ] && h=$((SCRLINES - 2))
+  echo "$h $BOXW"
+}
+dia() {
+  local a=() i=0 n=$# v
+  local -a in=("$@")
+  while [ $i -lt $n ]; do
+    v="${in[$i]}"
+    a+=("$v")
+    case "$v" in
+      --msgbox|--yesno|--infobox)
+        if [ $((i + 3)) -lt $((n + 1)) ] && [ "${in[$((i + 2))]}" = 0 ] && [ "${in[$((i + 3))]}" = 0 ]; then
+          local hw
+          hw="$(box_hw "${in[$((i + 1))]}")"
+          a+=("${in[$((i + 1))]}" ${hw})
+          i=$((i + 4))
+          continue
+        fi
+        ;;
+    esac
+    i=$((i + 1))
+  done
+  "$DIA" "${a[@]}"
+}
+MENU_PAD=16
+MENU_PAD_SCROLL=21
+menu_hw() {
+  local text="$1" w=$BOXW wide=0 n=0 l h pad=$MENU_PAD
+  shift
+  while [ $# -ge 2 ]; do
+    [ $(( ${#1} + ${#2} )) -gt "$wide" ] && wide=$(( ${#1} + ${#2} ))
+    n=$((n + 1))
+    shift 2
+  done
+  l=$n
+  [ "$l" -gt 12 ] && l=12
+  [ "$l" -lt "$n" ] && pad=$MENU_PAD_SCROLL
+  [ $((wide + pad)) -gt "$w" ] && w=$((wide + pad))
+  [ "$w" -gt $((SCRCOLS - 4)) ] && w=$((SCRCOLS - 4))
+  h=$(( $(text_rows "$text" "$w") + l + 8 ))
+  while [ "$h" -gt $((SCRLINES - 2)) ] && [ "$l" -gt 3 ]; do
+    l=$((l - 1))
+    h=$((h - 1))
+  done
+  if [ "$l" -lt "$n" ] && [ "$pad" = "$MENU_PAD" ] && [ $((wide + MENU_PAD_SCROLL)) -gt "$w" ]; then
+    w=$((wide + MENU_PAD_SCROLL))
+    [ "$w" -gt $((SCRCOLS - 4)) ] && w=$((SCRCOLS - 4))
+  fi
+  echo "$h $w $l"
+}
+yes_no_labels() {
+  case "$(basename "$DIA")" in
+    dialog) printf '%s\n' --yes-label "$1" --no-label "$2" ;;
+    *)      printf '%s\n' --yes-button "$1" --no-button "$2" ;;
+  esac
+}
+ok_label() {
+  case "$(basename "$DIA")" in
+    dialog) printf '%s\n' --ok-label "$1" ;;
+    *)      printf '%s\n' --ok-button "$1" ;;
+  esac
+}
+
+# The server details on a USB stick (load at the start, save at the end).
+. /usr/local/sbin/pbs-server-details.sh
+
+# probe_umount: the computer's own partitions, mounted read only for a
+# moment to find its name, let go of again. Quiet, safe to run more than once.
+probe_umount() {
+  umount "$HOSTMNT" >/dev/null 2>&1 || umount -l "$HOSTMNT" >/dev/null 2>&1
+  return 0
+}
+on_exit() {
+  rm -f "$DIA_TMP" "$LIST_ERR" "$GROUPS_TMP" /tmp/pbs-encryption-key.json
+  probe_umount
+  sd_umount
+}
+trap on_exit EXIT
+trap "exit 130" HUP INT QUIT TERM
+
+# stopped: the wizard stopped before the backup started, because the person
+# chose to or because it could not go on. Nothing was sent. The same menu as
+# the restore wizard's; exit 99 is Clonezilla's "go to the command line".
+stopped() {
+  local c t h w l
+  echo "$STOPPED"
+  t="The backup was stopped. Nothing was sent to the backup server, and nothing on this computer's disks was changed.\n\nWhat would you like to do now?"
+  end_menu "$TITLE - stopped" "$t"
+}
+# end_menu TITLE TEXT [DEFAULT]: Start again, Power off, Reboot or Command
+# line, with DEFAULT (a to d) highlighted, a when not given.
+end_menu() {
+  local c h w l
+  read -r h w l <<<"$(menu_hw "$2" a "Start again" b "Power off" c "Reboot" d "Command line")"
+  dia --backtitle "$msg_nchc_free_software_labs" --title "$1" --nocancel --default-item "${3:-a}" \
+  --menu "$2" "$h" "$w" "$l" \
+  a "Start again" \
+  b "Power off" \
+  c "Reboot" \
+  d "Command line" \
+  2> "$DIA_TMP"
+  c="$(cat "$DIA_TMP" 2>/dev/null)"
+  case "$c" in
+    a)
+      rm -f "$DIA_TMP" "$LIST_ERR" "$GROUPS_TMP"
+      clear
+      # The network is up already. The server, user name and datastore fill
+      # in the boxes again; never the password.
+      PBSFCB_RESTART=1 PBSFCB_SERVER="${PBS_SERVER:-}" PBSFCB_USER="${PBS_USER:-}" \
+      PBSFCB_DSNS="${PBS_DS_NS:-}" exec "$SELF" "${ARGS[@]}"
+      ;;
+    b) clear; echo "Switching the computer off ..."; poweroff ;;
+    c) clear; echo "Restarting the computer ..."; reboot ;;
+    *) echo "To start the backup wizard again, type: sudo $SELF" ;;
+  esac
+  exit 99
+}
+
+echo "=== PBS Full Computer Backup Wizard ==="
+
+# 1. network up: DHCP on every network card first, so the usual case asks
+# nothing; Clonezilla's own network questions only when that found nothing.
+if [ "${PBSFCB_RESTART:-0}" != "1" ]; then
+  for nic in /sys/class/net/*; do
+    dev="$(basename "$nic")"
+    [ "$dev" = "lo" ] && continue
+    echo "> Looking for a network address on ${dev} (DHCP)..."
+    dhcpcd -t 15 "$dev" >/dev/null 2>&1
+  done
+fi
+network_config_if_necessary
+ocs-live-time-sync -b -i >/dev/null 2>&1 || true
+
+# The boot stick or disc: never offered as a disk to back up. Found the same
+# way as in the restore wizard (the live medium's MAJ:MIN through sysfs, and
+# Ventoy's device-mapper device and VTOYEFI partition).
+BOOT_DISKS=" "
+VENTOY_DISKS=" "
+add_boot_disk() { case "$BOOT_DISKS" in *" $1 "*) ;; *) BOOT_DISKS+="$1 " ;; esac; }
+disks_of_dev() {
+  local sys s
+  sys="$(readlink -f "/sys/dev/block/$1" 2>/dev/null)"
+  [ -n "$sys" ] && [ -e "$sys" ] || return 0
+  if [ -n "$(ls -A "$sys/slaves" 2>/dev/null)" ]; then
+    for s in "$sys"/slaves/*; do disks_of_dev "$(cat "$s/dev")"; done
+  elif [ -f "$sys/partition" ]; then
+    echo "/dev/$(basename "$(dirname "$sys")")"
+  else
+    echo "/dev/$(basename "$sys")"
+  fi
+}
+for mm in $(findmnt -nro MAJ:MIN /run/live/medium 2>/dev/null); do
+  for d in $(disks_of_dev "$mm"); do add_boot_disk "$d"; done
+done
+for d in $(sd_ventoy_disks); do
+  add_boot_disk "$d"
+  case "$VENTOY_DISKS" in *" $d "*) ;; *) VENTOY_DISKS+="$d " ;; esac
+done
+
+# 2. the server details: from a USB stick, or typed in.
+SAVED_SERVER="${PBSFCB_SERVER:-}"; SAVED_USER="${PBSFCB_USER:-}"; SAVED_DSNS="${PBSFCB_DSNS:-}"
+# "Start again" hands the details over: they are not looked for again.
+if [ -z "$SAVED_SERVER" ]; then
+  sd_offer_load
+  case $? in
+    0) SAVED_SERVER="$SD_SERVER"; SAVED_USER="$SD_USER"; SAVED_DSNS="$SD_DSNS" ;;
+    2) stopped ;;
+  esac
+fi
+
+ask_="true"
+while [ "$ask_" = "true" ]; do
+  T="Address of the backup server (Proxmox Backup Server), for example https://pbs.example.com:8007"
+  dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - backup server" \
+  --inputbox "$T" $(box_hw "$T") "${SAVED_SERVER:-https://}" $DIA_ESC \
+  2> "$DIA_TMP" || stopped
+  PBS_SERVER="$(cat "$DIA_TMP")"
+  case "$PBS_SERVER" in
+    https://*) [ "$PBS_SERVER" != "https://" ] && ask_="false" ;;
+  esac
+  if [ "$ask_" = "true" ]; then
+    dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - backup server" \
+    --yesno "The address must be complete and start with https://\nFor example: https://pbs.example.com:8007\n\nTry again?" 0 0
+    [ "$?" = "0" ] || stopped
+  fi
+done
+echo "PBS server URL  : $PBS_SERVER"
+
+ask_="true"
+while [ "$ask_" = "true" ]; do
+  T="User name on the backup server, with its realm after the @, for example root@pam or backup@pbs:"
+  dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - user name" \
+  --inputbox "$T" $(box_hw "$T") "${SAVED_USER:-root@pam}" $DIA_ESC \
+  2> "$DIA_TMP" || stopped
+  PBS_USER="$(cat "$DIA_TMP")"
+  case "$PBS_USER" in *@*) ask_="false" ;; esac
+  if [ "$ask_" = "true" ]; then
+    dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - user name" \
+    --yesno "The user name must include its realm after an @, for example root@pam or backup@pbs.\n\nTry again?" 0 0
+    [ "$?" = "0" ] || stopped
+  fi
+done
+echo "PBS username    : $PBS_USER"
+
+# ask_password: the server password, always asked in an empty box.
+ask_password() {
+  local ask="true"
+  while [ "$ask" = "true" ]; do
+    T="Password for ${PBS_USER} on the backup server:"
+    dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - password" \
+    --passwordbox "$T" $(box_hw "$T") \
+    2> "$DIA_TMP" || stopped
+    PBS_PASS="$(cat "$DIA_TMP")"
+    : > "$DIA_TMP"
+    if [ -n "$PBS_PASS" ]; then
+      ask="false"
+    else
+      dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - password" \
+      --yesno "The password cannot be empty.\n\nTry again?" 0 0
+      [ "$?" = "0" ] || stopped
+    fi
+  done
+}
+# A password from the stick is used only for the user it was saved with.
+PBS_PASS=""
+if [ -n "$SD_PASS" ] && [ "$PBS_USER" = "$SD_USER" ] && [ "$PBS_SERVER" = "$SD_SERVER" ]; then
+  PBS_PASS="$SD_PASS"
+  echo "PBS password    : (from the saved details)"
+else
+  ask_password
+  echo "PBS password    : (entered)"
+fi
+SD_PASS=""
+
+ask_="true"
+while [ "$ask_" = "true" ]; do
+  T="Datastore on the backup server to back up to.\nTo use a namespace, add it after a /, for example store1 or store1/office:"
+  dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - datastore" \
+  --inputbox "$T" $(box_hw "$T") "${SAVED_DSNS}" $DIA_ESC \
+  2> "$DIA_TMP" || stopped
+  PBS_DS_NS="$(cat "$DIA_TMP")"
+  case "$PBS_DS_NS" in
+    ''|/*) ;;
+    *) ask_="false" ;;
+  esac
+  if [ "$ask_" = "true" ]; then
+    dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - datastore" \
+    --yesno "The datastore cannot be empty or start with a /.\nFor example: store1  or  store1/office\n\nTry again?" 0 0
+    [ "$?" = "0" ] || stopped
+  fi
+done
+PBS_DS="${PBS_DS_NS%%/*}"
+if [ "$PBS_DS_NS" != "${PBS_DS_NS#*/}" ]; then PBS_NS="${PBS_DS_NS#*/}"; else PBS_NS=""; fi
+NS_OPT=()
+[ -n "$PBS_NS" ] && NS_OPT=(-namespace "$PBS_NS")
+echo "PBS datastore   : ${PBS_DS}"
+echo "PBS namespace   : ${PBS_NS:-<none>}"
+
+# 3. the server's certificate. Each backup pins it, as the Salvanza client
+# does: the fingerprint the server shows now is compared with the one saved
+# on the stick, or shown to be confirmed when there is none.
+PBS_HOST="${PBS_SERVER#https://}"
+PBS_HOST="${PBS_HOST%%/*}"
+T="Connecting to the backup server at ${PBS_HOST} ..."
+dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - backup server" --infobox "$T" $(box_hw "$T")
+FP="$("$SALVANZA_CLI" server-details fingerprint -baseurl "$PBS_SERVER" 2> "$LIST_ERR")"
+if [ -z "$FP" ]; then
+  { echo "$(date '+%F %T') the certificate of ${PBS_SERVER} could not be read:"; cat "$LIST_ERR"; } >> "$WIZ_LOG" 2>/dev/null
+  RAW="$(readable "$LIST_ERR" | collapse | tail -n 3 | cut -c1-300)"
+  WHY="$(plain_error "$RAW")"
+  [ -n "$WHY" ] || WHY="The server at ${PBS_HOST} could not be reached. The network said:\n\n${RAW}"
+  T="${WHY}\n\nNothing has been sent to the backup server.\n\nCheck the server address and that this computer is on the network, then start again.\n\nThe full message is in ${WIZ_LOG}."
+  dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - backup server" --msgbox "$T" $(box_hw "$T")
+  stopped
+fi
+SAVED_FP=""
+[ "$PBS_SERVER" = "$SD_SERVER" ] && SAVED_FP="$SD_FP"
+if [ -n "$SAVED_FP" ] && [ "${SAVED_FP^^}" = "${FP^^}" ]; then
+  echo "Certificate     : matches the saved fingerprint"
+else
+  if [ -n "$SAVED_FP" ]; then
+    T="WARNING: the server at ${PBS_HOST} shows a different certificate from the one saved with these details.\n\nSaved : ${SAVED_FP}\nNow   : ${FP}\n\nThis is expected after the server's certificate was renewed or the server was set up again. Otherwise another computer may be pretending to be the server.\n\nTrust the new certificate and go on?"
+  else
+    T="The backup server at ${PBS_HOST} shows this certificate fingerprint:\n\n${FP}\n\nIt can be checked on the server's dashboard (Show Fingerprint). Trust this certificate for the backup?"
+  fi
+  mapfile -t LBL < <(yes_no_labels "Trust it" "Stop")
+  dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - server certificate" "${LBL[@]}" \
+    ${SAVED_FP:+--defaultno} --yesno "$T" $(box_hw "$T") || stopped
+  echo "Certificate     : confirmed ${FP}"
+fi
+
+# 4. optional encryption key, the same choices as in the restore wizard.
+KEY_ARGS=()
+KEYFILE=""
+KEYPASS=""
+KEY_PROTECTED=0
+KEY_COPY="/tmp/pbs-encryption-key.json"
+KEY_MNT="/mnt/pbs-keystick"
+KEY_TITLE="$TITLE - encryption key"
+KEYQ=(none "No, do not encrypt the backup"
+      usb  "Yes, the key file is on a USB stick or other disk"
+      path "Yes, I will type the path of the key file")
+T="Encrypt the backup with an encryption key?\n\nThe same key file is needed to restore it. Without one, anyone who may read the datastore can read the backup."
+dia --backtitle "$msg_nchc_free_software_labs" --title "$KEY_TITLE" \
+  --menu "$T" $(menu_hw "$T" "${KEYQ[@]}") "${KEYQ[@]}" 2> "$DIA_TMP" || stopped
+KEY_CHOICE="$(cat "$DIA_TMP")"
+case "$KEY_CHOICE" in
+  path)
+    T="Full path of the encryption key file, for example /run/live/medium/key.json:"
+    dia --backtitle "$msg_nchc_free_software_labs" --title "$KEY_TITLE" \
+      --inputbox "$T" $(box_hw "$T") "" 2> "$DIA_TMP" || stopped
+    KEYFILE="$(cat "$DIA_TMP")"
+    if [ -n "$KEYFILE" ] && [ -r "$KEYFILE" ]; then
+      ( umask 077; cp "$KEYFILE" "$KEY_COPY" ) && KEYFILE="$KEY_COPY"
+    fi
+    ;;
+  usb)
+    PARTS=()
+    while read -r dev fstype size label; do
+      [ -n "$dev" ] || continue
+      PARTS+=("$dev" "${fstype} ${size} ${label}")
+    # TYPE first and LABEL last: an empty label would shift TYPE out of its
+    # column, and the partition was left out.
+    done < <(lsblk -rpno TYPE,NAME,FSTYPE,SIZE,LABEL 2>/dev/null | awk '$1=="part" && $3!="" && $2 !~ /nbd/ {print $2, $3, $4, $5}')
+    if [ ${#PARTS[@]} -eq 0 ]; then
+      dia --backtitle "$msg_nchc_free_software_labs" --title "$KEY_TITLE" \
+        --msgbox "No USB stick or disk with a readable partition was found, so the key file cannot be loaded.\n\nNothing has been sent to the backup server.\n\nPlug in the USB stick that holds the key file and start again." 0 0 $DIA_ESC
+      stopped
+    fi
+    T="Which partition holds the encryption key file?"
+    dia --backtitle "$msg_nchc_free_software_labs" --title "$KEY_TITLE" \
+      --menu "$T" $(menu_hw "$T" "${PARTS[@]}") "${PARTS[@]}" 2> "$DIA_TMP" || stopped
+    KEY_PART="$(cat "$DIA_TMP")"
+    [ -n "$KEY_PART" ] || stopped
+    mkdir -p "$KEY_MNT"
+    KEY_FS="$(lsblk -dno FSTYPE "$KEY_PART" 2>/dev/null)"
+    if mount -o ro "$KEY_PART" "$KEY_MNT" 2>/dev/null; then
+      KEY_FROM="$KEY_MNT"
+    elif sd_mount "$KEY_PART" "$KEY_FS" ro; then
+      # The Ventoy start-up stick: through sd_mount's own device.
+      KEY_FROM="$SD_MNT"
+    else
+      dia --backtitle "$msg_nchc_free_software_labs" --title "$KEY_TITLE" \
+        --msgbox "${KEY_PART} could not be opened (mounted), so the key file on it cannot be read.\n\nNothing has been sent to the backup server.\n\nStart again and choose another partition, or copy the key file to a USB stick formatted as FAT32, exFAT or NTFS." 0 0 $DIA_ESC
+      stopped
+    fi
+    KEYMENU=()
+    while read -r f; do
+      [ -n "$f" ] || continue
+      # A server details file is a .json too, but never a key.
+      [ "$(basename "$f")" = "$SD_NAME" ] && continue
+      KEYMENU+=("$f" "")
+    done < <(find "$KEY_FROM" -maxdepth 3 -type f -name '*.json' -size -8k 2>/dev/null | sort)
+    if [ ${#KEYMENU[@]} -eq 0 ]; then
+      umount "$KEY_MNT" 2>/dev/null; sd_umount
+      dia --backtitle "$msg_nchc_free_software_labs" --title "$KEY_TITLE" \
+        --msgbox "No key file (a .json file) was found on ${KEY_PART}. Only its top three folder levels are searched.\n\nNothing has been sent to the backup server.\n\nStart again and choose the partition that holds the key file." 0 0 $DIA_ESC
+      stopped
+    fi
+    if [ ${#KEYMENU[@]} -eq 2 ]; then
+      KEYFILE="${KEYMENU[0]}"
+    else
+      T="Which file is the encryption key?"
+      if ! dia --backtitle "$msg_nchc_free_software_labs" --title "$KEY_TITLE" \
+        --menu "$T" $(menu_hw "$T" "${KEYMENU[@]}") "${KEYMENU[@]}" 2> "$DIA_TMP"; then
+        umount "$KEY_MNT" 2>/dev/null; sd_umount
+        stopped
+      fi
+      KEYFILE="$(cat "$DIA_TMP")"
+    fi
+    if [ -n "$KEYFILE" ]; then
+      ( umask 077; cp "$KEYFILE" "$KEY_COPY" )
+      KEYFILE="$KEY_COPY"
+    fi
+    umount "$KEY_MNT" 2>/dev/null; sd_umount
+    ;;
+esac
+if [ "$KEY_CHOICE" != "none" ] && [ -n "$KEY_CHOICE" ]; then
+  if [ -z "$KEYFILE" ] || [ ! -r "$KEYFILE" ]; then
+    dia --backtitle "$msg_nchc_free_software_labs" --title "$KEY_TITLE" \
+      --msgbox "The key file ${KEYFILE:-(none chosen)} cannot be read.\n\nNothing has been sent to the backup server.\n\nStart again and check the path, or the USB stick that holds the key file." 0 0 $DIA_ESC
+    stopped
+  fi
+  KEY_ARGS=(-keyfile "$KEYFILE")
+  if grep -Eq '"kdf"[[:space:]]*:[[:space:]]*\{' "$KEYFILE"; then
+    KEY_PROTECTED=1
+    T="This key file is protected by a passphrase. Enter it:"
+    dia --backtitle "$msg_nchc_free_software_labs" --title "$KEY_TITLE" \
+      --passwordbox "$T" $(box_hw "$T") 2> "$DIA_TMP" || stopped
+    KEYPASS="$(cat "$DIA_TMP")"; : > "$DIA_TMP"
+  fi
+  echo "Encryption key  : ${KEYFILE}"
+else
+  echo "Encryption key  : <none>"
+fi
+
+# 5. sign in: lists the datastore's backup groups, which checks the user
+# name, the password, the datastore and namespace, and the key's passphrase
+# (pbsnbd unlocks the key first). Three tries for the passphrase.
+echo "> Signing in to ${PBS_SERVER} (datastore=${PBS_DS}${PBS_NS:+, namespace=${PBS_NS}})..."
+T="Signing in to the backup server at ${PBS_HOST} ..."
+dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - sign in" --infobox "$T" $(box_hw "$T")
+KEY_TRIES=1
+while ! PBS_PASSWORD="$PBS_PASS" PBS_ENCRYPTION_PASSWORD="$KEYPASS" \
+     "$PBSNBD" -baseurl "$PBS_SERVER" -certfingerprint "$FP" -username "$PBS_USER" \
+     -datastore "$PBS_DS" "${NS_OPT[@]}" "${KEY_ARGS[@]}" -groups > "$GROUPS_TMP" 2> "$LIST_ERR"; do
+  if [ "$KEY_PROTECTED" = "1" ] && grep -qi 'wrong password' "$LIST_ERR"; then
+    if [ "$KEY_TRIES" -ge 3 ]; then
+      dia --backtitle "$msg_nchc_free_software_labs" --title "$KEY_TITLE" \
+      --msgbox "The passphrase did not unlock the key file, three times.\n\nNothing has been sent to the backup server.\n\nStart again when you have the right passphrase." 0 0 $DIA_ESC
+      stopped
+    fi
+    KEY_TRIES=$((KEY_TRIES + 1))
+    T="That passphrase did not unlock the key file. Passphrase for the encryption key (attempt ${KEY_TRIES} of 3):"
+    dia --backtitle "$msg_nchc_free_software_labs" --title "$KEY_TITLE" \
+      --passwordbox "$T" $(box_hw "$T") 2> "$DIA_TMP" || stopped
+    KEYPASS="$(cat "$DIA_TMP")"; : > "$DIA_TMP"
+    continue
+  fi
+  RAW="$(readable "$LIST_ERR" | collapse | tail -n 6 | cut -c1-300)"
+  { echo "$(date '+%F %T') sign-in failed (${PBS_SERVER}, ${PBS_USER}, ${PBS_DS_NS}):"; cat "$LIST_ERR"; } >> "$WIZ_LOG" 2>/dev/null
+  WHY="$(plain_error "$RAW")"
+  [ -n "$WHY" ] || WHY="The backup server did not accept the sign-in. The server or the network said:\n\n${RAW}"
+  T="${WHY}\n\nNothing has been sent to the backup server.\n\nCheck the server address, user name, password and datastore, then start again.\n\nThe full message is in ${WIZ_LOG}."
+  dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - sign in" --msgbox "$T" $(box_hw "$T") $DIA_ESC
+  stopped
+done
+echo "Signed in       : yes"
+
+# 6. the disks to back up: every local disk but the start-up stick or disc,
+# removable ones (other USB sticks) and the live system's own devices.
+disk_size() { local b; b="$(blockdev --getsize64 "$1" 2>/dev/null)"; [ -n "$b" ] && gib "$b"; }
+# disk_desc DISK: "120 GiB  ATA Samsung SSD  (NTFS, NTFS)".
+disk_desc() {
+  local d="$1" model fss
+  model="$(lsblk -dno MODEL "$d" 2>/dev/null | tr -s ' ' | sed 's/ $//')"
+  fss="$(lsblk -lnpo FSTYPE,TYPE "$d" 2>/dev/null | awk '$2=="part" && $1!="" {print $1}' | sed 's/^ntfs$/NTFS/; s/^vfat$/FAT/; s/^exfat$/exFAT/' | paste -sd, - | sed 's/,/, /g')"
+  printf '%s%s%s' "$(disk_size "$d")" "${model:+  $model}" "${fss:+  ($fss)}"
+}
+NOT_ELIGIBLE=""
+for d in $BOOT_DISKS; do
+  case "$d" in /dev/sr*) what="the disc this system started from" ;; *) what="the stick this system started from" ;; esac
+  case "$VENTOY_DISKS" in *" $d "*) what="the stick this system started from (Ventoy)" ;; esac
+  NOT_ELIGIBLE+="\n  $d  ($(disk_size "$d"))  $what"
+done
+declare -a CANDIDATES
+for bd in /sys/block/*; do
+  name="$(basename "$bd")"
+  case "$name" in nbd*|loop*|sr*|ram*|zram*|dm-*|md*) continue ;; esac
+  case "$BOOT_DISKS" in *" /dev/$name "*) continue ;; esac
+  [ "$(cat "$bd/size" 2>/dev/null || echo 0)" -gt 0 ] || continue
+  if [ "$(cat "$bd/removable" 2>/dev/null)" = "1" ]; then
+    NOT_ELIGIBLE+="\n  /dev/$name  ($(disk_size "/dev/$name"))  a removable disk (a USB stick)"
+    continue
+  fi
+  [ -b "/dev/$name" ] && CANDIDATES+=("/dev/$name")
+done
+NOT_ELIGIBLE_BLOCK=""
+[ -n "$NOT_ELIGIBLE" ] && NOT_ELIGIBLE_BLOCK="\n\nNot offered:$NOT_ELIGIBLE"
+
+if [ "${#CANDIDATES[@]}" -eq 0 ]; then
+  T="No disk was found to back up.${NOT_ELIGIBLE_BLOCK}\n\nNothing has been sent to the backup server.\n\nCheck that the computer's own disk is connected and turned on in the firmware (BIOS or UEFI) setup, then start again."
+  dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - disks" --msgbox "$T" $(box_hw "$T") $DIA_ESC
+  stopped
+fi
+DISKS=()
+if [ "${#CANDIDATES[@]}" -eq 1 ] && [ "${CANDIDATES[0]}" != "$SD_FROM_DISK" ]; then
+  DISKS=("${CANDIDATES[0]}")
+else
+  while [ "${#DISKS[@]}" -eq 0 ]; do
+    MENUD=(); PAIRS=()
+    for c in "${CANDIDATES[@]}"; do
+      # The stick the server details were read from (a USB disk that does
+      # not call itself removable) is offered, but not ticked.
+      if [ "$c" = "$SD_FROM_DISK" ]; then
+        MENUD+=("$c" "$(disk_desc "$c"), holds the saved server details" OFF)
+        PAIRS+=("$c" "xxxx$(disk_desc "$c"), holds the saved server details")
+      else
+        MENUD+=("$c" "$(disk_desc "$c")" ON)
+        # A checklist entry is 4 columns wider than a menu entry ("[*] ").
+        PAIRS+=("$c" "xxxx$(disk_desc "$c")")
+      fi
+    done
+    T="This computer has more than one disk. The ticked ones are backed up together; Space ticks or unticks the one highlighted.${NOT_ELIGIBLE_BLOCK}"
+    read -r H W L <<<"$(menu_hw "$T" "${PAIRS[@]}")"
+    dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - disks" \
+      --checklist "$T" "$H" "$W" "$L" "${MENUD[@]}" 2> "$DIA_TMP" || stopped
+    read -r -a DISKS <<<"$(tr -d '"' < "$DIA_TMP")"
+    if [ "${#DISKS[@]}" -eq 0 ]; then
+      dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - disks" \
+        --msgbox "Choose at least one disk to back up (Space ticks it)." 0 0
+    fi
+  done
+fi
+echo "Disks           : ${DISKS[*]}"
+
+# Nothing on the disks to back up may be in use: the backup reads them as
+# they are, with no snapshot.
+for d in "${DISKS[@]}"; do
+  for p in $(lsblk -lnpo NAME "$d" 2>/dev/null); do
+    m="$(findmnt -rno TARGET -S "$p" 2>/dev/null | head -n 1)"
+    [ -n "$m" ] && umount "$m" >/dev/null 2>&1
+    if findmnt -rno TARGET -S "$p" >/dev/null 2>&1; then
+      T="${p} is in use (mounted at ${m}) and could not be let go of, so ${d} cannot be backed up safely.\n\nNothing has been sent to the backup server.\n\nRestart the computer from this stick and start the backup again without opening anything on its disks."
+      dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - disks" --msgbox "$T" $(box_hw "$T")
+      stopped
+    fi
+  done
+done
+
+# 7. the backup's name: the computer's own name when it can be found on its
+# disks (Windows: the registry; Linux: /etc/hostname), mounted read only for
+# a moment. A name already on the server adds a new backup to that group, as
+# the Salvanza client does for each run.
+# windows_name MOUNTPOINT: ComputerName from the SYSTEM hive (reged, from
+# chntpw), from the control set the computer last started with.
+windows_name() {
+  local hive="" f cs=1 out
+  for f in "$1"/[Ww][Ii][Nn][Dd][Oo][Ww][Ss]/[Ss][Yy][Ss][Tt][Ee][Mm]32/[Cc][Oo][Nn][Ff][Ii][Gg]/[Ss][Yy][Ss][Tt][Ee][Mm]; do
+    [ -f "$f" ] && hive="$f" && break
+  done
+  [ -n "$hive" ] && command -v reged >/dev/null 2>&1 || return 0
+  out="$(mktemp -d)"
+  ( cd "$out" && reged -x "$hive" 'HKEY_LOCAL_MACHINE\SYSTEM' '\Select' sel.reg >/dev/null 2>&1 )
+  f="$(tr -d '\0\r' < "$out/sel.reg" 2>/dev/null | sed -n 's/^"Current"=dword:0*\([0-9a-fA-F]*\)$/\1/p' | head -n 1)"
+  [ -n "$f" ] && cs=$((16#$f))
+  ( cd "$out" && reged -x "$hive" 'HKEY_LOCAL_MACHINE\SYSTEM' "\\ControlSet$(printf '%03d' "$cs")\\Control\\ComputerName\\ComputerName" cn.reg >/dev/null 2>&1 )
+  tr -d '\0\r' < "$out/cn.reg" 2>/dev/null | sed -n 's/^"ComputerName"="\(.*\)"$/\1/p' | head -n 1
+  rm -rf "$out"
+}
+computer_name() {
+  local d p fs n opts f
+  mkdir -p "$HOSTMNT"
+  for d in "${DISKS[@]}"; do
+    while read -r p fs; do
+      case "$fs" in
+        ntfs) opts=ro ;;
+        ext2|ext3|ext4) opts=ro,noload ;;
+        xfs) opts=ro,norecovery ;;
+        btrfs) opts=ro ;;
+        *) continue ;;
+      esac
+      mount -o "$opts" "$p" "$HOSTMNT" >/dev/null 2>&1 || continue
+      n=""
+      if [ "$fs" = ntfs ]; then
+        n="$(windows_name "$HOSTMNT")"
+      else
+        # /etc/hostname on most systems, /etc/HOSTNAME on Slackware and
+        # SUSE, in a btrfs subvolume @ on Ubuntu's btrfs layout. Only the
+        # first part of a full name (pc1 of pc1.example.com).
+        for f in etc/hostname etc/HOSTNAME @/etc/hostname @/etc/HOSTNAME; do
+          if [ -f "$HOSTMNT/$f" ]; then
+            n="$(head -n 1 "$HOSTMNT/$f" | tr -d '[:space:]')"
+            n="${n%%.*}"
+            [ -n "$n" ] && break
+          fi
+        done
+      fi
+      probe_umount
+      if [ -n "$n" ]; then printf '%s' "$n"; return 0; fi
+    done < <(lsblk -lnpo NAME,FSTYPE "$d" 2>/dev/null | awk '$2!=""')
+  done
+  return 0
+}
+# backup_id NAME: NAME as a backup name: letters, digits, - _ and . only.
+backup_id() { printf '%s' "$1" | tr -c 'A-Za-z0-9_.-' '-' | sed -E 's/-+/-/g; s/^[-_.]+//; s/[-_.]+$//' | cut -c1-60; }
+T="Looking for this computer's name on its disks ..."
+dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - backup name" --infobox "$T" $(box_hw "$T")
+COMPUTER="$(computer_name)"
+probe_umount
+SUGGEST="$(backup_id "$COMPUTER")"
+if [ -z "$SUGGEST" ]; then
+  # No name on the disks: one from the first disk's serial number, the same
+  # each time, so later backups of this computer go to the same group.
+  SER="$(lsblk -dno SERIAL "${DISKS[0]}" 2>/dev/null | tr -cd 'A-Za-z0-9' | tail -c 8)"
+  SUGGEST="computer${SER:+-$SER}"
+fi
+echo "Suggested name  : ${SUGGEST}${COMPUTER:+ (found: $COMPUTER)}"
+ask_="true"
+while [ "$ask_" = "true" ]; do
+  if [ -n "$COMPUTER" ]; then
+    T="Name of this backup on the server. This computer calls itself ${COMPUTER}.\n\nLater backups with the same name are kept together, so use the same name each time for this computer:"
+  else
+    T="Name of this backup on the server (this computer's name was not found on its disks).\n\nLater backups with the same name are kept together, so use the same name each time for this computer:"
+  fi
+  dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - backup name" \
+    --inputbox "$T" $(box_hw "$T") "$SUGGEST" $DIA_ESC 2> "$DIA_TMP" || stopped
+  BACKUP_ID="$(cat "$DIA_TMP")"
+  if [ -n "$BACKUP_ID" ] && [ "$BACKUP_ID" = "$(backup_id "$BACKUP_ID")" ]; then
+    ask_="false"
+  else
+    T="The name can have letters, digits, - _ and . only, for example $(backup_id "${BACKUP_ID:-my computer}").\n\nTry again?"
+    dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - backup name" --yesno "$T" $(box_hw "$T") || stopped
+    SUGGEST="$(backup_id "${BACKUP_ID:-$SUGGEST}")"
+  fi
+done
+echo "Backup name     : host/${BACKUP_ID}"
+GROUP_NOTE=""
+if grep -q "^host/${BACKUP_ID}"$'\t' "$GROUPS_TMP" 2>/dev/null || grep -qx "host/${BACKUP_ID}" "$GROUPS_TMP" 2>/dev/null; then
+  OLDC="$(grep "^host/${BACKUP_ID}"$'\t' "$GROUPS_TMP" | head -n 1 | cut -f2)"
+  GROUP_NOTE="\n\nThe server already has backups named ${BACKUP_ID}${OLDC:+ (${OLDC})}. This one is added to them; only what changed is sent."
+fi
+COMMENT="${COMPUTER:-$BACKUP_ID} - Full Computer Backup"
+
+# 8. summary and confirmation.
+DISK_LINES=""
+TOTAL=0
+for d in "${DISKS[@]}"; do
+  DISK_LINES+="\n  ${d}  $(disk_desc "$d")"
+  TOTAL=$(( TOTAL + $(blockdev --getsize64 "$d" 2>/dev/null || echo 0) ))
+done
+ENC="no"
+KEY_NOTE=""
+if [ "${#KEY_ARGS[@]}" -gt 0 ]; then
+  ENC="yes, with the chosen key file"
+  KEY_NOTE=" Keep the key file safe: the backup cannot be restored without it."
+fi
+mapfile -t LBL < <(yes_no_labels "Start the backup" "Stop")
+T="Back up to : ${PBS_SERVER}, datastore ${PBS_DS_NS}\nName       : host/${BACKUP_ID}\nEncrypted  : ${ENC}\nDisks      : $(gib "$TOTAL") in all${DISK_LINES}${GROUP_NOTE}\n\nThe disks are only read; nothing on them is changed. A large disk takes a while to read; only data the server does not have yet is sent.${KEY_NOTE}\n\nStart the backup?"
+dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - confirm" "${LBL[@]}" \
+  --yesno "$T" $(box_hw "$T") || stopped
+
+# 9. the backup. backup-disk draws its own progress bar; the whole screen is
+# recorded with script(1) for the log. The password and the passphrase go in
+# the environment, not on the command line.
+CMD=("$SALVANZA_CLI" backup-disk -baseurl "$PBS_SERVER" -certfingerprint "$FP" -pbsusername "$PBS_USER"
+     -datastore "$PBS_DS" "${NS_OPT[@]}" -backup-id "$BACKUP_ID" -type host -comment "$COMMENT"
+     -progress "${KEY_ARGS[@]}")
+for d in "${DISKS[@]}"; do CMD+=(-backupdev "$d"); done
+clear
+echo "=== Backing up $(gib "$TOTAL") to ${PBS_HOST} as host/${BACKUP_ID} ==="
+echo "The disks are only read. Stopping now (Ctrl+C) leaves no backup on the server."
+echo
+T0="$(date +%s)"
+: > "$RUN_LOG"
+# backup-disk's standard output (the connection's details, its summary) goes
+# to a file: on the screen only the bar and its messages, from standard error.
+RUN_OUT="${RUN_LOG%.log}-output.log"
+: > "$RUN_OUT"
+# Ctrl+C reaches backup-disk, which stops cleanly; the wizard itself goes on
+# to say so instead of ending with it.
+STOPPED_BY_KEY=0
+trap 'STOPPED_BY_KEY=1' INT
+if command -v script >/dev/null 2>&1; then
+  PBS_PASSWORD="$PBS_PASS" PBS_ENCRYPTION_PASSWORD="$KEYPASS" \
+    script -qfec "$(printf '%q ' "${CMD[@]}") > $(printf '%q' "$RUN_OUT")" "$RUN_LOG"
+  RC=$?
+else
+  PBS_PASSWORD="$PBS_PASS" PBS_ENCRYPTION_PASSWORD="$KEYPASS" "${CMD[@]}" > "$RUN_OUT"
+  RC=$?
+  cp "$RUN_OUT" "$RUN_LOG"
+fi
+trap "exit 130" INT
+SECS=$(( $(date +%s) - T0 ))
+TOOK="$(printf '%d min %02d s' $((SECS / 60)) $((SECS % 60)))"
+[ "$SECS" -ge 3600 ] && TOOK="$(printf '%d h %02d min' $((SECS / 3600)) $(((SECS % 3600) / 60)))"
+# The record without the progress bar's redraws (the last state of each
+# line), then the standard output: one text file for the person to read.
+CLEAN="$( { tr '\r' '\n' < "$RUN_LOG"; cat "$RUN_OUT"; } | sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g' | grep -vE '^\s*$')"
+printf '%s\n' "$CLEAN" > "${RUN_LOG%.log}-text.log"
+DONE_LINE="$(grep -E '^Done in ' <<<"$CLEAN" | tail -n 1)"
+READ_SIZE="$(sed -nE 's/^Done in [^:]*: ([^;]*) read;.*/\1/p' <<<"$DONE_LINE")"
+SENT_SIZE="$(sed -nE 's/.*transferred ([^,]*),.*/\1/p' <<<"$DONE_LINE")"
+# The new snapshot, as the server lists it.
+SNAP="$(PBS_PASSWORD="$PBS_PASS" "$PBSNBD" -baseurl "$PBS_SERVER" -certfingerprint "$FP" -username "$PBS_USER" \
+          -datastore "$PBS_DS" "${NS_OPT[@]}" -list 2>/dev/null | grep "^host/${BACKUP_ID}/" | cut -d/ -f1-3 | sort -u | tail -n 1)"
+
+if [ "$RC" = "0" ] || [ "$RC" = "3" ]; then
+  T="The backup is complete.\n\nBackup     : ${SNAP:-host/${BACKUP_ID}}\nServer     : ${PBS_SERVER}, datastore ${PBS_DS_NS}\nDisks      : ${READ_SIZE:-$(gib "$TOTAL")}, backed up in ${TOOK}\nSent       : ${SENT_SIZE:-unknown} (new data only)"
+  if [ "$RC" = "3" ]; then
+    T+="\n\nWARNING: part of a disk could not be read and is zeros in the backup. The disk may be failing; the details are in ${RUN_LOG%.log}-text.log."
+  fi
+  T+="\n\nThe restore wizard on this stick lists it as host/${BACKUP_ID}${COMPUTER:+ ($COMMENT)}."
+  dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - complete" --msgbox "$T" $(box_hw "$T")
+  # Not onto a disk just backed up, nor onto a start-up stick made from the
+  # ISO itself (its small FAT start-up partition is part of the ISO); a
+  # Ventoy stick is fine, its data partition is the person's own.
+  EXCL=" ${DISKS[*]} $(sd_iso_disks | tr '\n' ' ') "
+  sd_offer_save "$PBS_SERVER" "$PBS_USER" "$PBS_PASS" "$PBS_DS_NS" "$FP" "$EXCL"
+  PBS_PASS=""; KEYPASS=""
+  end_menu "$TITLE - complete" "The backup of ${BACKUP_ID} is complete.\n\nWhat would you like to do now? To start the computer normally, power off, remove the stick or disc, and switch it on again." b
+fi
+PBS_PASS=""; KEYPASS=""
+ERR="$(grep -E '^Fatal error' <<<"$CLEAN" | tail -n 1 | sed 's/^Fatal error: //' | cut -c1-300)"
+[ -n "$ERR" ] || ERR="$(tail -n 3 <<<"$CLEAN" | cut -c1-300)"
+WHY="$(plain_error "$ERR")"
+if [ "$STOPPED_BY_KEY" = "1" ] || [ "$RC" = "130" ] || grep -qiE 'interrupt|signal' <<<"$ERR"; then
+  T="The backup was stopped before it finished. No backup was kept on the server for this run, and nothing on this computer's disks was changed."
+else
+  T="The backup did not finish (exit code ${RC}).${WHY:+\n\n${WHY}}\n\nThe last message was:\n${ERR}\n\nNo backup was kept on the server for this run, and nothing on this computer's disks was changed. The full record is in ${RUN_LOG%.log}-text.log."
+fi
+dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - backup failed" --msgbox "$T" $(box_hw "$T")
+end_menu "$TITLE - backup failed" "What would you like to do now?"

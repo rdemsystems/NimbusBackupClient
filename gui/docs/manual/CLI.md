@@ -27,10 +27,24 @@ The command line is one program, `salvanza-cli` (`salvanza-cli.exe` on Windows),
 | `salvanza-cli attach-nbd` | Linux only. Attaches a disk image from PBS as a read-only `/dev/nbdN` block device. The bare-metal restore ISO has the same code as `pbsnbd` |
 | `salvanza-cli install-snapshot-module` | Linux only, as root. Builds and loads the elastio-snap snapshot module that `backup-disk` needs ([below](#installing-the-snapshot-module-linux)) |
 | `salvanza-cli tui` | A text-mode window for Backup Sets, running backups, history and restore, for servers and SSH sessions. Run it as administrator or root with the service running ([TUI.md](TUI.md)) |
+| `salvanza-cli server-details` | Saves or reads the recovery ISO's server details file, `salvanza-server.json` ([below](#the-server-details-file)) |
 | `salvanza-cli version` | Prints the version (also `-version`) |
 | `salvanza-cli help` | Lists the commands. `salvanza-cli <command> -help` (or `salvanza-cli help <command>`) lists a command's options |
 
 Everything after the command is that command's options, for example `salvanza-cli backup-folder -backupdir C:\Data ...`. In its messages and help a command names itself `salvanza-cli <command>`.
+
+### The server details file
+
+The recovery ISO's wizards keep the backup server's details on a USB stick ([BMR.md](BMR.md#11-server-details-on-a-usb-stick)). `salvanza-cli server-details` makes and reads that file on any computer:
+
+| Command | Does |
+|---|---|
+| `server-details save -file F` | Writes F from `SALVANZA_SERVER_URL`, `SALVANZA_SERVER_USER`, `SALVANZA_SERVER_DATASTORE` (with `/namespace`), and optionally `SALVANZA_SERVER_FINGERPRINT` and `SALVANZA_SERVER_PASSWORD`. With `SALVANZA_FILE_PASSWORD` set, the file is encrypted (scrypt and AES-256-GCM); without it, it is plain JSON |
+| `server-details load -file F` | Prints `name<TAB>value` lines (`server`, `username`, `datastore`, `fingerprint`, `password`). A protected file needs `SALVANZA_FILE_PASSWORD`. Exit code 2: the file needs a password; 3: the password is wrong or the file was changed |
+| `server-details info -file F` | Prints `protected` or `plain` |
+| `server-details fingerprint -baseurl URL` | Prints the certificate fingerprint the server shows |
+
+The values go through the environment, never as arguments, which other users of the computer could see.
 
 Where to get it:
 
@@ -275,7 +289,8 @@ Points to know:
 | `-progress` | off | Draw a progress bar (files, bytes, MB/s, ETA) on standard error while the backup runs. Its percentage is the data actually read, as in the app: free space and partitions left out count as done at once, so a mostly empty disk is not measured by its size. Before the disk sizes are known the bar is indeterminate. With the bar on, the per-chunk lines are left out and other messages are printed above it; when standard output is redirected it is left alone. Without a terminal the bar prints one summary line at the end instead |
 | `-skippartition <device>:<number>` | | Leave a partition out, e.g. `\\.\PhysicalDrive0:4` or `/dev/sda:3`. Repeat for more. It is not read or snapshotted and goes into the image as zeros: a restore gives it back in its place, empty and unformatted. A number the disk does not have prints a warning and leaves nothing out |
 | `-systray` | off | Does nothing: the tray icon was taken out of the command line. Still accepted, as is `"systray"` in a config file, so existing commands keep working; the run says it does nothing |
-| `-pbsusername`, `-pbspassword` | | User login instead of a token |
+| `-pbsusername`, `-pbspassword` | | User login instead of a token. Without `-pbspassword` the password comes from `PBS_PASSWORD`, or is asked for |
+| `-comment <text>` | | Comment on the snapshot, shown in PBS's Comment column and by the restore wizard, for example `"PC1 - Full Computer Backup"` |
 | `-config <file>` | | JSON config file (`backupdev` is a list, the type is `backuptype`, and `readfreespace`, `liveread`, `compression`, `keyfile`, `keyfilepassphrase`, `no-compress-encrypted`, `upload-limit`, `download-limit`, `disk-read-limit`, `upload-threads`, `chunk-timeout`, `then`, `then-after`, `shutdown-after` and `smtp` as in the flags; `skippartitions` maps a device to a list of `{"number": N}`) |
 | `-upload-limit`, `-download-limit`, `-disk-read-limit` | no limit | Speed limits in MB/s ([section 2](#2-connecting-to-pbs)) |
 | `-upload-threads <n>` | auto | Chunks sent to PBS at a time, 1 to 8; auto adds one for every 4 Mbit/s of upload speed ([section 2](#2-connecting-to-pbs)) |

@@ -32,6 +32,17 @@ func TestProgressComplete(t *testing.T) {
 	if !strings.Contains(line, "123 B") {
 		t.Errorf("stream summary %q, want the 123 bytes read", line)
 	}
+	// A disk backup copies no files: no "0 files" in its summary.
+	if strings.Contains(line, "files") {
+		t.Errorf("stream summary %q names files", line)
+	}
+	// The bar's own lines leave "0 files" out too.
+	p.mu.Lock()
+	lines := p.boxLines()
+	p.mu.Unlock()
+	if strings.Contains(strings.Join(lines, "\n"), "0 files") {
+		t.Errorf("bar shows 0 files: %q", lines)
+	}
 }
 
 // Nothing drawn (no BeginScan, StartCopy or counts) leaves Finish silent.

@@ -5,7 +5,9 @@ go 1.25.0
 require (
 	clientcommon v0.0.0
 	directorybackup v0.0.0
+	golang.org/x/crypto v0.51.0
 	machinebackup v0.0.0
+	pbscommon v0.0.0
 	pbsnbd v0.0.0
 	salvanza-tui v0.0.0
 	snapshot v0.0.0
@@ -30,14 +32,12 @@ require (
 	github.com/salvanza/salvanza_client/gui/api v0.0.0 // indirect
 	github.com/st-matskevich/go-vss v0.4.3 // indirect
 	github.com/tawesoft/golib/v2 v2.16.0 // indirect
-	golang.org/x/crypto v0.51.0 // indirect
 	golang.org/x/exp v0.0.0-20260410095643-746e56fc9e2f // indirect
 	golang.org/x/net v0.54.0 // indirect
 	golang.org/x/sys v0.44.0 // indirect
 	golang.org/x/term v0.43.0 // indirect
 	golang.org/x/text v0.37.0 // indirect
 	machinebackuplib v0.0.0 // indirect
-	pbscommon v0.0.0 // indirect
 	retry v0.0.0 // indirect
 )
 

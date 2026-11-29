@@ -512,9 +512,13 @@ func (p *Progress) boxLines() []string {
 			bytes += colDim + " / " + colReset + colWhite + FormatBytes(p.totalBytes) + colReset
 			eta = "ETA " + FormatDuration(p.eta())
 		}
-		stats = colCyan + fmt.Sprintf("%d files", p.doneFiles) + colReset +
-			colDim + " · " + colReset +
-			bytes +
+		// A disk backup copies no files: "0 files" said nothing.
+		stats = ""
+		if p.doneFiles > 0 {
+			stats = colCyan + fmt.Sprintf("%d files", p.doneFiles) + colReset +
+				colDim + " · " + colReset
+		}
+		stats += bytes +
 			colDim + " · " + colReset +
 			colMagenta + fmt.Sprintf("%.1f MB/s", p.speedMB()) + colReset +
 			colDim + " · " + colReset +
@@ -564,6 +568,11 @@ func (p *Progress) Finish() string {
 		line := fmt.Sprintf("%s, %s in %s (%.1f MB/s)",
 			files, FormatBytes(p.doneBytes),
 			FormatDuration(time.Since(p.start)), p.speedMB())
+		// A disk backup copies no files.
+		if !p.scan && p.totalFiles <= 0 && p.doneFiles == 0 {
+			line = fmt.Sprintf("%s in %s (%.1f MB/s)",
+				FormatBytes(p.doneBytes), FormatDuration(time.Since(p.start)), p.speedMB())
+		}
 		fmt.Fprintln(p.report, line)
 		return line
 	}

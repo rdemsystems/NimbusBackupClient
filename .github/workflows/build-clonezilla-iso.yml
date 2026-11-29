@@ -121,6 +121,14 @@ jobs:
           cd nbd
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o pbsnbd ./cmd/pbsnbd
 
+      # The command line too: the backup wizard runs salvanza-cli backup-disk,
+      # and both wizards its server-details (the details saved on a stick).
+      - name: Build salvanza-cli binary (linux/amd64 static)
+        run: |
+          version=$(sed -n 's/.*"productVersion"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' gui/wails.json)
+          cd cli
+          GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.version=${version}" -o salvanza-cli .
+
       # The stock ISO is about 500 MB and the same for every build of one
       # Clonezilla version, so it is kept in the Actions cache rather than
       # fetched from SourceForge each time (which is slow and sometimes fails).
@@ -194,9 +202,12 @@ jobs:
             -o "$ISO_NAME" \
             "$STOCK_DIR/clonezilla-live.iso" \
             nbd/pbsnbd \
+            cli/salvanza-cli \
             "$PATCH_SRC/ocs-pbs-nbd" \
             "$PATCH_SRC/ocs-pbs-bare-metal-restore" \
-            "$PATCH_SRC/pbs-shrink-restore"
+            "$PATCH_SRC/pbs-shrink-restore" \
+            "$PATCH_SRC/ocs-pbs-full-computer-backup" \
+            "$PATCH_SRC/pbs-server-details.sh"
 
       - name: Verify output ISO
         env:

@@ -15,6 +15,8 @@ The restore copies the disk image block for block, so it works the same whatever
 7. [Restoring onto different hardware (P2V and replacement machines)](#7-restoring-onto-different-hardware-p2v-and-replacement-machines)
 8. [Restoring onto a smaller disk](#8-restoring-onto-a-smaller-disk)
 9. [Troubleshooting](#9-troubleshooting)
+10. [Backing up a whole computer from the ISO](#10-backing-up-a-whole-computer-from-the-iso)
+11. [Server details on a USB stick](#11-server-details-on-a-usb-stick)
 
 ## 1. Which restore do you need?
 
@@ -26,6 +28,7 @@ The restore copies the disk image block for block, so it works the same whatever
 | Machine gone, move it into a Proxmox VE VM | `vm` snapshot restored from Proxmox VE ([section 6](#6-restoring-a-vm-snapshot-onto-proxmox-ve)) |
 | Copy a few files out of a disk image | Manual `pbs-nbd` entry, or `salvanza-cli attach-nbd` on Linux ([section 5](#5-the-manual-pbs-nbd-entry)) |
 | Ransomware or corruption | Any of the above, from a snapshot taken **before** the problem |
+| A computer that cannot run Salvanza (Windows XP, an old Linux) or will not start, to be backed up | The ISO's Full Computer Backup Wizard ([section 10](#10-backing-up-a-whole-computer-from-the-iso)) |
 
 A bare-metal restore needs a **machine** backup: a Backup Set or one-off backup with Backup type **Machine (full disk)**, or `salvanza-cli backup-disk`. Folder backups cannot be restored this way.
 
@@ -74,7 +77,7 @@ Every box of the wizard says what happened, whether anything was written and wha
 
 ### 4.1 Boot
 
-Plug in the boot media, power on and pick it from the boot menu. The first menu entry, **"Salvanza - PBS Bare Metal Restore"**, is the default: press Enter or let it start on its own. It skips Clonezilla's language and keyboard questions (it uses English with a UK keyboard layout). [Screenshot: the boot menu](../screenshots/bmr-01-boot-menu.png).
+Plug in the boot media, power on and pick it from the boot menu. The first menu entry, **"Salvanza - PBS Bare Metal Restore Wizard"**, is the default: press Enter or let it start on its own. The second, **"Salvanza - PBS Full Computer Backup Wizard"**, backs a computer up instead ([section 10](#10-backing-up-a-whole-computer-from-the-iso)). It skips Clonezilla's language and keyboard questions (it uses English with a UK keyboard layout). [Screenshot: the boot menu](../screenshots/bmr-01-boot-menu.png).
 
 ### 4.2 Network
 
@@ -82,7 +85,7 @@ DHCP is tried on every network adapter. If no address comes up, Clonezilla's own
 
 ### 4.3 The backup server
 
-Four boxes, each checked before moving on:
+First the wizard looks for server details saved on a USB stick ([section 11](#11-server-details-on-a-usb-stick)) and offers to use them; choose **Type in the server details** to skip that. Then four boxes, each checked before moving on (filled in from the stick when details were loaded):
 
 | Box | Example | Rule |
 |---|---|---|
@@ -93,7 +96,7 @@ Four boxes, each checked before moving on:
 
 Screenshots: [the server address](../screenshots/bmr-02-url.png) and [the password](../screenshots/bmr-03-password.png) (the password is shown as stars while you type). While the wizard runs these details are kept in `/tmp/pbsnbd-credentials` (readable by root only); the file is removed whenever the wizard stops. **Start again** fills in the server, user name and datastore again, but never the password: type it again in full.
 
-The backups are then listed. If that fails, a box says why in plain words, for example "The server refused the user name or password." or "The server could not be reached at pbs.example.com:8007.", and the restore stops without writing anything. The server's own message is kept in `/var/log/clonezilla/pbs-bare-metal-restore.log`. [Troubleshooting](#9-troubleshooting) lists the messages.
+The backups are then listed. When that works, the wizard offers to save the details to a USB stick for next time ([section 11](#11-server-details-on-a-usb-stick)); **Do not save** carries on. If listing fails, a box says why in plain words, for example "The server refused the user name or password." or "The server could not be reached at pbs.example.com:8007.", and the restore stops without writing anything. The server's own message is kept in `/var/log/clonezilla/pbs-bare-metal-restore.log`. [Troubleshooting](#9-troubleshooting) lists the messages.
 
 ### 4.4 Encryption key
 
@@ -408,3 +411,54 @@ Each was restored with the ISO in a Proxmox VE VM and started with its network o
 | A restored VM stops at "No bootable device" or the UEFI shell | The firmware does not match the disk: OVMF (UEFI) for a GPT disk, SeaBIOS for MBR ([section 7](#match-the-firmware-to-the-disk)). Change it and start again |
 | The restored system will not start | Check the firmware first (row above). Then repair the boot loader: Startup Repair from Windows installation media, or the distribution's GRUB repair on Linux (see "After the restore") |
 | A large `.pbs_snapshot_N.cow` file on a restored Linux system | Restored with a test-build ISO from before 6 October 2026; delete the file (see [4.7](#47-the-restore)) |
+| "The user ... may not make backups in datastore ..." (backup wizard) | The PBS user needs the DatastoreBackup role (or higher) on the datastore or namespace |
+| "... is in use (mounted at ...) and could not be let go of" (backup wizard) | Restart from the stick and start the backup again without opening anything on the computer's disks |
+| "That password did not open the file" (saved server details) | The password chosen when the details were saved, not the backup server's password. 3 attempts, then type the details in |
+| "The server ... shows a different certificate from the one saved with these details" | Expected after the server's certificate was renewed or the server was set up again; check the fingerprint on the server's dashboard before choosing **Trust it** |
+
+## 10. Backing up a whole computer from the ISO
+
+The second boot menu entry, **"Salvanza - PBS Full Computer Backup Wizard"**, backs up the disks of the computer it started on to a Proxmox Backup Server. It is meant for computers that cannot run the Salvanza client, such as Windows XP or an old Linux, and for a computer that no longer starts but whose disks still read. The computer's own system is not running, so nothing on its disks is in use: the disks are only read, and no snapshot is needed.
+
+The result is an ordinary machine backup, `host/<name>`, the same as one made by the Salvanza client, and the restore wizard lists it under that name ([4.5](#45-pick-the-backup)).
+
+The user needs the **DatastoreBackup** role (or higher) on the datastore or namespace. For an old computer that cannot run the client this is the only way to back it up, so keep the stick with it.
+
+### 10.1 Step by step
+
+1. **Boot** and choose the second menu entry. The network comes up as in [4.2](#42-network).
+2. **Server details**: loaded from a USB stick ([section 11](#11-server-details-on-a-usb-stick)) or typed in, in the same four boxes as the restore ([4.3](#43-the-backup-server)). A password saved with the details is used, and its box skipped, only for the same server and user.
+3. **The server's certificate**: the wizard reads the fingerprint the server shows. With details from a stick that hold the same fingerprint it goes on without asking. Otherwise it shows the fingerprint and asks **Trust it** or **Stop**; compare it with **Show Fingerprint** on the server's dashboard. A fingerprint that differs from the saved one is shown as a warning, with **Stop** highlighted.
+4. **Encryption**: "Encrypt the backup with an encryption key?" The same choices as the restore's key question ([4.4](#44-encryption-key)). Keep the key file: the backup cannot be restored without it.
+5. **Sign in**: the wizard checks the user name, password, datastore and key before going on. A refused sign-in stops it with the reason in plain words, as in the restore.
+6. **Disks**: with one disk it is chosen for you. With several, a list with every disk ticked: Space unticks one to leave it out. The stick or disc the system started from, removable USB sticks and the stick the server details came from are not ticked or not offered, and the box says why.
+7. **Name**: the wizard looks for the computer's name on its disks (read only): the Windows computer name in the registry, or `/etc/hostname` (or `/etc/HOSTNAME`) on Linux. Without one it suggests `computer-<last 8 characters of the disk's serial number>`. Change it if you like: letters, digits, `-`, `_` and `.` only. Use the same name each time for the same computer, so its backups are kept together and only what changed is sent. The box says when the server already has backups of that name.
+8. **Confirm**: the server, name, encryption and disks with their sizes. **Start the backup** or **Stop**.
+9. **The backup**: a progress bar with the data read, the speed and the time left. The whole disk is read, but only data the server does not have yet is sent. Ctrl+C stops it; no backup is kept for a stopped run.
+10. **Done**: the box gives the backup's name and time on the server, the size of the disks, how long the backup took and how much was sent. If part of a disk could not be read, it says so: those parts are zeros in the backup and the disk may be failing. The wizard then offers to save the server details to a stick ([section 11](#11-server-details-on-a-usb-stick)), then asks: **Start again**, **Power off**, **Reboot** or **Command line**. Power off, remove the stick, and the computer starts normally.
+
+Every stop before the backup starts ends in the same menu as the restore's ([4.9](#49-when-the-restore-stops)); nothing is sent and nothing on the disks is changed. The wizard's log is `/var/log/clonezilla/pbs-full-computer-backup.log`, and the backup's own record `pbs-full-computer-backup-run-text.log` in the same folder.
+
+### 10.2 Restoring it
+
+Choose the first menu entry and the backup's name in the restore wizard. A backup of several disks holds one disk image for each: the restore wizard asks which one to restore.
+
+Tested: Windows XP (BIOS, IDE), Slackware Linux (BIOS, encrypted backup with its key on a USB stick) and Windows Server 2022 (UEFI, two disks), each backed up with this wizard, restored onto a new empty VM and started to its logon screen. Also started from a Ventoy stick, with the server details on the stick itself.
+
+## 11. Server details on a USB stick
+
+Both wizards can keep the server details in a file on a USB stick, `salvanza-server.json` in its top folder, so they need not be typed in each time. The stick can be any FAT32, exFAT, NTFS or ext4 stick, or the Ventoy stick the ISO is on: its data partition is used, beside the ISO files. A stick written with the ISO itself (with dd, Rufus in DD mode or balenaEtcher) has no room for the file and is not offered.
+
+**Loading.** At the start, before the server boxes, the wizard looks on every stick and disk and offers each file it finds ("Use the details saved on /dev/sdb1 exFAT 29.3G VENTOY, the start-up stick"), or **Type in the server details**, or **Look again** after plugging a stick in. A protected file asks for its password, up to three times; after that, or with Cancel, the details are typed in. The boxes are then filled in and can be changed.
+
+**Saving.** After the sign-in has worked (the backups listed, in the restore wizard; at the end of a backup, in the backup wizard), the wizard asks "Save these server details to a USB stick?". **Do not save** is highlighted. Then:
+
+1. Choose the stick. Only USB sticks and other removable disks are offered, never the computer's own disks (the restore may be about to overwrite them), nor a disk just backed up.
+2. Choose a password for the file, twice. It protects the whole file, the server password included, which is then saved with it.
+3. An empty password warns that anyone with the stick can read the file, and asks again. To save it without a password, choose **No password**. Then:
+   * "Save the backup server's password ... in it too?", **Do not save it** highlighted. Without it the file holds the server address, user name, datastore and certificate fingerprint only, and the password is asked for each time.
+   * **Save it** brings a second question, "SECURITY RISK", which spells out that anyone with the stick or a copy of the file can sign in to the backup server as that user. **Do not save it** is highlighted there too.
+
+The restore wizard does not check the server's certificate, so it saves no fingerprint of its own (one loaded with the details for the same server is kept). The backup wizard asks for the certificate to be confirmed the first time, and saves the fingerprint.
+
+The file is written by `salvanza-cli server-details`. A protected file is encrypted with AES-256-GCM, under a key made from its password with scrypt, so it cannot be read, or changed unnoticed, without the password. It can also be made or read on any computer with the command line ([CLI.md](CLI.md)): the values go through the environment, never on the command line.
