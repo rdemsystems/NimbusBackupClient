@@ -8,6 +8,18 @@
      salvanza-gui is "salvanza"), and keeps its settings in
      C:\ProgramData\<Folder>, so those names must match the brand's there. -->
 <Include>
+  <!-- Arch: x64 (the default) or x86, the separate 32-bit installer for
+       32-bit Windows 7 to 10 (build_msi_linux.sh with WIN7=1 ARCH=386). -->
+  <?ifndef Arch ?>
+  <?define Arch = "x64" ?>
+  <?endif ?>
+  <?if $(var.Arch) = "x86" ?>
+  <?define Win64 = "no" ?>
+  <?define ProgramFilesDir = "ProgramFilesFolder" ?>
+  <?else ?>
+  <?define Win64 = "yes" ?>
+  <?define ProgramFilesDir = "ProgramFiles64Folder" ?>
+  <?endif ?>
   <Product Id="*"
            Name="$(var.ProductName)"
            Language="1033"
@@ -18,7 +30,7 @@
     <Package InstallerVersion="200"
              Compressed="yes"
              InstallScope="perMachine"
-             Platform="x64"
+             Platform="$(var.Arch)"
              Description="$(var.ProductName) - Proxmox Backup Server Client"
              Comments="Backup client with automatic scheduling and VSS support" />
 
@@ -27,6 +39,13 @@
       Schedule="afterInstallInitialize"
       AllowSameVersionUpgrades="yes" />
     <MediaTemplate EmbedCab="yes" />
+
+    <?if $(var.Arch) = "x86" ?>
+    <!-- The 32-bit installer is for 32-bit Windows only: on 64-bit Windows a
+         32-bit copy cannot make shadow copies (VSS), so it is refused there.
+         Installed: an install made anyway can still be removed. -->
+    <Condition Message="This is the 32-bit installer of [ProductName], for 32-bit Windows only. This computer runs 64-bit Windows: install the 64-bit version instead (the installer ending in -x64.msi).">Installed OR NOT VersionNT64</Condition>
+    <?endif ?>
 
     <!-- Every installer replaces every other product of this project, for
          now: the names before the rename to Salvanza (Proxmox Backup Client
@@ -79,7 +98,7 @@
 
     <!-- Installation directory -->
     <Directory Id="TARGETDIR" Name="SourceDir">
-      <Directory Id="ProgramFiles64Folder">
+      <Directory Id="$(var.ProgramFilesDir)">
         <Directory Id="INSTALLFOLDER" Name="$(var.Folder)" />
       </Directory>
 
@@ -96,14 +115,14 @@
     <!-- Main application files -->
     <DirectoryRef Id="INSTALLFOLDER">
       <!-- GUI Executable (installed under the installer/ExeName) -->
-      <Component Id="GUIExecutable" Guid="*" Win64="yes">
+      <Component Id="GUIExecutable" Guid="*" Win64="$(var.Win64)">
         <File Id="GuiExe"
               Source="../../gui/build/bin/$(var.ExeName).exe"
               KeyPath="yes" />
       </Component>
 
       <!-- Service Executable (<FileBase>-svc beside <FileBase>-gui) -->
-      <Component Id="ServiceExecutable" Guid="*" Win64="yes">
+      <Component Id="ServiceExecutable" Guid="*" Win64="$(var.Win64)">
         <File Id="SvcExe"
               Source="../../gui/build/bin/$(var.ServiceExeName).exe"
               KeyPath="yes" />
@@ -138,29 +157,29 @@
            them keep working. One file per component: none of them carries a
            version resource, and WiX generates a component's GUID only for a
            single unversioned file (LGHT0367). -->
-      <Component Id="CommandLine" Guid="*" Win64="yes">
+      <Component Id="CommandLine" Guid="*" Win64="$(var.Win64)">
         <File Id="CliExe"
               Source="../../gui/build/bin/salvanza-cli.exe"
               KeyPath="yes" />
         <Environment Id="CliPath" Name="PATH" Value="[INSTALLFOLDER]" Permanent="no"
                      Part="last" Action="set" System="yes" />
       </Component>
-      <Component Id="CliAliasDirectory" Guid="*" Win64="yes">
+      <Component Id="CliAliasDirectory" Guid="*" Win64="$(var.Win64)">
         <File Id="AliasDirectory" Source="cli-aliases/proxmoxbackup-directory.cmd" KeyPath="yes" />
       </Component>
-      <Component Id="CliAliasMachine" Guid="*" Win64="yes">
+      <Component Id="CliAliasMachine" Guid="*" Win64="$(var.Win64)">
         <File Id="AliasMachine" Source="cli-aliases/proxmoxbackup-machine.cmd" KeyPath="yes" />
       </Component>
-      <Component Id="CliAliasPbsDirectory" Guid="*" Win64="yes">
+      <Component Id="CliAliasPbsDirectory" Guid="*" Win64="$(var.Win64)">
         <File Id="AliasPbsDirectory" Source="cli-aliases/pbsdirectorybackup.cmd" KeyPath="yes" />
       </Component>
-      <Component Id="CliAliasPbsMachine" Guid="*" Win64="yes">
+      <Component Id="CliAliasPbsMachine" Guid="*" Win64="$(var.Win64)">
         <File Id="AliasPbsMachine" Source="cli-aliases/pbsmachinebackup.cmd" KeyPath="yes" />
       </Component>
-      <Component Id="CliAliasDirectoryBackup" Guid="*" Win64="yes">
+      <Component Id="CliAliasDirectoryBackup" Guid="*" Win64="$(var.Win64)">
         <File Id="AliasDirectoryBackup" Source="cli-aliases/directorybackup.cmd" KeyPath="yes" />
       </Component>
-      <Component Id="CliAliasMachineBackup" Guid="*" Win64="yes">
+      <Component Id="CliAliasMachineBackup" Guid="*" Win64="$(var.Win64)">
         <File Id="AliasMachineBackup" Source="cli-aliases/machinebackup.cmd" KeyPath="yes" />
       </Component>
     </DirectoryRef>
@@ -222,7 +241,7 @@
       <!-- Transitive: a repair or change with another AUTOSTART adds or
            removes the Run entry too; without it the condition counts only
            when the component is first installed. -->
-      <Component Id="AutoStartRegistry" Guid="*" Win64="yes" Transitive="yes">
+      <Component Id="AutoStartRegistry" Guid="*" Win64="$(var.Win64)" Transitive="yes">
         <Condition>AUTOSTART = "1"</Condition>
         <RegistryValue Root="HKLM"
                        Key="Software\Microsoft\Windows\CurrentVersion\Run"
@@ -233,7 +252,7 @@
       </Component>
       <!-- The AUTOSTART choice, remembered for the next upgrade or repair
            (read back by PBCAUTOSTARTREMEMBERED). -->
-      <Component Id="AutoStartChoice" Guid="*" Win64="yes">
+      <Component Id="AutoStartChoice" Guid="*" Win64="$(var.Win64)">
         <RegistryValue Root="HKLM"
                        Key="Software\$(var.VendorKey)\$(var.ExeName)"
                        Name="AutoStart"
@@ -247,7 +266,7 @@
            (gui/compress_encrypted_windows.go). Written before the service
            starts (WriteRegistryValues comes before StartServices). -->
       <?if $(var.UpgradeCode) != "12345678-1234-1234-1234-123456789012" ?>
-      <Component Id="ReplacedCompressingClient" Guid="*" Win64="yes">
+      <Component Id="ReplacedCompressingClient" Guid="*" Win64="$(var.Win64)">
         <Condition>RDEMNIMBUS04</Condition>
         <RegistryValue Root="HKLM"
                        Key="Software\$(var.Folder)\Upgrade"
@@ -370,20 +389,20 @@
                       Key="Software\$(var.VendorKey)\$(var.ExeName)"
                       Name="AutoStart"
                       Type="raw"
-                      Win64="yes" />
+                      Win64="$(var.Win64)" />
     </Property>
     <!-- The choice the product this install replaces remembered: one from
          before the rename (Proxmox Backup Client, or a brand under its
          earlier exe name) or another brand: read before that product is
          removed (AppSearch comes first). -->
     <Property Id="PBCAUTOSTARTLEGACY" Secure="yes">
-      <RegistrySearch Id="AutoStartLegacyPbc" Root="HKLM" Key="Software\Proxmox Backup Client\ProxmoxBackupClient" Name="AutoStart" Type="raw" Win64="yes" />
-      <RegistrySearch Id="AutoStartLegacyNimbus" Root="HKLM" Key="Software\Nimbus\NimbusBackup" Name="AutoStart" Type="raw" Win64="yes" />
-      <RegistrySearch Id="AutoStartLegacyEtitech" Root="HKLM" Key="Software\Etitech\EtitechBackup" Name="AutoStart" Type="raw" Win64="yes" />
-      <RegistrySearch Id="AutoStartLegacyAcme" Root="HKLM" Key="Software\Acme\AcmeBackup" Name="AutoStart" Type="raw" Win64="yes" />
-      <RegistrySearch Id="AutoStartBrandSalvanza" Root="HKLM" Key="Software\Salvanza\salvanza-gui" Name="AutoStart" Type="raw" Win64="yes" />
-      <RegistrySearch Id="AutoStartBrandNimbus" Root="HKLM" Key="Software\Nimbus\nimbusbackup-gui" Name="AutoStart" Type="raw" Win64="yes" />
-      <RegistrySearch Id="AutoStartBrandEtitech" Root="HKLM" Key="Software\Etitech\etitechbackup-gui" Name="AutoStart" Type="raw" Win64="yes" />
+      <RegistrySearch Id="AutoStartLegacyPbc" Root="HKLM" Key="Software\Proxmox Backup Client\ProxmoxBackupClient" Name="AutoStart" Type="raw" Win64="$(var.Win64)" />
+      <RegistrySearch Id="AutoStartLegacyNimbus" Root="HKLM" Key="Software\Nimbus\NimbusBackup" Name="AutoStart" Type="raw" Win64="$(var.Win64)" />
+      <RegistrySearch Id="AutoStartLegacyEtitech" Root="HKLM" Key="Software\Etitech\EtitechBackup" Name="AutoStart" Type="raw" Win64="$(var.Win64)" />
+      <RegistrySearch Id="AutoStartLegacyAcme" Root="HKLM" Key="Software\Acme\AcmeBackup" Name="AutoStart" Type="raw" Win64="$(var.Win64)" />
+      <RegistrySearch Id="AutoStartBrandSalvanza" Root="HKLM" Key="Software\Salvanza\salvanza-gui" Name="AutoStart" Type="raw" Win64="$(var.Win64)" />
+      <RegistrySearch Id="AutoStartBrandNimbus" Root="HKLM" Key="Software\Nimbus\nimbusbackup-gui" Name="AutoStart" Type="raw" Win64="$(var.Win64)" />
+      <RegistrySearch Id="AutoStartBrandEtitech" Root="HKLM" Key="Software\Etitech\etitechbackup-gui" Name="AutoStart" Type="raw" Win64="$(var.Win64)" />
     </Property>
     <Property Id="PBCAUTOSTARTRUNENTRY" Secure="yes">
       <RegistrySearch Id="AutoStartRunEntry"
@@ -391,14 +410,14 @@
                       Key="Software\Microsoft\Windows\CurrentVersion\Run"
                       Name="$(var.ExeName)"
                       Type="raw"
-                      Win64="yes" />
-      <RegistrySearch Id="AutoStartRunEntryPbc" Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="ProxmoxBackupClient" Type="raw" Win64="yes" />
-      <RegistrySearch Id="AutoStartRunEntryNimbus" Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="NimbusBackup" Type="raw" Win64="yes" />
-      <RegistrySearch Id="AutoStartRunEntryEtitech" Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="EtitechBackup" Type="raw" Win64="yes" />
-      <RegistrySearch Id="AutoStartRunEntryAcme" Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="AcmeBackup" Type="raw" Win64="yes" />
-      <RegistrySearch Id="AutoStartRunEntrySalvanzaGui" Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="salvanza-gui" Type="raw" Win64="yes" />
-      <RegistrySearch Id="AutoStartRunEntryNimbusGui" Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="nimbusbackup-gui" Type="raw" Win64="yes" />
-      <RegistrySearch Id="AutoStartRunEntryEtitechGui" Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="etitechbackup-gui" Type="raw" Win64="yes" />
+                      Win64="$(var.Win64)" />
+      <RegistrySearch Id="AutoStartRunEntryPbc" Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="ProxmoxBackupClient" Type="raw" Win64="$(var.Win64)" />
+      <RegistrySearch Id="AutoStartRunEntryNimbus" Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="NimbusBackup" Type="raw" Win64="$(var.Win64)" />
+      <RegistrySearch Id="AutoStartRunEntryEtitech" Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="EtitechBackup" Type="raw" Win64="$(var.Win64)" />
+      <RegistrySearch Id="AutoStartRunEntryAcme" Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="AcmeBackup" Type="raw" Win64="$(var.Win64)" />
+      <RegistrySearch Id="AutoStartRunEntrySalvanzaGui" Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="salvanza-gui" Type="raw" Win64="$(var.Win64)" />
+      <RegistrySearch Id="AutoStartRunEntryNimbusGui" Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="nimbusbackup-gui" Type="raw" Win64="$(var.Win64)" />
+      <RegistrySearch Id="AutoStartRunEntryEtitechGui" Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="etitechbackup-gui" Type="raw" Win64="$(var.Win64)" />
     </Property>
     <CustomAction Id="AutoStartFromRemembered" Property="AUTOSTART" Value="[PBCAUTOSTARTREMEMBERED]" />
     <CustomAction Id="AutoStartFromLegacy" Property="AUTOSTART" Value="[PBCAUTOSTARTLEGACY]" />

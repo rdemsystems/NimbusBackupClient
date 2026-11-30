@@ -67,7 +67,7 @@ cd installer\wix
 
 The result is `installer\wix\out\Salvanza-<version>-x64.msi`. The version must be three numbers (`x.y.z`). WiX is looked for in `-WixDir`, then on `PATH`.
 
-On Linux, `make msi` (`installer/wix/build_msi_linux.sh`) builds the app, the service and `salvanza-cli` in a `golang:1.25` container and runs WiX under Wine in another container, so the host needs only Docker. It writes one MSI per brand (Salvanza, Nimbus Backup, Etitech Backup), `<brand>-<version>.msi`, to `dist/`.
+On Linux, `make msi` (`installer/wix/build_msi_linux.sh`) builds the app, the service and `salvanza-cli` in a `golang:1.25` container and runs WiX under Wine in another container, so the host needs only Docker. It writes one MSI per brand (Salvanza, Nimbus Backup, Etitech Backup), `<brand>-<version>.msi`, to `dist/`. Two optional builds use the same script with go-legacy-win7 (pinned, checksum checked) and are not part of a release: `make msi-win7` for Windows 7, 8 and 8.1 (`<brand>-<version>-win7-x64.msi`), and `make msi-win7-x86` for 32-bit Windows 7 to 10 (`<brand>-<version>-win7-x86.msi`, a 32-bit package that 64-bit Windows refuses).
 
 ## Linux packages
 

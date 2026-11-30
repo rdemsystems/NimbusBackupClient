@@ -29,12 +29,24 @@
 # SHA-256 checked; the binaries go to gui/build/bin-win7, never to the regular
 # gui/build/bin. See docs/manual/GUI.md, "Windows 7".
 
+#
+# WIN7=1 ARCH=386 builds the 32-bit installers (<Brand>-<version>-win7-x86.msi)
+# for 32-bit Windows 7, 8, 8.1 and 10, with the same toolchain: a 32-bit Windows
+# 10 can run them too, a 64-bit Windows refuses them (ProductBody.wxi). ARCH=386
+# implies WIN7=1. Binaries in gui/build/bin-win7-x86.
+
 set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$SCRIPT_DIR/../.." && pwd)
 OUT_DIR=${1:-$ROOT/dist}
 WIN7=${WIN7:-0}
+ARCH=${ARCH:-amd64}
+case "$ARCH" in
+    amd64) MSI_ARCH=x64 ;;
+    386) MSI_ARCH=x86; WIN7=1 ;;
+    *) echo "error: ARCH must be amd64 or 386, not $ARCH" >&2; exit 1 ;;
+esac
 # go-legacy-win7 for Linux x86-64, the same Go release as the golang:1.25
 # image (bump both together). From
 # https://github.com/thongtech/go-legacy-win7/releases, SHA-256 as published.
@@ -135,6 +147,9 @@ if [ "$WIN7" = 1 ]; then
     BIN_DIR="$ROOT/gui/build/bin-win7"
     MSI_SUFFIX="-win7"
 fi
+if [ "$ARCH" = 386 ]; then
+    BIN_DIR="$ROOT/gui/build/bin-win7-x86"
+fi
 GUI_EXE="$BIN_DIR/salvanza-gui.exe"
 SVC_EXE="$BIN_DIR/salvanza-svc.exe"
 CLI_EXE="$BIN_DIR/salvanza-cli.exe"
@@ -200,7 +215,7 @@ source_is_newer "$CLI_EXE" "${CLI_SOURCES[@]}" && { NEED_CLI=1; echo "==> CLI so
 if [ "$WIN7" = 1 ]; then
     NEED_GUI=1; NEED_SVC=1; NEED_CLI=1
     mkdir -p "$BIN_DIR"
-    echo "==> Windows 7 build: go-legacy-win7 $GO_WIN7_VERSION, binaries in $BIN_DIR"
+    echo "==> Windows 7 build ($ARCH): go-legacy-win7 $GO_WIN7_VERSION, binaries in $BIN_DIR"
 fi
 
 if [ "$NEED_GUI" = 0 ] && [ "$NEED_SVC" = 0 ] && [ "$NEED_CLI" = 0 ]; then
@@ -217,6 +232,7 @@ else
     -e VERSION="$VERSION" \
     -e WAILS_CLI_VERSION="$WAILS_CLI_VERSION" \
     -e WIN7="$WIN7" \
+    -e GOARCH_WIN="$ARCH" \
     -e GO_WIN7_VERSION="$GO_WIN7_VERSION" \
     -e GO_WIN7_SHA256="$GO_WIN7_SHA256" \
     -e BIN_REL="${BIN_DIR#"$ROOT"/gui/}" \
@@ -254,7 +270,7 @@ else
                 go install "github.com/wailsapp/wails/v2/cmd/wails@${WAILS_CLI_VERSION}"
                 export PATH="$PATH:$(go env GOPATH)/bin"
             fi
-            wails build -clean -platform windows/amd64 -ldflags "-X main.appVersion=$VERSION"
+            wails build -clean -platform "windows/${GOARCH_WIN}" -ldflags "-X main.appVersion=$VERSION"
             if [ "${WIN7:-0}" = "1" ]; then
                 # wails always writes build/bin: move the Windows 7 app out, so
                 # the regular installer never picks it up as up to date.
@@ -272,7 +288,7 @@ else
             # This container is Linux: GOOS=windows is mandatory, otherwise the
             # result is an ELF and the Windows SCM cannot start it (error 193,
             # service timeout 1053) - the MSI install would then fail too.
-            GOOS=windows GOARCH=amd64 CGO_ENABLED=0 GOWORK=off \
+            GOOS=windows GOARCH="$GOARCH_WIN" CGO_ENABLED=0 GOWORK=off \
                 go build -tags service -trimpath -buildmode=pie -buildvcs=false \
                 -ldflags "-s -w -X main.appVersion=$VERSION" \
                 -o "$BIN_REL/salvanza-svc.exe" .
@@ -280,7 +296,7 @@ else
         if [ "${NEED_CLI:-0}" = "1" ]; then
             git config --global --add safe.directory /src 2>/dev/null || true
             cd /src/cli
-            GOOS=windows GOARCH=amd64 CGO_ENABLED=0 GOWORK=off \
+            GOOS=windows GOARCH="$GOARCH_WIN" CGO_ENABLED=0 GOWORK=off \
                 go build -trimpath -buildvcs=false \
                 -ldflags "-s -w -X main.version=$VERSION" \
                 -o "../gui/$BIN_REL/salvanza-cli.exe" .
@@ -427,6 +443,7 @@ for ENTRY in $BRANDS; do
     # candle: compile .wxs to .wixobj
     run_wine wine Z:/opt/wix/candle.exe \
         -dProductVersion="$PRODUCT_VERSION" \
+        -dArch="$MSI_ARCH" \
         -ext WixUIExtension \
         -ext WixUtilExtension \
         "Z:/work/installer/wix/$WXS_FILE" \
@@ -439,10 +456,10 @@ for ENTRY in $BRANDS; do
         -ext WixUIExtension \
         -ext WixUtilExtension \
         -sval \
-        -out "Z:/out/${BRAND}-${VERSION}${MSI_SUFFIX}-x64.msi" \
+        -out "Z:/out/${BRAND}-${VERSION}${MSI_SUFFIX}-${MSI_ARCH}.msi" \
         "Z:/work/installer/wix/${BRAND}.wixobj"
 
-    echo "    built $OUT_DIR/${BRAND}-${VERSION}${MSI_SUFFIX}-x64.msi"
+    echo "    built $OUT_DIR/${BRAND}-${VERSION}${MSI_SUFFIX}-${MSI_ARCH}.msi"
 done
 
 # The wine containers run as root; hand the results back to the invoking user
@@ -452,8 +469,12 @@ docker run --rm -v "$WORK:/work" -v "$OUT_DIR:/out" --entrypoint chown \
 
 if [ "$WIN7" = 1 ]; then
     # The command line on its own too, for a computer that only needs that.
-    cp "$CLI_EXE" "$OUT_DIR/salvanza-cli-${VERSION}-win7.exe"
+    if [ "$ARCH" = 386 ]; then
+        cp "$CLI_EXE" "$OUT_DIR/salvanza-cli-${VERSION}-win7-x86.exe"
+    else
+        cp "$CLI_EXE" "$OUT_DIR/salvanza-cli-${VERSION}-win7.exe"
+    fi
 fi
 
 echo "==> All MSIs built in $OUT_DIR"
-ls -la "$OUT_DIR"/*"${MSI_SUFFIX}"-x64.msi
+ls -la "$OUT_DIR"/*"${MSI_SUFFIX}-${MSI_ARCH}".msi

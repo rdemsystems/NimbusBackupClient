@@ -1,7 +1,7 @@
 # Salvanza for Proxmox Backup Server - build system
 # Builds the command line (salvanza-cli), the app (salvanza-gui) and the service (salvanza-svc)
 
-.PHONY: all cli gui deb pkgarch pkgfedora service-archive stage-source msi msi-win7 clonezilla clonezilla-i686 clean test help install-deps
+.PHONY: all cli gui deb pkgarch pkgfedora service-archive stage-source msi msi-win7 msi-win7-x86 clonezilla clonezilla-i686 clean test help install-deps
 
 # Version from git tag (exact match) or git short SHA
 # Falls back to wails.json if not in a git repo
@@ -153,6 +153,13 @@ msi:
 msi-win7:
 	@echo "🪟 Building the Windows 7 MSI installers (version $(VERSION))..."
 	@WIN7=1 bash installer/wix/build_msi_linux.sh $(BUILD_DIR)
+
+# The same as 32-bit installers (<Brand>-<version>-win7-x86.msi and
+# salvanza-cli-<version>-win7-x86.exe) for 32-bit Windows 7, 8, 8.1 and 10;
+# 64-bit Windows refuses them. Optional, like msi-win7.
+msi-win7-x86:
+	@echo "🪟 Building the 32-bit Windows MSI installers (version $(VERSION))..."
+	@WIN7=1 ARCH=386 bash installer/wix/build_msi_linux.sh $(BUILD_DIR)
 
 # Download a stock Clonezilla live ISO, inject the PBS-NBD scripts and apply
 # clonezilla-patch/patches/*.patch, producing a bootable recovery ISO.

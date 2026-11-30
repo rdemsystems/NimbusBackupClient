@@ -1150,7 +1150,10 @@ func backup(client *pbscommon.PBSClient, newchunk, reusechunk *atomic.Uint64, px
 			// Linux the error already says whether root or a module is
 			// missing (snapshot.ErrNeedsRoot, ErrNoSnapshotModule) and what
 			// to do; -novss is the other way.
-			if runtime.GOOS == "windows" {
+			if errors.Is(err, snapshot.ErrRunningUnderWOW64) {
+				// Administrator rights would not help: the error says why.
+				err = fmt.Errorf("%w (or add -novss to read the folder without a snapshot)", err)
+			} else if runtime.GOOS == "windows" {
 				err = fmt.Errorf("%w (a VSS snapshot needs administrator rights: if this is not running elevated, run it so; or add -novss to read the folder without a snapshot)", err)
 			} else {
 				err = fmt.Errorf("%w (or add -novss to read the folder without a snapshot)", err)

@@ -127,6 +127,11 @@ func CreateVSSSnapshotCtx(ctx context.Context, paths []string, needFiles bool, b
 }
 
 func CreateVSSSnapshot(paths []string, needFiles bool, backup_callback func(sn map[string]SnapShot) error) error {
+	// A 32-bit copy on 64-bit Windows gets VSS_E_UNEXPECTED from VSS, which
+	// read as a problem with administrator rights: say what it is instead.
+	if RunningUnderWOW64() {
+		return ErrRunningUnderWOW64
+	}
 	// A shadow copy's COM objects are made when it is created and used again
 	// at release, after the backup. Keep the whole snapshot, from creation to
 	// release, on one OS thread with COM initialised throughout, so COM is

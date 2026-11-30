@@ -1,6 +1,9 @@
 package main
 
-// shellExecInfo mirrors the Win32 SHELLEXECUTEINFOW structure (64-bit layout).
+// shellExecInfo mirrors the Win32 SHELLEXECUTEINFOW structure, 64-bit and
+// 32-bit alike. The padding C puts after nShow and dwHotKey on x64 is Go's own
+// alignment of the uintptr after them, so no field spells it out: written out,
+// it shifted every later field on 32-bit Windows (60 bytes there, not 68).
 //
 // It lives in a non-build-tagged file with an offset test next to it because
 // getting this layout wrong is invisible: ShellExecuteExW simply fails with
@@ -18,13 +21,11 @@ type shellExecInfo struct {
 	LpParameters *uint16
 	LpDirectory  *uint16
 	NShow        int32
-	_            uint32 // C pads nShow so hInstApp stays 8-byte aligned
 	HInstApp     uintptr
 	LpIDList     uintptr
 	LpClass      *uint16
 	HkeyClass    uintptr
 	DwHotKey     uint32
-	_            uint32 // padding before the hIcon/hMonitor union
 	HMonitor     uintptr
 	HProcess     uintptr
 }

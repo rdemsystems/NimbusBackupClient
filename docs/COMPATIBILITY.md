@@ -19,6 +19,8 @@ system.
 | Alpine 3.23 (OpenRC), Slackware 15 (x86_64) | Service archive | The service and the command line tested; no app package |
 | Windows 7 SP1 (x64) | MSI, `-win7` build | Tested, best effort: a separate build ([Windows 7](manual/GUI.md#windows-7-a-separate-build-best-effort)); the app needs WebView2 Runtime 109 |
 | Windows 8 and 8.1, Server 2008 R2 and 2012 (R2) (x64) | MSI, `-win7` build | Expected to work with the Windows 7 build |
+| Windows 10 (32-bit) | MSI, `-win7-x86` build | Tested, best effort: the separate 32-bit build ([Windows 7](manual/GUI.md#windows-7-a-separate-build-best-effort)) |
+| Windows 7, 8 and 8.1 (32-bit) | MSI, `-win7-x86` build | Expected to work with the 32-bit build; the app needs WebView2 Runtime 109 for x86 |
 | Windows Vista, Server 2008, XP and 2003 | | Not supported: Go, which the client is built with, does not run there |
 | Windows on ARM | | No build |
 
@@ -44,7 +46,8 @@ A single file with nothing to install alongside it.
 | Linux (amd64, arm64) | Tested | Tested | elastio-snap or dattobd (not btrfs) |
 | FreeBSD, OpenBSD, NetBSD, Solaris (x86_64) | Tested in CI | Not available (Windows and Linux only) | None: files are read as they are |
 | macOS (Intel, Apple Silicon) | Expected to work | Not available (Windows and Linux only) | None: files are read as they are |
-| 32-bit systems | No build | | |
+| Windows (32-bit), `-win7-x86` build | Tested on Windows 10 | Tested on Windows 10 | VSS (on 32-bit Windows only) |
+| Other 32-bit systems | No build | | |
 
 What a folder backup keeps of each file besides its contents:
 
@@ -86,7 +89,7 @@ ISOs still restore them. Unencrypted backups are read by every version.
 ## Older Windows
 
 Windows 7, 8 and 8.1 and Server 2008 R2 and 2012 have the separate Windows 7
-build (above). For Windows XP, Vista, 2003 and Server 2008, back the folders up
+build (above), and 32-bit Windows 7 to 10 its 32-bit installer. For Windows XP, Vista, 2003 and Server 2008, back the folders up
 from outside: share them over SMB and run the Linux command line on a small VM,
 for example in Proxmox VE. XP and 2003 need SMB1, so keep that on an isolated
 network. There are no shadow copies that way, so run it while the programs are
