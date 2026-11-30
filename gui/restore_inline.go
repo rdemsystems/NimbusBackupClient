@@ -1814,24 +1814,9 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 	// Best-effort per file: an apply failure is logged, never fails the
 	// restore, since the file's content is already safely on disk.
 	if len(aclJobs) > 0 {
-		type aclItem struct {
-			path  string
-			entry FileMetaEntry
-			sddls []string
-			arch  string
-			file  pbscommon.PXARExtractedFile
-		}
 		var items []aclItem
 		for _, j := range aclJobs {
-			entryIdx := buildFileMetaIndex(j.meta)
-			for _, f := range j.files {
-				if f.Skipped || f.ArchivePath == "" {
-					continue
-				}
-				if entry, ok := entryIdx[f.ArchivePath]; ok {
-					items = append(items, aclItem{f.Path, entry, j.meta.SDDLs, j.name, f})
-				}
-			}
+			items = append(items, aclItems(j.meta, j.files)...)
 		}
 		if len(items) > 0 {
 			applied, failed, ownerKept := 0, 0, 0
@@ -1845,6 +1830,21 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 				label = "Restoring creation times"
 			}
 			lastEmit := time.Time{}
+			// Two passes: the permissions come after everything else, because
+			// a folder's permissions reach what inherits from it at once and
+			// may take away the right to write the rest there.
+			passes := 1
+			if opts.RestoreACLs {
+				passes = 2
+			}
+			emit := func(pass, n int) {
+				if time.Since(lastEmit) < 250*time.Millisecond {
+					return
+				}
+				lastEmit = time.Now()
+				done := float64(pass*len(items)+n+1) / float64(passes*len(items))
+				progress(0.95+0.05*done, fmt.Sprintf("%s: %d of %d files", label, n+1, len(items)))
+			}
 			for n, it := range items {
 				if opts.Ctx != nil && opts.Ctx.Err() != nil {
 					return fmt.Errorf("restore cancelled while applying ACLs")
@@ -1882,7 +1882,16 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 						cApplied++
 					}
 				}
-				if opts.RestoreACLs {
+				if opts.RestoreACLs && it.entry.Attrs != 0 {
+					applyFileAttributes(it.path, it.entry.Attrs)
+				}
+				emit(0, n)
+			}
+			if opts.RestoreACLs {
+				for n, it := range items {
+					if opts.Ctx != nil && opts.Ctx.Err() != nil {
+						return fmt.Errorf("restore cancelled while applying ACLs")
+					}
 					if aerr := applyNTFSMetadata(it.path, it.entry, it.sddls); errors.Is(aerr, errOwnerKept) {
 						applied++
 						ownerKept++
@@ -1895,11 +1904,7 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 					} else {
 						applied++
 					}
-				}
-				if time.Since(lastEmit) >= 250*time.Millisecond {
-					lastEmit = time.Now()
-					progress(0.95+0.05*float64(n+1)/float64(len(items)),
-						fmt.Sprintf("%s: %d of %d files", label, n+1, len(items)))
+					emit(1, n)
 				}
 			}
 			if restoreCreated {
