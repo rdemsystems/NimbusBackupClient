@@ -129,11 +129,11 @@ Salvanza は Proxmox Backup Client の新しい名前で、アップグレード
 
 | お使いの環境 | 使うもの |
 |---|---|
-| Windows | **MSI インストーラー** `Salvanza-<version>-x64.msi`。アプリ、バックグラウンドサービス、`salvanza-cli` を `C:\Program Files\Salvanza` にインストールし、そのフォルダーを PATH に追加して、サービスを開始し、スタートメニューに項目を追加します。ブランド版インストーラー（`NimbusBackup-<version>-x64.msi`、`EtitechBackup-<version>-x64.msi`）は、同じビルドを別のブランドにしたものです |
+| Windows | **MSI インストーラー** `Salvanza-<version>-windows-x64.msi`。アプリ、バックグラウンドサービス、`salvanza-cli` を `C:\Program Files\Salvanza` にインストールし、そのフォルダーを PATH に追加して、サービスを開始し、スタートメニューに項目を追加します。ブランド版インストーラー（`NimbusBackup-<version>-windows-x64.msi`、`EtitechBackup-<version>-windows-x64.msi`）は、同じビルドを別のブランドにしたものです |
 | Debian、Ubuntu、Mint | `sudo apt install ./salvanza_<version>_amd64.deb` |
 | Fedora | `sudo dnf install ./salvanza-<version>-*.rpm` |
 | Arch | [packaging/arch/PKGBUILD](packaging/arch/PKGBUILD) からビルドしたパッケージ（`make pkgarch`） |
-| Slackware、Alpine など、パッケージのない Linux | サービスアーカイブ `salvanza-service-<version>-linux-amd64.tar.gz`：バックグラウンドサービスと `salvanza-cli`（アプリは含みません）。展開して root で `sh install.sh` を実行します（[手順](docs/manual/GUI.md#linux-without-a-package-slackware-alpine-and-others)） |
+| Slackware、Alpine など、パッケージのない Linux | サービスアーカイブ `salvanza-service-<version>-linux-x64.tar.gz`：バックグラウンドサービスと `salvanza-cli`（アプリは含みません）。展開して root で `sh install.sh` を実行します（[手順](docs/manual/GUI.md#linux-without-a-package-slackware-alpine-and-others)） |
 | コマンドラインのみ | プラットフォーム別の `salvanza-cli` アーカイブ |
 | 復元するマシン | ベアメタル復元 ISO（[ベアメタル復元マニュアル](docs/manual/BMR.md#3-get-the-iso-and-make-the-boot-media)）、または自分でビルド（[後述](#-bare-metal-restore-iso)） |
 
@@ -149,8 +149,8 @@ Linux パッケージは **Salvanza for Proxmox Backup Server** というメニ�
 各リリースには SHA-256 チェックサム（`SHA256SUMS.txt`。リリースページにも記載）と**署名付きの来歴証明 (provenance attestation)** が付いています。これは、ファイルがこのリポジトリの CI によって特定のコミットから生成されたことを示す暗号学的な証明です。
 
 ```powershell
-Get-FileHash .\Salvanza-<version>-x64.msi -Algorithm SHA256   # compare with SHA256SUMS.txt
-gh attestation verify .\Salvanza-<version>-x64.msi --repo salvanza/salvanza_client
+Get-FileHash .\Salvanza-<version>-windows-x64.msi -Algorithm SHA256   # compare with SHA256SUMS.txt
+gh attestation verify .\Salvanza-<version>-windows-x64.msi --repo salvanza/salvanza_client
 ```
 
 Linux では：`sha256sum -c SHA256SUMS.txt --ignore-missing`。
@@ -175,20 +175,20 @@ MSI は Windows Installer の標準のサイレントスイッチに加え、す
 
 ```powershell
 # Silent install with the defaults (service: Automatic + started)
-msiexec /i Salvanza-<version>-x64.msi /quiet
+msiexec /i Salvanza-<version>-windows-x64.msi /quiet
 
 # Silent install that installs the service but does NOT enable/autostart it
 # (created as Manual and left stopped)
-msiexec /i Salvanza-<version>-x64.msi /quiet SERVICEAUTOSTART=0
+msiexec /i Salvanza-<version>-windows-x64.msi /quiet SERVICEAUTOSTART=0
 
 # Silent install that also applies a settings file exported from another computer
-msiexec /i Salvanza-<version>-x64.msi /quiet CONFIGFILE="C:\Deploy\settings.json"
+msiexec /i Salvanza-<version>-windows-x64.msi /quiet CONFIGFILE="C:\Deploy\settings.json"
 
 # Custom directory + verbose install log
-msiexec /i Salvanza-<version>-x64.msi /quiet INSTALLFOLDER="D:\Apps\Salvanza" /L*v "C:\Temp\install.log"
+msiexec /i Salvanza-<version>-windows-x64.msi /quiet INSTALLFOLDER="D:\Apps\Salvanza" /L*v "C:\Temp\install.log"
 
 # Silent uninstall (KEEP_CONFIG=0 also purges %ProgramData%\Salvanza)
-msiexec /x Salvanza-<version>-x64.msi /quiet KEEP_CONFIG=0
+msiexec /x Salvanza-<version>-windows-x64.msi /quiet KEEP_CONFIG=0
 ```
 
 | プロパティ | 既定値 | 意味 |
@@ -546,7 +546,7 @@ make deb          # .deb
 make pkgfedora    # .rpm (in Docker)
 make pkgarch      # Arch package (on Arch)
 make msi          # Windows MSIs on Linux (Docker + Wine + WiX), one per brand
-make clonezilla   # the bare-metal restore ISO, dist/Salvanza-BMR-<version>.iso
+make clonezilla   # the bare-metal restore ISO, dist/Salvanza-BMR-<version>-x64.iso
 ```
 
 ビルド済みのフロントエンド（`gui/frontend/dist`）はコミットされているため、Node.js が必要なのはフロントエンドを変更する場合だけです（`gui/frontend` で `npm install` と `npm run build`、またはホットリロード用に `wails dev`）。テスト：`make test`。
@@ -579,7 +579,7 @@ make clonezilla   # the bare-metal restore ISO, dist/Salvanza-BMR-<version>.iso
   ./clonezilla-patch/ocs-pbs-nbd ./clonezilla-patch/ocs-pbs-bare-metal-restore
 ```
 
-`make clonezilla` は標準の ISO をダウンロードし、`pbsnbd` をビルドして同じ処理を行い、`dist/Salvanza-BMR-<version>.iso` を書き出します。詳細（その場での差し替えではなく ISO 全体を再構築する理由、前提条件、メニューの流れ、検証）は **[PATCH-CLONEZILLA.md](PATCH-CLONEZILLA.md)** に、使い方は **[ベアメタル復元マニュアル](docs/manual/BMR.md)** にあります。
+`make clonezilla` は標準の ISO をダウンロードし、`pbsnbd` をビルドして同じ処理を行い、`dist/Salvanza-BMR-<version>-x64.iso` を書き出します。詳細（その場での差し替えではなく ISO 全体を再構築する理由、前提条件、メニューの流れ、検証）は **[PATCH-CLONEZILLA.md](PATCH-CLONEZILLA.md)** に、使い方は **[ベアメタル復元マニュアル](docs/manual/BMR.md)** にあります。
 
 ### Windows GUI のビルド
 

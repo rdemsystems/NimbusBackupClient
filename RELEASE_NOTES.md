@@ -10,12 +10,12 @@ All files are on the [releases page](https://github.com/salvanza/salvanza_client
 
 | For | File |
 |---|---|
-| Windows | `Salvanza-<version>-x64.msi`: the app (`salvanza-gui.exe`), the background service (`salvanza-svc.exe`) and the command line (`salvanza-cli.exe`), in `C:\Program Files\Salvanza`. The branded installers (`NimbusBackup-<version>-x64.msi`, `EtitechBackup-<version>-x64.msi`) are the same build under another brand |
+| Windows | `Salvanza-<version>-windows-x64.msi` (2.0.0: `Salvanza-2.0.0-x64.msi`): the app (`salvanza-gui.exe`), the background service (`salvanza-svc.exe`) and the command line (`salvanza-cli.exe`), in `C:\Program Files\Salvanza`. The branded installers (`NimbusBackup-<version>-windows-x64.msi`, `EtitechBackup-<version>-windows-x64.msi`) are the same build under another brand |
 | Debian, Ubuntu, Mint | `salvanza_<version>_amd64.deb` |
 | Fedora | `salvanza-<version>-*.rpm` |
 | Arch | Built from [packaging/arch/PKGBUILD](packaging/arch/PKGBUILD) with `make pkgarch` |
-| Command line only | The per-platform `salvanza-cli` archives for Windows and Linux |
-| A machine to restore | `Salvanza-BMR-<version>.iso`, the bare-metal restore ISO |
+| Command line only | The per-platform archives, `salvanza-cli-<version>-<system>-<processor>` (for example `salvanza-cli-<version>-linux-x64.tar.gz`) |
+| A machine to restore | `Salvanza-BMR-<version>-x64.iso` (2.0.0: `Salvanza-BMR-2.0.0.iso`), the bare-metal restore ISO |
 
 When a release has no Linux package, build it with `make deb`, `make pkgfedora` or `make pkgarch` ([BUILD.md](BUILD.md)).
 

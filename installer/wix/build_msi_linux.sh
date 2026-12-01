@@ -4,6 +4,10 @@
 #
 # Usage: installer/wix/build_msi_linux.sh [output-dir] (default: dist/)
 #
+# Output: <Brand>-<version>-windows-x64.msi for each brand (Salvanza,
+# NimbusBackup, EtitechBackup); see WIN7 and ARCH below for the optional
+# windows7-x64 and windows7-x86 builds.
+#
 # Prerequisites:
 #   - Docker (everything else - GUI/SVC compilation AND wine/WiX - runs in
 #     containers; the host needs neither Go, Node, nor a working wine prefix)
@@ -22,7 +26,8 @@
 
 #
 # WIN7=1 builds the separate Windows 7 installers instead
-# (<Brand>-<version>-win7-x64.msi): the same app, service and command line,
+# (<Brand>-<version>-windows7-x64.msi, and the command line on its own as
+# salvanza-cli-<version>-windows7-x64.zip): the same app, service and command line,
 # compiled with go-legacy-win7, a community build of the same Go release with
 # the Windows 7 / Server 2008 R2 support that Go dropped in 1.21 put back. The
 # regular installers stay on the official Go. Its download is pinned and its
@@ -30,7 +35,8 @@
 # gui/build/bin. See docs/manual/GUI.md, "Windows 7".
 
 #
-# WIN7=1 ARCH=386 builds the 32-bit installers (<Brand>-<version>-win7-x86.msi)
+# WIN7=1 ARCH=386 builds the 32-bit installers (<Brand>-<version>-windows7-x86.msi
+# and salvanza-cli-<version>-windows7-x86.zip)
 # for 32-bit Windows 7, 8, 8.1 and 10, with the same toolchain: a 32-bit Windows
 # 10 can run them too, a 64-bit Windows refuses them (ProductBody.wxi). ARCH=386
 # implies WIN7=1. Binaries in gui/build/bin-win7-x86.
@@ -142,10 +148,11 @@ echo "==> Preparing build artifacts in $WORK"
 # The docker build must mount the WHOLE repo because gui/go.mod has
 # replace directives pointing to sibling directories (machinebackuplib, pbscommon, etc.)
 BIN_DIR="$ROOT/gui/build/bin"
-MSI_SUFFIX=""
+# The system part of the file names: <Brand>-<version>-<system>-<processor>.msi.
+MSI_OS="windows"
 if [ "$WIN7" = 1 ]; then
     BIN_DIR="$ROOT/gui/build/bin-win7"
-    MSI_SUFFIX="-win7"
+    MSI_OS="windows7"
 fi
 if [ "$ARCH" = 386 ]; then
     BIN_DIR="$ROOT/gui/build/bin-win7-x86"
@@ -456,10 +463,10 @@ for ENTRY in $BRANDS; do
         -ext WixUIExtension \
         -ext WixUtilExtension \
         -sval \
-        -out "Z:/out/${BRAND}-${VERSION}${MSI_SUFFIX}-${MSI_ARCH}.msi" \
+        -out "Z:/out/${BRAND}-${VERSION}-${MSI_OS}-${MSI_ARCH}.msi" \
         "Z:/work/installer/wix/${BRAND}.wixobj"
 
-    echo "    built $OUT_DIR/${BRAND}-${VERSION}${MSI_SUFFIX}-${MSI_ARCH}.msi"
+    echo "    built $OUT_DIR/${BRAND}-${VERSION}-${MSI_OS}-${MSI_ARCH}.msi"
 done
 
 # The wine containers run as root; hand the results back to the invoking user
@@ -468,13 +475,20 @@ docker run --rm -v "$WORK:/work" -v "$OUT_DIR:/out" --entrypoint chown \
     "$WINE_IMAGE" -R "$(id -u):$(id -g)" /work /out || true
 
 if [ "$WIN7" = 1 ]; then
-    # The command line on its own too, for a computer that only needs that.
-    if [ "$ARCH" = 386 ]; then
-        cp "$CLI_EXE" "$OUT_DIR/salvanza-cli-${VERSION}-win7-x86.exe"
+    # The command line on its own too, for a computer that only needs that,
+    # zipped like the regular salvanza-cli-<version>-windows-x64.zip.
+    CLI_ZIP="$OUT_DIR/salvanza-cli-${VERSION}-${MSI_OS}-${MSI_ARCH}.zip"
+    rm -f "$CLI_ZIP"
+    if command -v zip >/dev/null 2>&1; then
+        zip -j -q "$CLI_ZIP" "$CLI_EXE"
+    elif command -v python3 >/dev/null 2>&1; then
+        python3 -c 'import sys, zipfile, os; z = zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED); z.write(sys.argv[2], os.path.basename(sys.argv[2])); z.close()' "$CLI_ZIP" "$CLI_EXE"
     else
-        cp "$CLI_EXE" "$OUT_DIR/salvanza-cli-${VERSION}-win7.exe"
+        echo "error: neither zip nor python3 is installed, cannot make $CLI_ZIP" >&2
+        exit 1
     fi
+    echo "    built $CLI_ZIP"
 fi
 
 echo "==> All MSIs built in $OUT_DIR"
-ls -la "$OUT_DIR"/*"${MSI_SUFFIX}-${MSI_ARCH}".msi
+ls -la "$OUT_DIR"/*"-${MSI_OS}-${MSI_ARCH}".msi

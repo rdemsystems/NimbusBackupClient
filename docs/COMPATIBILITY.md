@@ -17,17 +17,17 @@ system.
 | Arch Linux (x86_64) | .pkg.tar.zst | Tested |
 | Devuan 5 (sysvinit, amd64) | .deb | The service tested; the app expected to work |
 | Alpine 3.23 (OpenRC), Slackware 15 (x86_64) | Service archive | The service and the command line tested; no app package |
-| Windows 7 SP1 (x64) | MSI, `-win7` build | Tested, best effort: a separate build ([Windows 7](manual/GUI.md#windows-7-a-separate-build-best-effort)); the app needs WebView2 Runtime 109 |
-| Windows 8 and 8.1, Server 2008 R2 and 2012 (R2) (x64) | MSI, `-win7` build | Expected to work with the Windows 7 build |
-| Windows 10 (32-bit) | MSI, `-win7-x86` build | Tested, best effort: the separate 32-bit build ([Windows 7](manual/GUI.md#windows-7-a-separate-build-best-effort)) |
-| Windows 7, 8 and 8.1 (32-bit) | MSI, `-win7-x86` build | Expected to work with the 32-bit build; the app needs WebView2 Runtime 109 for x86 |
+| Windows 7 SP1 (x64) | MSI, `windows7-x64` build | Tested, best effort: a separate build ([Windows 7](manual/GUI.md#windows-7-a-separate-build-best-effort)); the app needs WebView2 Runtime 109 |
+| Windows 8 and 8.1, Server 2008 R2 and 2012 (R2) (x64) | MSI, `windows7-x64` build | Expected to work with the Windows 7 build |
+| Windows 10 (32-bit) | MSI, `windows7-x86` build | Tested, best effort: the separate 32-bit build ([Windows 7](manual/GUI.md#windows-7-a-separate-build-best-effort)) |
+| Windows 7, 8 and 8.1 (32-bit) | MSI, `windows7-x86` build | Expected to work with the 32-bit build; the app needs WebView2 Runtime 109 for x86 |
 | Windows Vista, Server 2008, XP and 2003 | | Not supported: Go, which the client is built with, does not run there |
 | Windows on ARM | | No build |
 
 On Linux the app needs WebKitGTK, and polkit to connect to the service. The
 background service runs under systemd, SysV init, Slackware's rc.d or OpenRC.
 For a computer with no Salvanza package, the service archive
-(`salvanza-service-<version>-linux-<arch>.tar.gz`) installs the service and the
+(`salvanza-service-<version>-linux-x64.tar.gz` or `-linux-arm64.tar.gz`) installs the service and the
 command line with `install.sh`; see [Linux without a package](manual/GUI.md#linux-without-a-package-slackware-alpine-and-others)
 in the GUI manual. Without any service, the app still
 runs its Backup Sets itself while it is open.
@@ -46,7 +46,7 @@ A single file with nothing to install alongside it.
 | Linux (amd64, arm64) | Tested | Tested | elastio-snap or dattobd (not btrfs) |
 | FreeBSD, OpenBSD, NetBSD, Solaris (x86_64) | Tested in CI | Not available (Windows and Linux only) | None: files are read as they are |
 | macOS (Intel, Apple Silicon) | Expected to work | Not available (Windows and Linux only) | None: files are read as they are |
-| Windows (32-bit), `-win7-x86` build | Tested on Windows 10 | Tested on Windows 10 | VSS (on 32-bit Windows only) |
+| Windows (32-bit), `windows7-x86` build | Tested on Windows 10 | Tested on Windows 10 | VSS (on 32-bit Windows only) |
 | Other 32-bit systems | No build | | |
 
 What a folder backup keeps of each file besides its contents:

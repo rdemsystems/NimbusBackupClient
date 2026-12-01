@@ -17,9 +17,13 @@ on:
         required: true
         default: '3.3.3-37'
       clonezilla_arch:
-        description: 'Architecture (amd64 or i686)'
+        description: 'Processor: x64 (Salvanza-BMR-<version>-x64.iso), or x86 for the optional 32-bit ISO (-x86.iso, on Clonezilla 3.2.0-5 when the version is left at its default)'
         required: true
-        default: 'amd64'
+        default: 'x64'
+        type: choice
+        options:
+          - x64
+          - x86
 
 permissions:
   contents: read
@@ -45,7 +49,7 @@ jobs:
     with:
       clonezilla_version: ${{ inputs.clonezilla_version }}
       clonezilla_arch: ${{ inputs.clonezilla_arch }}
-      artifact_name: clonezilla-patched-iso
+      artifact_name: Salvanza-BMR-iso
 
   add-to-release:
     name: Add the ISO to the release
@@ -57,7 +61,7 @@ jobs:
       - name: Download the ISO
         uses: actions/download-artifact@v4
         with:
-          name: clonezilla-patched-iso
+          name: Salvanza-BMR-iso
           path: iso
 
       - name: Add the ISO to the release

@@ -1,8 +1,12 @@
-# GoReleaser configuration for the cross-platform CLI archives.
+# GoReleaser configuration for the cross-platform command line archives,
+# salvanza-cli-<version>-<system>-<processor>.<tar.gz|zip>: system windows,
+# linux, macos, freebsd, openbsd, netbsd or solaris, processor x64 or arm64
+# (the names every release file uses; see CHANGELOG 2.1.0).
 #
-# The Windows GUI + service MSIs are *not* built here: they come from
-# .github/workflows/build-and-release.yml, which uploads them to the same
-# GitHub release this file creates for the tag.
+# GoReleaser only builds them here. .github/workflows/build-and-release.yml
+# runs it (job "Command line archives") on every push, as a snapshot, and on a
+# v* tag puts the archives into the release with the MSIs, Linux packages and
+# ISO, under one SHA256SUMS.txt. So no checksum file and no release of its own.
 #
 # One program, salvanza-cli (./cli), with the subcommands backup-folder,
 # backup-disk and, on Linux, attach-nbd.
@@ -12,6 +16,8 @@
 # vim: set ts=2 sw=2 tw=0 fo=cnqoj
 
 version: 2
+
+project_name: salvanza-cli
 
 builds:
   - id: salvanza-cli
@@ -46,34 +52,34 @@ builds:
       - goos: solaris
         goarch: arm64
 
+# build-and-release.yml publishes the release, with every file in it.
 release:
-  # A tag with a prerelease suffix (e.g. v1.2.0-rc.1) publishes as a
-  # GitHub prerelease automatically.
-  prerelease: auto
-  # Text written on the release page by hand is never replaced. The release
-  # notes come from build-and-release.yml, which keeps hand-written text too.
-  mode: keep-existing
-
-universal_binaries:
-  - replace: true
+  disable: true
 
 archives:
   - formats: [tar.gz]
+    # salvanza-cli-2.1.0-linux-x64.tar.gz, salvanza-cli-2.1.0-macos-arm64.tar.gz,
+    # salvanza-cli-2.1.0-windows-x64.zip: no "v" before the version, macos
+    # rather than darwin, x64 / x86 / arm64 rather than Go's amd64 / 386 / arm64.
     name_template: >-
-      {{ .ProjectName }}_
-      {{- title .Os }}_
-      {{- if eq .Arch "amd64" }}x86_64
-      {{- else if eq .Arch "386" }}i386
+      salvanza-cli-{{ .Version }}-
+      {{- if eq .Os "darwin" }}macos{{ else }}{{ .Os }}{{ end }}-
+      {{- if eq .Arch "amd64" }}x64
+      {{- else if eq .Arch "386" }}x86
       {{- else }}{{ .Arch }}{{ end }}
       {{- if .Arm }}v{{ .Arm }}{{ end }}
     format_overrides:
       - goos: windows
         formats: [zip]
 
+# One checksum file for the whole release, SHA256SUMS.txt, is written by
+# build-and-release.yml over every file it publishes.
 checksum:
-  name_template: checksums.txt
+  disable: true
 snapshot:
-  version_template: "{{ incpatch .Version }}-next"
+  # A branch build is named like the MSIs and the ISO of the same run
+  # (<productVersion>-dev-<short sha>), passed in SALVANZA_VERSION.
+  version_template: '{{ if index .Env "SALVANZA_VERSION" }}{{ .Env.SALVANZA_VERSION }}{{ else }}{{ incpatch .Version }}-next{{ end }}'
 # No commit list as release text: build-and-release.yml writes the release
 # notes when nobody has written them by hand, and an empty text is how it
 # tells that nobody has.

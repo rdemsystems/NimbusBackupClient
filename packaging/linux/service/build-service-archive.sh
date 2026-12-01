@@ -1,5 +1,6 @@
 #!/bin/sh
-# build-service-archive.sh - builds salvanza-service-<version>-linux-<arch>.tar.gz:
+# build-service-archive.sh - builds salvanza-service-<version>-linux-<processor>.tar.gz
+# (x64 or arm64, the names every release file uses):
 # the background service and the command line for a Linux computer that has
 # no Salvanza package (Slackware, Alpine, Gentoo...), with install.sh and the
 # init scripts for systemd, SysV init, Slackware and OpenRC. Both programs are
@@ -17,10 +18,17 @@ ARCH=${2:-amd64}
 VERSION=${PBS_VERSION:-$(sed -n 's/.*"productVersion"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$ROOT/gui/wails.json" | head -n1)}
 [ -n "$VERSION" ] || { echo "error: no version" >&2; exit 1; }
 
+# The processor as the release file names say it: x64, x86, arm64.
+case "$ARCH" in
+    amd64) FILE_ARCH=x64 ;;
+    386) FILE_ARCH=x86 ;;
+    *) FILE_ARCH=$ARCH ;;
+esac
+
 NAME=salvanza
 TITLE="Salvanza for Proxmox Backup Server"
 EXE=/usr/libexec/$NAME/salvanza-svc
-DIR=$NAME-service-$VERSION-linux-$ARCH
+DIR=$NAME-service-$VERSION-linux-$FILE_ARCH
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT INT TERM
 mkdir -p "$WORK/$DIR/init" "$OUT"

@@ -58,7 +58,7 @@ Options:
 | `-WixDir <folder>` | `C:\Dev\tools\wix314`, then PATH. |
 | `-OutDir <folder>` | `installer\wix\out` (ignored by git). |
 
-The result is `installer\wix\out\Salvanza-<version>-x64.msi`. The script prints
+The result is `installer\wix\out\Salvanza-<version>-windows-x64.msi`. The script prints
 its size and SHA-256. It runs `candle -arch x64 -dProductVersion=<version>` on `Product.wxs`
 and `light` with the WixUI and WixUtil extensions. ICE61 is suppressed on purpose, because
 same-version upgrades are allowed.
@@ -71,7 +71,7 @@ As an administrator:
 
 ```powershell
 # Install silently and log
-msiexec /i .\out\Salvanza-2.0.0-x64.msi /qn /l*v install.log
+msiexec /i .\out\Salvanza-2.0.0-windows-x64.msi /qn /l*v install.log
 
 # Check the service
 Get-Service salvanza-svc | Select-Object Name, Status, StartType
@@ -102,8 +102,8 @@ Features (Salvanza for Proxmox Backup Server), no `ProxmoxBackupClientSVC` servi
 Remove:
 
 ```powershell
-msiexec /x .\out\Salvanza-2.0.0-x64.msi /qn                 # keeps the settings
-msiexec /x .\out\Salvanza-2.0.0-x64.msi /qn KEEP_CONFIG=0   # deletes them
+msiexec /x .\out\Salvanza-2.0.0-windows-x64.msi /qn                 # keeps the settings
+msiexec /x .\out\Salvanza-2.0.0-windows-x64.msi /qn KEEP_CONFIG=0   # deletes them
 ```
 
 Service logs are in `C:\ProgramData\Salvanza` (`service-service.log`,
@@ -111,7 +111,7 @@ Service logs are in `C:\ProgramData\Salvanza` (`service-service.log`,
 
 ## CI
 
-A local build with `build-msi.ps1` gives one MSI, `Salvanza-<version>-x64.msi`.
+A local build with `build-msi.ps1` gives one MSI, `Salvanza-<version>-windows-x64.msi`.
 
 `.github/workflows/build-and-release.yml` does not use `build-msi.ps1`. It installs the WiX
 Toolset with Chocolatey and runs `candle` and `light` itself, once per brand, giving one

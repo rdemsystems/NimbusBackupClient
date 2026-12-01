@@ -129,11 +129,11 @@ Samma handböcker finns inbyggda i appen (**Help** (hjälp), F1), så de fungera
 
 | Du har | Använd |
 |---|---|
-| Windows | **MSI-installationsprogrammet**, `Salvanza-<version>-x64.msi`. Det installerar appen, bakgrundstjänsten och `salvanza-cli` i `C:\Program Files\Salvanza`, lägger till den mappen i PATH, startar tjänsten och lägger till en post i Start-menyn. Installationsprogrammen med varumärke (`NimbusBackup-<version>-x64.msi`, `EtitechBackup-<version>-x64.msi`) är samma bygge under ett annat varumärke |
+| Windows | **MSI-installationsprogrammet**, `Salvanza-<version>-windows-x64.msi`. Det installerar appen, bakgrundstjänsten och `salvanza-cli` i `C:\Program Files\Salvanza`, lägger till den mappen i PATH, startar tjänsten och lägger till en post i Start-menyn. Installationsprogrammen med varumärke (`NimbusBackup-<version>-windows-x64.msi`, `EtitechBackup-<version>-windows-x64.msi`) är samma bygge under ett annat varumärke |
 | Debian, Ubuntu, Mint | `sudo apt install ./salvanza_<version>_amd64.deb` |
 | Fedora | `sudo dnf install ./salvanza-<version>-*.rpm` |
 | Arch | Paketet som byggs från [packaging/arch/PKGBUILD](packaging/arch/PKGBUILD) (`make pkgarch`) |
-| Slackware, Alpine och andra Linux utan paket | Tjänstearkivet `salvanza-service-<version>-linux-amd64.tar.gz`: bakgrundstjänsten och `salvanza-cli`, utan appen. Packa upp det och kör `sh install.sh` som root ([så här](docs/manual/GUI.md#linux-without-a-package-slackware-alpine-and-others)) |
+| Slackware, Alpine och andra Linux utan paket | Tjänstearkivet `salvanza-service-<version>-linux-x64.tar.gz`: bakgrundstjänsten och `salvanza-cli`, utan appen. Packa upp det och kör `sh install.sh` som root ([så här](docs/manual/GUI.md#linux-without-a-package-slackware-alpine-and-others)) |
 | Bara kommandoraden | `salvanza-cli`-arkiven per plattform |
 | En dator att återställa | ISO:n för bare metal-återställning ([handbok för bare metal-återställning](docs/manual/BMR.md#3-get-the-iso-and-make-the-boot-media)), eller bygg den själv ([nedan](#-bare-metal-restore-iso)) |
 
@@ -149,8 +149,8 @@ Linux-paketen installerar en menypost, **Salvanza for Proxmox Backup Server**, s
 Varje version har SHA-256-kontrollsummor (`SHA256SUMS.txt`, som också visas på versionssidan) och ett **signerat ursprungsintyg** (attestation): ett kryptografiskt bevis på att filen skapades av detta repositorys CI, från en exakt commit.
 
 ```powershell
-Get-FileHash .\Salvanza-<version>-x64.msi -Algorithm SHA256   # compare with SHA256SUMS.txt
-gh attestation verify .\Salvanza-<version>-x64.msi --repo salvanza/salvanza_client
+Get-FileHash .\Salvanza-<version>-windows-x64.msi -Algorithm SHA256   # compare with SHA256SUMS.txt
+gh attestation verify .\Salvanza-<version>-windows-x64.msi --repo salvanza/salvanza_client
 ```
 
 I Linux: `sha256sum -c SHA256SUMS.txt --ignore-missing`.
@@ -175,20 +175,20 @@ MSI-filen följer Windows Installers vanliga växel för tyst installation, plus
 
 ```powershell
 # Silent install with the defaults (service: Automatic + started)
-msiexec /i Salvanza-<version>-x64.msi /quiet
+msiexec /i Salvanza-<version>-windows-x64.msi /quiet
 
 # Silent install that installs the service but does NOT enable/autostart it
 # (created as Manual and left stopped)
-msiexec /i Salvanza-<version>-x64.msi /quiet SERVICEAUTOSTART=0
+msiexec /i Salvanza-<version>-windows-x64.msi /quiet SERVICEAUTOSTART=0
 
 # Silent install that also applies a settings file exported from another computer
-msiexec /i Salvanza-<version>-x64.msi /quiet CONFIGFILE="C:\Deploy\settings.json"
+msiexec /i Salvanza-<version>-windows-x64.msi /quiet CONFIGFILE="C:\Deploy\settings.json"
 
 # Custom directory + verbose install log
-msiexec /i Salvanza-<version>-x64.msi /quiet INSTALLFOLDER="D:\Apps\Salvanza" /L*v "C:\Temp\install.log"
+msiexec /i Salvanza-<version>-windows-x64.msi /quiet INSTALLFOLDER="D:\Apps\Salvanza" /L*v "C:\Temp\install.log"
 
 # Silent uninstall (KEEP_CONFIG=0 also purges %ProgramData%\Salvanza)
-msiexec /x Salvanza-<version>-x64.msi /quiet KEEP_CONFIG=0
+msiexec /x Salvanza-<version>-windows-x64.msi /quiet KEEP_CONFIG=0
 ```
 
 | Egenskap | Standard | Betydelse |
@@ -546,7 +546,7 @@ make deb          # .deb
 make pkgfedora    # .rpm (in Docker)
 make pkgarch      # Arch package (on Arch)
 make msi          # Windows MSIs on Linux (Docker + Wine + WiX), one per brand
-make clonezilla   # the bare-metal restore ISO, dist/Salvanza-BMR-<version>.iso
+make clonezilla   # the bare-metal restore ISO, dist/Salvanza-BMR-<version>-x64.iso
 ```
 
 Det byggda gränssnittet (`gui/frontend/dist`) är incheckat, så Node.js behövs bara för att ändra frontend-koden (`npm install` och `npm run build` i `gui/frontend`, eller `wails dev` för omladdning i realtid). Tester: `make test`.
@@ -579,7 +579,7 @@ En äldre konfiguration med en enda PBS migreras automatiskt till en server med 
   ./clonezilla-patch/ocs-pbs-nbd ./clonezilla-patch/ocs-pbs-bare-metal-restore
 ```
 
-`make clonezilla` hämtar den vanliga ISO:n, bygger `pbsnbd` och gör samma sak, och skriver `dist/Salvanza-BMR-<version>.iso`. Alla detaljer (varför ISO:n byggs om helt i stället för att bytas ut på plats, förutsättningar, menyflöde, verifiering) finns i **[PATCH-CLONEZILLA.md](PATCH-CLONEZILLA.md)**; hur den används, i **[handboken för bare metal-återställning](docs/manual/BMR.md)**.
+`make clonezilla` hämtar den vanliga ISO:n, bygger `pbsnbd` och gör samma sak, och skriver `dist/Salvanza-BMR-<version>-x64.iso`. Alla detaljer (varför ISO:n byggs om helt i stället för att bytas ut på plats, förutsättningar, menyflöde, verifiering) finns i **[PATCH-CLONEZILLA.md](PATCH-CLONEZILLA.md)**; hur den används, i **[handboken för bare metal-återställning](docs/manual/BMR.md)**.
 
 ### Bygga det grafiska gränssnittet för Windows
 

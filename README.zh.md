@@ -128,11 +128,11 @@ Salvanza 是 Proxmox Backup Client 的新名称，升级是自动完成的。安
 
 | 你的环境 | 使用 |
 |---|---|
-| Windows | **MSI 安装程序** `Salvanza-<version>-x64.msi`。它把应用、后台服务和 `salvanza-cli` 安装到 `C:\Program Files\Salvanza`，把该文件夹加入 PATH，启动服务，并添加“开始”菜单项。品牌版安装程序（`NimbusBackup-<version>-x64.msi`、`EtitechBackup-<version>-x64.msi`）是同一构建，只是品牌不同 |
+| Windows | **MSI 安装程序** `Salvanza-<version>-windows-x64.msi`。它把应用、后台服务和 `salvanza-cli` 安装到 `C:\Program Files\Salvanza`，把该文件夹加入 PATH，启动服务，并添加“开始”菜单项。品牌版安装程序（`NimbusBackup-<version>-windows-x64.msi`、`EtitechBackup-<version>-windows-x64.msi`）是同一构建，只是品牌不同 |
 | Debian、Ubuntu、Mint | `sudo apt install ./salvanza_<version>_amd64.deb` |
 | Fedora | `sudo dnf install ./salvanza-<version>-*.rpm` |
 | Arch | 由 [packaging/arch/PKGBUILD](packaging/arch/PKGBUILD) 构建的软件包（`make pkgarch`） |
-| Slackware、Alpine 等没有软件包的 Linux | 服务归档 `salvanza-service-<version>-linux-amd64.tar.gz`：后台服务和 `salvanza-cli`，不含应用。解压后以 root 运行 `sh install.sh`（[方法](docs/manual/GUI.md#linux-without-a-package-slackware-alpine-and-others)） |
+| Slackware、Alpine 等没有软件包的 Linux | 服务归档 `salvanza-service-<version>-linux-x64.tar.gz`：后台服务和 `salvanza-cli`，不含应用。解压后以 root 运行 `sh install.sh`（[方法](docs/manual/GUI.md#linux-without-a-package-slackware-alpine-and-others)） |
 | 只用命令行 | 各平台的 `salvanza-cli` 压缩包 |
 | 需要恢复的机器 | 裸机恢复 ISO（[裸机恢复手册](docs/manual/BMR.md#3-get-the-iso-and-make-the-boot-media)），或自行构建（[见下文](#-bare-metal-restore-iso)） |
 
@@ -148,8 +148,8 @@ Linux 软件包会安装一个菜单项 **Salvanza for Proxmox Backup Server**�
 每个版本都提供 SHA-256 校验和（`SHA256SUMS.txt`，也列在发布页面上）以及一份**已签名的来源证明（provenance attestation）**：它以密码学方式证明该文件是由本仓库的 CI 从某个确切的提交构建出来的。
 
 ```powershell
-Get-FileHash .\Salvanza-<version>-x64.msi -Algorithm SHA256   # compare with SHA256SUMS.txt
-gh attestation verify .\Salvanza-<version>-x64.msi --repo salvanza/salvanza_client
+Get-FileHash .\Salvanza-<version>-windows-x64.msi -Algorithm SHA256   # compare with SHA256SUMS.txt
+gh attestation verify .\Salvanza-<version>-windows-x64.msi --repo salvanza/salvanza_client
 ```
 
 在 Linux 上：`sha256sum -c SHA256SUMS.txt --ignore-missing`。
@@ -174,20 +174,20 @@ MSI 支持 Windows Installer 的标准静默安装参数，并为每项默认设
 
 ```powershell
 # Silent install with the defaults (service: Automatic + started)
-msiexec /i Salvanza-<version>-x64.msi /quiet
+msiexec /i Salvanza-<version>-windows-x64.msi /quiet
 
 # Silent install that installs the service but does NOT enable/autostart it
 # (created as Manual and left stopped)
-msiexec /i Salvanza-<version>-x64.msi /quiet SERVICEAUTOSTART=0
+msiexec /i Salvanza-<version>-windows-x64.msi /quiet SERVICEAUTOSTART=0
 
 # Silent install that also applies a settings file exported from another computer
-msiexec /i Salvanza-<version>-x64.msi /quiet CONFIGFILE="C:\Deploy\settings.json"
+msiexec /i Salvanza-<version>-windows-x64.msi /quiet CONFIGFILE="C:\Deploy\settings.json"
 
 # Custom directory + verbose install log
-msiexec /i Salvanza-<version>-x64.msi /quiet INSTALLFOLDER="D:\Apps\Salvanza" /L*v "C:\Temp\install.log"
+msiexec /i Salvanza-<version>-windows-x64.msi /quiet INSTALLFOLDER="D:\Apps\Salvanza" /L*v "C:\Temp\install.log"
 
 # Silent uninstall (KEEP_CONFIG=0 also purges %ProgramData%\Salvanza)
-msiexec /x Salvanza-<version>-x64.msi /quiet KEEP_CONFIG=0
+msiexec /x Salvanza-<version>-windows-x64.msi /quiet KEEP_CONFIG=0
 ```
 
 | 属性 | 默认值 | 含义 |
@@ -545,7 +545,7 @@ make deb          # .deb
 make pkgfedora    # .rpm (in Docker)
 make pkgarch      # Arch package (on Arch)
 make msi          # Windows MSIs on Linux (Docker + Wine + WiX), one per brand
-make clonezilla   # the bare-metal restore ISO, dist/Salvanza-BMR-<version>.iso
+make clonezilla   # the bare-metal restore ISO, dist/Salvanza-BMR-<version>-x64.iso
 ```
 
 构建好的前端（`gui/frontend/dist`）已提交到仓库，因此只有修改前端时才需要 Node.js（在 `gui/frontend` 中运行 `npm install` 和 `npm run build`，或用 `wails dev` 进行热重载）。测试：`make test`。
@@ -578,7 +578,7 @@ make clonezilla   # the bare-metal restore ISO, dist/Salvanza-BMR-<version>.iso
   ./clonezilla-patch/ocs-pbs-nbd ./clonezilla-patch/ocs-pbs-bare-metal-restore
 ```
 
-`make clonezilla` 会下载标准 ISO，构建 `pbsnbd`，并完成同样的操作，生成 `dist/Salvanza-BMR-<version>.iso`。完整细节（为什么要完整重建 ISO 而不是就地替换、前提条件、菜单流程、验证）见 **[PATCH-CLONEZILLA.md](PATCH-CLONEZILLA.md)**；使用方法见 **[裸机恢复手册](docs/manual/BMR.md)**。
+`make clonezilla` 会下载标准 ISO，构建 `pbsnbd`，并完成同样的操作，生成 `dist/Salvanza-BMR-<version>-x64.iso`。完整细节（为什么要完整重建 ISO 而不是就地替换、前提条件、菜单流程、验证）见 **[PATCH-CLONEZILLA.md](PATCH-CLONEZILLA.md)**；使用方法见 **[裸机恢复手册](docs/manual/BMR.md)**。
 
 ### 构建 Windows GUI
 

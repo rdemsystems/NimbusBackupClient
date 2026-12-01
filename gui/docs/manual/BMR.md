@@ -46,10 +46,10 @@ A bare-metal restore needs a **machine** backup: a Backup Set or one-off backup 
 
 The ISO is a Clonezilla Live image with this project's restore tools added.
 
-1. Download `Salvanza-BMR-<version>.iso` from the [releases page](https://github.com/salvanza/salvanza_client/releases). In the GUI, **Tools > Download Bare Metal Restore ISO…** opens that page. Each release now has its own ISO, built with the rest of the release; an older release that did not change the ISO links to the one from an earlier release.
+1. Download `Salvanza-BMR-<version>-x64.iso` from the [releases page](https://github.com/salvanza/salvanza_client/releases). In the GUI, **Tools > Download Bare Metal Restore ISO…** opens that page. Each release now has its own ISO, built with the rest of the release; an older release that did not change the ISO links to the one from an earlier release.
 2. Check it against that release's `SHA256SUMS.txt`.
 3. Write it to a USB stick (everything on the stick is erased):
-   * Linux: `sudo dd if=Salvanza-BMR-<version>.iso of=/dev/sdX bs=4M conv=fsync status=progress`
+   * Linux: `sudo dd if=Salvanza-BMR-<version>-x64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
    * Windows: a tool that writes the image as is, for example Rufus in "DD Image" mode, or balenaEtcher.
 
    Or burn it to a DVD, or attach it to a VM as a CD.
@@ -59,7 +59,7 @@ The ISO is a Clonezilla Live image with this project's restore tools added.
 Writing the ISO as above gives the whole stick to one image. [Ventoy](https://www.ventoy.net) is a better way to keep a recovery stick: it prepares the stick once, and from then on you simply **copy ISO files onto it** like ordinary files. At boot Ventoy shows a menu of every ISO on the stick, so one stick can carry this restore ISO next to a Windows installer, a Linux live system, memtest and so on. Updating to a newer restore ISO is a matter of copying the new file over.
 
 1. Download Ventoy from [ventoy.net](https://www.ventoy.net) and install it to the stick: **Ventoy2Disk.exe** on Windows, `Ventoy2Disk.sh` or VentoyGUI on Linux. This erases the stick once.
-2. Copy `Salvanza-BMR-<version>.iso` onto the stick's large data partition (it shows up as a normal drive). Do not unpack it.
+2. Copy `Salvanza-BMR-<version>-x64.iso` onto the stick's large data partition (it shows up as a normal drive). Do not unpack it.
 3. Boot from the stick and pick the ISO in Ventoy's menu, then carry on as in [section 4](#4-automated-restore-step-by-step).
 
 Ventoy starts on legacy BIOS and UEFI machines. With Secure Boot on, its first start asks you to enrol Ventoy's key once (follow its on-screen steps), or turn Secure Boot off for the restore.
@@ -468,7 +468,7 @@ The file is written by `salvanza-cli server-details`. A protected file is encryp
 
 ## 12. The 32-bit ISO, for computers without 64-bit support
 
-Some older computers, such as many with a Pentium 4, Pentium M, Celeron M, early Atom or Athlon XP, have a processor that cannot run 64-bit programs. The ISO above does not start on them ("This kernel requires an x86-64 CPU"). For these there is a separate 32-bit ISO, `Salvanza-BMR-<version>-i686.iso`, with the same two wizards: the restore wizard ([section 4](#4-automated-restore-step-by-step)), including onto a smaller disk ([section 8](#8-restoring-onto-a-smaller-disk)), the Full Computer Backup Wizard ([section 10](#10-backing-up-a-whole-computer-from-the-iso)) and the server details on a USB stick ([section 11](#11-server-details-on-a-usb-stick)). A computer with Windows XP and a 64-bit-capable processor can use either ISO; the 64-bit one is the better choice there.
+Some older computers, such as many with a Pentium 4, Pentium M, Celeron M, early Atom or Athlon XP, have a processor that cannot run 64-bit programs. The ISO above does not start on them ("This kernel requires an x86-64 CPU"). For these there is a separate 32-bit ISO, `Salvanza-BMR-<version>-x86.iso`, with the same two wizards: the restore wizard ([section 4](#4-automated-restore-step-by-step)), including onto a smaller disk ([section 8](#8-restoring-onto-a-smaller-disk)), the Full Computer Backup Wizard ([section 10](#10-backing-up-a-whole-computer-from-the-iso)) and the server details on a USB stick ([section 11](#11-server-details-on-a-usb-stick)). A computer with Windows XP and a 64-bit-capable processor can use either ISO; the 64-bit one is the better choice there.
 
 Things to know:
 
@@ -481,4 +481,4 @@ Things to know:
 
 Tested on a VM whose processor has no 64-bit support, with 1 GB of memory and BIOS: Windows XP backed up with the Full Computer Backup Wizard (16 GiB disk, 1 min 24 s), then restored onto a 12 GiB disk (the copy took 9 minutes) and onto a 16 GiB disk (2 to 3 minutes), each started to its logon screen; server details loaded from a stick with a password and saved to one. The 64-bit ISO, started on the same VM, stops with "This kernel requires an x86-64 CPU".
 
-It is not part of every release: it is built when asked for, by `make clonezilla-i686`, or by running the "Build Bare Metal Restore ISO" workflow by hand with the architecture **i686**. Ask on the project's issues page if you need one and cannot build it.
+It is not part of every release: it is built when asked for, by `make clonezilla-x86`, or by running the "Build Bare Metal Restore ISO" workflow by hand with the processor **x86** (the ISO is in the run's artifact `Salvanza-BMR-x86`). Ask on the project's issues page if you need one and cannot build it.

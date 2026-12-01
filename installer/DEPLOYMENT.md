@@ -83,7 +83,7 @@ Not in the file:
 ### Commands
 
 ```powershell
-msiexec /i Salvanza-2.0.0-x64.msi /qn CONFIGFILE="\\server\deploy\salvanza-settings.json" /l*v C:\Windows\Temp\salvanza-install.log
+msiexec /i Salvanza-2.1.0-windows-x64.msi /qn CONFIGFILE="\\server\deploy\salvanza-settings.json" /l*v C:\Windows\Temp\salvanza-install.log
 ```
 
 Give the full path: a relative one is not found. The install runs as SYSTEM under GPO and
@@ -111,19 +111,19 @@ Run as an administrator, or as SYSTEM (GPO, Intune).
 
 ```powershell
 # Install or upgrade
-msiexec /i Salvanza-2.0.0-x64.msi /qn /norestart /l*v C:\Windows\Temp\salvanza-install.log
+msiexec /i Salvanza-2.1.0-windows-x64.msi /qn /norestart /l*v C:\Windows\Temp\salvanza-install.log
 
 # With the sign-in Run entry (the app starts in the tray for every user)
-msiexec /i Salvanza-2.0.0-x64.msi /qn AUTOSTART=1
+msiexec /i Salvanza-2.1.0-windows-x64.msi /qn AUTOSTART=1
 
 # Other install folder
-msiexec /i Salvanza-2.0.0-x64.msi /qn INSTALLFOLDER="D:\Apps\Salvanza"
+msiexec /i Salvanza-2.1.0-windows-x64.msi /qn INSTALLFOLDER="D:\Apps\Salvanza"
 
 # Remove, keeping C:\ProgramData\Salvanza
-msiexec /x Salvanza-2.0.0-x64.msi /qn
+msiexec /x Salvanza-2.1.0-windows-x64.msi /qn
 
 # Remove and delete the settings
-msiexec /x Salvanza-2.0.0-x64.msi /qn KEEP_CONFIG=0
+msiexec /x Salvanza-2.1.0-windows-x64.msi /qn KEEP_CONFIG=0
 ```
 
 The app does not start at sign-in unless asked: the service runs the schedules either
@@ -153,7 +153,7 @@ an option such as `AUTOSTART=1`, use a transform (.mst) made with Orca or a simi
 Add it as a Line-of-business app (the MSI as is) or as a Win32 app (packed with the
 Win32 Content Prep Tool), with:
 
-- Install: `msiexec /i Salvanza-2.0.0-x64.msi /qn`
+- Install: `msiexec /i Salvanza-2.1.0-windows-x64.msi /qn`
 - Uninstall: `msiexec /x {ProductCode} /qn`
 - Detection: the MSI product code, or the file
   `C:\Program Files\Salvanza\salvanza-svc.exe`.

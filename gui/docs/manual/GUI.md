@@ -40,7 +40,7 @@ The GUI backs up Windows and Linux computers to a Proxmox Backup Server (PBS) an
 
 ### Windows
 
-Each release on the [releases page](https://github.com/salvanza/salvanza_client/releases) has the installer, `Salvanza-<version>-x64.msi` (a branded build has its own, such as `NimbusBackup-<version>-x64.msi`). Check it against `SHA256SUMS.txt`:
+Each release on the [releases page](https://github.com/salvanza/salvanza_client/releases) has the installer, `Salvanza-<version>-windows-x64.msi` (a branded build has its own, such as `NimbusBackup-<version>-windows-x64.msi`). Check it against `SHA256SUMS.txt`:
 
 ```powershell
 Get-FileHash .\<downloaded file> -Algorithm SHA256
@@ -58,7 +58,7 @@ Only one copy of the GUI runs at a time on Windows. Starting it again brings the
 
 #### Windows 7 (a separate build, best effort)
 
-Go, which Salvanza is written in, stopped running on Windows 7, 8 and Server 2008 R2 and 2012 with Go 1.21. For those systems there is a separate build, `Salvanza-<version>-win7-x64.msi` (and the command line alone, `salvanza-cli-<version>-win7.exe`), made from the same source with [go-legacy-win7](https://github.com/thongtech/go-legacy-win7), a community build of the same Go release with that support put back. Everything else is the regular installer: the app, the background service and the command line, installed the same way.
+Go, which Salvanza is written in, stopped running on Windows 7, 8 and Server 2008 R2 and 2012 with Go 1.21. For those systems there is a separate build, `Salvanza-<version>-windows7-x64.msi` (and the command line alone, `salvanza-cli-<version>-windows7-x64.zip`), made from the same source with [go-legacy-win7](https://github.com/thongtech/go-legacy-win7), a community build of the same Go release with that support put back. Everything else is the regular installer: the app, the background service and the command line, installed the same way.
 
 * **Best effort.** It is tested on Windows 7 Professional SP1 (64-bit, with no updates beyond SP1): the installer, the background service, folder backups with shadow copies (VSS), encrypted backups and restores, Undelete, Roll back, the command line, the text-mode window and the app. It is not the main build: a problem that only shows there may wait for a later release. Windows 7 itself has had no security updates since January 2020 (2023 with the paid extended updates); keep such a computer off the open internet.
 * **The app needs the WebView2 Runtime, version 109**, the last one for Windows 7 (January 2023). Microsoft's current WebView2 installer no longer starts on Windows 7 (error 0x8007007F). Version 109 is in the [Microsoft Update Catalog](https://www.catalog.update.microsoft.com/Search.aspx?q=webview2%20109): download "Microsoft Edge-WebView2 Runtime Version 109 Update for x64 based Editions (Build 109.0.1518.140)" and run it from a command prompt opened as administrator:
@@ -67,7 +67,7 @@ Go, which Salvanza is written in, stopped running on Windows 7, 8 and Server 200
   ```
   It installs in a minute or two (it then tries to reach Microsoft's update service, which is no longer there for Windows 7; that does no harm). The background service, the scheduled backups and the command line (with `salvanza-cli tui`, the text-mode window) work without it; only the app's window needs it.
 * Install it only on Windows 7, 8 and 8.1, Server 2008 R2 and 2012 (R2). On Windows 10 and later use the regular installer, which follows Go's own security fixes first.
-* **32-bit Windows** has its own installer from the same build, `Salvanza-<version>-win7-x86.msi` (and `salvanza-cli-<version>-win7-x86.exe`), for 32-bit Windows 7, 8, 8.1 and 10: the regular installers are 64-bit only. Like the 64-bit Windows 7 build it is optional and best effort, built when wanted (`make msi-win7-x86`) rather than with every release. On 64-bit Windows it refuses to install and says to use the 64-bit installer: Windows makes shadow copies (VSS) only for 64-bit programs there, so a 32-bit copy could not back up open files. For the app, 32-bit Windows 7 needs the WebView2 Runtime 109 "for x86 based Editions" from the same catalog page.
+* **32-bit Windows** has its own installer from the same build, `Salvanza-<version>-windows7-x86.msi` (and `salvanza-cli-<version>-windows7-x86.zip`), for 32-bit Windows 7, 8, 8.1 and 10: the regular installers are 64-bit only. Like the 64-bit Windows 7 build it is optional and best effort, built when wanted (`make msi-win7-x86`) rather than with every release. On 64-bit Windows it refuses to install and says to use the 64-bit installer: Windows makes shadow copies (VSS) only for 64-bit programs there, so a 32-bit copy could not back up open files. For the app, 32-bit Windows 7 needs the WebView2 Runtime 109 "for x86 based Editions" from the same catalog page.
 * **Symbols such as ✅ and ⭐ show as empty boxes** until Windows 7 has Microsoft's update [KB2729094](https://www.catalog.update.microsoft.com/Search.aspx?q=KB2729094) (a newer Segoe UI Symbol font; "Update for Windows 7 for x64-based Systems", then restart). With it they show in black and white. The pause symbol on a running backup's Pause button stays a box: it is newer than any font for Windows 7. The buttons work all the same.
 
 ### Linux
@@ -80,14 +80,14 @@ The app needs the WebKitGTK runtime that Wails programs use; most desktop distri
 
 Slackware, Alpine, Gentoo, Void and other Linux systems have no Salvanza package. For them each release has the **service archive**: the background service and the command line, with a script that installs them. It has no app: you set up servers and Backup Sets in the [text-mode window](TUI.md), and the service runs them. Both programs are static, so the same archive works with glibc (Slackware) and musl (Alpine).
 
-1. From the [releases page](https://github.com/salvanza/salvanza_client/releases), download `salvanza-service-<version>-linux-amd64.tar.gz` (or `-linux-arm64.tar.gz` for 64-bit ARM) and check it against `SHA256SUMS.txt`:
+1. From the [releases page](https://github.com/salvanza/salvanza_client/releases), download `salvanza-service-<version>-linux-x64.tar.gz` (or `-linux-arm64.tar.gz` for 64-bit ARM) and check it against `SHA256SUMS.txt`:
    ```
-   sha256sum salvanza-service-<version>-linux-amd64.tar.gz
+   sha256sum salvanza-service-<version>-linux-x64.tar.gz
    ```
 2. Unpack it and, as root, run its install script:
    ```
-   tar xzf salvanza-service-<version>-linux-amd64.tar.gz
-   cd salvanza-service-<version>-linux-amd64
+   tar xzf salvanza-service-<version>-linux-x64.tar.gz
+   cd salvanza-service-<version>-linux-x64
    sh install.sh
    ```
    It puts the service in `/usr/libexec/salvanza/salvanza-svc` and the command line in `/usr/bin/salvanza-cli`, then sets the service up to start with the computer, for the service manager it finds, and starts it:

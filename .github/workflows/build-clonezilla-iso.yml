@@ -1,7 +1,8 @@
 name: Build Bare Metal Restore ISO
 
-# Builds the bare-metal restore ISO, Salvanza-BMR-<version>.iso, and uploads
-# it as an artifact. Two ways in:
+# Builds the bare-metal restore ISO, Salvanza-BMR-<version>-x64.iso (or the
+# optional 32-bit Salvanza-BMR-<version>-x86.iso), and uploads it as an
+# artifact named Salvanza-BMR-x64 or Salvanza-BMR-x86. Two ways in:
 #   - Build and Release (build-and-release.yml) calls it: on every v* tag, so
 #     the ISO ships with the release like the MSIs and packages, and on a
 #     branch push or pull request that changes what goes into the ISO.
@@ -20,17 +21,17 @@ on:
         required: false
         default: '3.3.3-37'
       clonezilla_arch:
-        description: 'Architecture: amd64, or i686 for the 32-bit ISO (built on Clonezilla 3.2.0-5, its last 32-bit release, when clonezilla_version is left at the amd64 default)'
+        description: 'Processor: x64, or x86 for the 32-bit ISO (built on Clonezilla 3.2.0-5, its last 32-bit release, when clonezilla_version is left at the x64 default). amd64 and i686 are taken too.'
         type: string
         required: false
-        default: 'amd64'
+        default: 'x64'
       patch_dir:
         description: 'Patch directory (relative to repo root)'
         type: string
         required: false
         default: 'clonezilla-patch'
       version:
-        description: 'Version in the file name, Salvanza-BMR-<version>.iso (empty: the version from gui/wails.json)'
+        description: 'Version in the file name, Salvanza-BMR-<version>-<x64|x86>.iso (empty: the version from gui/wails.json)'
         type: string
         required: false
         default: ''
@@ -40,10 +41,10 @@ on:
         required: false
         default: ''
       artifact_name:
-        description: 'Name of the uploaded artifact'
+        description: 'Name of the uploaded artifact (empty: Salvanza-BMR-x64 or Salvanza-BMR-x86)'
         type: string
         required: false
-        default: 'clonezilla-patched-iso'
+        default: ''
     outputs:
       iso_name:
         description: 'File name of the ISO in the artifact'
@@ -55,19 +56,19 @@ on:
         required: true
         default: '3.3.3-37'
       clonezilla_arch:
-        description: 'Architecture: amd64, or i686 for the 32-bit ISO (with the default version, Clonezilla 3.2.0-5 is used, its last 32-bit release)'
+        description: 'Processor: x64, or x86 for the optional 32-bit ISO (with the default version, Clonezilla 3.2.0-5 is used, its last 32-bit release)'
         required: true
-        default: 'amd64'
+        default: 'x64'
         type: choice
         options:
-          - amd64
-          - i686
+          - x64
+          - x86
       patch_dir:
         description: 'Patch directory (relative to repo root)'
         required: false
         default: 'clonezilla-patch'
       output_name:
-        description: 'Output ISO filename (empty: Salvanza-BMR-<version>.iso, the version from gui/wails.json)'
+        description: 'Output ISO filename (empty: Salvanza-BMR-<version>-<x64|x86>.iso, the version from gui/wails.json)'
         required: false
         default: ''
 
@@ -86,9 +87,9 @@ jobs:
       # artifact_name or version input, and an emptied patch_dir would build
       # an ISO without the restore scripts.
       CLONEZILLA_VER: ${{ inputs.clonezilla_version }}
-      CLONEZILLA_ARCH: ${{ inputs.clonezilla_arch }}
+      ISO_ARCH_INPUT: ${{ inputs.clonezilla_arch }}
       PATCH_SRC: ${{ inputs.patch_dir || 'clonezilla-patch' }}
-      ARTIFACT_NAME: ${{ inputs.artifact_name || 'clonezilla-patched-iso' }}
+      ARTIFACT_NAME_INPUT: ${{ inputs.artifact_name }}
       STOCK_DIR: clonezilla-cache
 
     steps:
@@ -101,30 +102,35 @@ jobs:
           go-version: '1.25'
           cache-dependency-path: "**/go.sum"
 
-      # amd64, or i686 for the 32-bit ISO: Clonezilla's last 32-bit release is
-      # 3.2.0-5 (from 3.2.0-8 on it is amd64 only), so an i686 build left at
-      # the amd64 default version uses that, with 32-bit helpers and its own
-      # known SHA-256 (keep in step with the Makefile).
+      # x64, or x86 for the 32-bit ISO: Clonezilla's last 32-bit release is
+      # 3.2.0-5 (from 3.2.0-8 on it is amd64 only), so an x86 build left at
+      # the x64 default version uses that, with 32-bit helpers and its own
+      # known SHA-256 (keep in step with the Makefile). The processor is named
+      # x64 or x86 in the file and artifact names, as every release file is;
+      # Clonezilla's own names, amd64 and i686, are accepted too and used for
+      # its download.
       - name: Clonezilla version and architecture
         run: |
           ver="$CLONEZILLA_VER"
-          case "$CLONEZILLA_ARCH" in
-            amd64) goarch=amd64; suffix=""; sha="" ;;
-            i686)
-              goarch=386; suffix="-i686"
+          case "$ISO_ARCH_INPUT" in
+            x64|amd64) cz_arch=amd64; goarch=amd64; proc=x64; sha="" ;;
+            x86|i686)
+              cz_arch=i686; goarch=386; proc=x86
               [ "$ver" = "3.3.3-37" ] && ver=3.2.0-5
               sha=""
               [ "$ver" = "3.2.0-5" ] && sha=6361384bf0d6a71341b53e106f2b3247b57abcfab6b5b0a8eea33a34c5927113
               ;;
-            *) echo "clonezilla_arch must be amd64 or i686, not $CLONEZILLA_ARCH" >&2; exit 1 ;;
+            *) echo "clonezilla_arch must be x64 or x86, not $ISO_ARCH_INPUT" >&2; exit 1 ;;
           esac
           {
             echo "CZ_VER=$ver"
+            echo "CZ_ARCH=$cz_arch"
             echo "ISO_GOARCH=$goarch"
-            echo "ISO_SUFFIX=$suffix"
+            echo "ISO_SUFFIX=-$proc"
             echo "STOCK_SHA256=$sha"
+            echo "ARTIFACT_NAME=${ARTIFACT_NAME_INPUT:-Salvanza-BMR-$proc}"
           } >> "$GITHUB_ENV"
-          echo "Clonezilla $ver-$CLONEZILLA_ARCH, helpers GOARCH=$goarch"
+          echo "Clonezilla $ver-$cz_arch, helpers GOARCH=$goarch, ISO ...-$proc.iso"
 
       - name: ISO file name
         id: iso
@@ -166,7 +172,7 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: ${{ env.STOCK_DIR }}
-          key: clonezilla-live-${{ env.CZ_VER }}-${{ inputs.clonezilla_arch }}
+          key: clonezilla-live-${{ env.CZ_VER }}-${{ env.CZ_ARCH }}
 
       - name: Download Clonezilla ISO
         if: steps.stock-cache.outputs.cache-hit != 'true'
@@ -174,7 +180,7 @@ jobs:
           mkdir -p "$STOCK_DIR"
           # osdn.net (the upstream default) no longer resolves; the official
           # releases are mirrored on SourceForge under clonezilla_live_stable.
-          ISO_URL="https://downloads.sourceforge.net/project/clonezilla/clonezilla_live_stable/${CZ_VER}/clonezilla-live-${CZ_VER}-${CLONEZILLA_ARCH}.iso"
+          ISO_URL="https://downloads.sourceforge.net/project/clonezilla/clonezilla_live_stable/${CZ_VER}/clonezilla-live-${CZ_VER}-${CZ_ARCH}.iso"
           echo "Downloading $ISO_URL"
           curl -fL --retry 3 -o "$STOCK_DIR/clonezilla-live.iso" "$ISO_URL"
           # The download's own SHA-256 goes into the cache with it, so a later
@@ -193,8 +199,8 @@ jobs:
           # SourceForge does not publish a checksum file: verify only if the
           # upstream sha256sum.txt happens to be reachable (it lives on osdn.net).
           if curl -fsSL --retry 1 "https://osdn.net/projects/clonezilla/downloads/79926/sha256sum.txt" -o sha256sum.txt; then
-            grep "clonezilla-live-${CZ_VER}-${CLONEZILLA_ARCH}.iso" sha256sum.txt \
-              | sed "s|clonezilla-live-${CZ_VER}-${CLONEZILLA_ARCH}.iso|$STOCK_DIR/clonezilla-live.iso|" \
+            grep "clonezilla-live-${CZ_VER}-${CZ_ARCH}.iso" sha256sum.txt \
+              | sed "s|clonezilla-live-${CZ_VER}-${CZ_ARCH}.iso|$STOCK_DIR/clonezilla-live.iso|" \
               | sha256sum -c -
           else
             echo "warning: sha256sum.txt unreachable, skipping checksum verification" >&2

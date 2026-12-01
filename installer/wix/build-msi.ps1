@@ -1,5 +1,5 @@
 <#
-Builds a Windows installer (Salvanza-<version>-x64.msi, or a brand's) from the
+Builds a Windows installer (Salvanza-<version>-windows-x64.msi, or a brand's) from the
 programs in gui\build\bin: the app, the service and the command line. Build
 those first: wails build (salvanza-gui.exe), go build -tags service -o
 gui\build\bin\salvanza-svc.exe ./gui, and go build -o
@@ -57,7 +57,7 @@ $company = if ($Brand -eq 'Salvanza') { 'Salvanza' } else { $titles[$Brand] }
 
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 $obj = Join-Path $OutDir "$Brand.wixobj"
-$msi = Join-Path $OutDir "$Brand-$Version-x64.msi"
+$msi = Join-Path $OutDir "$Brand-$Version-windows-x64.msi"
 Push-Location $here
 try {
     & $candle -nologo -arch x64 "-dProductVersion=$Version" -ext WixUIExtension -ext WixUtilExtension -out $obj $wxs

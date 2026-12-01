@@ -221,6 +221,57 @@ jobs:
           name: cli-${{ runner.os }}
           path: dist/salvanza-cli*
 
+  # The command line archives that go into the release,
+  # salvanza-cli-<version>-<system>-<processor>.<tar.gz|zip> for Windows,
+  # Linux, macOS, FreeBSD, OpenBSD, NetBSD and Solaris, built by GoReleaser
+  # (.goreleaser.yaml). Every push builds them as a snapshot named like the
+  # run's MSIs (<productVersion>-dev-<short sha>), so a broken archive shows
+  # before release day; a v* tag builds them for the release job, which
+  # publishes them with everything else under one SHA256SUMS.txt.
+  cli-archives:
+    name: Command line archives
+    needs: [security, test]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # GoReleaser reads the version from the tag.
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: cli/go.mod
+          check-latest: true
+          cache-dependency-path: "**/go.sum"
+
+      - name: Version of a branch build
+        if: github.ref_type != 'tag'
+        run: |
+          base=$(sed -n 's/.*"productVersion"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' gui/wails.json)
+          echo "SALVANZA_VERSION=${base}-dev-${GITHUB_SHA:0:7}" >> "$GITHUB_ENV"
+
+      - name: Build the archives
+        uses: goreleaser/goreleaser-action@v5
+        with:
+          # Pinned to the v2 major: the config (.goreleaser.yaml) is schema v2,
+          # which goreleaser < v2.19 accepted but newer majors change again.
+          version: "~> v2.19"
+          # It never publishes (.goreleaser.yaml: release disabled): a tag
+          # builds the release's archives, anything else a snapshot.
+          args: release --clean ${{ github.ref_type == 'tag' && '--skip=publish' || '--snapshot' }}
+
+      - name: List the archives
+        run: ls -l dist/*.tar.gz dist/*.zip
+
+      - name: Upload the archives
+        uses: actions/upload-artifact@v6
+        with:
+          name: salvanza-cli-archives
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+          if-no-files-found: error
+
   # Build GUI (Windows only for now)
   build-gui:
     name: Build GUI
@@ -408,9 +459,11 @@ jobs:
 
             candle.exe "-dProductVersion=$version" $wxs -ext WixUIExtension -ext WixUtilExtension -out "$brand.wixobj"
             if ($LASTEXITCODE -ne 0) { throw "candle failed for $brand (exit $LASTEXITCODE)" }
-            light.exe "$brand.wixobj" -ext WixUIExtension -ext WixUtilExtension -sval -out (Join-Path $dist "$brand-$fileVersion-x64.msi")
+            # <Brand>-<version>-windows-x64.msi, the names every release file
+            # uses (<name>-<version>-<system>-<processor>).
+            light.exe "$brand.wixobj" -ext WixUIExtension -ext WixUtilExtension -sval -out (Join-Path $dist "$brand-$fileVersion-windows-x64.msi")
             if ($LASTEXITCODE -ne 0) { throw "light failed for $brand (exit $LASTEXITCODE)" }
-            Write-Host "==> $brand-$fileVersion-x64.msi"
+            Write-Host "==> $brand-$fileVersion-windows-x64.msi"
           }
 
           Get-ChildItem $dist -Filter *.msi | Format-Table Name, Length
@@ -555,10 +608,11 @@ jobs:
           fi
           echo "build=$build" >> "$GITHUB_OUTPUT"
 
-  # The bare-metal restore ISO, Salvanza-BMR-<version>.iso, built by the same
-  # workflow as a build by hand. The artifact's name puts it in its own folder
-  # when the release job downloads every artifact, from where it is copied into
-  # release/ with the rest.
+  # The bare-metal restore ISO, Salvanza-BMR-<version>-x64.iso, built by the
+  # same workflow as a build by hand. The artifact's name puts it in its own
+  # folder when the release job downloads every artifact, from where it is
+  # copied into release/ with the rest. The optional 32-bit ISO (-x86) is not
+  # built here: run "Build Bare Metal Restore ISO" by hand with x86.
   build-iso:
     name: Build Bare Metal Restore ISO
     needs: iso-changes
@@ -568,7 +622,7 @@ jobs:
     uses: ./.github/workflows/build-clonezilla-iso.yml
     with:
       version: ${{ needs.iso-changes.outputs.version }}
-      artifact_name: salvanza-bmr-iso
+      artifact_name: Salvanza-BMR-x64
 
   # Create release on tag
   release:
@@ -582,11 +636,12 @@ jobs:
       !cancelled()
       && startsWith(github.ref, 'refs/tags/v')
       && needs.build-cli.result == 'success'
+      && needs.cli-archives.result == 'success'
       && needs.build-gui.result == 'success'
       && needs.build-linux.result == 'success'
       && needs.iso-changes.result == 'success'
       && (needs.build-iso.result == 'success' || needs.build-iso.result == 'skipped')
-    needs: [build-cli, build-gui, build-linux, iso-changes, build-iso]
+    needs: [build-cli, cli-archives, build-gui, build-linux, iso-changes, build-iso]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -612,21 +667,16 @@ jobs:
         id: version
         run: echo "VERSION=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
 
+      # Every file is named <name>-<version>-<system>-<processor> (x64, x86,
+      # arm64), except the .deb, .rpm and Arch packages, which keep the names
+      # their package tools give them (amd64, x86_64, aarch64).
       - name: Create release archives
         run: |
           mkdir -p release
 
-          # CLI Windows
-          cd artifacts/cli-Windows && zip ../../release/salvanza-cli-${{ steps.version.outputs.VERSION }}-windows.zip *
-          cd ../..
-
-          # CLI Linux
-          cd artifacts/cli-Linux && tar -czf ../../release/salvanza-cli-${{ steps.version.outputs.VERSION }}-linux.tar.gz *
-          cd ../..
-
-          # CLI macOS
-          cd artifacts/cli-macOS && tar -czf ../../release/salvanza-cli-${{ steps.version.outputs.VERSION }}-macos.tar.gz *
-          cd ../..
+          # The command line archives from GoReleaser (job cli-archives):
+          # salvanza-cli-<version>-<system>-<processor>.<tar.gz|zip>.
+          cp artifacts/salvanza-cli-archives/* release/
 
           # GUI Windows - one version-stamped MSI per brand, and nothing else:
           # the release ships no stand-alone .exe (the MSI installs it under
@@ -642,8 +692,10 @@ jobs:
           # The bare-metal restore ISO, as it is: it is not put in an archive
           # (it is compressed already). Copied only when it was built.
           if [ "${{ needs.build-iso.result }}" = success ]; then
-            cp artifacts/salvanza-bmr-iso/*.iso release/
+            cp artifacts/Salvanza-BMR-x64/*.iso release/
           fi
+
+          ls -l release
 
       - name: Generate SHA256 checksums
         run: |
@@ -691,7 +743,7 @@ jobs:
           VER="${VER#v}"
           # Every branded MSI in this release (the .exe is no longer published).
           # Not the ISO: at about 500 MB it is far over the free API's limit.
-          for f in release/*-${VER}-x64.msi; do
+          for f in release/*-${VER}-windows-x64.msi; do
             [ -f "$f" ] || continue
             name=$(basename "$f")
             sha=$(sha256sum "$f" | awk '{print $1}')
@@ -750,9 +802,9 @@ jobs:
 
           | File | Brand |
           |---|---|
-          | `Salvanza-<version>-x64.msi` | Salvanza for Proxmox Backup Server (default) |
-          | `NimbusBackup-<version>-x64.msi` | Nimbus Backup |
-          | `EtitechBackup-<version>-x64.msi` | Etitech Backup |
+          | `Salvanza-<version>-windows-x64.msi` | Salvanza for Proxmox Backup Server (default) |
+          | `NimbusBackup-<version>-windows-x64.msi` | Nimbus Backup |
+          | `EtitechBackup-<version>-windows-x64.msi` | Etitech Backup |
 
           Each installer replaces an earlier Proxmox Backup Client install or
           another brand, and moves its settings over.
@@ -766,13 +818,15 @@ jobs:
           | `salvanza_<version>_amd64.deb`, `salvanza_<version>_arm64.deb` | Debian 12+, Ubuntu 22.04+, Linux Mint 21+ |
           | `salvanza-<version>-1.fc44.x86_64.rpm`, `...aarch64.rpm` | Fedora |
           | `salvanza-<version>-1-x86_64.pkg.tar.zst` | Arch Linux, Manjaro, EndeavourOS |
-          | `salvanza-service-<version>-linux-amd64.tar.gz`, `...-linux-arm64.tar.gz` | Slackware, Alpine and other Linux with no package: the background service and the command line, no app. Unpack it and run `sh install.sh` as root ([how](https://github.com/${{ github.repository }}/blob/${{ steps.version.outputs.VERSION }}/docs/manual/GUI.md#linux-without-a-package-slackware-alpine-and-others)) |
+          | `salvanza-service-<version>-linux-x64.tar.gz`, `...-linux-arm64.tar.gz` | Slackware, Alpine and other Linux with no package: the background service and the command line, no app. Unpack it and run `sh install.sh` as root ([how](https://github.com/${{ github.repository }}/blob/${{ steps.version.outputs.VERSION }}/docs/manual/GUI.md#linux-without-a-package-slackware-alpine-and-others)) |
 
           The command line, `salvanza-cli`, is in every installer and package
-          and in the per-platform archives (`salvanza-cli-*` and
-          `salvanza_client_*`).
+          and in the per-platform archives,
+          `salvanza-cli-<version>-<system>-<processor>` (`windows-x64`,
+          `linux-x64`, `linux-arm64`, `macos-x64`, `macos-arm64`,
+          `freebsd-x64`, `openbsd-x64`, `netbsd-x64`, `solaris-x64`).
 
-          The bare-metal restore ISO, `Salvanza-BMR-<version>.iso`, boots a
+          The bare-metal restore ISO, `Salvanza-BMR-<version>-x64.iso`, boots a
           machine with no system and restores a disk backup onto it; see the
           [bare-metal restore manual](https://github.com/${{ github.repository }}/blob/${{ steps.version.outputs.VERSION }}/docs/manual/BMR.md).
 
@@ -834,9 +888,9 @@ jobs:
           python3 scripts/unwrap-markdown.py RELEASE_BODY.md
 
       # Release notes written by hand on the release page (before this job
-      # finishes) are kept: the job then only adds its files. goreleaser leaves
-      # the text empty (.goreleaser.yaml: changelog disabled), so an empty text
-      # means nobody wrote one, and the generated notes above are used.
+      # finishes) are kept: the job then only adds its files. An empty text, or
+      # no release yet, means nobody wrote one, and the generated notes above
+      # are used.
       - name: Is there hand-written release text?
         id: existing
         env:
@@ -850,13 +904,13 @@ jobs:
             echo "keep=false" >> "$GITHUB_OUTPUT"
           fi
 
-      # The goreleaser workflow ("Release Automation") normally creates the
-      # release for this tag a few minutes earlier, with the cross-platform CLI
-      # archives. These steps then update that release: they add the MSIs, the
-      # Linux packages and the CLI bundles built above, and set the text only
-      # when nobody has written it. action-gh-release edits an existing release
-      # for the tag rather than failing, which is what makes the two workflows
-      # coexist; without a body input it leaves the text as it is.
+      # This job publishes the whole release: the command line archives
+      # (GoReleaser, job cli-archives), the MSIs, the Linux packages and the
+      # ISO, with SHA256SUMS.txt over all of them. It creates the release for
+      # the tag, or updates one made by hand beforehand, and sets the text only
+      # when nobody has written it: action-gh-release edits an existing release
+      # for the tag rather than failing, and without a body input it leaves the
+      # text as it is.
       - name: Create GitHub Release
         if: steps.existing.outputs.keep != 'true'
         uses: softprops/action-gh-release@v2

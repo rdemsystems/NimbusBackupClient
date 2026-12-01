@@ -129,11 +129,11 @@ Salvanza является новым названием Proxmox Backup Client, �
 
 | У вас | Используйте |
 |---|---|
-| Windows | **Установщик MSI**, `Salvanza-<version>-x64.msi`. Он устанавливает приложение, фоновую службу и `salvanza-cli` в `C:\Program Files\Salvanza`, добавляет эту папку в PATH, запускает службу и добавляет пункт в меню «Пуск». Брендированные установщики (`NimbusBackup-<version>-x64.msi`, `EtitechBackup-<version>-x64.msi`) представляют собой ту же сборку под другим брендом |
+| Windows | **Установщик MSI**, `Salvanza-<version>-windows-x64.msi`. Он устанавливает приложение, фоновую службу и `salvanza-cli` в `C:\Program Files\Salvanza`, добавляет эту папку в PATH, запускает службу и добавляет пункт в меню «Пуск». Брендированные установщики (`NimbusBackup-<version>-windows-x64.msi`, `EtitechBackup-<version>-windows-x64.msi`) представляют собой ту же сборку под другим брендом |
 | Debian, Ubuntu, Mint | `sudo apt install ./salvanza_<version>_amd64.deb` |
 | Fedora | `sudo dnf install ./salvanza-<version>-*.rpm` |
 | Arch | Пакет, собранный из [packaging/arch/PKGBUILD](packaging/arch/PKGBUILD) (`make pkgarch`) |
-| Slackware, Alpine и другие Linux без пакета | Архив службы `salvanza-service-<version>-linux-amd64.tar.gz`: фоновая служба и `salvanza-cli`, без приложения. Распакуйте его и выполните `sh install.sh` от root ([как](docs/manual/GUI.md#linux-without-a-package-slackware-alpine-and-others)) |
+| Slackware, Alpine и другие Linux без пакета | Архив службы `salvanza-service-<version>-linux-x64.tar.gz`: фоновая служба и `salvanza-cli`, без приложения. Распакуйте его и выполните `sh install.sh` от root ([как](docs/manual/GUI.md#linux-without-a-package-slackware-alpine-and-others)) |
 | Только командная строка | Архивы `salvanza-cli` для каждой платформы |
 | Машина, которую нужно восстановить | ISO для восстановления bare-metal ([руководство по восстановлению bare-metal](docs/manual/BMR.md#3-get-the-iso-and-make-the-boot-media)) или соберите его сами ([ниже](#-bare-metal-restore-iso)) |
 
@@ -149,8 +149,8 @@ Salvanza является новым названием Proxmox Backup Client, �
 Каждый выпуск содержит контрольные суммы SHA-256 (`SHA256SUMS.txt`, они также приведены на странице выпуска) и **подписанное подтверждение происхождения** (attestation): криптографическое доказательство того, что файл собран CI этого репозитория из конкретного коммита.
 
 ```powershell
-Get-FileHash .\Salvanza-<version>-x64.msi -Algorithm SHA256   # compare with SHA256SUMS.txt
-gh attestation verify .\Salvanza-<version>-x64.msi --repo salvanza/salvanza_client
+Get-FileHash .\Salvanza-<version>-windows-x64.msi -Algorithm SHA256   # compare with SHA256SUMS.txt
+gh attestation verify .\Salvanza-<version>-windows-x64.msi --repo salvanza/salvanza_client
 ```
 
 В Linux: `sha256sum -c SHA256SUMS.txt --ignore-missing`.
@@ -175,20 +175,20 @@ MSI поддерживает стандартный ключ тихой уста
 
 ```powershell
 # Silent install with the defaults (service: Automatic + started)
-msiexec /i Salvanza-<version>-x64.msi /quiet
+msiexec /i Salvanza-<version>-windows-x64.msi /quiet
 
 # Silent install that installs the service but does NOT enable/autostart it
 # (created as Manual and left stopped)
-msiexec /i Salvanza-<version>-x64.msi /quiet SERVICEAUTOSTART=0
+msiexec /i Salvanza-<version>-windows-x64.msi /quiet SERVICEAUTOSTART=0
 
 # Silent install that also applies a settings file exported from another computer
-msiexec /i Salvanza-<version>-x64.msi /quiet CONFIGFILE="C:\Deploy\settings.json"
+msiexec /i Salvanza-<version>-windows-x64.msi /quiet CONFIGFILE="C:\Deploy\settings.json"
 
 # Custom directory + verbose install log
-msiexec /i Salvanza-<version>-x64.msi /quiet INSTALLFOLDER="D:\Apps\Salvanza" /L*v "C:\Temp\install.log"
+msiexec /i Salvanza-<version>-windows-x64.msi /quiet INSTALLFOLDER="D:\Apps\Salvanza" /L*v "C:\Temp\install.log"
 
 # Silent uninstall (KEEP_CONFIG=0 also purges %ProgramData%\Salvanza)
-msiexec /x Salvanza-<version>-x64.msi /quiet KEEP_CONFIG=0
+msiexec /x Salvanza-<version>-windows-x64.msi /quiet KEEP_CONFIG=0
 ```
 
 | Свойство | По умолчанию | Значение |
@@ -546,7 +546,7 @@ make deb          # .deb
 make pkgfedora    # .rpm (in Docker)
 make pkgarch      # Arch package (on Arch)
 make msi          # Windows MSIs on Linux (Docker + Wine + WiX), one per brand
-make clonezilla   # the bare-metal restore ISO, dist/Salvanza-BMR-<version>.iso
+make clonezilla   # the bare-metal restore ISO, dist/Salvanza-BMR-<version>-x64.iso
 ```
 
 Собранный фронтенд (`gui/frontend/dist`) хранится в репозитории, поэтому Node.js нужен только для изменения фронтенда (`npm install` и `npm run build` в `gui/frontend` или `wails dev` для горячей перезагрузки). Тесты: `make test`.
@@ -579,7 +579,7 @@ ISO для восстановления, Salvanza-BMR, представляет 
   ./clonezilla-patch/ocs-pbs-nbd ./clonezilla-patch/ocs-pbs-bare-metal-restore
 ```
 
-`make clonezilla` скачивает стандартный ISO, собирает `pbsnbd` и делает то же самое, записывая `dist/Salvanza-BMR-<version>.iso`. Все подробности (почему полная пересборка ISO, а не замена на месте, требования, порядок меню, проверка) приведены в **[PATCH-CLONEZILLA.md](PATCH-CLONEZILLA.md)**; использование описано в **[руководстве по восстановлению bare-metal](docs/manual/BMR.md)**.
+`make clonezilla` скачивает стандартный ISO, собирает `pbsnbd` и делает то же самое, записывая `dist/Salvanza-BMR-<version>-x64.iso`. Все подробности (почему полная пересборка ISO, а не замена на месте, требования, порядок меню, проверка) приведены в **[PATCH-CLONEZILLA.md](PATCH-CLONEZILLA.md)**; использование описано в **[руководстве по восстановлению bare-metal](docs/manual/BMR.md)**.
 
 ### Сборка графического интерфейса для Windows
 

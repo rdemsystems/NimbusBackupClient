@@ -1,7 +1,7 @@
 # Salvanza for Proxmox Backup Server - build system
 # Builds the command line (salvanza-cli), the app (salvanza-gui) and the service (salvanza-svc)
 
-.PHONY: all cli gui deb pkgarch pkgfedora service-archive stage-source msi msi-win7 msi-win7-x86 clonezilla clonezilla-i686 clean test help install-deps
+.PHONY: all cli gui deb pkgarch pkgfedora service-archive stage-source msi msi-win7 msi-win7-x86 clonezilla clonezilla-x86 clonezilla-i686 clean test help install-deps
 
 # Version from git tag (exact match) or git short SHA
 # Falls back to wails.json if not in a git repo
@@ -59,9 +59,11 @@ help:
 	@echo "  pkgfedora    - Build the Fedora RPM (docker fedora:44)"
 	@echo "  service-archive - Service + command line for Linux without a package (Slackware, Alpine)"
 	@echo "  stage-source - Stage the source tarball used by pkgarch"
-	@echo "  msi          - Build the Windows MSI installers on Linux (docker + wine)"
-	@echo "  clonezilla   - Download + patch the Clonezilla live ISO (not in 'all')"
-	@echo "  clonezilla-i686 - The same for 32-bit PCs, on Clonezilla 3.2.0-5 (not in 'all')"
+	@echo "  msi          - Build the Windows MSI installers on Linux (docker + wine): <Brand>-<version>-windows-x64.msi"
+	@echo "  msi-win7     - Optional Windows 7 installers: <Brand>-<version>-windows7-x64.msi"
+	@echo "  msi-win7-x86 - Optional 32-bit Windows 7 to 10 installers: <Brand>-<version>-windows7-x86.msi"
+	@echo "  clonezilla   - Download + patch the Clonezilla live ISO: Salvanza-BMR-<version>-x64.iso (not in 'all')"
+	@echo "  clonezilla-x86 - The same for 32-bit PCs, on Clonezilla 3.2.0-5: Salvanza-BMR-<version>-x86.iso (not in 'all')"
 	@echo "  test         - Run all tests"
 	@echo "  clean        - Remove build artifacts"
 	@echo "  install-deps - Install build dependencies"
@@ -126,8 +128,9 @@ pkgarch:
 	 cd packaging/arch && makepkg -f -d
 
 # The service and the command line for Linux computers without a Salvanza
-# package (Slackware, Alpine...): salvanza-service-<version>-linux-<arch>.tar.gz
-# with install.sh and the init scripts. SERVICE_ARCH=arm64 for 64-bit ARM.
+# package (Slackware, Alpine...): salvanza-service-<version>-linux-x64.tar.gz
+# with install.sh and the init scripts. SERVICE_ARCH=arm64 for 64-bit ARM
+# (salvanza-service-<version>-linux-arm64.tar.gz).
 SERVICE_ARCH ?= amd64
 service-archive:
 	@sh packaging/linux/service/build-service-archive.sh $(BUILD_DIR) $(SERVICE_ARCH)
@@ -140,22 +143,23 @@ stage-source:
 pkgfedora:
 	@sh packaging/fedora/build-rpm.sh $(BUILD_DIR)
 
-# Windows MSI installers built on Linux (Docker + Wine + WiX), one per brand.
-# Needs Docker; see installer/wix/build_msi_linux.sh.
+# Windows MSI installers built on Linux (Docker + Wine + WiX), one per brand:
+# <Brand>-<version>-windows-x64.msi. Needs Docker; see
+# installer/wix/build_msi_linux.sh.
 msi:
 	@echo "🪟 Building MSI installers (version $(VERSION))..."
 	@bash installer/wix/build_msi_linux.sh $(BUILD_DIR)
 
-# The separate Windows 7 installers (<Brand>-<version>-win7-x64.msi) and the
-# command line on its own (salvanza-cli-<version>-win7.exe), built with
+# The separate Windows 7 installers (<Brand>-<version>-windows7-x64.msi) and the
+# command line on its own (salvanza-cli-<version>-windows7-x64.zip), built with
 # go-legacy-win7 (pinned, checksum checked). Best effort: see the GUI manual,
 # "Windows 7". The regular installers above stay on the official Go.
 msi-win7:
 	@echo "🪟 Building the Windows 7 MSI installers (version $(VERSION))..."
 	@WIN7=1 bash installer/wix/build_msi_linux.sh $(BUILD_DIR)
 
-# The same as 32-bit installers (<Brand>-<version>-win7-x86.msi and
-# salvanza-cli-<version>-win7-x86.exe) for 32-bit Windows 7, 8, 8.1 and 10;
+# The same as 32-bit installers (<Brand>-<version>-windows7-x86.msi and
+# salvanza-cli-<version>-windows7-x86.zip) for 32-bit Windows 7, 8, 8.1 and 10;
 # 64-bit Windows refuses them. Optional, like msi-win7.
 msi-win7-x86:
 	@echo "🪟 Building the 32-bit Windows MSI installers (version $(VERSION))..."
@@ -167,27 +171,28 @@ msi-win7-x86:
 # Deliberately NOT part of `all`: it needs network access plus
 # 7z/xorriso/squashfs-tools/fakeroot/patch and takes several minutes.
 #
-#   make clonezilla                       # stable 3.3.3-37 (what the patches target)
+#   make clonezilla                       # Salvanza-BMR-<version>-x64.iso, on stable 3.3.3-37 (what the patches target)
 #   CLONEZILLA_VER=3.3.4-6 make clonezilla
 #   CLONEZILLA_MIRROR=<url> make clonezilla
-#   make clonezilla-i686                  # the 32-bit ISO, for PCs without 64-bit support
+#   make clonezilla-x86                   # the 32-bit ISO, for PCs without 64-bit support
+#                                         # (clonezilla-i686 is the same target, its earlier name)
 #
 # The 32-bit ISO: Clonezilla's last 32-bit release is 3.2.0-5 (October 2024;
 # from 3.2.0-8 on it is amd64 only, as Debian dropped the i386 kernel), so
-# CLONEZILLA_ARCH=i686 builds on that, with 32-bit (GOARCH=386) helpers, into
-# Salvanza-BMR-<version>-i686.iso. It is the plain i686 build, not i686-pae,
+# CLONEZILLA_ARCH=i686 (Clonezilla's name for it) builds on that, with 32-bit
+# (GOARCH=386) helpers, into Salvanza-BMR-<version>-x86.iso. It is the plain i686 build, not i686-pae,
 # so it also starts on processors without PAE. It starts with BIOS (it also
 # has Clonezilla's 32-bit UEFI loader, which is untested here).
 CLONEZILLA_ARCH ?= amd64
 ifeq ($(CLONEZILLA_ARCH),amd64)
 CLONEZILLA_VER ?= 3.3.3-37
 CLONEZILLA_GOARCH   := amd64
-CLONEZILLA_SUFFIX   :=
+CLONEZILLA_SUFFIX   := -x64
 CLONEZILLA_CACHE    := $(BUILD_DIR)/clonezilla
 else ifeq ($(CLONEZILLA_ARCH),i686)
 CLONEZILLA_VER ?= 3.2.0-5
 CLONEZILLA_GOARCH   := 386
-CLONEZILLA_SUFFIX   := -i686
+CLONEZILLA_SUFFIX   := -x86
 CLONEZILLA_CACHE    := $(BUILD_DIR)/clonezilla/i686
 # SHA-256 of clonezilla-live-3.2.0-5-i686.iso (387,973,120 bytes). The release
 # publishes no checksum file; this download matched SourceForge's own MD5 for
@@ -215,8 +220,11 @@ CLONEZILLA_DEPS     := patch-clonezilla.sh $(CLONEZILLA_PATCHES) $(CLONEZILLA_SC
 clonezilla: $(CLONEZILLA_OUT)
 	@echo "✅ Built: $(CLONEZILLA_OUT)"
 
-clonezilla-i686:
+clonezilla-x86:
 	$(MAKE) clonezilla CLONEZILLA_ARCH=i686
+
+# The earlier name of clonezilla-x86, kept so existing scripts still work.
+clonezilla-i686: clonezilla-x86
 
 # Static binary, same flags as .github/workflows/build-clonezilla-iso.yml so
 # it runs on any live environment regardless of the host libc.
@@ -406,10 +414,11 @@ cross-gui-windows:
 release: clean security-check lint test cross-compile
 	@echo "📦 Preparing release v$(VERSION)..."
 	@mkdir -p $(BUILD_DIR)/release
-	cd $(BUILD_DIR) && tar -czf release/salvanza-cli-v$(VERSION)-linux.tar.gz linux/
-	cd $(BUILD_DIR) && zip -r release/salvanza-cli-v$(VERSION)-windows.zip windows/*.exe
-	cd $(BUILD_DIR) && tar -czf release/salvanza-cli-v$(VERSION)-macos.tar.gz macos/
-	cd $(BUILD_DIR) && zip -r release/Salvanza-v$(VERSION)-windows.zip windows/$(GUI_BIN).exe
+	cd $(BUILD_DIR)/linux && tar -czf ../release/salvanza-cli-$(VERSION)-linux-x64.tar.gz $(CLI_BIN)
+	cd $(BUILD_DIR)/windows && zip ../release/salvanza-cli-$(VERSION)-windows-x64.zip $(CLI_BIN).exe
+	cd $(BUILD_DIR)/macos && tar -czf ../release/salvanza-cli-$(VERSION)-macos-x64.tar.gz $(CLI_BIN)
+	mkdir -p $(BUILD_DIR)/macos-arm64 && cp $(BUILD_DIR)/macos/$(CLI_BIN)-arm64 $(BUILD_DIR)/macos-arm64/$(CLI_BIN)
+	cd $(BUILD_DIR)/macos-arm64 && tar -czf ../release/salvanza-cli-$(VERSION)-macos-arm64.tar.gz $(CLI_BIN)
 	@echo "✅ Release packages ready in $(BUILD_DIR)/release/"
 	@ls -lh $(BUILD_DIR)/release/
 

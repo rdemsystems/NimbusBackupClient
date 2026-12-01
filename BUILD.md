@@ -65,9 +65,27 @@ cd installer\wix
 .\build-msi.ps1 -Version 2.0.0 -WixDir C:\Dev\tools\wix314
 ```
 
-The result is `installer\wix\out\Salvanza-<version>-x64.msi`. The version must be three numbers (`x.y.z`). WiX is looked for in `-WixDir`, then on `PATH`.
+The result is `installer\wix\out\Salvanza-<version>-windows-x64.msi`. The version must be three numbers (`x.y.z`). WiX is looked for in `-WixDir`, then on `PATH`.
 
-On Linux, `make msi` (`installer/wix/build_msi_linux.sh`) builds the app, the service and `salvanza-cli` in a `golang:1.25` container and runs WiX under Wine in another container, so the host needs only Docker. It writes one MSI per brand (Salvanza, Nimbus Backup, Etitech Backup), `<brand>-<version>.msi`, to `dist/`. Two optional builds use the same script with go-legacy-win7 (pinned, checksum checked) and are not part of a release: `make msi-win7` for Windows 7, 8 and 8.1 (`<brand>-<version>-win7-x64.msi`), and `make msi-win7-x86` for 32-bit Windows 7 to 10 (`<brand>-<version>-win7-x86.msi`, a 32-bit package that 64-bit Windows refuses).
+On Linux, `make msi` (`installer/wix/build_msi_linux.sh`) builds the app, the service and `salvanza-cli` in a `golang:1.25` container and runs WiX under Wine in another container, so the host needs only Docker. It writes one MSI per brand (Salvanza, Nimbus Backup, Etitech Backup), `<Brand>-<version>-windows-x64.msi`, to `dist/`. Two optional builds use the same script with go-legacy-win7 (pinned, checksum checked) and are not part of a release: `make msi-win7` for Windows 7, 8 and 8.1 (`<Brand>-<version>-windows7-x64.msi`, and the command line on its own as `salvanza-cli-<version>-windows7-x64.zip`), and `make msi-win7-x86` for 32-bit Windows 7 to 10 (`<Brand>-<version>-windows7-x86.msi`, a 32-bit package that 64-bit Windows refuses, and `salvanza-cli-<version>-windows7-x86.zip`).
+
+## Release file names
+
+Every file in a release is named `<name>-<version>-<system>-<processor>`, with the processor as Windows names it: `x64` (64-bit PC), `x86` (32-bit PC) or `arm64` (64-bit Arm). There is no `v` before the version.
+
+| File | What it is |
+|---|---|
+| `Salvanza-<version>-windows-x64.msi` (and `NimbusBackup-`, `EtitechBackup-`) | Windows installer |
+| `Salvanza-<version>-windows7-x64.msi`, `-windows7-x86.msi` | Optional Windows 7 builds, not in a release |
+| `Salvanza-BMR-<version>-x64.iso` | Bare-metal restore ISO |
+| `Salvanza-BMR-<version>-x86.iso` | Optional 32-bit ISO, not in a release |
+| `salvanza-cli-<version>-<system>-<processor>.zip` / `.tar.gz` | Command line only: `windows-x64` (.zip), `linux-x64`, `linux-arm64`, `macos-x64`, `macos-arm64`, `freebsd-x64`, `openbsd-x64`, `netbsd-x64`, `solaris-x64`; optional `windows7-x64` and `windows7-x86` (.zip) |
+| `salvanza-service-<version>-linux-x64.tar.gz`, `-linux-arm64.tar.gz` | Service and command line for Linux without a package |
+| `SHA256SUMS.txt` | Checksums of every file |
+
+The .deb, .rpm and Arch packages keep the names their package tools give them: `salvanza_<version>_amd64.deb`, `salvanza-<version>-1.fc44.x86_64.rpm`, `salvanza-<version>-1-x86_64.pkg.tar.zst`, and the `arm64` / `aarch64` ones.
+
+The command line archives are built by GoReleaser ([.goreleaser.yaml](.goreleaser.yaml)) in the **Command line archives** job of Build and Release, as a snapshot on every push; on a `v*` tag the release job publishes them with every other file under one `SHA256SUMS.txt`. Locally: `goreleaser release --snapshot --clean --skip=publish` writes them to `dist/`.
 
 ## Linux packages
 
@@ -82,11 +100,11 @@ The Arch package is built on Arch with `make pkgarch`: it stages a source tarbal
 
 ## Bare-metal recovery ISO
 
-`make clonezilla` downloads the stock Clonezilla live ISO (version `CLONEZILLA_VER`, 3.3.3-37 by default, cached in `dist/clonezilla/`), builds `pbsnbd`, and patches it and the restore scripts into `dist/Salvanza-BMR-<version>.iso`. It needs network access, `7z`, `xorriso`, `squashfs-tools`, `fakeroot`, `patch` and the isolinux MBR, and is not part of `make all`. See [PATCH-CLONEZILLA.md](PATCH-CLONEZILLA.md).
+`make clonezilla` downloads the stock Clonezilla live ISO (version `CLONEZILLA_VER`, 3.3.3-37 by default, cached in `dist/clonezilla/`), builds `pbsnbd`, and patches it and the restore scripts into `dist/Salvanza-BMR-<version>-x64.iso`. It needs network access, `7z`, `xorriso`, `squashfs-tools`, `fakeroot`, `patch` and the isolinux MBR, and is not part of `make all`. See [PATCH-CLONEZILLA.md](PATCH-CLONEZILLA.md).
 
-`make clonezilla-i686` builds the 32-bit ISO, `dist/Salvanza-BMR-<version>-i686.iso`, for computers whose processor cannot run 64-bit programs: the same scripts on Clonezilla live 3.2.0-5-i686, Clonezilla's last 32-bit release (checked against its known SHA-256, cached in `dist/clonezilla/i686/`), with `pbsnbd` and `salvanza-cli` built for 32-bit Linux (GOARCH=386). It is not built by Build and Release; run the "Build Bare Metal Restore ISO" workflow by hand with the architecture i686 for one on GitHub. See [the 32-bit ISO](docs/manual/BMR.md#12-the-32-bit-iso-for-computers-without-64-bit-support).
+`make clonezilla-x86` (earlier name `clonezilla-i686`) builds the 32-bit ISO, `dist/Salvanza-BMR-<version>-x86.iso`, for computers whose processor cannot run 64-bit programs: the same scripts on Clonezilla live 3.2.0-5-i686, Clonezilla's last 32-bit release (checked against its known SHA-256, cached in `dist/clonezilla/i686/`), with `pbsnbd` and `salvanza-cli` built for 32-bit Linux (GOARCH=386). It is not built by Build and Release; run the "Build Bare Metal Restore ISO" workflow by hand with the processor x86 for one on GitHub (artifact `Salvanza-BMR-x86`). See [the 32-bit ISO](docs/manual/BMR.md#12-the-32-bit-iso-for-computers-without-64-bit-support).
 
-GitHub Actions builds the same ISO with the workflow **Build Bare Metal Restore ISO** (`.github/workflows/build-clonezilla-iso.yml`, which keeps the stock ISO in the Actions cache). **Build and Release** calls it on every `v*` tag, so the ISO is in the release with its checksum and build attestation like the other files, and on a branch push or pull request that changes something in the ISO (`clonezilla-patch/`, `nbd/`, `pbscommon/`, `pkg/retry/`, `patch-clonezilla.sh`, `go.work`, the `Makefile` or the ISO workflow); a development build is `Salvanza-BMR-<version>-dev-<commit>.iso`, an artifact of the run. It can also be run by hand, and **Add the BMR ISO to a release** adds an ISO to an existing release.
+GitHub Actions builds the same ISO with the workflow **Build Bare Metal Restore ISO** (`.github/workflows/build-clonezilla-iso.yml`, which keeps the stock ISO in the Actions cache). **Build and Release** calls it on every `v*` tag, so the ISO is in the release with its checksum and build attestation like the other files, and on a branch push or pull request that changes something in the ISO (`clonezilla-patch/`, `nbd/`, `pbscommon/`, `pkg/retry/`, `patch-clonezilla.sh`, `go.work`, the `Makefile` or the ISO workflow); a development build is `Salvanza-BMR-<version>-dev-<commit>-x64.iso`, in the run's artifact `Salvanza-BMR-x64`. It can also be run by hand, and **Add the BMR ISO to a release** adds an ISO to an existing release.
 
 ## Tests
 

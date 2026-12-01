@@ -6,7 +6,7 @@ This folder builds the Windows installers: one MSI per brand (Salvanza, Nimbus B
 Etitech Backup). It uses WiX Toolset 3 (tested with 3.14). The release workflow
 (`.github/workflows/build-and-release.yml`) builds every brand's MSI;
 `wix/build_msi_linux.sh` does the same in Docker with Wine, and `wix/build-msi.ps1` builds
-the default brand on Windows, `Salvanza-<version>-x64.msi`.
+the default brand on Windows, `Salvanza-<version>-windows-x64.msi`.
 
 For step-by-step build and test instructions see [BUILD_INSTRUCTIONS.md](BUILD_INSTRUCTIONS.md).
 For silent installs on many computers see [DEPLOYMENT.md](DEPLOYMENT.md).
@@ -136,7 +136,7 @@ it is running from another folder) stay.
 | `KEEP_CONFIG` | `1` | On removal, `0` deletes `C:\ProgramData\Salvanza` (the brand's folder). |
 
 Silent install needs only msiexec's own `/quiet`, for example
-`msiexec /i Salvanza-<version>-x64.msi /quiet SERVICEAUTOSTART=0`.
+`msiexec /i Salvanza-<version>-windows-x64.msi /quiet SERVICEAUTOSTART=0`.
 Exit codes: `0` success, `3010` success with a restart needed.
 
 ## Branded builds

@@ -36,9 +36,10 @@ Shared code: `pbscommon` (PBS protocol, pxar, chunking, encryption), `clientcomm
 - `make security-check` - Run security checks with gosec
 - `make cli` - Build `salvanza-cli` into `dist/`
 - `make gui`, then `make service` - The GUI and the background service into `gui/build/bin` (`make all` does the command line, the GUI and the service)
-- `make msi` - The Windows installers, one per brand, built on Linux with Docker and Wine (`installer/wix/build_msi_linux.sh`); on Windows use `installer/wix/build-msi.ps1` (see BUILD.md)
-- `make clonezilla` - The bare-metal recovery ISO (see PATCH-CLONEZILLA.md); not part of `make all`
-- `make clonezilla-i686` - The same ISO for 32-bit PCs, on Clonezilla 3.2.0-5-i686 (GOARCH=386 helpers); not part of `make all` or the release
+- `make msi` - The Windows installers, one per brand (`<Brand>-<version>-windows-x64.msi`), built on Linux with Docker and Wine (`installer/wix/build_msi_linux.sh`); on Windows use `installer/wix/build-msi.ps1` (see BUILD.md). `make msi-win7` and `make msi-win7-x86` build the optional `windows7-x64` and `windows7-x86` installers
+- `make clonezilla` - The bare-metal recovery ISO, `Salvanza-BMR-<version>-x64.iso` (see PATCH-CLONEZILLA.md); not part of `make all`
+- `make clonezilla-x86` - The same ISO for 32-bit PCs, `Salvanza-BMR-<version>-x86.iso`, on Clonezilla 3.2.0-5-i686 (GOARCH=386 helpers); not part of `make all` or the release (`clonezilla-i686` is its earlier name)
+- Release file names follow one rule, `<name>-<version>-<system>-<processor>` with processor `x64`, `x86` or `arm64` (for example `salvanza-cli-<version>-linux-arm64.tar.gz`); only the .deb, .rpm and Arch packages keep their package tools' names (`amd64`, `x86_64`, `aarch64`). See BUILD.md, "Release file names"
 
 ## Important Notes
 
