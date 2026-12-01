@@ -110,6 +110,16 @@ GitHub Actions builds the same ISO with the workflow **Build Bare Metal Restore 
 
 `make test` runs `go test -race` in every module (the separate modules with `GOWORK=off`). `make test-e2e` backs up with `salvanza-cli` against a real PBS in Docker and restores with the official client; see `testing/e2e/README.md`.
 
+### 32-bit must keep compiling
+
+The optional 32-bit builds (the 32-bit Windows installer, the 32-bit recovery ISO) and 32-bit Linux and Arm are built from the same code, so a change must keep compiling and passing as 32-bit too. Much 32-bit breakage builds fine on 64-bit: an `int64` field that is `int32` on 386 (`unix.Timespec`), a constant above 2^31 used as an `int`, a Windows structure padded for 64-bit only. Run the check before a push, on Linux x86-64 with Go:
+
+```sh
+bash scripts/check-32bit.sh
+```
+
+It vets the app, the service, the command line and the backup code for `windows/386`, compiles the Windows-only tests for `windows/386` (`gui`, `snapshot`), builds the command line, the service and `pbsnbd` for `linux/386` and `linux/arm` (GOARM=7), vets the text-mode window for `linux/386`, and runs the Linux tests of the other modules as 32-bit programs. It takes about 3.5 minutes on 4 CPUs with empty Go caches, and seconds when little has changed. It prints PASS or FAIL per step. GitHub runs it on every push and pull request (Build and Release, job **32-bit builds**), and a release waits for it.
+
 ## Makefile
 
 On Linux (or with GNU make and a POSIX shell on Windows) the Makefile runs the same commands: `make cli` (`salvanza-cli` in `dist/`), `make gui`, then `make service` (in that order: `wails build -clean` empties `gui/build/bin`), `make all` for all three, `make deb`, `make pkgfedora`, `make pkgarch`, `make msi` (the Windows MSIs, built on Linux with Docker and Wine), `make clonezilla`, `make test`, `make test-e2e`, `make clean`. `make help` lists them. The version comes from `gui/wails.json`.

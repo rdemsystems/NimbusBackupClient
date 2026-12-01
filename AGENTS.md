@@ -30,6 +30,7 @@ Shared code: `pbscommon` (PBS protocol, pxar, chunking, encryption), `clientcomm
 ## Key Commands
 
 - `make test` - Run all tests with race detector, module by module
+- `bash scripts/check-32bit.sh` - 32-bit must keep compiling: builds, vets and tests the code as windows/386, linux/386 and linux/arm (the optional 32-bit installer and ISO are built from it). GitHub runs it on every push (job "32-bit builds"); run it before pushing a change to Go code. Watch for int64 fields that are int32 on 386, constants above 2^31 used as int, and Windows structures padded for 64-bit only (see BUILD.md, "32-bit must keep compiling")
 - `make test-e2e` - End-to-end tests against a real PBS in Docker (see `testing/e2e/README.md`)
 - `make deb`, `make pkgfedora`, `make pkgarch` - Build the .deb, the .rpm or the Arch package (`pkgarch` on Arch)
 - `make lint` - Run golangci-lint

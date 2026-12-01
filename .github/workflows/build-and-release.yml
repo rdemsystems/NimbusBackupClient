@@ -193,6 +193,29 @@ jobs:
           ( cd snapshot && go mod tidy && go test ./... )
           echo "::endgroup::"
 
+  # 32-bit builds: scripts/check-32bit.sh builds, vets and tests the 32-bit
+  # targets (Windows 386 for the optional 32-bit installer, Linux 386 for the
+  # 32-bit ISO's helpers, Linux Arm for 32-bit Raspberry Pi OS), so a change
+  # that only breaks 32-bit (an int64 field that is int32 there, a constant
+  # above 2^31, a Windows structure laid out for 64-bit) fails here on every
+  # push and pull request, not when someone next builds a 32-bit file. The Go
+  # build and test caches (setup-go) keep it to a few minutes. The same
+  # script runs in the local CI's ci lane and by hand: see BUILD.md.
+  check-32bit:
+    name: 32-bit builds
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: "**/go.sum"
+
+      - name: Build, vet and test as 32-bit
+        run: bash scripts/check-32bit.sh
+
   # Build CLI for all platforms
   build-cli:
     name: Build CLI
@@ -636,12 +659,13 @@ jobs:
       !cancelled()
       && startsWith(github.ref, 'refs/tags/v')
       && needs.build-cli.result == 'success'
+      && needs.check-32bit.result == 'success'
       && needs.cli-archives.result == 'success'
       && needs.build-gui.result == 'success'
       && needs.build-linux.result == 'success'
       && needs.iso-changes.result == 'success'
       && (needs.build-iso.result == 'success' || needs.build-iso.result == 'skipped')
-    needs: [build-cli, cli-archives, build-gui, build-linux, iso-changes, build-iso]
+    needs: [build-cli, check-32bit, cli-archives, build-gui, build-linux, iso-changes, build-iso]
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -49,9 +49,11 @@ func TestShutdownBothFail(t *testing.T) {
 
 // The reason recorded in the System event log: a planned shutdown by an
 // application, for maintenance.
+// The reason is a uint32 for Windows: as an untyped constant above 2^31 it
+// would not fit the int that t.Errorf's arguments give it on 32-bit Windows.
 func TestShutdownReason(t *testing.T) {
-	if shutdownReason != 0x80040001 {
-		t.Errorf("reason %#x, want 0x80040001", shutdownReason)
+	if reason := uint32(shutdownReason); reason != 0x80040001 {
+		t.Errorf("reason %#x, want 0x80040001", reason)
 	}
 }
 
