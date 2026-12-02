@@ -1484,6 +1484,10 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 	return extracted, err
 }
 
+// ArchiveTopPath is the ArchivePath of the archive's own top folder, the name
+// the metadata collectors record it under.
+const ArchiveTopPath = "."
+
 // topFolder is the restore's top folder (where the archive's own root goes),
 // as it was before the restore.
 type topFolder struct {
@@ -1522,7 +1526,7 @@ func (t topFolder) append(pr *PXARReader, extracted []PXARExtractedFile) []PXARE
 		return extracted
 	}
 	return append(extracted, PXARExtractedFile{
-		Path: t.path, IsDir: true,
+		Path: t.path, ArchivePath: ArchiveTopPath, IsDir: true,
 		Mode: os.FileMode(root.Mode & 0o777), ModTime: root.ModTime, ModNanos: root.ModNanos, ModTimeSet: root.ModTimeSet,
 		RawMode: root.Mode, UID: root.UID, GID: root.GID, KeepOwnTime: t.keepTime, FixedPerms: pr.fixedFileMode != 0,
 	})

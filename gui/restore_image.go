@@ -521,6 +521,7 @@ func restoreImageSnapshot(opts RestoreOptions, mode RestoreMode, progress func(f
 		dest string
 		f    imagefs.FileReader
 		at   int64 // first byte on the disk, for reading in disk order
+		keep bool  // left as it was: its permissions are not touched either
 	}
 	var jobs []job
 	var dirs []job
@@ -611,8 +612,17 @@ func restoreImageSnapshot(opts RestoreOptions, mode RestoreMode, progress func(f
 		}
 	}
 
-	for _, d := range dirs {
+	// A folder that is already there keeps its permissions unless the restore
+	// may overwrite. Looked at before any is created: creating one creates
+	// the missing folders above it.
+	for i := range dirs {
+		if _, err := os.Lstat(dirs[i].dest); err == nil && !opts.Overwrite {
+			dirs[i].keep = true
+		}
+	}
+	for i, d := range dirs {
 		if err := os.MkdirAll(d.dest, 0o755); err != nil {
+			dirs[i].keep = true
 			extracted = append(extracted, pbscommon.PXARExtractedFile{Path: d.dest, IsDir: true, Skipped: true, SkipReason: err.Error()})
 			continue
 		}
@@ -624,7 +634,7 @@ func restoreImageSnapshot(opts RestoreOptions, mode RestoreMode, progress func(f
 
 	var written int64
 	lastEmit := time.Time{}
-	for _, j := range jobs {
+	for i, j := range jobs {
 		if cancelled() {
 			return fmt.Errorf("restore cancelled")
 		}
@@ -646,6 +656,7 @@ func restoreImageSnapshot(opts RestoreOptions, mode RestoreMode, progress func(f
 			}
 		}, func(dest string) { writeStreamsAndEAs(opened[j.vol.Display], dest, j.entry) })
 		ef.ArchivePath = j.vol.Display + "/" + j.entry.Path
+		jobs[i].keep = ef.Skipped
 		extracted = append(extracted, ef)
 	}
 	if opts.OnStats != nil {
@@ -677,7 +688,7 @@ func restoreImageSnapshot(opts RestoreOptions, mode RestoreMode, progress func(f
 		cache := map[uint32]string{}
 		applied, kept, failed := 0, 0, 0
 		apply := func(j job) {
-			if cancelled() {
+			if j.keep || cancelled() {
 				return
 			}
 			ok, ownerKept, err := applyImagePermissions(opened[j.vol.Display], j.dest, j.entry, cache)
