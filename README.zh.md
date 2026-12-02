@@ -16,7 +16,7 @@
 
 项目网站：**[salvanza.org](https://salvanza.org/)** · 源代码、版本发布和问题反馈：**[github.com/salvanza/salvanza_client](https://github.com/salvanza/salvanza_client)**
 
-**支持的系统：** Windows 10 和 11、Windows Server 2016 至 2025、Linux（deb、rpm 和 Arch 软件包），命令行工具还可在 macOS、FreeBSD、OpenBSD、NetBSD 和 Solaris 上运行。完整表格：[支持的系统](docs/COMPATIBILITY.md)（英文）。
+**支持的系统：** Windows 10 和 11、Windows Server 2016 至 2025、Linux（deb、rpm 和 Arch 软件包），命令行工具还可在 macOS、FreeBSD、OpenBSD、NetBSD 和 Solaris 上运行。Windows 7、8、8.1 和 32 位 Windows 有单独的可选版本，较旧的计算机（Windows XP、32 位处理器）可以用恢复 ISO 整机备份和恢复。完整表格：[支持的系统](docs/COMPATIBILITY.md)（英文）。
 
 它是一**套工具**：
 
@@ -49,6 +49,8 @@
 
 - **文本模式窗口：`salvanza-cli tui`。** 在终端中运行的应用，适用于服务器、SSH 会话和没有桌面的计算机，包括 Linux 文本控制台。可以管理文件夹和整盘的 Backup Set（运行、暂停、停止、编辑、添加）、恢复（包括加密备份）、Undelete 和 Roll back、PBS 服务器和加密密钥、网络共享、首选项、历史记录、消息日志和日志文件。参见[文本模式窗口手册](docs/manual/TUI.md)。
 - **裸机恢复到更小的磁盘。** 以前，机器备份需要一块至少和原磁盘一样大的磁盘。现在恢复 ISO 会先检查数据是否放得下，显示方案，在恢复过程中缩小一个分区，保留磁盘和分区的 ID，并且从不写入备份。支持 Windows 和 Linux、MBR 和 GPT、UEFI 和 BIOS。恢复向导也更简明了，每个版本都有自己的 ISO。参见[恢复到更小的磁盘](docs/manual/BMR.md#8-restoring-onto-a-smaller-disk)。
+- **从恢复 ISO 备份整台计算机。** 适用于无法运行 Salvanza 的计算机（Windows XP、旧版 Linux）或已无法启动的计算机：ISO 菜单的第二项会把它的磁盘备份为普通的整机备份，恢复向导会列出它。两个向导都可以把服务器信息保存在 U 盘上，并用密码保护。参见[从 ISO 备份整台计算机](docs/manual/BMR.md#10-backing-up-a-whole-computer-from-the-iso)。
+- **面向较旧计算机的可选版本。** 适用于 Windows 7、8 和 8.1（`windows7-x64`）以及 32 位 Windows 7 至 10（`windows7-x86`）的单独安装程序，由同一份代码用 go-legacy-win7 构建，这是恢复了 Windows 7 支持的社区版 Go；尽力而为，不提供任何保证。另有 32 位恢复 ISO（`Salvanza-BMR-<version>-x86.iso`），适用于处理器无法运行 64 位程序的计算机，包含两个向导：已在仅支持 32 位的处理器上用 Windows XP 测试。它们不包含在正式版本中；参见 [Optional builds for older computers](README.md#optional-builds-for-older-computers)（英文）。
 - **Backup Set 按触发器运行，笔记本电脑可在夜间备份。** 备份集的 **When to run**（何时运行；以前叫 **Schedule** 选项卡）选项卡列出它的触发器，定时计划现在只是三种触发器之一：
   - **At set times**（在设定的时间）：和以前一样的计划，每个备份集可有多个，每个计划都可以单独选择是否为其运行把计算机从睡眠或休眠中唤醒、到时连不上服务器时是否等待，以及是否只在某些网络上运行。
   - **When the server can be reached**（能连上服务器时）：笔记本电脑一回到家或连上 VPN 就备份，最多每 N 小时一次，可选只在某些网络或连接类型上运行，并且不在按流量计费的连接上运行。
@@ -135,6 +137,7 @@ Salvanza 是 Proxmox Backup Client 的新名称，升级是自动完成的。安
 | Slackware、Alpine 等没有软件包的 Linux | 服务归档 `salvanza-service-<version>-linux-x64.tar.gz`：后台服务和 `salvanza-cli`，不含应用。解压后以 root 运行 `sh install.sh`（[方法](docs/manual/GUI.md#linux-without-a-package-slackware-alpine-and-others)） |
 | 只用命令行 | 各平台的 `salvanza-cli` 压缩包 |
 | 需要恢复的机器 | 裸机恢复 ISO（[裸机恢复手册](docs/manual/BMR.md#3-get-the-iso-and-make-the-boot-media)），或自行构建（[见下文](#-bare-metal-restore-iso)） |
+| Windows 7、8 或 8.1、32 位 Windows，或仅支持 32 位的计算机 | 可选版本，不包含在正式版本中（[获取方法](README.md#optional-builds-for-older-computers)，英文） |
 
 如果某个版本没有提供 Linux 软件包，可以用 `make deb`、`make pkgfedora` 或 `make pkgarch` 自行构建（[BUILD.md](BUILD.md)、[packaging/debian/README.md](packaging/debian/README.md)）。
 

@@ -13,6 +13,7 @@ Thank you for helping. This page says where changes go and what to check before 
 
 - **Tests pass.** `make test` runs the Go tests of every module. For changes to the app's screens, also run the tests in `gui/frontend` with `node src/<name>.test.mjs` (for example `node src/manuals.test.mjs`).
 - **Go code is formatted** with `gofmt`; the CI checks every Go file.
+- **It still compiles as 32-bit.** The optional 32-bit Windows installer and 32-bit recovery ISO are built from the same code. `bash scripts/check-32bit.sh` (Linux x86-64 with Go) builds and tests it as 32-bit; GitHub runs it on every pull request too ([BUILD.md](BUILD.md#32-bit-must-keep-compiling)).
 - **No build output.** Leave out `gui/frontend/dist/`, `gui/frontend/wailsjs/` and `gui/build/bin/`: they are rebuilt from the sources.
 - **One change per pull request**, with a description of what it does, why, and how you tested it. Link the issue it fixes (`Fixes #123`).
 - **Behaviour changes are documented.** Update the manuals in `docs/manual/` and copy the changed file to `gui/docs/manual/` (the app embeds those copies; `TestEmbeddedManualsMatchDocs` fails while they differ). Add a line to `CHANGELOG.md`.

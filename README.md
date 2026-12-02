@@ -16,7 +16,7 @@
 
 Project site: **[salvanza.org](https://salvanza.org/)** · Source code, releases and issues: **[github.com/salvanza/salvanza_client](https://github.com/salvanza/salvanza_client)**
 
-**Supported systems:** Windows 10 and 11 and Windows Server 2016 to 2025, Linux (deb, rpm and Arch packages), and the command line also on macOS, FreeBSD, OpenBSD, NetBSD and Solaris. The full table: [Supported systems](docs/COMPATIBILITY.md).
+**Supported systems:** Windows 10 and 11 and Windows Server 2016 to 2025, Linux (deb, rpm and Arch packages), and the command line also on macOS, FreeBSD, OpenBSD, NetBSD and Solaris. Windows 7, 8 and 8.1 and 32-bit Windows have optional separate builds, and older computers (Windows XP, 32-bit processors) can be backed up and restored whole with the recovery ISO. The full table: [Supported systems](docs/COMPATIBILITY.md).
 
 It is a **suite of tools**:
 
@@ -25,7 +25,7 @@ It is a **suite of tools**:
   - **`salvanza-cli backup-folder`**: folder (pxar) backups with deduplication and change detection.
   - **`salvanza-cli backup-disk`**: live whole-disk backups (fidx) of Windows and Linux machines. The image is bootable after a restore.
   - **`salvanza-cli attach-nbd`**: attaches a disk backup as an NBD block device (Linux).
-- **A bare-metal restore ISO** (Salvanza-BMR) built on Clonezilla Live, with a guided restore from power-on to reboot.
+- **A bare-metal restore ISO** (Salvanza-BMR) built on Clonezilla Live, with a guided restore from power-on to reboot, and a wizard that backs up a whole computer that cannot run the client.
 - **Restores onto a smaller disk** when the data fits: the restore ISO shrinks a partition on the way, keeps the disk and partition IDs, and never writes to the backup ([how](docs/manual/BMR.md#8-restoring-onto-a-smaller-disk)).
 
 > Keywords: salvanza · proxmox backup server client windows · PBS client · Windows VSS backup · immutable offsite backups · physical to virtual (P2V) · bare-metal restore · Proxmox Backup Server interface.
@@ -47,6 +47,7 @@ The big additions:
 - **A text-mode window: `salvanza-cli tui`.** The app in a terminal, for servers, SSH sessions and computers without a desktop, the Linux text console included. Backup Sets for folders and whole disks (run, pause, stop, edit, add), Restore (encrypted backups too), Undelete and Roll back, PBS servers and encryption keys, network shares, preferences, history, the Message Log and log files. See the [text-mode window manual](docs/manual/TUI.md).
 - **Bare-metal restore onto a smaller disk.** A machine backup used to need a disk at least as large as the one backed up. The restore ISO now checks whether the data fits, shows the plan, shrinks a partition on the way, keeps the disk and partition IDs, and never writes to the backup. Windows and Linux, MBR and GPT, UEFI and BIOS. The restore wizard is plainer too, and every release has its own ISO. See [Restoring onto a smaller disk](docs/manual/BMR.md#8-restoring-onto-a-smaller-disk).
 - **Back up a whole computer from the recovery ISO.** For a computer that cannot run Salvanza (Windows XP, an old Linux) or will not start: the ISO's second menu entry backs its disks up as an ordinary machine backup that the restore wizard lists. Both wizards can keep the server details on a USB stick, protected by a password. See [Backing up a whole computer from the ISO](docs/manual/BMR.md#10-backing-up-a-whole-computer-from-the-iso).
+- **Optional builds for older computers.** Separate installers for Windows 7, 8 and 8.1 (`windows7-x64`) and for 32-bit Windows 7 to 10 (`windows7-x86`), built from the same code with go-legacy-win7, a community build of Go that puts Windows 7 support back; best effort, with no warranty. And a 32-bit recovery ISO (`Salvanza-BMR-<version>-x86.iso`) for computers whose processor cannot run 64-bit programs, with both wizards: tested with Windows XP on a 32-bit-only processor. They are not in a release; see [Optional builds](#optional-builds-for-older-computers) below.
 - **Backup Sets run on triggers, and laptops back up at night.** A set's **When to run** tab (the Schedule tab before) lists its triggers, and a timed schedule is one kind among three:
   - **At set times**: schedules as before, several per set, each with its own choice to wake the computer from sleep or hibernate for its runs, to wait for the server when it cannot be reached at the time, and to run only on some networks.
   - **When the server can be reached**: a laptop backs up when it is next home or on the VPN, at most every N hours, optionally only on some networks or kinds of connection and not on metered ones.
@@ -57,7 +58,7 @@ The big additions:
 - **Encrypted backups are compressed**, as proxmox-backup-client compresses them, so they take less room on the datastore and less time to send. Each server with a key has a **Compress encrypted backups** switch: off, backups stay readable by version 2.0 and its restore ISOs. Every backup now records the version that made it, so an older version that meets a newer form says which version it needs instead of failing part way. Compression can also be turned off altogether (the level None), for data that does not compress. See [Encryption tab](docs/manual/GUI.md#encryption-tab).
 - **Exclusions work as the official client's `.pxarexclude` does.** The patterns are read in order and the last one that matches decides. A pattern starting with `!` brings back what the ones before it left out, so `*`, `!**/`, `!*.pst` backs up every folder and only the `.pst` files in them. `**` crosses any number of folders (`**/cache`), and a pattern ending in `/` matches folders only. A list without `!` leaves out exactly what it did before. See [Exclusions](docs/manual/GUI.md#exclusions).
 
-Also: run logs are kept one file a week instead of one file per run, Test connection says what the account may do on the datastore, and about 28 fixes. See the [CHANGELOG](CHANGELOG.md).
+Also: the release files are named `<name>-<version>-<system>-<processor>` (for example `Salvanza-2.1.0-windows-x64.msi`; the CHANGELOG lists the old and new names), run logs are kept one file a week instead of one file per run, Test connection says what the account may do on the datastore, a restore puts back the permissions of the folder it creates and leaves those of folders already there alone, and about 28 fixes. See the [CHANGELOG](CHANGELOG.md).
 
 ## 🆕 New in 2.0
 
@@ -114,7 +115,7 @@ Salvanza is the new name of Proxmox Backup Client, and the upgrade is automatic.
 | **[GUI manual](docs/manual/GUI.md)** | Install, PBS servers, Backup Sets and schedules, incremental backups, progress, restore, Undelete, Roll back, Reports, logs, Preferences, the background service, troubleshooting |
 | **[Text-mode window manual](docs/manual/TUI.md)** | `salvanza-cli tui`: the app in a terminal, for servers and SSH sessions: every screen and key |
 | **[Command line manual](docs/manual/CLI.md)** | `salvanza-cli backup-folder`, `backup-disk`, `attach-nbd`: every flag, config files, exit codes, scheduling |
-| **[Bare-metal restore manual](docs/manual/BMR.md)** | The restore ISO, step by step; smaller disks; `vm` backups onto Proxmox VE; physical to virtual; different hardware |
+| **[Bare-metal restore manual](docs/manual/BMR.md)** | The restore ISO, step by step; smaller disks; `vm` backups onto Proxmox VE; physical to virtual; different hardware; backing up a whole computer from the ISO; the 32-bit ISO |
 | [Restore scenarios](docs/RESTORE_GUIDE.md) | Which restore to use when |
 | [Manuals index](docs/manual/README.md) | An overview of the manuals |
 
@@ -133,8 +134,21 @@ The same manuals are built into the app (**Help**, F1), so they work offline and
 | Slackware, Alpine and other Linux without a package | The service archive, `salvanza-service-<version>-linux-x64.tar.gz`: the background service and `salvanza-cli`, without the app. Unpack it and run `sh install.sh` as root ([how](docs/manual/GUI.md#linux-without-a-package-slackware-alpine-and-others)) |
 | Command line only | The per-platform `salvanza-cli` archives |
 | A machine to restore | The bare-metal restore ISO ([bare-metal restore manual](docs/manual/BMR.md#3-get-the-iso-and-make-the-boot-media)), or build it yourself ([below](#-bare-metal-restore-iso)) |
+| Windows 7, 8 or 8.1, 32-bit Windows, or a 32-bit-only computer | The optional builds ([below](#optional-builds-for-older-computers)) |
 
 When a release does not include a Linux package, build it with `make deb`, `make pkgfedora` or `make pkgarch` ([BUILD.md](BUILD.md), [packaging/debian/README.md](packaging/debian/README.md)).
+
+### Optional builds for older computers
+
+These are built from the same code but are not part of a release. They are best effort, with no warranty, including on performance.
+
+| You have | Use |
+|---|---|
+| Windows 7, 8 or 8.1, or Server 2008 R2 or 2012 (64-bit) | `Salvanza-<version>-windows7-x64.msi`, built with go-legacy-win7, a community build of Go that puts back the Windows 7 support official Go removed. It may get Go's security fixes later than the main build. The app needs WebView2 Runtime 109 ([how](docs/manual/GUI.md#windows-7-a-separate-build-best-effort)). Tested on Windows 7 Professional SP1 |
+| 32-bit Windows 7, 8, 8.1 or 10 | `Salvanza-<version>-windows7-x86.msi`, the same build for 32-bit Windows. It refuses to install on 64-bit Windows. Tested on Windows 7 Ultimate SP1 and Windows 10 (32-bit) |
+| A computer whose processor cannot run 64-bit programs (many Windows XP computers) | `Salvanza-BMR-<version>-x86.iso`, the recovery ISO built on Clonezilla's last 32-bit release, with the restore wizard and the Full Computer Backup Wizard ([the 32-bit ISO](docs/manual/BMR.md#12-the-32-bit-iso-for-computers-without-64-bit-support)). Tested with Windows XP |
+
+To get them: in GitHub's **Actions**, a run of **Build and Release** by hand with **Also build the optional Windows 7 installers** ticked gives the two Windows 7 installers, and a run of **Build Bare Metal Restore ISO** with the processor **x86** gives the 32-bit ISO; each is in the run's **Artifacts**. Or build them with `make msi-win7`, `make msi-win7-x86` and `make clonezilla-x86` ([BUILD.md](BUILD.md)). Older computers that will not start from a USB stick can start the ISO from a CD.
 
 The Linux packages install one menu entry, **Salvanza for Proxmox Backup Server**, which starts the app as you. A fresh install turns the background service (`salvanza.service`) on; an upgrade keeps the choice you made. The `salvanza` package replaces the earlier `proxmoxbackupclient` and `pbsgo` packages. The packages need polkit (pkexec), which the app uses to connect to the service.
 
@@ -598,6 +612,9 @@ make pkgfedora    # .rpm (in Docker)
 make pkgarch      # Arch package (on Arch)
 make msi          # Windows MSIs on Linux (Docker + Wine + WiX), one per brand
 make clonezilla   # the bare-metal restore ISO, dist/Salvanza-BMR-<version>-x64.iso
+make msi-win7     # optional: the Windows 7 MSIs (go-legacy-win7), <Brand>-<version>-windows7-x64.msi
+make msi-win7-x86 # optional: the 32-bit Windows MSIs, <Brand>-<version>-windows7-x86.msi
+make clonezilla-x86  # optional: the 32-bit ISO, dist/Salvanza-BMR-<version>-x86.iso
 ```
 
 The built frontend (`gui/frontend/dist`) is committed, so Node.js is only needed to change the frontend (`npm install` and `npm run build` in `gui/frontend`, or `wails dev` for hot reload). Tests: `make test`.
@@ -629,7 +646,7 @@ The restore ISO, Salvanza-BMR, is a stock Clonezilla Live ISO patched with the `
   ./clonezilla-patch/ocs-pbs-nbd ./clonezilla-patch/ocs-pbs-bare-metal-restore
 ```
 
-`make clonezilla` downloads the stock ISO, builds `pbsnbd` and does the same, writing `dist/Salvanza-BMR-<version>-x64.iso`. Full details (why a full ISO rebuild instead of an in-place swap, prerequisites, menu flow, verification) are in **[PATCH-CLONEZILLA.md](PATCH-CLONEZILLA.md)**; using it, in the **[bare-metal restore manual](docs/manual/BMR.md)**.
+`make clonezilla` downloads the stock ISO, builds `pbsnbd` and does the same, writing `dist/Salvanza-BMR-<version>-x64.iso`; `make clonezilla-x86` builds the optional 32-bit ISO on Clonezilla's last 32-bit release. Full details (why a full ISO rebuild instead of an in-place swap, prerequisites, menu flow, verification) are in **[PATCH-CLONEZILLA.md](PATCH-CLONEZILLA.md)**; using it, in the **[bare-metal restore manual](docs/manual/BMR.md)**.
 
 ### Building the Windows GUI
 

@@ -16,7 +16,7 @@
 
 Sito del progetto: **[salvanza.org](https://salvanza.org/)** · Codice sorgente, release e issue: **[github.com/salvanza/salvanza_client](https://github.com/salvanza/salvanza_client)**
 
-**Sistemi supportati:** Windows 10 e 11 e Windows Server dal 2016 al 2025, Linux (pacchetti deb, rpm e Arch), e la riga di comando anche su macOS, FreeBSD, OpenBSD, NetBSD e Solaris. La tabella completa: [Sistemi supportati](docs/COMPATIBILITY.md) (in inglese).
+**Sistemi supportati:** Windows 10 e 11 e Windows Server dal 2016 al 2025, Linux (pacchetti deb, rpm e Arch), e la riga di comando anche su macOS, FreeBSD, OpenBSD, NetBSD e Solaris. Windows 7, 8 e 8.1 e Windows a 32 bit hanno build separate opzionali, e i computer più vecchi (Windows XP, processori a 32 bit) possono essere salvati e ripristinati per intero con la ISO di ripristino. La tabella completa: [Sistemi supportati](docs/COMPATIBILITY.md) (in inglese).
 
 È una **suite di strumenti**:
 
@@ -48,6 +48,8 @@ Le grandi novità:
 
 - **Una finestra in modalità testo: `salvanza-cli tui`.** L'app in un terminale, per server, sessioni SSH e computer senza desktop, compresa la console testuale di Linux. Set di backup per cartelle e dischi interi (avviare, mettere in pausa, fermare, modificare, aggiungere), ripristino (anche dei backup cifrati), Recupero e Rollback, server PBS e chiavi di cifratura, condivisioni di rete, preferenze, cronologia, il registro dei messaggi e i file di log. Vedi il [manuale della finestra in modalità testo](docs/manual/TUI.md).
 - **Ripristino bare-metal su un disco più piccolo.** Un backup di macchina richiedeva un disco grande almeno quanto quello salvato. La ISO di ripristino ora controlla se i dati ci stanno, mostra il piano, riduce una partizione strada facendo, mantiene gli ID del disco e delle partizioni e non scrive mai nel backup. Windows e Linux, MBR e GPT, UEFI e BIOS. Anche la procedura guidata di ripristino è più chiara, e ogni versione ha la propria ISO. Vedi [Ripristino su un disco più piccolo](docs/manual/BMR.md#8-restoring-onto-a-smaller-disk).
+- **Backup di un intero computer dalla ISO di ripristino.** Per un computer che non può eseguire Salvanza (Windows XP, un vecchio Linux) o che non si avvia più: la seconda voce del menu della ISO salva i suoi dischi come un normale backup di macchina, che la procedura guidata di ripristino elenca. Entrambe le procedure guidate possono tenere i dati del server su una chiavetta USB, protetti da una password. Vedi [Backup di un intero computer dalla ISO](docs/manual/BMR.md#10-backing-up-a-whole-computer-from-the-iso).
+- **Build opzionali per i computer più vecchi.** Installer separati per Windows 7, 8 e 8.1 (`windows7-x64`) e per Windows da 7 a 10 a 32 bit (`windows7-x86`), compilati dallo stesso codice con go-legacy-win7, una versione della comunità di Go che rimette il supporto per Windows 7; senza impegno, senza garanzia. E una ISO di ripristino a 32 bit (`Salvanza-BMR-<version>-x86.iso`) per i computer il cui processore non può eseguire programmi a 64 bit, con entrambe le procedure guidate: provata con Windows XP su un processore solo a 32 bit. Non fanno parte di una release; vedi [Optional builds for older computers](README.md#optional-builds-for-older-computers) (in inglese).
 - **I set di backup partono da attivatori, e i portatili fanno il backup di notte.** La scheda **Quando eseguire** di un set (prima la scheda Pianificazione) elenca i suoi attivatori, e una pianificazione oraria è solo uno dei tre tipi:
   - **A orari stabiliti**: le pianificazioni di sempre, più di una per set, ognuna con la propria scelta di riattivare il computer dalla sospensione o dall'ibernazione per le sue esecuzioni, di attendere il server se non è raggiungibile all'orario previsto, e di eseguirsi solo su alcune reti.
   - **Quando il server è raggiungibile**: un portatile fa il backup appena torna a casa o sulla VPN, al massimo ogni N ore, facoltativamente solo su alcune reti o tipi di connessione e non sulle connessioni a consumo.
@@ -134,6 +136,7 @@ Gli stessi manuali sono integrati nell'app (**Guida**, F1), quindi funzionano of
 | Slackware, Alpine e altri Linux senza pacchetto | L'archivio del servizio, `salvanza-service-<version>-linux-x64.tar.gz`: il servizio in background e `salvanza-cli`, senza l'app. Estrailo ed esegui `sh install.sh` come root ([come](docs/manual/GUI.md#linux-without-a-package-slackware-alpine-and-others)) |
 | Solo la riga di comando | Gli archivi `salvanza-cli` per piattaforma |
 | Una macchina da ripristinare | La ISO di ripristino bare-metal ([manuale del ripristino bare-metal](docs/manual/BMR.md#3-get-the-iso-and-make-the-boot-media)), oppure compilala tu stesso ([più avanti](#-bare-metal-restore-iso)) |
+| Windows 7, 8 o 8.1, Windows a 32 bit, o un computer solo a 32 bit | Le build opzionali, non incluse nelle release ([come ottenerle](README.md#optional-builds-for-older-computers), in inglese) |
 
 Quando una release non include un pacchetto Linux, compilalo con `make deb`, `make pkgfedora` o `make pkgarch` ([BUILD.md](BUILD.md), [packaging/debian/README.md](packaging/debian/README.md)).
 

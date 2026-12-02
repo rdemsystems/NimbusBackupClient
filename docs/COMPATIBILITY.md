@@ -20,9 +20,16 @@ system.
 | Windows 7 SP1 (x64) | MSI, `windows7-x64` build | Tested, best effort: a separate build ([Windows 7](manual/GUI.md#windows-7-a-separate-build-best-effort)); the app needs WebView2 Runtime 109 |
 | Windows 8 and 8.1, Server 2008 R2 and 2012 (R2) (x64) | MSI, `windows7-x64` build | Expected to work with the Windows 7 build |
 | Windows 10 (32-bit) | MSI, `windows7-x86` build | Tested, best effort: the separate 32-bit build ([Windows 7](manual/GUI.md#windows-7-a-separate-build-best-effort)) |
-| Windows 7, 8 and 8.1 (32-bit) | MSI, `windows7-x86` build | Expected to work with the 32-bit build; the app needs WebView2 Runtime 109 for x86 |
-| Windows Vista, Server 2008, XP and 2003 | | Not supported: Go, which the client is built with, does not run there |
+| Windows 7 SP1 (32-bit) | MSI, `windows7-x86` build | Tested, best effort: the separate 32-bit build; the app needs WebView2 Runtime 109 for x86 |
+| Windows 8 and 8.1 (32-bit) | MSI, `windows7-x86` build | Expected to work with the 32-bit build |
+| Windows Vista, Server 2008, XP and 2003 | | Not supported: Go, which the client is built with, does not run there. The whole computer can be backed up and restored with the recovery ISO ([below](#the-restore-iso)) |
 | Windows on ARM | | No build |
+
+The `windows7-x64` and `windows7-x86` builds are optional: they are not in a
+release, are built with go-legacy-win7 (a community build of Go with Windows 7
+support put back) and come with no warranty, including on performance. See
+[Optional builds for older computers](../README.md#optional-builds-for-older-computers)
+for how to get them.
 
 On Linux the app needs WebKitGTK, and polkit to connect to the service. The
 background service runs under systemd, SysV init, Slackware's rc.d or OpenRC.
@@ -46,7 +53,7 @@ A single file with nothing to install alongside it.
 | Linux (amd64, arm64) | Tested | Tested | elastio-snap or dattobd (not btrfs) |
 | FreeBSD, OpenBSD, NetBSD, Solaris (x86_64) | Tested in CI | Not available (Windows and Linux only) | None: files are read as they are |
 | macOS (Intel, Apple Silicon) | Expected to work | Not available (Windows and Linux only) | None: files are read as they are |
-| Windows (32-bit), `windows7-x86` build | Tested on Windows 10 | Tested on Windows 10 | VSS (on 32-bit Windows only) |
+| Windows (32-bit), `windows7-x86` build | Tested on Windows 10 and 7 | Tested on Windows 10 and 7 | VSS (on 32-bit Windows only) |
 | Other 32-bit systems | No build | | |
 
 What a folder backup keeps of each file besides its contents:
@@ -79,6 +86,17 @@ machine backups on UEFI and BIOS computers, MBR and GPT disks. It restores onto 
 disk at least as large as the original, or onto a smaller one when the data fits
 (see [Restoring onto a smaller disk](manual/BMR.md#8-restoring-onto-a-smaller-disk)).
 
+Its second menu entry, the Full Computer Backup Wizard, backs up a whole
+computer that cannot run the client, such as one with Windows XP, as an ordinary
+machine backup ([Backing up a whole computer from the ISO](manual/BMR.md#10-backing-up-a-whole-computer-from-the-iso)).
+
+| ISO | Processor | Status |
+|---|---|---|
+| `Salvanza-BMR-<version>-x64.iso` | 64-bit (x86-64) | Tested: Windows 10, Windows Server 2022, Windows XP and several Linux distributions; BIOS and UEFI ([tested routes](manual/BMR.md#tested-routes), [smaller disks](manual/BMR.md#89-tested)) |
+| `Salvanza-BMR-<version>-x86.iso` (optional, not in a release) | 32-bit or 64-bit PC, BIOS | Tested: Windows XP backed up and restored on a 32-bit-only processor; 32-bit UEFI not tested ([the 32-bit ISO](manual/BMR.md#12-the-32-bit-iso-for-computers-without-64-bit-support)) |
+
+An older computer that will not start from a USB stick can start the ISO from a CD.
+
 ## Older versions of Salvanza
 
 Encrypted backups made with **Compress encrypted backups** on (a switch on each
@@ -89,7 +107,9 @@ ISOs still restore them. Unencrypted backups are read by every version.
 ## Older Windows
 
 Windows 7, 8 and 8.1 and Server 2008 R2 and 2012 have the separate Windows 7
-build (above), and 32-bit Windows 7 to 10 its 32-bit installer. For Windows XP, Vista, 2003 and Server 2008, back the folders up
+build (above), and 32-bit Windows 7 to 10 its 32-bit installer. For Windows XP, Vista, 2003 and Server 2008, back the whole
+computer up with the recovery ISO's Full Computer Backup Wizard (the 32-bit ISO on a
+processor without 64-bit support), or back the folders up
 from outside: share them over SMB and run the Linux command line on a small VM,
 for example in Proxmox VE. XP and 2003 need SMB1, so keep that on an isolated
 network. There are no shadow copies that way, so run it while the programs are

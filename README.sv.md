@@ -16,7 +16,7 @@
 
 Projektets webbplats: **[salvanza.org](https://salvanza.org/)** · Källkod, versioner och ärenden: **[github.com/salvanza/salvanza_client](https://github.com/salvanza/salvanza_client)**
 
-**Stödda system:** Windows 10 och 11 och Windows Server 2016 till 2025, Linux (deb-, rpm- och Arch-paket), och kommandoraden även på macOS, FreeBSD, OpenBSD, NetBSD och Solaris. Hela tabellen: [Stödda system](docs/COMPATIBILITY.md) (på engelska).
+**Stödda system:** Windows 10 och 11 och Windows Server 2016 till 2025, Linux (deb-, rpm- och Arch-paket), och kommandoraden även på macOS, FreeBSD, OpenBSD, NetBSD och Solaris. Windows 7, 8 och 8.1 och 32-bitars Windows har valfria separata byggen, och äldre datorer (Windows XP, 32-bitarsprocessorer) kan säkerhetskopieras och återställas i sin helhet med återställnings-ISO:n. Hela tabellen: [Stödda system](docs/COMPATIBILITY.md) (på engelska).
 
 Det är en **verktygssvit**:
 
@@ -49,6 +49,8 @@ De stora nyheterna:
 
 - **Ett textläges-fönster: `salvanza-cli tui`.** Appen i en terminal, för servrar, SSH-sessioner och datorer utan skrivbord, Linux textkonsol inräknad. **Backup Sets** för mappar och hela diskar (kör, pausa, stoppa, redigera, lägg till), återställning (även av krypterade säkerhetskopior), **Undelete** och **Roll back**, PBS-servrar och krypteringsnycklar, nätverksresurser, inställningar, historik, meddelandeloggen och loggfiler. Se [handboken för textläges-fönstret](docs/manual/TUI.md).
 - **Bare metal-återställning till en mindre disk.** En datorsäkerhetskopia krävde tidigare en disk som var minst lika stor som den som säkerhetskopierades. ISO:n för återställning kontrollerar nu om data får plats, visar planen, krymper en partition på vägen, behåller diskens och partitionernas ID:n och skriver aldrig till säkerhetskopian. Windows och Linux, MBR och GPT, UEFI och BIOS. Återställningsguiden är också tydligare, och varje version har sin egen ISO. Se [Återställning till en mindre disk](docs/manual/BMR.md#8-restoring-onto-a-smaller-disk).
+- **Säkerhetskopiera en hel dator från återställnings-ISO:n.** För en dator som inte kan köra Salvanza (Windows XP, ett gammalt Linux) eller som inte längre startar: ISO:ns andra menyval säkerhetskopierar dess diskar som en vanlig maskinsäkerhetskopia, som återställningsguiden listar. Båda guiderna kan spara serveruppgifterna på ett USB-minne, skyddade med ett lösenord. Se [Säkerhetskopiera en hel dator från ISO:n](docs/manual/BMR.md#10-backing-up-a-whole-computer-from-the-iso).
+- **Valfria byggen för äldre datorer.** Separata installationsprogram för Windows 7, 8 och 8.1 (`windows7-x64`) och för 32-bitars Windows 7 till 10 (`windows7-x86`), byggda från samma kod med go-legacy-win7, en communityversion av Go som lägger tillbaka stödet för Windows 7; i mån av möjlighet, utan garanti. Och en 32-bitars återställnings-ISO (`Salvanza-BMR-<version>-x86.iso`) för datorer vars processor inte kan köra 64-bitarsprogram, med båda guiderna: testad med Windows XP på en processor med enbart 32 bitar. De ingår inte i någon utgåva; se [Optional builds for older computers](README.md#optional-builds-for-older-computers) (på engelska).
 - **Backup Sets körs av utlösare, och bärbara datorer säkerhetskopieras på natten.** En uppsättnings flik **When to run** (när den ska köras; tidigare fliken **Schedule**) listar dess utlösare, och ett schema är nu bara en av tre sorter:
   - **At set times** (på bestämda tider): scheman som förut, flera per uppsättning, och vart och ett har sitt eget val att väcka datorn ur strömsparläge eller viloläge för sina körningar, att vänta på servern när den inte går att nå på utsatt tid, och att bara köras på vissa nätverk.
   - **When the server can be reached** (när servern går att nå): en bärbar dator säkerhetskopierar så fort den är hemma eller på VPN igen, högst var N:e timme, om så önskas bara på vissa nätverk eller anslutningstyper och inte på anslutningar med datapriser.
@@ -136,6 +138,7 @@ Samma handböcker finns inbyggda i appen (**Help** (hjälp), F1), så de fungera
 | Slackware, Alpine och andra Linux utan paket | Tjänstearkivet `salvanza-service-<version>-linux-x64.tar.gz`: bakgrundstjänsten och `salvanza-cli`, utan appen. Packa upp det och kör `sh install.sh` som root ([så här](docs/manual/GUI.md#linux-without-a-package-slackware-alpine-and-others)) |
 | Bara kommandoraden | `salvanza-cli`-arkiven per plattform |
 | En dator att återställa | ISO:n för bare metal-återställning ([handbok för bare metal-återställning](docs/manual/BMR.md#3-get-the-iso-and-make-the-boot-media)), eller bygg den själv ([nedan](#-bare-metal-restore-iso)) |
+| Windows 7, 8 eller 8.1, 32-bitars Windows eller en dator med enbart 32 bitar | De valfria byggena, som inte ingår i utgåvorna ([hur du får dem](README.md#optional-builds-for-older-computers), på engelska) |
 
 När en version inte innehåller något Linux-paket bygger du det med `make deb`, `make pkgfedora` eller `make pkgarch` ([BUILD.md](BUILD.md), [packaging/debian/README.md](packaging/debian/README.md)).
 

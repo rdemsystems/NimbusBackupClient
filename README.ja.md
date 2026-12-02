@@ -16,7 +16,7 @@
 
 プロジェクトサイト：**[salvanza.org](https://salvanza.org/)** · ソースコード、リリース、issue：**[github.com/salvanza/salvanza_client](https://github.com/salvanza/salvanza_client)**
 
-**対応システム:** Windows 10 と 11、Windows Server 2016 から 2025、Linux（deb、rpm、Arch パッケージ）。コマンドラインは macOS、FreeBSD、OpenBSD、NetBSD、Solaris でも動作します。一覧表: [対応システム](docs/COMPATIBILITY.md)（英語）。
+**対応システム:** Windows 10 と 11、Windows Server 2016 から 2025、Linux（deb、rpm、Arch パッケージ）。コマンドラインは macOS、FreeBSD、OpenBSD、NetBSD、Solaris でも動作します。Windows 7、8、8.1 と 32 ビット版 Windows には別のオプションビルドがあり、古いコンピューター（Windows XP、32 ビットプロセッサ）は復元用 ISO でまるごとバックアップと復元ができます。一覧表: [対応システム](docs/COMPATIBILITY.md)（英語）。
 
 これは**ツール群**です。
 
@@ -49,6 +49,8 @@
 
 - **テキストモードの画面：`salvanza-cli tui`。** ターミナルで動くアプリで、サーバー、SSH セッション、デスクトップのないコンピューター（Linux のテキストコンソールを含む）向けです。フォルダーとディスク全体の **Backup Sets**（実行、一時停止、停止、編集、追加）、復元（暗号化されたバックアップも）、**Undelete** と **Roll back**、PBS サーバーと暗号化キー、ネットワーク共有、設定、履歴、メッセージログ、ログファイルを扱えます。[テキストモード画面のマニュアル](docs/manual/TUI.md)を参照してください。
 - **より小さいディスクへのベアメタル復元。** これまでマシンバックアップの復元には、バックアップ元と同じ大きさ以上のディスクが必要でした。復元 ISO はデータが収まるかを確認して計画を示し、途中でパーティションを縮小し、ディスクとパーティションの ID をそのまま保ち、バックアップには一切書き込みません。Windows と Linux、MBR と GPT、UEFI と BIOS に対応します。復元ウィザードもわかりやすくなり、リリースごとに専用の ISO があります。[より小さいディスクへの復元](docs/manual/BMR.md#8-restoring-onto-a-smaller-disk)を参照してください。
+- **復元用 ISO からコンピューター全体をバックアップ。** Salvanza を実行できないコンピューター（Windows XP、古い Linux）や起動しなくなったコンピューター向けです。ISO のメニューの 2 番目の項目が、そのディスクを通常のマシンバックアップとしてバックアップし、復元ウィザードに表示されます。どちらのウィザードもサーバーの情報を USB メモリにパスワードで保護して保存できます。[ISO からコンピューター全体をバックアップ](docs/manual/BMR.md#10-backing-up-a-whole-computer-from-the-iso)を参照してください。
+- **古いコンピューター向けのオプションビルド。** Windows 7、8、8.1 用（`windows7-x64`）と 32 ビット版 Windows 7 から 10 用（`windows7-x86`）の別のインストーラー。同じコードから、Windows 7 対応を戻したコミュニティ版の Go である go-legacy-win7 でビルドします。ベストエフォートで、保証はありません。さらに、64 ビットのプログラムを実行できないプロセッサのコンピューター向けに 32 ビットの復元用 ISO（`Salvanza-BMR-<version>-x86.iso`）があり、両方のウィザードを備えています。32 ビット専用プロセッサ上の Windows XP でテスト済みです。これらはリリースには含まれません。[Optional builds for older computers](README.md#optional-builds-for-older-computers)（英語）を参照してください。
 - **Backup Sets はトリガーで実行され、ノート PC は夜間にバックアップできます。** セットの **When to run**（実行するタイミング。以前の **Schedule** タブ）タブにはそのセットのトリガーが並び、スケジュールは 3 種類のうちの 1 つになりました。
   - **At set times**（決まった時刻）：これまでどおりのスケジュールで、1 つのセットに複数持てます。スケジュールごとに、実行のためにコンピューターをスリープや休止状態から起こすかどうか、予定の時刻にサーバーに接続できないときに待つかどうか、特定のネットワークでだけ実行するかどうかを選べるようになりました。
   - **When the server can be reached**（サーバーに接続できるとき）：ノート PC が自宅や VPN に戻るとすぐにバックアップします。間隔は最短 N 時間で、特定のネットワークや接続の種類に限ったり、従量制課金接続では実行しないようにしたりできます。
@@ -136,6 +138,7 @@ Salvanza は Proxmox Backup Client の新しい名前で、アップグレード
 | Slackware、Alpine など、パッケージのない Linux | サービスアーカイブ `salvanza-service-<version>-linux-x64.tar.gz`：バックグラウンドサービスと `salvanza-cli`（アプリは含みません）。展開して root で `sh install.sh` を実行します（[手順](docs/manual/GUI.md#linux-without-a-package-slackware-alpine-and-others)） |
 | コマンドラインのみ | プラットフォーム別の `salvanza-cli` アーカイブ |
 | 復元するマシン | ベアメタル復元 ISO（[ベアメタル復元マニュアル](docs/manual/BMR.md#3-get-the-iso-and-make-the-boot-media)）、または自分でビルド（[後述](#-bare-metal-restore-iso)） |
+| Windows 7、8、8.1、32 ビット版 Windows、または 32 ビット専用のコンピューター | オプションビルド、リリースには含まれません（[入手方法](README.md#optional-builds-for-older-computers)、英語） |
 
 リリースに Linux パッケージが含まれていない場合は、`make deb`、`make pkgfedora`、`make pkgarch` でビルドしてください（[BUILD.md](BUILD.md)、[packaging/debian/README.md](packaging/debian/README.md)）。
 

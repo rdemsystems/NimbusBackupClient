@@ -1,6 +1,6 @@
 # Command line: user manual
 
-This manual covers the command line, `salvanza-cli`. It applies to version 2.0 (see the [changelog](../../CHANGELOG.md)). For the graphical client see [GUI.md](GUI.md); for bare-metal restore see [BMR.md](BMR.md).
+This manual covers the command line, `salvanza-cli`. It applies to version 2.1 (see the [changelog](../../CHANGELOG.md)). For the graphical client see [GUI.md](GUI.md); for bare-metal restore see [BMR.md](BMR.md).
 
 ## Contents
 

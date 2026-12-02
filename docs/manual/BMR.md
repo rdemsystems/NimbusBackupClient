@@ -1,6 +1,6 @@
 # Bare-metal restore: user manual
 
-This manual covers restoring a whole machine from a machine (full disk) backup. It applies to version 2.0. For file and folder restores use the GUI's Restore page ([GUI.md](GUI.md#9-restore)).
+This manual covers restoring a whole machine from a machine (full disk) backup. It applies to version 2.1. For file and folder restores use the GUI's Restore page ([GUI.md](GUI.md#9-restore)).
 
 The restore copies the disk image block for block, so it works the same whatever the operating system on the disk: Windows, Linux or another. Onto a disk smaller than the one backed up, it shrinks a partition on the way when the data fits ([section 8](#8-restoring-onto-a-smaller-disk)).
 
@@ -413,6 +413,7 @@ Each was restored with the ISO in a Proxmox VE VM and started with its network o
 | Stops at a `GRUB` prompt after restore | Should not happen with this ISO (it restores the area GRUB uses). Make sure you used the "PBS Bare Metal Restore" entry, not a hand-run restore without Clonezilla's `-j2` option |
 | A restored VM stops at "No bootable device" or the UEFI shell | The firmware does not match the disk: OVMF (UEFI) for a GPT disk, SeaBIOS for MBR ([section 7](#match-the-firmware-to-the-disk)). Change it and start again |
 | The restored system will not start | Check the firmware first (row above). Then repair the boot loader: Startup Repair from Windows installation media, or the distribution's GRUB repair on Linux (see "After the restore") |
+| An older computer does not start from the USB stick, or stops early | Many older BIOS computers start from USB badly or not at all. Burn the ISO to a CD and start from that. On a computer whose processor cannot run 64-bit programs, "This kernel requires an x86-64 CPU" means it needs the 32-bit ISO ([section 12](#12-the-32-bit-iso-for-computers-without-64-bit-support)) |
 | A large `.pbs_snapshot_N.cow` file on a restored Linux system | Restored with a test-build ISO from before 6 October 2026; delete the file (see [4.7](#47-the-restore)) |
 | "The user ... may not make backups in datastore ..." (backup wizard) | The PBS user needs the DatastoreBackup role (or higher) on the datastore or namespace |
 | "... is in use (mounted at ...) and could not be let go of" (backup wizard) | Restart from the stick and start the backup again without opening anything on the computer's disks |

@@ -16,7 +16,7 @@
 
 Site-ul proiectului: **[salvanza.org](https://salvanza.org/)** · Cod sursă, versiuni și issues: **[github.com/salvanza/salvanza_client](https://github.com/salvanza/salvanza_client)**
 
-**Sisteme acceptate:** Windows 10 și 11 și Windows Server 2016 până la 2025, Linux (pachete deb, rpm și Arch), iar linia de comandă și pe macOS, FreeBSD, OpenBSD, NetBSD și Solaris. Tabelul complet: [Sisteme acceptate](docs/COMPATIBILITY.md) (în engleză).
+**Sisteme acceptate:** Windows 10 și 11 și Windows Server 2016 până la 2025, Linux (pachete deb, rpm și Arch), iar linia de comandă și pe macOS, FreeBSD, OpenBSD, NetBSD și Solaris. Windows 7, 8 și 8.1 și Windows pe 32 de biți au versiuni separate opționale, iar calculatoarele mai vechi (Windows XP, procesoare pe 32 de biți) pot fi salvate și restaurate în întregime cu ISO-ul de recuperare. Tabelul complet: [Sisteme acceptate](docs/COMPATIBILITY.md) (în engleză).
 
 Este o **suită de instrumente**:
 
@@ -49,6 +49,8 @@ Adăugirile mari:
 
 - **O fereastră în mod text: `salvanza-cli tui`.** Aplicația într-un terminal, pentru servere, sesiuni SSH și calculatoare fără desktop, inclusiv consola text din Linux. Seturi de backup pentru foldere și discuri întregi (rulare, pauză, oprire, editare, adăugare), restaurare (inclusiv a backup-urilor criptate), Recuperare fișiere șterse și Revenire, servere PBS și chei de criptare, partajări de rețea, preferințe, istoric, jurnalul de mesaje și fișierele jurnal. Vedeți [manualul ferestrei în mod text](docs/manual/TUI.md).
 - **Restaurare bare-metal pe un disc mai mic.** Un backup de mașină avea nevoie de un disc cel puțin la fel de mare ca cel salvat. ISO-ul de restaurare verifică acum dacă datele încap, arată planul, micșorează o partiție pe parcurs, păstrează ID-urile discului și ale partițiilor și nu scrie niciodată în backup. Windows și Linux, MBR și GPT, UEFI și BIOS. Și asistentul de restaurare este mai clar, iar fiecare versiune are propriul ISO. Vedeți [Restaurarea pe un disc mai mic](docs/manual/BMR.md#8-restoring-onto-a-smaller-disk).
+- **Backup al unui calculator întreg din ISO-ul de recuperare.** Pentru un calculator care nu poate rula Salvanza (Windows XP, un Linux vechi) sau care nu mai pornește: a doua intrare din meniul ISO-ului îi salvează discurile ca un backup obișnuit de mașină, pe care asistentul de restaurare îl afișează. Ambii asistenți pot păstra datele serverului pe un stick USB, protejate cu o parolă. Vedeți [Backup al unui calculator întreg din ISO](docs/manual/BMR.md#10-backing-up-a-whole-computer-from-the-iso).
+- **Versiuni opționale pentru calculatoare mai vechi.** Programe de instalare separate pentru Windows 7, 8 și 8.1 (`windows7-x64`) și pentru Windows 7 până la 10 pe 32 de biți (`windows7-x86`), construite din același cod cu go-legacy-win7, o versiune comunitară a Go care readuce suportul pentru Windows 7; fără angajament, fără garanție. Și un ISO de recuperare pe 32 de biți (`Salvanza-BMR-<version>-x86.iso`) pentru calculatoarele al căror procesor nu poate rula programe pe 64 de biți, cu ambii asistenți: testat cu Windows XP pe un procesor doar pe 32 de biți. Nu fac parte dintr-o versiune publicată; vedeți [Optional builds for older computers](README.md#optional-builds-for-older-computers) (în engleză).
 - **Seturile de backup rulează prin declanșatoare, iar laptopurile fac backup noaptea.** Fila **Când rulează** a unui set (înainte fila Programare) arată declanșatoarele lui, iar o programare orară este acum doar unul dintre trei tipuri:
   - **La ore stabilite**: programările de dinainte, mai multe pentru fiecare set, fiecare cu propria opțiune de a trezi calculatorul din repaus sau hibernare pentru rulările sale, de a aștepta serverul când nu poate fi accesat la ora stabilită și de a rula doar în anumite rețele.
   - **Când serverul poate fi accesat**: un laptop face backup imediat ce revine acasă sau pe VPN, cel mult o dată la N ore, opțional doar în anumite rețele sau tipuri de conexiune și nu pe conexiuni contorizate.
@@ -136,6 +138,7 @@ Aceleași manuale sunt integrate în aplicație (**Ajutor**, F1), deci funcțion
 | Slackware, Alpine și alte Linux fără pachet | Arhiva serviciului, `salvanza-service-<version>-linux-x64.tar.gz`: serviciul de fundal și `salvanza-cli`, fără aplicație. Dezarhivați-o și rulați `sh install.sh` ca root ([cum](docs/manual/GUI.md#linux-without-a-package-slackware-alpine-and-others)) |
 | Doar linia de comandă | Arhivele `salvanza-cli` pentru fiecare platformă |
 | O mașină de restaurat | ISO-ul de restaurare bare-metal ([manualul de restaurare bare-metal](docs/manual/BMR.md#3-get-the-iso-and-make-the-boot-media)) sau construiți-l singur ([mai jos](#-bare-metal-restore-iso)) |
+| Windows 7, 8 sau 8.1, Windows pe 32 de biți sau un calculator doar pe 32 de biți | Versiunile opționale, care nu fac parte din versiunile publicate ([cum le obțineți](README.md#optional-builds-for-older-computers), în engleză) |
 
 Când o versiune nu include un pachet Linux, construiți-l cu `make deb`, `make pkgfedora` sau `make pkgarch` ([BUILD.md](BUILD.md), [packaging/debian/README.md](packaging/debian/README.md)).
 
