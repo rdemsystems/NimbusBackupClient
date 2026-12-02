@@ -11,12 +11,18 @@ on:
   # (the release job only runs for v* tags), which is how the pipeline is
   # validated before a release tag is pushed.
   workflow_dispatch:
+    inputs:
+      legacy_windows:
+        description: 'Also build the optional Windows 7 installers (windows7-x64 and windows7-x86)'
+        type: boolean
+        default: false
 
 # A newer push to the same branch or PR cancels the build still running for the
 # older one, so only the latest commit builds. Tag runs are never cancelled:
-# they publish the release.
+# they publish the release. A run by hand has a group of its own, so it neither
+# cancels nor is cancelled by the push builds of the same branch.
 concurrency:
-  group: build-${{ github.ref }}
+  group: build-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 env:
@@ -496,6 +502,46 @@ jobs:
         with:
            name: Salvanza-Windows
            path: dist/*.msi
+
+  # The optional Windows 7 installers, built only by a run by hand with
+  # "Also build the optional Windows 7 installers" ticked: never on a push,
+  # pull request or tag, and never part of a release. The same make targets as
+  # a local build (make msi-win7, make msi-win7-x86): go-legacy-win7, pinned
+  # and checksum checked in installer/wix/build_msi_linux.sh, then WiX under
+  # Wine in Docker. One artifact per processor, Salvanza-windows7-x64 and
+  # Salvanza-windows7-x86, each with the three brands' MSIs
+  # (<Brand>-<version>-windows7-<processor>.msi) and the command line on its
+  # own (salvanza-cli-<version>-windows7-<processor>.zip). See BUILD.md.
+  build-win7:
+    name: Windows 7 installers (${{ matrix.processor }})
+    if: github.event_name == 'workflow_dispatch' && inputs.legacy_windows && github.ref_type != 'tag'
+    needs: [security, test, check-32bit]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { processor: x64, target: msi-win7 }
+          - { processor: x86, target: msi-win7-x86 }
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # The whole history: a dev MSI's ProductVersion ends in the number
+          # of commits, so a newer build upgrades an older one.
+          fetch-depth: 0
+
+      - name: Build the installers
+        run: make ${{ matrix.target }}
+
+      - name: Upload the installers
+        uses: actions/upload-artifact@v6
+        with:
+          name: Salvanza-windows7-${{ matrix.processor }}
+          path: |
+            dist/*-windows7-${{ matrix.processor }}.msi
+            dist/salvanza-cli-*-windows7-${{ matrix.processor }}.zip
+          if-no-files-found: error
 
   # Linux packages (app, service and command line): the .deb and .rpm for
   # amd64 and arm64, and the Arch package for x86_64. Each is built in its
