@@ -505,13 +505,15 @@ jobs:
 
   # The optional Windows 7 installers, built only by a run by hand with
   # "Also build the optional Windows 7 installers" ticked: never on a push,
-  # pull request or tag, and never part of a release. The same make targets as
-  # a local build (make msi-win7, make msi-win7-x86): go-legacy-win7, pinned
-  # and checksum checked in installer/wix/build_msi_linux.sh, then WiX under
-  # Wine in Docker. One artifact per processor, Salvanza-windows7-x64 and
-  # Salvanza-windows7-x86, each with the three brands' MSIs
-  # (<Brand>-<version>-windows7-<processor>.msi) and the command line on its
-  # own (salvanza-cli-<version>-windows7-<processor>.zip). See BUILD.md.
+  # pull request or tag, and never part of a release. Built on Windows by
+  # installer/wix/build-msi-win7.ps1 with go-legacy-win7 (pinned and checksum
+  # checked) and WiX, like build-gui: Wine, which make msi-win7 uses on Linux,
+  # cannot start inside a docker build on GitHub's runners. The files are the
+  # same as make msi-win7 / make msi-win7-x86 give. One artifact per
+  # processor, Salvanza-windows7-x64 and Salvanza-windows7-x86, each with the
+  # three brands' MSIs (<Brand>-<version>-windows7-<processor>.msi) and the
+  # command line on its own (salvanza-cli-<version>-windows7-<processor>.zip).
+  # See BUILD.md.
   build-win7:
     name: Windows 7 installers (${{ matrix.processor }})
     if: github.event_name == 'workflow_dispatch' && inputs.legacy_windows && github.ref_type != 'tag'
@@ -520,9 +522,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { processor: x64, target: msi-win7 }
-          - { processor: x86, target: msi-win7-x86 }
-    runs-on: ubuntu-latest
+          - { processor: x64, goarch: amd64 }
+          - { processor: x86, goarch: '386' }
+    runs-on: windows-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
@@ -531,8 +533,19 @@ jobs:
           # of commits, so a newer build upgrades an older one.
           fetch-depth: 0
 
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install WiX Toolset
+        shell: pwsh
+        run: |
+          choco install wixtoolset -y
+          echo "C:\Program Files (x86)\WiX Toolset v3.14\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
       - name: Build the installers
-        run: make ${{ matrix.target }}
+        shell: pwsh
+        run: ./installer/wix/build-msi-win7.ps1 -Arch ${{ matrix.goarch }} -OutDir dist
 
       - name: Upload the installers
         uses: actions/upload-artifact@v6
