@@ -948,16 +948,18 @@ func (pbs *PBSClient) CloseFixedIndex(writerid uint64, checksum string, totalsiz
 
 // redactedHeaders returns a copy of h with credential values masked, so
 // request headers can be logged without leaking the PBS API token, ticket
-// cookie, or CSRF token (audit L-01).
+// cookie, or CSRF token (audit L-01). Header.Set stores names in canonical
+// form ("Csrfpreventiontoken"), so the names are compared that way: a plain
+// "CSRFPreventionToken" case never matched and the token was printed.
 func redactedHeaders(h http.Header) http.Header {
 	out := make(http.Header, len(h))
 	for k, v := range h {
-		switch k {
+		switch http.CanonicalHeaderKey(k) {
 		case "Authorization":
 			out[k] = []string{"PBSAPIToken=<redacted>"}
 		case "Cookie":
 			out[k] = []string{"PBSAuthCookie=<redacted>"}
-		case "CSRFPreventionToken":
+		case http.CanonicalHeaderKey("CSRFPreventionToken"):
 			out[k] = []string{"<redacted>"}
 		default:
 			out[k] = v
