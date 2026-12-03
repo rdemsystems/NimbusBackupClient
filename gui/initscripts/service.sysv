@@ -19,6 +19,7 @@
 
 EXE="@EXE@"
 NAME="@NAME@"
+SVCPATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 PIDFILE="/run/$NAME.pid"
 [ -d /run ] || PIDFILE="/var/run/$NAME.pid"
 
@@ -45,10 +46,15 @@ start() {
     fi
     echo "Starting $NAME"
     rm -f "$PIDFILE"
+    # The service starts with the same few settings whoever starts it: at boot,
+    # from the app (which runs as root but keeps the desktop user's HOME,
+    # DISPLAY and XDG_RUNTIME_DIR), from apt, or from a root shell. Otherwise
+    # it would carry the environment of whoever started it, and the programs
+    # it runs before and after a backup would too.
     if command -v setsid >/dev/null 2>&1; then
-        setsid "$EXE" -pidfile "$PIDFILE" </dev/null >/dev/null 2>&1 &
+        env -i PATH="$SVCPATH" setsid "$EXE" -pidfile "$PIDFILE" </dev/null >/dev/null 2>&1 &
     else
-        nohup "$EXE" -pidfile "$PIDFILE" </dev/null >/dev/null 2>&1 &
+        env -i PATH="$SVCPATH" nohup "$EXE" -pidfile "$PIDFILE" </dev/null >/dev/null 2>&1 &
     fi
     i=0
     while [ $i -lt 30 ]; do

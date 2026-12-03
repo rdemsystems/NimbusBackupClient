@@ -74,6 +74,30 @@ func TestInitScripts(t *testing.T) {
 	}
 }
 
+// The SysV script starts the service with a clean environment (only PATH),
+// so a service started from the app, which runs as root with the desktop
+// user's HOME, DISPLAY and XDG_RUNTIME_DIR, runs as it does at boot. OpenRC's
+// openrc-run cleans the environment itself.
+func TestSysVScriptStartsWithCleanEnvironment(t *testing.T) {
+	got := newInitService(initSysV).script("/usr/libexec/salvanza/salvanza-svc")
+	starts := 0
+	for _, line := range strings.Split(got, "\n") {
+		if !strings.Contains(line, `"$EXE" -pidfile`) {
+			continue
+		}
+		starts++
+		if !strings.HasPrefix(strings.TrimSpace(line), `env -i PATH="$SVCPATH" `) {
+			t.Errorf("the service is started without a clean environment: %s", strings.TrimSpace(line))
+		}
+	}
+	if starts != 2 {
+		t.Errorf("found %d start lines, want 2 (setsid and nohup)", starts)
+	}
+	if !strings.Contains(got, "\nSVCPATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n") {
+		t.Error("SVCPATH is not set")
+	}
+}
+
 // Slackware: the script is rc.<name>, started from rc.local and stopped from
 // rc.local_shutdown; removing takes the lines out again and leaves the rest.
 func TestSlackwareInstallAndRemove(t *testing.T) {
