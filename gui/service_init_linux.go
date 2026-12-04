@@ -90,6 +90,20 @@ func newInitService(kind string) initService {
 	return initService{kind: kind, name: linuxServiceUnit}
 }
 
+// kindLabel names the service manager for people: the names these systems
+// give themselves, the same in every language.
+func (s initService) kindLabel() string {
+	switch s.kind {
+	case initSysV:
+		return "SysV init"
+	case initSlackware:
+		return "Slackware rc.d"
+	case initOpenRC:
+		return "OpenRC"
+	}
+	return s.kind
+}
+
 // scriptPath is where its init script goes.
 func (s initService) scriptPath() string {
 	if s.kind == initSlackware {
@@ -431,7 +445,8 @@ func (s initService) remove() error {
 
 // status fills in what the service manager knows about the service.
 func (s initService) status(st *ServiceStatus) {
-	st.Name = s.name + " (" + s.kind + ")"
+	// Shown as "Installed (<Name>), running, ...": no brackets of its own.
+	st.Name = s.name + ", " + s.kindLabel()
 	if !s.installed() {
 		return
 	}

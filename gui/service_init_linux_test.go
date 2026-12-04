@@ -230,6 +230,10 @@ func TestInitServiceRunning(t *testing.T) {
 	if !st.Installed || st.State != "running" || st.OtherExe {
 		t.Errorf("status %+v", st)
 	}
+	// The app shows "Installed (<Name>), running": no brackets inside brackets.
+	if want := linuxServiceUnit + ", SysV init"; st.Name != want {
+		t.Errorf("status name %q, want %q", st.Name, want)
+	}
 	if err := s.install("/somewhere/else"); err != nil {
 		t.Fatal(err)
 	}

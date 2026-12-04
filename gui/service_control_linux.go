@@ -491,7 +491,7 @@ func (a *App) installInitService(s initService, exe string) (ServiceStatus, erro
 	if err := s.start(); err != nil {
 		return a.GetServiceStatus(), fmt.Errorf("installed, but %v", err)
 	}
-	LogMessage("Service", "info", "Installed and started the background service "+s.name+" ("+s.kind+")", "", "", nil)
+	LogMessage("Service", "info", "Installed and started the background service "+s.name+" ("+s.kindLabel()+")", "", "", nil)
 	a.switchToServiceMode()
 	return a.GetServiceStatus(), nil
 }
@@ -512,7 +512,7 @@ func (a *App) removeInitService(s initService) (ServiceStatus, error) {
 	if err := s.remove(); err != nil {
 		return a.GetServiceStatus(), err
 	}
-	LogMessage("Service", "info", "Removed the background service "+s.name+" ("+s.kind+")", "", "", nil)
+	LogMessage("Service", "info", "Removed the background service "+s.name+" ("+s.kindLabel()+")", "", "", nil)
 	a.switchToStandalone()
 	return a.GetServiceStatus(), nil
 }

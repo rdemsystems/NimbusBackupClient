@@ -15,7 +15,7 @@ system.
 | Debian, Ubuntu, Linux Mint (amd64, arm64) | .deb | Tested |
 | Fedora (x86_64, aarch64) | .rpm | Tested |
 | Arch Linux (x86_64) | .pkg.tar.zst | Tested |
-| Devuan 5 (sysvinit, amd64) | .deb | The service tested; the app expected to work |
+| Devuan 5 and 6 (sysvinit, amd64) | .deb | Tested: the service, and on Devuan 6 the app with Xfce, including Run as Service |
 | Alpine 3.23 (OpenRC), Slackware 15 (x86_64) | Service archive | The service and the command line tested; no app package |
 | Windows 7 SP1 (x64) | MSI, `windows7-x64` build | Tested, best effort: a separate build ([Windows 7](manual/GUI.md#windows-7-a-separate-build-best-effort)); the app needs WebView2 Runtime 109 |
 | Windows 8 and 8.1, Server 2008 R2 and 2012 (R2) (x64) | MSI, `windows7-x64` build | Expected to work with the Windows 7 build |
