@@ -52,7 +52,7 @@ Where to get it:
 |---|---|
 | The Windows installer (MSI) | Installed with the app and the service, as `C:\Program Files\Salvanza\salvanza-cli.exe`. The installer adds that folder to the system `PATH`, so `salvanza-cli` runs from any new terminal. Every brand's installer installs the same `salvanza-cli` |
 | The Linux packages (`.deb`, `.rpm`, Arch; package `salvanza`) | `/usr/bin/salvanza-cli`, next to the app |
-| Neither | The per-platform `salvanza-cli` archives on the [releases page](https://github.com/salvanza/salvanza_client/releases) (Windows and Linux). It is a static build and needs no installation |
+| Neither | The per-platform `salvanza-cli` archives on the [releases page](https://github.com/salvanza/salvanza_client/releases): Windows, Linux, macOS, FreeBSD, OpenBSD, NetBSD and Solaris. It is a static build and needs no installation. On macOS, the BSDs and Solaris it is the whole client: there is no app and no background service, and the system's own scheduler runs it ([section 10](#macos-launchd)) |
 
 These tools only back up: none of them restores a folder backup. Restore one with the GUI, or with the official `proxmox-backup-client` ([section 11](#11-compatibility-with-the-official-proxmox-client)). Two of the GUI's restores, Undelete and Roll back, can also be run from the command line, for a Backup Set defined in the GUI, by the GUI's own programs (on Windows its service program, `salvanza-svc.exe`), which come with the GUI's installer or Linux package: see [GUI.md, Undelete and Roll back from the command line](GUI.md#undelete-and-roll-back-from-the-command-line). The service program's other options (install, start, stop) are in [GUI.md](GUI.md#the-service-program-from-the-command-line) too.
 
@@ -446,6 +446,66 @@ A task made for an earlier version that runs `proxmoxbackup-directory.exe` from 
 ```
 
 `/etc/pbs/home.json` sets `"change-detection-mode": "metadata"`; the Sunday line overrides it with a flag. `/usr/bin` is where the `.deb`, `.rpm` and Arch packages put `salvanza-cli`; use your own path for the archive download. A cron line that runs `/usr/bin/proxmoxbackup-directory` keeps working through the package's link. A systemd timer works equally well.
+
+### macOS: launchd
+
+macOS has no Salvanza app or background service, so a backup on a timetable is a launchd job that runs `salvanza-cli` as root.
+
+1. Download `salvanza-cli-<version>-macos-arm64.tar.gz` (Apple silicon) or `-macos-x64.tar.gz` (Intel) from the [releases page](https://github.com/salvanza/salvanza_client/releases), check it against `SHA256SUMS.txt` (`shasum -a 256 <file>`), then unpack it into a folder of its own, because the archive has the program and the manuals at its top level, and install the program:
+   ```sh
+   mkdir salvanza-cli && tar xzf salvanza-cli-<version>-macos-arm64.tar.gz -C salvanza-cli
+   sudo install -d -m 755 /usr/local/bin
+   sudo install -m 755 salvanza-cli/salvanza-cli /usr/local/bin/salvanza-cli
+   ```
+   The program is not signed. If macOS refuses to start it because the developer cannot be verified (a file downloaded with a web browser is marked that way), clear the mark: `sudo xattr -d com.apple.quarantine /usr/local/bin/salvanza-cli`.
+2. Put the settings in a JSON file only root can read ([section 2](#2-connecting-to-pbs)):
+   ```sh
+   sudo install -d -m 700 /etc/salvanza
+   sudo nano /etc/salvanza/documents.json
+   sudo chmod 600 /etc/salvanza/documents.json
+   ```
+3. Write the job as `/Library/LaunchDaemons/net.salvanza.backup-documents.plist`. This one backs up a user's Documents folder every day at 02:00:
+   ```xml
+   <?xml version="1.0" encoding="UTF-8"?>
+   <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+   <plist version="1.0">
+   <dict>
+     <key>Label</key><string>net.salvanza.backup-documents</string>
+     <key>ProgramArguments</key>
+     <array>
+       <string>/usr/local/bin/salvanza-cli</string>
+       <string>backup-folder</string>
+       <string>-config</string><string>/etc/salvanza/documents.json</string>
+       <string>-backupdir</string><string>/Users/anna/Documents</string>
+       <string>-backup-id</string><string>anna-mac-documents</string>
+     </array>
+     <key>StartCalendarInterval</key>
+     <dict><key>Hour</key><integer>2</integer><key>Minute</key><integer>0</integer></dict>
+     <key>StandardOutPath</key><string>/var/log/salvanza-documents.log</string>
+     <key>StandardErrorPath</key><string>/var/log/salvanza-documents.log</string>
+   </dict>
+   </plist>
+   ```
+4. Load it, and to try it at once, start it by hand:
+   ```sh
+   sudo chmod 644 /Library/LaunchDaemons/net.salvanza.backup-documents.plist
+   sudo launchctl bootstrap system /Library/LaunchDaemons/net.salvanza.backup-documents.plist
+   sudo launchctl kickstart system/net.salvanza.backup-documents
+   ```
+5. `sudo launchctl print system/net.salvanza.backup-documents` shows `last exit code` ([section 9](#9-exit-codes)), and the log file shows the run.
+
+A computer asleep at 02:00 runs the job when it wakes. To change the job, `sudo launchctl bootout system/net.salvanza.backup-documents`, edit the file, and load it again; `bootout` and deleting the file remove it. Tested on macOS 15 (Intel): the job ran on its timetable as root and backed up a user's Documents folder. If a run reports files it could not read in a folder macOS protects (such as Mail or Messages), give `/usr/local/bin/salvanza-cli` Full Disk Access in System Settings > Privacy & Security. macOS keeps no snapshot of the files, so a file being written during the run is read as it is ([Supported systems](../COMPATIBILITY.md#the-command-line-salvanza-cli)).
+
+### FreeBSD, OpenBSD, NetBSD and Solaris: cron
+
+Like macOS, these have the command line only. Unpack the archive for the system (`salvanza-cli-<version>-freebsd-x64.tar.gz` and so on) into a folder of its own, copy `salvanza-cli` to a folder on root's path such as `/usr/local/bin`, put the settings in a file only root can read, and add a line to root's crontab (`crontab -e` as root):
+
+```cron
+# Daily at 02:00
+0 2 * * * /usr/local/bin/salvanza-cli backup-folder -config /etc/salvanza/home.json >> /var/log/salvanza-home.log 2>&1
+```
+
+Root's crontab has no user field, unlike `/etc/cron.d` on Linux. On Solaris, `crontab -e` needs `EDITOR` set, for example `EDITOR=vi crontab -e`.
 
 ## 11. Compatibility with the official Proxmox client
 

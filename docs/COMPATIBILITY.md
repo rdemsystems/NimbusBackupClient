@@ -45,14 +45,16 @@ SSH or on a text console as well.
 
 ## The command line (salvanza-cli)
 
-A single file with nothing to install alongside it.
+A single file with nothing to install alongside it. On macOS, the BSDs and
+Solaris it is the whole client, with no app or background service: the system's
+own scheduler runs it ([launchd on macOS, cron elsewhere](manual/CLI.md#10-scheduling)).
 
 | System | Folder backups | Machine backups | Snapshot |
 |---|---|---|---|
 | Windows (x64) | Tested | Tested | VSS |
 | Linux (amd64, arm64) | Tested | Tested | elastio-snap or dattobd (not btrfs) |
 | FreeBSD, OpenBSD, NetBSD, Solaris (x86_64) | Tested in CI | Not available (Windows and Linux only) | None: files are read as they are |
-| macOS (Intel, Apple Silicon) | Expected to work | Not available (Windows and Linux only) | None: files are read as they are |
+| macOS (Intel, Apple Silicon) | Tested on macOS 15 (Intel), including a launchd timetable; Apple Silicon expected to work | Not available (Windows and Linux only) | None: files are read as they are |
 | Windows (32-bit), `windows7-x86` build | Tested on Windows 10 and 7 | Tested on Windows 10 and 7 | VSS (on 32-bit Windows only) |
 | Other 32-bit systems | No build | | |
 
