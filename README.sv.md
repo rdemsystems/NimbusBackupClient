@@ -217,6 +217,7 @@ Huvudfunktionerna finns listade under [Nytt i 2.1](#-new-in-21) och [Nytt i 2.0]
 - Aviseringar via e-post, åtgärder före och efter säkerhetskopiering, kloning av uppsättningar, export och import av inställningar
 - Flera PBS-servrar, med fastlåsning av certifikatets fingeravtryck (förtroende vid första användning), inloggning med API-token eller användare/lösenord
 - Fem färgteman och en egen färg, som varje användare väljer själv (i appen utan varumärke; en app med varumärke behåller sitt varumärkes färger)
+- Ett mörkt tema som gör hela appen mörk, och en kompakt storlek med mindre text och mindre luft för små skärmar, som varje användare väljer själv
 
 ### Kommandorad: `salvanza-cli`
 - `salvanza-cli backup-folder`: mappsäkerhetskopior (pxar) med deduplicering och `-change-detection-mode legacy|data|metadata`

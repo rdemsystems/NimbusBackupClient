@@ -216,6 +216,7 @@ msiexec /x Salvanza-<version>-windows-x64.msi /quiet KEEP_CONFIG=0
 - 电子邮件通知、备份前后的操作、备份集克隆、设置导出和导入
 - 多台 PBS 服务器，支持证书指纹锁定（首次使用时信任），可用 API 令牌或用户名/密码登录
 - 五种配色主题和一种自定义颜色，由每个用户自行选择（无品牌版应用；品牌版应用保留其品牌配色）
+- 让整个应用变暗的“深色”主题，以及为小屏幕提供更小文字和更少间距的“紧凑”尺寸，均由每个用户自行选择
 
 ### 命令行：`salvanza-cli`
 - `salvanza-cli backup-folder`：文件夹（pxar）备份，带重复数据删除和 `-change-detection-mode legacy|data|metadata`

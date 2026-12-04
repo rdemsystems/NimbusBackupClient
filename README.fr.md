@@ -215,6 +215,7 @@ Les principales fonctionnalités sont listées dans [Nouveautés de la 2.1](#-ne
 - Notifications par e-mail, actions avant et après la sauvegarde, clonage d'ensembles de sauvegarde, export et import des paramètres
 - Plusieurs serveurs PBS, avec épinglage de l'empreinte du certificat (confiance à la première utilisation), connexion par jeton d'API ou par utilisateur et mot de passe
 - Cinq thèmes de couleurs et une couleur personnalisée, choisis par chaque utilisateur (application sans marque ; une application de marque garde les couleurs de sa marque)
+- Un thème « Sombre » qui assombrit toute l'application, et une taille « Compact » avec un texte plus petit et moins d'espace pour les petits écrans, choisis par chaque utilisateur
 
 ### Ligne de commande : `salvanza-cli`
 - `salvanza-cli backup-folder` : sauvegardes de dossiers (pxar) avec déduplication et `-change-detection-mode legacy|data|metadata`

@@ -215,6 +215,7 @@ Le funzionalità principali sono elencate in [Novità della 2.1](#-new-in-21) e 
 - Notifiche via email, azioni prima e dopo il backup, clonazione dei set di backup, esportazione e importazione delle impostazioni
 - Più server PBS, con pinning dell'impronta del certificato (fiducia al primo utilizzo), accesso con token API o con utente e password
 - Cinque temi di colori e un colore personalizzato, scelti da ciascun utente (nell'app senza marchio; un'app con marchio mantiene i colori del suo marchio)
+- Un tema « Scuro » che rende scura tutta l'app e una dimensione « Compatta » con testo più piccolo e meno spazio per gli schermi piccoli, scelti da ciascun utente
 
 ### Riga di comando: `salvanza-cli`
 - `salvanza-cli backup-folder`: backup di cartelle (pxar) con deduplicazione e `-change-detection-mode legacy|data|metadata`

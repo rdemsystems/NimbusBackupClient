@@ -225,6 +225,7 @@ The main features are listed under [New in 2.1](#-new-in-21) and [New in 2.0](#-
 - Email notifications, actions before and after the backup, Backup Set cloning, settings export and import
 - Several PBS servers, with certificate fingerprint pinning (trust on first use), API token or user/password login
 - Five colour themes and a custom colour, chosen by each user (the unbranded app; a branded app keeps its brand's colours)
+- A Dark theme that makes the whole app dark, and a Compact size with smaller text and less space for small screens, both chosen by each user
 
 ### Command line: `salvanza-cli`
 - `salvanza-cli backup-folder`: folder (pxar) backups with deduplication and `-change-detection-mode legacy|data|metadata`

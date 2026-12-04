@@ -215,6 +215,7 @@ Die wichtigsten Funktionen stehen unter [Neu in 2.1](#-new-in-21) und [Neu in 2.
 - E-Mail-Benachrichtigungen, Aktionen vor und nach der Sicherung, Klonen von Sicherungssätzen, Export und Import der Einstellungen
 - Mehrere PBS-Server, mit Pinning des Zertifikats-Fingerprints (Vertrauen bei erster Verwendung), Anmeldung per API-Token oder mit Benutzer und Kennwort
 - Fünf Farbschemata und eine eigene Farbe, von jedem Benutzer selbst gewählt (in der App ohne Branding; eine App mit Branding behält die Farben ihrer Marke)
+- Ein Schema „Dunkel“, das die ganze App dunkel macht, und die Größe „Kompakt“ mit kleinerer Schrift und weniger Abstand für kleine Bildschirme, beides von jedem Benutzer selbst gewählt
 
 ### Kommandozeile: `salvanza-cli`
 - `salvanza-cli backup-folder`: Ordnersicherungen (pxar) mit Deduplizierung und `-change-detection-mode legacy|data|metadata`

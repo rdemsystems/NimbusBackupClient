@@ -217,6 +217,7 @@ Funcționalitățile principale sunt enumerate în [Noutăți în 2.1](#-new-in-
 - Notificări prin e-mail, acțiuni înainte și după backup, clonarea seturilor de backup, exportul și importul setărilor
 - Mai multe servere PBS, cu fixarea amprentei certificatului (încredere la prima utilizare), autentificare cu token API sau cu utilizator/parolă
 - Cinci teme de culori și o culoare personalizată, alese de fiecare utilizator (în aplicația fără marcă; o aplicație cu marcă păstrează culorile mărcii sale)
+- O temă „Întunecat” care face toată aplicația întunecată și o dimensiune „Compact” cu text mai mic și mai puțin spațiu pentru ecrane mici, alese de fiecare utilizator
 
 ### Linia de comandă: `salvanza-cli`
 - `salvanza-cli backup-folder`: backup-uri de foldere (pxar) cu deduplicare și `-change-detection-mode legacy|data|metadata`

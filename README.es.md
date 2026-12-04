@@ -215,6 +215,7 @@ Las funciones principales se enumeran en [Novedades de la 2.1](#-new-in-21) y [N
 - Notificaciones por correo electrónico, acciones antes y después de la copia, clonación de conjuntos de copia de seguridad, exportación e importación de la configuración
 - Varios servidores PBS, con fijación de la huella del certificado (confianza en el primer uso), inicio de sesión con token de API o con usuario y contraseña
 - Cinco temas de colores y un color personalizado, elegidos por cada usuario (en la aplicación sin marca; una aplicación con marca mantiene los colores de su marca)
+- Un tema «Oscuro» que oscurece toda la aplicación y un tamaño «Compacto» con texto más pequeño y menos espacio para pantallas pequeñas, elegidos por cada usuario
 
 ### Línea de comandos: `salvanza-cli`
 - `salvanza-cli backup-folder`: copias de carpetas (pxar) con deduplicación y `-change-detection-mode legacy|data|metadata`
