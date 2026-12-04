@@ -86,17 +86,19 @@ func onReady(a *App) func() {
 		trayMu.Unlock()
 
 		// Add menu items
-		menuShow = systray.AddMenuItem("🖥️ Show window", "Open the "+name+" interface")
+		// Plain words: a native menu draws emoji as empty boxes on Windows 7
+		// and on some Linux desktops.
+		menuShow = systray.AddMenuItem("Show window", "Open the "+name+" interface")
 		systray.AddSeparator()
 
-		menuPause = systray.AddMenuItem("⏸️ Pause backup", "Pause the running backup; it carries on from the same place on Resume")
+		menuPause = systray.AddMenuItem("Pause backup", "Pause the running backup; it carries on from the same place on Resume")
 		menuPause.Disable() // until a backup runs (trayPauseLoop)
 
-		menuStatus := systray.AddMenuItem("📊 Backup status", "See scheduled backup status")
+		menuStatus := systray.AddMenuItem("Backup status", "See scheduled backup status")
 		menuStatus.Disable() // For display only
 
 		systray.AddSeparator()
-		menuQuit = systray.AddMenuItem("❌ Quit", "Close "+name)
+		menuQuit = systray.AddMenuItem("Quit", "Close "+name)
 
 		// Handle menu item clicks
 		go func() {
@@ -205,13 +207,13 @@ func setTrayPause(running, paused, viaWindow bool) {
 	trayRunning, trayPaused, trayViaWindow = running, paused, viaWindow
 	switch {
 	case viaWindow:
-		menuPause.SetTitle("⏸️ Pause backup...")
+		menuPause.SetTitle("Pause backup...")
 		menuPause.SetTooltip("Opens the window: the app connects to the background service first, then pauses the backup")
 	case paused:
-		menuPause.SetTitle("▶️ Resume backup")
+		menuPause.SetTitle("Resume backup")
 		menuPause.SetTooltip("Carry on with the paused backup")
 	default:
-		menuPause.SetTitle("⏸️ Pause backup")
+		menuPause.SetTitle("Pause backup")
 		menuPause.SetTooltip("Pause the running backup; it carries on from the same place on Resume")
 	}
 	if running {

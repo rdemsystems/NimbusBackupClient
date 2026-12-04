@@ -24,7 +24,7 @@ export default function ClosePromptModal({ onClose }) {
   return (
     <div
       style={{
-        position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)',
+        position: 'fixed', inset: 0, background: 'var(--bg-000000-a45, rgba(0,0,0,0.45))',
         display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000,
       }}
       onClick={onClose}
@@ -35,7 +35,7 @@ export default function ClosePromptModal({ onClose }) {
         onClick={(e) => e.stopPropagation()}
       >
         <h3 style={{ marginTop: 0 }}>{t('closePromptTitle')}</h3>
-        <p style={{ color: '#4a5568', lineHeight: 1.5 }}>
+        <p style={{ color: 'var(--fg-4a5568, #4a5568)', lineHeight: 1.5 }}>
           {t(serviceMode ? 'closePromptBodyService' : 'closePromptBody')}
         </p>
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '16px' }}>

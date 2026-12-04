@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { useTranslation } from '../i18n/i18nContext'
+import Icon from './Icon'
 
 // The login the background service connects to a file server's shares with
 // (Preferences > Network Shares; share_logins.go). The service reaches a
@@ -58,7 +59,7 @@ export default function ShareLoginDialog({ req, onClose }) {
   return (
     <div
       style={{
-        position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)',
+        position: 'fixed', inset: 0, background: 'var(--bg-000000-a45, rgba(0,0,0,0.45))',
         display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100,
       }}
     >
@@ -68,7 +69,7 @@ export default function ShareLoginDialog({ req, onClose }) {
         onSubmit={(e) => { e.preventDefault(); if (canSave) save() }}
       >
         <h3 style={{ marginTop: 0 }}>{t('shareLoginTitle')}</h3>
-        <p style={{ color: '#4a5568', lineHeight: 1.5, marginTop: 0 }}>
+        <p style={{ color: 'var(--fg-4a5568, #4a5568)', lineHeight: 1.5, marginTop: 0 }}>
           {t('shareLoginBody', { server: cleanServer ? `\\\\${cleanServer}` : t('sharesServer') })}
         </p>
         <div className="form-group">
@@ -121,17 +122,17 @@ export default function ShareLoginDialog({ req, onClose }) {
             spellCheck={false}
             disabled={busy || !!req.path}
           />
-          <div style={{ fontSize: '12px', color: '#666', marginTop: '4px' }}>{t('shareLoginTestHint')}</div>
+          <div style={{ fontSize: '12px', color: 'var(--fg-666666, #666)', marginTop: '4px' }}>{t('shareLoginTestHint')}</div>
         </div>
         {error && (
-          <div style={{ color: '#c62828', fontSize: '13px', marginTop: '8px', wordBreak: 'break-word' }}>{error}</div>
+          <div style={{ color: 'var(--fg-c62828, #c62828)', fontSize: '13px', marginTop: '8px', wordBreak: 'break-word' }}>{error}</div>
         )}
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '16px' }}>
           <button type="button" className="btn btn-secondary" onClick={() => onClose(false)} disabled={busy} style={{ margin: 0 }}>
             {t('shareLoginCancel')}
           </button>
           <button type="submit" className="btn" disabled={!canSave} style={{ margin: 0 }}>
-            {busy ? `⏳ ${t('shareLoginTesting')}` : t('shareLoginSave')}
+            {busy ? <><Icon name="clock" /> {t('shareLoginTesting')}</> : t('shareLoginSave')}
           </button>
         </div>
       </form>

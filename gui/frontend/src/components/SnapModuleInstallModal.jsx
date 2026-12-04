@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { useTranslation } from '../i18n/i18nContext'
+import Icon from './Icon'
 
 // "Install it for me" (Linux): explains what the snapshot module installer
 // does, asks for a one-time password when Secure Boot is on (the user types it
@@ -74,7 +75,7 @@ export default function SnapModuleInstallModal({ status = {}, onClose, onFinishe
   const close = () => { if (!busy && onClose) onClose() }
 
   return (
-    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100 }}>
+    <div style={{ position: 'fixed', inset: 0, background: 'var(--bg-000000-a45, rgba(0,0,0,0.45))', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100 }}>
       <form className="card" style={{ maxWidth: '620px', width: '92%', maxHeight: '90vh', overflowY: 'auto', margin: 0 }}
         onSubmit={(e) => { e.preventDefault(); if (phase === 'intro') start() }}>
         <h3 style={{ marginTop: 0 }}>{tl('snapInstallTitle', 'Install the snapshot module')}</h3>
@@ -98,21 +99,21 @@ export default function SnapModuleInstallModal({ status = {}, onClose, onFinishe
                   <label>{tl('snapInstallPasswordAgain', 'Type it again')}</label>
                   <input type="password" value={pw2} onChange={(e) => setPw2(e.target.value)} autoComplete="new-password" spellCheck={false} maxLength={16} />
                 </div>
-                <div style={{ fontSize: '12px', marginTop: '6px', color: pwHint ? '#c62828' : '#666' }}>
+                <div style={{ fontSize: '12px', marginTop: '6px', color: pwHint ? 'var(--fg-c62828, #c62828)' : 'var(--fg-666666, #666)' }}>
                   {pwHint || tl('snapInstallPasswordRule', '8 to 16 letters and digits.')}
                 </div>
               </div>
             )}
-            {note && <div style={{ color: '#c62828', fontSize: '13px', marginBottom: '8px' }}>{note}</div>}
+            {note && <div style={{ color: 'var(--fg-c62828, #c62828)', fontSize: '13px', marginBottom: '8px' }}>{note}</div>}
           </>
         )}
 
         {phase !== 'intro' && (
           <>
-            {busy && <p style={{ marginTop: 0 }}>⏳ {tl('snapInstallRunning', 'Installing. This takes a few minutes: keep the app open.')}</p>}
+            {busy && <p style={{ marginTop: 0 }}><Icon name="clock" /> {tl('snapInstallRunning', 'Installing. This takes a few minutes: keep the app open.')}</p>}
             {phase === 'loaded' && (
               <div className="info-box snap-module-ok" style={{ marginBottom: '10px' }}>
-                ✅ {tl('snapInstallDone', 'The snapshot module is installed and loaded. Mounted disks are now read through a snapshot.')}
+                <Icon name="check" /> {tl('snapInstallDone', 'The snapshot module is installed and loaded. Mounted disks are now read through a snapshot.')}
               </div>
             )}
             {phase === 'restart' && (
@@ -124,11 +125,11 @@ export default function SnapModuleInstallModal({ status = {}, onClose, onFinishe
             )}
             {phase === 'failed' && (
               <div className="info-box snap-module-missing" style={{ marginBottom: '10px' }}>
-                ⚠️ {tl('snapInstallFailed', `The install did not finish: ${error}`, { error })}
+                <Icon name="warning" /> {tl('snapInstallFailed', `The install did not finish: ${error}`, { error })}
                 <div style={{ marginTop: '4px' }}>{tl('snapInstallFailedHint', 'The output below says why. The installation guide in Help has the steps to do it by hand.')}</div>
               </div>
             )}
-            <pre ref={logRef} style={{ background: '#1e1e1e', color: '#d4d4d4', fontSize: '12px', padding: '8px', borderRadius: '4px', height: '240px', overflow: 'auto', whiteSpace: 'pre-wrap', wordBreak: 'break-word', margin: 0 }}>
+            <pre ref={logRef} style={{ background: 'var(--bg-1e1e1e, #1e1e1e)', color: 'var(--fg-d4d4d4, #d4d4d4)', fontSize: '12px', padding: '8px', borderRadius: '4px', height: '240px', overflow: 'auto', whiteSpace: 'pre-wrap', wordBreak: 'break-word', margin: 0 }}>
               {lines.join('\n')}
             </pre>
           </>

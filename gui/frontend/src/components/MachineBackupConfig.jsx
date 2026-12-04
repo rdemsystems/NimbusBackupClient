@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useTranslation } from '../i18n/i18nContext'
 import { SNAP_MODULE_MANUAL_ANCHOR } from '../manuals'
 import SnapModuleInstallModal, { RestartSteps } from './SnapModuleInstallModal'
+import Icon from './Icon'
 
 // missingDisks are disks of the Backup Set being edited that are not
 // connected now ({ path, id }): the set's runs fail until they are back.
@@ -112,7 +113,7 @@ function MachineBackupConfig({ backupType, physicalDisks, setSelectedDrives, sel
                   {p.role === 'boot' && <span className="drive-badge">{t('machineDiskBadgeBoot')}</span>}
                 </label>
                 {out && <div className="drive-part-note">{tl('machinePartLeftOut', 'Left out: it goes into the image empty and comes back unformatted when restored.')}</div>}
-                {out && needed && <div className="drive-part-warn">⚠️ {tl('machinePartNoStart', 'The disk restored from this backup will not start without this partition.')}</div>}
+                {out && needed && <div className="drive-part-warn"><Icon name="warning" /> {tl('machinePartNoStart', 'The disk restored from this backup will not start without this partition.')}</div>}
               </li>
             )
           })}
@@ -137,13 +138,13 @@ function MachineBackupConfig({ backupType, physicalDisks, setSelectedDrives, sel
       )}
       {linux && !module && snapInstall.restart_pending && (
         <div className="info-box snap-module-missing">
-          ⚠️ {tl('snapRestartPending', 'The snapshot module is installed, but Secure Boot loads it only once you approve its signing key at a restart:')}
+          <Icon name="warning" /> {tl('snapRestartPending', 'The snapshot module is installed, but Secure Boot loads it only once you approve its signing key at a restart:')}
           <RestartSteps tl={tl} />
         </div>
       )}
       {linux && !module && !snapInstall.restart_pending && (
         <div className="info-box snap-module-missing">
-          ⚠️ {tl('snapModuleMissing', 'No snapshot module loaded (elastio-snap or dattobd). A mounted disk cannot be snapshotted: install one, or turn off Use snapshots for the set and accept a backup that may be inconsistent.')}
+          <Icon name="warning" /> {tl('snapModuleMissing', 'No snapshot module loaded (elastio-snap or dattobd). A mounted disk cannot be snapshotted: install one, or turn off Use snapshots for the set and accept a backup that may be inconsistent.')}
           <div className="snap-module-howto">
             <button type="button" className="btn" disabled={!snapInstall.available}
               title={snapInstallTip}
@@ -168,8 +169,8 @@ function MachineBackupConfig({ backupType, physicalDisks, setSelectedDrives, sel
         />
       )}
       {needsElevation && (
-        <div className="info-box" style={{ marginBottom: '12px', borderColor: '#f5c6cb', background: '#f8d7da', color: '#721c24' }}>
-          <strong>⚠️ {tl('elevNeededTitle', 'Administrator rights needed')}</strong>
+        <div className="info-box" style={{ marginBottom: '12px', borderColor: 'var(--bd-f5c6cb, #f5c6cb)', background: 'var(--bg-f8d7da, #f8d7da)', color: 'var(--fg-721c24, #721c24)' }}>
+          <strong><Icon name="warning" /> {tl('elevNeededTitle', 'Administrator rights needed')}</strong>
           <div style={{ marginTop: '4px' }}>
             {tl('elevNeededHint', 'Reading disks needs root, and the service is not running. Restart this app as administrator, or turn on Run as Service in Preferences.')}
           </div>
@@ -188,7 +189,7 @@ function MachineBackupConfig({ backupType, physicalDisks, setSelectedDrives, sel
           </div>
           <div className="drives-list" style={needsElevation ? { opacity: 0.6, pointerEvents: 'none' } : undefined}>
             {physicalDisks.length === 0 && (
-              <div style={{ padding: '12px', color: '#718096' }}>{t('machineDisksNone')}</div>
+              <div style={{ padding: '12px', color: 'var(--fg-718096, #718096)' }}>{t('machineDisksNone')}</div>
             )}
             {physicalDisks.map((drive) => (
               <div className="drive-entry" key={drive.device_path}>
@@ -202,7 +203,7 @@ function MachineBackupConfig({ backupType, physicalDisks, setSelectedDrives, sel
                   <span className="drive-device">
                     {drive.device_path}
                     {drive.drive_letters && drive.drive_letters.length > 0 && (
-                      <span style={{ color: '#718096' }}>{` (${drive.drive_letters.join(' ')})`}</span>
+                      <span style={{ color: 'var(--fg-718096, #718096)' }}>{` (${drive.drive_letters.join(' ')})`}</span>
                     )}
                   </span>
                   <span className="drive-size">{size(drive.size)}</span>
@@ -215,7 +216,7 @@ function MachineBackupConfig({ backupType, physicalDisks, setSelectedDrives, sel
             ))}
           </div>
           {missingDisks.map(m => (
-            <div key={m.path} className="info-box" style={{ marginTop: '10px', borderColor: '#ef4444', background: '#fef2f2', color: '#991b1b' }}>
+            <div key={m.path} className="info-box" style={{ marginTop: '10px', borderColor: 'var(--bd-ef4444, #ef4444)', background: 'var(--bg-fef2f2, #fef2f2)', color: 'var(--fg-991b1b, #991b1b)' }}>
               {t('machineDiskNotConnected', { path: m.path, id: m.id })}
             </div>
           ))}

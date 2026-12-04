@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { SHOW_CHOICES, showChoice } from './listPaging.mjs'
+import Icon from './Icon'
 
 // The controls for a long list of backups (Restore's snapshots, Roll back's
 // backups): « ‹ "Showing 11-20 of 1,382" › » to step through the pages, how
@@ -85,7 +86,7 @@ export function ListPagerBar({ tl, page, onPage, show, onShow, before, onBefore,
           </label>
           {before && (
             <button type="button" className="wiz-link" onClick={() => onBefore('')} title={tl('listClearDate', 'Clear the date')}
-              aria-label={tl('listClearDate', 'Clear the date')}>✕</button>
+              aria-label={tl('listClearDate', 'Clear the date')}><Icon name="cross" /></button>
           )}
         </span>
       )}

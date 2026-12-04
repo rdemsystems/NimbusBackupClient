@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from '../i18n/i18nContext'
+import Icon from './Icon'
 import {
   WEEK, UNITS, MIN_REPEAT_MINUTES, newSchedule, nextScheduleId, describe, nextRuns,
   nextSetRun, scheduleProblem, weekdayName, monthName, tp, nthWord,
@@ -653,7 +654,7 @@ export default function ScheduleEditor({ schedules, setSchedules, computerEvents
               <>
                 <ul className="trig-checks">
                   {status.checks.map((c, i) => (
-                    <li key={i} className={c.ok ? 'ok' : 'no'}><span aria-hidden="true">{c.ok ? '✓' : '✗'}</span> {checkText(c)}</li>
+                    <li key={i} className={c.ok ? 'ok' : 'no'}><span aria-hidden="true"><Icon name={c.ok ? 'check' : 'cross'} /></span> {checkText(c)}</li>
                   ))}
                 </ul>
                 <div className={status.verdict === 'now' ? 'trig-verdict ok' : 'trig-verdict'} id="server-verdict">
@@ -850,7 +851,7 @@ export default function ScheduleEditor({ schedules, setSchedules, computerEvents
                 </label>
               </div>
             </div>
-            <hr style={{ border: 0, borderTop: '1px solid #e2e8f0', margin: '8px 0' }} />
+            <hr style={{ border: 0, borderTop: '1px solid var(--bd-e2e8f0, #e2e8f0)', margin: '8px 0' }} />
             <div className="sched-row">
               <label className="sched-startup">
                 <input type="checkbox" id="sched-battery-cancel" disabled={noBattery} checked={battery.cancel}

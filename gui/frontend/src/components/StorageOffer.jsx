@@ -19,7 +19,7 @@ export default function StorageOffer({ brand, style }) {
     <span style={style}>
       {before}
       <a href={offer.url} target="_blank" data-external="true" rel="noopener noreferrer"
-        style={{color: 'var(--accent)', fontWeight: 600, textDecoration: 'underline'}}>Proxmox Backup Server</a>
+        style={{color: 'var(--accent-text)', fontWeight: 600, textDecoration: 'underline'}}>Proxmox Backup Server</a>
       {after}
     </span>
   )

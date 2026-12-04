@@ -1,4 +1,5 @@
 import React from 'react'
+import Icon from './Icon'
 
 // The parts a wizard page (Restore, Undelete, Roll back) is built from: the
 // chevron strip of steps, the summary of what has been chosen so far, and
@@ -30,7 +31,7 @@ export function WizardSteps({ steps, current, onSelect, label }) {
             title={s.open ? undefined : s.need}
             onClick={() => { if (s.open && n !== current) onSelect(n) }}
           >
-            {state === 'done' && <span aria-hidden="true">✓ </span>}
+            {state === 'done' && <><Icon name="check" />{' '}</>}
             {n} {s.label}
           </button>
         )
@@ -63,7 +64,7 @@ export function WizardNav({ back, next, extra, className }) {
       <div className="wiz-nav-side">
         {back && (
           <button type="button" className="btn btn-secondary" onClick={back.onClick} disabled={back.disabled}>
-            ← {back.label}
+<Icon name="arrowLeft" /> {back.label}
           </button>
         )}
         {extra}
@@ -71,7 +72,7 @@ export function WizardNav({ back, next, extra, className }) {
       <div className="wiz-nav-side">
         {next && (React.isValidElement(next) ? next : (
           <button type="button" className="btn" onClick={next.onClick} disabled={next.disabled} title={next.title}>
-            {next.label} →
+            {next.label} <Icon name="arrowRight" />
           </button>
         ))}
       </div>

@@ -61,6 +61,68 @@ func (a *App) GetTheme() ThemeSettings {
 	return ThemeSettings{}
 }
 
+// The app's size, Normal or Compact (the small and the large A in the
+// header), is each user's own as well, in ui-size.json beside theme.json.
+// Normal is today's look and what everyone gets until they choose Compact.
+const (
+	uiSizeNormal  = "normal"
+	uiSizeCompact = "compact"
+)
+
+// uiSizeFilePath is the user's size file. A variable so tests can point it
+// elsewhere.
+var uiSizeFilePath = func() (string, error) {
+	dir, err := userThemeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "ui-size.json"), nil
+}
+
+type uiSizeSettings struct {
+	Size string `json:"size"`
+}
+
+// GetUISize returns the user's size, "normal" or "compact"; "normal" when
+// none is saved or the file holds something else.
+func (a *App) GetUISize() string {
+	path, err := uiSizeFilePath()
+	if err != nil {
+		return uiSizeNormal
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return uiSizeNormal
+	}
+	var s uiSizeSettings
+	if json.Unmarshal(stripUTF8BOM(data), &s) != nil || s.Size != uiSizeCompact {
+		return uiSizeNormal
+	}
+	return uiSizeCompact
+}
+
+// SaveUISize saves the user's size, "normal" or "compact".
+func (a *App) SaveUISize(size string) error {
+	if size != uiSizeNormal && size != uiSizeCompact {
+		return fmt.Errorf("unknown size %q: expected %q or %q", size, uiSizeNormal, uiSizeCompact)
+	}
+	path, err := uiSizeFilePath()
+	if err != nil {
+		return fmt.Errorf("failed to save the size: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return fmt.Errorf("failed to save the size: %w", err)
+	}
+	data, err := json.MarshalIndent(uiSizeSettings{Size: size}, "", "  ")
+	if err != nil {
+		return fmt.Errorf("failed to save the size: %w", err)
+	}
+	if err := atomicWriteFile(path, data, 0o600); err != nil {
+		return fmt.Errorf("failed to save the size: %w", err)
+	}
+	return nil
+}
+
 // SetParallelRestore persists the Preferences > Advanced "parallel restore
 // extraction" toggle. Deliberately bypasses SaveConfig/Validate:
 // Validate() unconditionally requires a non-empty legacy

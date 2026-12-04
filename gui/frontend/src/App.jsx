@@ -13,7 +13,7 @@ import PassphraseModal from './components/PassphraseModal'
 import ShareLoginDialog from './components/ShareLoginDialog'
 import ConfirmHost, { askConfirm } from './components/ConfirmDialog'
 import TabStrip from './components/TabStrip'
-import ThemePicker, { hasStoredTheme, applyStoredTheme, heroFromAccent } from './components/ThemePicker'
+import ThemePicker, { hasStoredTheme, applyStoredTheme, heroFromAccent, setDark } from './components/ThemePicker'
 import EncryptionKeyField from './components/EncryptionKeyField'
 import { UndeletePage, RollbackPage, ServiceControl } from './components/SetTools'
 import { WizardSteps, WizardSummary, WizardNav } from './components/WizardSteps.jsx'
@@ -30,6 +30,8 @@ import { holdEta, finishAt } from './etaHold'
 import { runsOfSet, shortRunError } from './runsOfSet'
 import { historyKey, findHistory } from './historyKey'
 import defaultIcon from './assets/default-icon.svg'
+import Icon, { IconText } from './components/Icon'
+import SizeToggle from './components/SizeToggle'
 
 // Translation key for each About page link (aboutLinks in aboutBrand.js).
 const ABOUT_LINK_LABEL = {
@@ -342,11 +344,11 @@ function WaitBar({ label, startedAt, slowHint, fraction }) {
           ? <div className="wait-bar-fill" style={{width: `${Math.round(Math.min(1, fraction) * 100)}%`}} />
           : <div className="wait-bar-stripe" />}
       </div>
-      <div style={{fontSize: '13px', color: '#475569', marginTop: '6px'}}>
+      <div style={{fontSize: '13px', color: 'var(--fg-475569, #475569)', marginTop: '6px'}}>
         {label} · {formatDuration(secs)}
       </div>
       {secs >= 15 && slowHint && (
-        <div style={{fontSize: '12px', color: '#64748b', marginTop: '2px'}}>{slowHint}</div>
+        <div style={{fontSize: '12px', color: 'var(--fg-64748b, #64748b)', marginTop: '2px'}}>{slowHint}</div>
       )}
     </div>
   )
@@ -490,11 +492,12 @@ function skippedWarns(p) {
 // (a warning sign when it could not read some files), a stop sign for one the user
 // stopped, otherwise by level.
 function messageIcon(entry) {
-  if (entry.message_key === 'logBackupCancelled' || /cancelled by user/i.test(entry.message || '')) return '⏹️'
-  if (entry.level === 'error') return '❌'
-  if (entry.level === 'warning') return '⚠️'
-  if (SUCCESS_KEYS.has(entry.message_key)) return skippedWarns(entry.message_params) ? '⚠️' : '✅'
-  return 'ℹ️'
+  const icon = (name, tone) => <Icon name={name} className={'tone-' + tone} />
+  if (entry.message_key === 'logBackupCancelled' || /cancelled by user/i.test(entry.message || '')) return icon('stop', 'muted')
+  if (entry.level === 'error') return icon('cross', 'error')
+  if (entry.level === 'warning') return icon('warning', 'warning')
+  if (SUCCESS_KEYS.has(entry.message_key)) return skippedWarns(entry.message_params) ? icon('warning', 'warning') : icon('check', 'success')
+  return icon('info', 'info')
 }
 
 // A whole number with the language's thousands separators ("181,912").
@@ -613,7 +616,10 @@ function App() {
     // the set's On battery rule.
     held: t('reportStatusHeld'), skipped: t('reportStatusSkipped'),
   }[s] || s)
-  const statusIcon = (s) => ({ success: '✅', failed: '❌', cancelled: '⏹️', held: '🔌', skipped: '💤' }[s] || '⏳')
+  const statusIcon = (s) => {
+    const [name, tone] = ({ success: ['check', 'success'], failed: ['cross', 'error'], cancelled: ['stop', 'muted'], held: ['clock', 'warning'], skipped: ['skip', 'muted'] }[s] || ['clock', 'info'])
+    return <Icon name={name} className={'tone-' + tone} title={statusLabel(s)} />
+  }
   // Backup ID for the "vm" machine backup: a numeric PBS vm/<id>.
   // 'range' offsets into a high block so it cannot collide with a real VM's ID.
   const computeVmBackupId = (n, style) => {
@@ -1808,7 +1814,7 @@ function App() {
       message: t('serviceOwnSetsMessage', { count }),
       confirmLabel: t('serviceConnectBtn'),
       altLabel: t('serviceOwnSetsCopyBtn'),
-      icon: '👤',
+      icon: 'user',
     })
     if (!choice) return
     connectService(true, choice === 'alt')
@@ -2020,6 +2026,7 @@ function App() {
             if (b.is_default && await hasStoredTheme()) {
               await applyStoredTheme()
             } else {
+              setDark(false) // a brand's own colours are light
               const root = document.documentElement.style
               if (b.accent) root.setProperty('--accent', b.accent)
               if (b.accent_hover) root.setProperty('--accent-hover', b.accent_hover)
@@ -2191,7 +2198,7 @@ function App() {
           confirmLabel: tl('compressEncryptedTurnOn', 'Turn on'),
           cancelLabel: tl('compressEncryptedKeepOff', 'Keep off for now'),
           focusCancel: true,
-          icon: '🔐',
+          icon: 'lock',
         })
         try {
           await UpdatePBSServer({
@@ -2243,8 +2250,14 @@ function App() {
     }
   }
 
-  // What the status line says: a message that stays shows when it happened.
-  const statusText = (s) => (s.sticky && s.time ? `${s.time}  ${s.message}` : s.message)
+  // What the status line says: a message that stays shows when it happened,
+  // then its icon (the symbol the message starts with, else its kind's) and text.
+  const statusText = (s) => (
+    <>
+      {s.sticky && s.time ? <span className="status-time">{s.time}</span> : null}
+      <IconText text={s.message} type={s.type} typeIcon />
+    </>
+  )
 
   // The next click anywhere (but on the message itself), or Esc, clears a message that stays.
   useEffect(() => {
@@ -2492,7 +2505,7 @@ function App() {
         try {
           const fp = await GetServerFingerprint(server.baseurl)
           if (await askConfirm({
-            title: tl('dlgTofuTitle', 'Trust this server\'s certificate?'), icon: '🔐',
+            title: tl('dlgTofuTitle', 'Trust this server\'s certificate?'), icon: 'lock',
             message: t('tofuConfirm').replace('{host}', server.baseurl).replace('{fp}', fp),
             confirmLabel: tl('dlgTofuBtn', 'Trust and connect'),
           })) {
@@ -2627,14 +2640,14 @@ function App() {
           onClick={(e) => { e.stopPropagation(); setComputerServersOpen(o => !o) }}
           style={{padding: '6px 14px', fontSize: '12.5px'}}
         >
-          {tl('computerServersButton', "Use one of this computer's servers")} ▾
+          {tl('computerServersButton', "Use one of this computer's servers")} <Icon name="chevronDown" />
         </button>
         {computerServersOpen && !reason && (
           <div role="menu" className="set-more-menu" onClick={() => setComputerServersOpen(false)}>
             {list.map(s => (
               <button key={s.id} role="menuitem" className="set-more-item" onClick={() => handleUseComputerServer(s)}>
                 <strong>{s.name || s.id}</strong>
-                <span style={{display: 'block', fontSize: '11px', color: '#666'}}>
+                <span style={{display: 'block', fontSize: '11px', color: 'var(--fg-666666, #666)'}}>
                   {s.base_url} · {s.datastore}{s.namespace ? ` / ${s.namespace}` : ''}
                   {s.encrypted ? ` · ${tl('computerServersEncrypted', 'encrypted: choose your own key')}` : ''}
                 </span>
@@ -2710,7 +2723,7 @@ function App() {
         message: tl('compressEncryptedOnConfirm', 'Once this is on, encrypted backups made by this computer to this server need version 2.1 or later of this app, or the official Proxmox client, to restore. Version 2.0.0 and earlier, and restore ISOs made before 2.1, will not be able to restore them.\n\nOther computers that back up to the same datastore with the same key are affected too, so update them first.'),
         confirmLabel: tl('compressEncryptedTurnOn', 'Turn on'),
         focusCancel: true,
-        icon: '🔐',
+        icon: 'lock',
       }))) return
       setServerFormData(f => ({...f, compress_encrypted: on}))
     }
@@ -2771,8 +2784,8 @@ function App() {
               <input type="text" value={serverFormData.username} onChange={(e) => setServerFormData({...serverFormData, username: e.target.value})} placeholder={t('phUsername')} />
             </div>
             {isPamUser && (
-              <div className="info-box" style={{borderColor: '#ef4444', background: '#fef2f2', color: '#991b1b', fontWeight: '600'}}>
-                ⚠️ {t('pamUserWarning')}
+              <div className="info-box" style={{borderColor: 'var(--bd-ef4444, #ef4444)', background: 'var(--bg-fef2f2, #fef2f2)', color: 'var(--fg-991b1b, #991b1b)', fontWeight: '600'}}>
+                <Icon name="warning" /> {t('pamUserWarning')}
               </div>
             )}
             <div className="form-group">
@@ -2825,8 +2838,8 @@ function App() {
                 </label>
                 <div className="info-box" style={{marginTop: '10px', marginBottom: 0}}>
                   {serverFormData.compress_encrypted !== false
-                    ? <>ℹ️ {tl('compressEncryptedHintOn', 'Encrypted backups to this server are compressed before they are encrypted, as the official Proxmox client does. Restoring them needs version 2.1 or later of this app.')}</>
-                    : <>⚠️ {tl('compressEncryptedHintOff', 'Encrypted backups to this server are not compressed, so that version 2.0.0 and earlier can still restore them. We recommend turning this on unless you still need that: it saves space on the server and matches the official Proxmox client.')}
+                    ? <><Icon name="info" /> {tl('compressEncryptedHintOn', 'Encrypted backups to this server are compressed before they are encrypted, as the official Proxmox client does. Restoring them needs version 2.1 or later of this app.')}</>
+                    : <><Icon name="warning" /> {tl('compressEncryptedHintOff', 'Encrypted backups to this server are not compressed, so that version 2.0.0 and earlier can still restore them. We recommend turning this on unless you still need that: it saves space on the server and matches the official Proxmox client.')}
                         {savedCompressEncrypted && <><br/><br/>{tl('compressEncryptedOffNote', 'Turning this off does not change backups already on the server. Data the server already holds in compressed form is not sent again, so backups made from now on may still need version 2.1 or later to restore.')}</>}
                       </>}
                 </div>
@@ -2852,16 +2865,16 @@ function App() {
 
     return (
       <div
-        style={{position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100}}
+        style={{position: 'fixed', inset: 0, background: 'var(--bg-000000-a35, rgba(0,0,0,0.35))', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100}}
         onClick={handleCancelEdit}
       >
         <div
-          style={{width: '520px', maxWidth: '92vw', maxHeight: '90vh', display: 'flex', flexDirection: 'column', background: '#f3f3f3', borderRadius: '8px', boxShadow: '0 20px 60px rgba(0,0,0,.4)', overflow: 'hidden'}}
+          style={{width: '520px', maxWidth: '92vw', maxHeight: '90vh', display: 'flex', flexDirection: 'column', background: 'var(--bg-f3f3f3, #f3f3f3)', borderRadius: '8px', boxShadow: '0 20px 60px var(--sh-000000-a40, rgba(0,0,0,.4))', overflow: 'hidden'}}
           onClick={(e) => e.stopPropagation()}
         >
-          <div style={{height: '40px', flexShrink: 0, background: '#fff', borderBottom: '1px solid #ddd', display: 'flex', alignItems: 'center', padding: '0 16px', fontSize: '14px', fontWeight: 600, color: '#333', justifyContent: 'space-between'}}>
+          <div style={{height: '40px', flexShrink: 0, background: 'var(--bg-ffffff, #fff)', borderBottom: '1px solid var(--bd-dddddd, #ddd)', display: 'flex', alignItems: 'center', padding: '0 16px', fontSize: '14px', fontWeight: 600, color: 'var(--fg-333333, #333)', justifyContent: 'space-between'}}>
             <span>{title}</span>
-            <span style={{cursor: 'pointer', color: '#888'}} onClick={handleCancelEdit}>✕</span>
+            <span style={{cursor: 'pointer', color: 'var(--fg-888888, #888)', display: 'inline-flex'}} onClick={handleCancelEdit} aria-label={t('cancel')} role="button"><Icon name="cross" /></span>
           </div>
           {/* minHeight only sets a floor — Add's extra "Server ID" field
               (rendered only when !editingServer, see below) made the Add
@@ -2881,7 +2894,7 @@ function App() {
           <div style={{padding: '20px 22px', overflowY: 'auto', flex: '1 1 auto', minHeight: 'min(480px, calc(80vh - 110px))'}}>
             {body}
           </div>
-          <div style={{display: 'flex', flexShrink: 0, justifyContent: 'flex-end', gap: '10px', padding: '14px 22px', borderTop: '1px solid #ddd', background: '#fff'}}>
+          <div style={{display: 'flex', flexShrink: 0, justifyContent: 'flex-end', gap: '10px', padding: '14px 22px', borderTop: '1px solid var(--bd-dddddd, #ddd)', background: 'var(--bg-ffffff, #fff)'}}>
             <button className="btn btn-primary" onClick={onSubmit}>{t('save')}</button>
             <button className="btn" onClick={handleCancelEdit}>{t('cancel')}</button>
           </div>
@@ -2930,7 +2943,7 @@ function App() {
         try {
           const fp = await GetServerFingerprint((config.baseurl || '').trim())
           if (await askConfirm({
-            title: tl('dlgTofuTitle', 'Trust this server\'s certificate?'), icon: '🔐',
+            title: tl('dlgTofuTitle', 'Trust this server\'s certificate?'), icon: 'lock',
             message: t('tofuConfirm').replace('{host}', config.baseurl).replace('{fp}', fp),
             confirmLabel: tl('dlgTofuBtn', 'Trust and connect'),
           })) {
@@ -4049,7 +4062,7 @@ function App() {
     const rowTitle = origin ? t('originTooltip').replace('{path}', origin) : entry.path
     return (
       <div key={entry.path}>
-        <div title={rowTitle} style={{ display: 'flex', alignItems: 'center', padding: '4px 8px', ...indent, cursor: 'pointer', borderBottom: '1px solid #f1f5f9' }}>
+        <div title={rowTitle} style={{ display: 'flex', alignItems: 'center', padding: '4px 8px', ...indent, cursor: 'pointer', borderBottom: '1px solid var(--bd-f1f5f9, #f1f5f9)' }}>
           <input
             type="checkbox"
             checked={isSelected}
@@ -4057,8 +4070,8 @@ function App() {
             style={{ marginRight: '8px' }}
           />
           {entry.is_dir && (
-            <span onClick={() => toggleDir(entry.path)} style={{ cursor: 'pointer', userSelect: 'none', marginRight: '4px' }}>
-              {isExpanded ? '▾' : '▸'}
+            <span onClick={() => toggleDir(entry.path)} style={{ cursor: 'pointer', userSelect: 'none', marginRight: '4px', display: 'inline-flex' }}>
+              <Icon name={isExpanded ? 'chevronDown' : 'chevronRight'} size="14px" />
             </span>
           )}
           {!entry.is_dir && <span style={{ display: 'inline-block', width: '14px', marginRight: '4px' }} />}
@@ -4069,7 +4082,7 @@ function App() {
             {entry.path.split('/').pop() || entry.path}
           </span>
           {!entry.is_dir && (
-            <span style={{ color: '#64748b', fontSize: '12px', marginLeft: '8px' }}>
+            <span style={{ color: 'var(--fg-64748b, #64748b)', fontSize: '12px', marginLeft: '8px' }}>
               {formatBytes(entry.size)}
             </span>
           )}
@@ -4083,7 +4096,7 @@ function App() {
   // tens of thousands of files cannot freeze the UI.
   const renderTreeChildren = (path, childrenByDir, depth) => {
     const list = childrenByDir.get(path)
-    const rowStyle = { padding: '4px 8px', paddingLeft: `${8 + depth * 20}px`, color: '#64748b', fontSize: '13px' }
+    const rowStyle = { padding: '4px 8px', paddingLeft: `${8 + depth * 20}px`, color: 'var(--fg-64748b, #64748b)', fontSize: '13px' }
     if (!list) return <div style={rowStyle}>{tl('snapshotFolderLoading', 'Loading...')}</div>
     const limit = moreShown.get(path) || TREE_PAGE
     return (
@@ -4112,9 +4125,9 @@ function App() {
   // of names, not just a single generic "queued" line. A waiting backup can
   // be stopped from here.
   const queuePanel = pendingQueue.length > 0 ? (
-    <div style={{marginTop: '10px', padding: '10px 12px', backgroundColor: '#fff', borderRadius: '4px', fontSize: '13px', color: '#495057', border: '1px dashed #ced4da'}}>
+    <div style={{marginTop: '10px', padding: '10px 12px', backgroundColor: 'var(--bg-ffffff, #fff)', borderRadius: '4px', fontSize: '13px', color: 'var(--fg-495057, #495057)', border: '1px dashed var(--bd-ced4da, #ced4da)'}}>
       <div style={{fontWeight: 'bold', marginBottom: '4px'}}>
-        ⏳ {pendingQueue.length === 1 ? t('queuedCountOne') : t('queuedCountMany', {n: pendingQueue.length})}
+        <Icon name="clock" /> {pendingQueue.length === 1 ? t('queuedCountOne') : t('queuedCountMany', {n: pendingQueue.length})}
       </div>
       <ol style={{margin: 0, paddingLeft: '20px'}}>
         {pendingQueue.map((name, i) => {
@@ -4126,7 +4139,7 @@ function App() {
                 <button className="btn btn-secondary" style={{marginLeft: '8px', padding: '0 8px', fontSize: '12px'}}
                   disabled={!!waiting.stopRequested} title={t('stopRunHint')}
                   onClick={() => handleOtherRunStop(waiting)}>
-                  ⏹ {t('stopBackup')}
+                  <Icon name="stop" /> {t('stopBackup')}
                 </button>
               )}
             </li>
@@ -4143,7 +4156,7 @@ function App() {
   const focusIndex = Math.max(0, runningRuns.findIndex(r => r.id === focusRun))
   const otherRuns = runningRuns.filter(r => r.id !== focusRun)
   const otherRunsPanel = otherRuns.length > 0 ? (
-    <div style={{marginTop: '12px', padding: '10px 12px', backgroundColor: '#fff', borderRadius: '4px', fontSize: '13px', color: '#495057', border: '1px solid #e9ecef'}}>
+    <div style={{marginTop: '12px', padding: '10px 12px', backgroundColor: 'var(--bg-ffffff, #fff)', borderRadius: '4px', fontSize: '13px', color: 'var(--fg-495057, #495057)', border: '1px solid var(--bd-e9ecef, #e9ecef)'}}>
       <div style={{fontWeight: 'bold', marginBottom: '6px'}}>{t('otherRunsTitle', {n: otherRuns.length})}</div>
       {otherRuns.map(r => (
         <div key={r.id} style={{display: 'flex', alignItems: 'center', gap: '8px', marginTop: '4px', minWidth: 0}}>
@@ -4160,12 +4173,12 @@ function App() {
           {PauseBackupRun && (
             <button className="btn btn-secondary" style={{padding: '0 8px', fontSize: '12px'}} disabled={!!r.stopRequested}
               title={r.paused ? tl('resumeBackup', 'Resume') : tl('pauseBackup', 'Pause')} onClick={() => handleOtherRunPause(r)}>
-              {r.paused ? '▶' : '⏸'}
+              <Icon name={r.paused ? 'play' : 'pause'} />
             </button>
           )}
           <button className="btn btn-secondary" style={{padding: '0 8px', fontSize: '12px'}} disabled={!!r.stopRequested}
-            title={t('stopRunHint')} onClick={() => handleOtherRunStop(r)}>
-            ⏹
+            title={t('stopRunHint')} aria-label={t('stopBackup')} onClick={() => handleOtherRunStop(r)}>
+            <Icon name="stop" />
           </button>
         </div>
       ))}
@@ -4184,10 +4197,10 @@ function App() {
   const backupFirstActive = restoreStage.stage === 'backupfirst' && backupRunning
   const shownRestorePct = backupFirstActive ? progress : restoreProgress
   const restoreCard = restoreLoading ? (
-    <div ref={restoreCardRef} style={{marginTop: '10px', marginBottom: '20px', padding: '15px', backgroundColor: '#f8f9fa', borderRadius: '8px', border: '1px solid #dee2e6'}}>
+    <div ref={restoreCardRef} style={{marginTop: '10px', marginBottom: '20px', padding: '15px', backgroundColor: 'var(--bg-f8f9fa, #f8f9fa)', borderRadius: '8px', border: '1px solid var(--bd-dee2e6, #dee2e6)'}}>
       <div style={{display: 'flex', justifyContent: 'space-between', marginBottom: '10px'}}>
         <strong style={{fontSize: '15px'}}>{t('restoring')}{activeRestoreName ? ` - ${activeRestoreName}` : ''}</strong>
-        <span style={{fontSize: '18px', fontWeight: 'bold', color: '#0066cc'}}>{shownRestorePct}%</span>
+        <span style={{fontSize: '18px', fontWeight: 'bold', color: 'var(--fg-0066cc, #0066cc)'}}>{shownRestorePct}%</span>
       </div>
 
       <div className="progress" style={{height: '30px', marginBottom: '12px'}}>
@@ -4207,7 +4220,7 @@ function App() {
         const now = Date.now()
         const calc = <span className="pending-value">{tl('calculating', 'Calculating...')}</span>
         const row = (label, value) => (
-          <div style={{fontSize: '13px', color: '#495057', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>
+          <div style={{fontSize: '13px', color: 'var(--fg-495057, #495057)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>
             <strong>{label}</strong> {value}
           </div>
         )
@@ -4256,8 +4269,8 @@ function App() {
         const finish = remaining === null ? null : (held && held.eta !== null ? finishAt(held) : now + remaining * 1000)
         return (
           <>
-            <div style={{fontSize: '14px', fontWeight: 600, color: '#0066cc', marginBottom: '10px', height: '20px', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis'}}>
-              {stage}
+            <div style={{fontSize: '14px', fontWeight: 600, color: 'var(--fg-0066cc, #0066cc)', marginBottom: '10px', height: '20px', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis'}}>
+              <IconText text={stage} />
             </div>
             <div style={{display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: '10px', marginBottom: '10px'}}>
               {row(tl('startedLabel', 'Started:'), s.startTime ? formatClock(s.startTime) : calc)}
@@ -4408,7 +4421,10 @@ function App() {
             <h1>{brand.is_default ? t('appTitle') : brand.title}</h1>
             <p>{t('appSubtitle')}</p>
           </div>
-          <LanguageSwitcher />
+          <div className="hero-controls">
+            <SizeToggle />
+            <LanguageSwitcher />
+          </div>
         </div>
 
       <div className="container">
@@ -4420,8 +4436,8 @@ function App() {
             ? t('afterBackupNoticeOthers')
             : t('afterBackupNoticeAt', { time: at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) })
           return (
-            <div key={n.id} className="info-box banner-warning after-backup-banner" style={{marginBottom: '16px', display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap', backgroundColor: '#fff3cd', borderLeft: '4px solid #ffc107'}}>
-              <span style={{flex: '1 1 320px'}}>⏳ {n.set}: {t(key)} {when}</span>
+            <div key={n.id} className="info-box banner-warning after-backup-banner" style={{marginBottom: '16px', display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap', backgroundColor: 'var(--bg-fff3cd, #fff3cd)', borderLeft: '4px solid var(--bd-ffc107, #ffc107)'}}>
+              <span style={{flex: '1 1 320px'}}><Icon name="clock" /> {n.set}: {t(key)} {when}</span>
               <button className="btn" onClick={() => {
                 if (!CancelAfterBackup) return
                 CancelAfterBackup(n.id)
@@ -4434,7 +4450,7 @@ function App() {
         })}
         {serviceNotRunning && (
           <div className="info-box banner-warning service-stopped-banner">
-            <span className="banner-text">⚠️ {t('serviceNotRunningBanner')}</span>
+            <span className="banner-text"><Icon name="warning" /> {t('serviceNotRunningBanner')}</span>
             <button className="btn" disabled={serviceStartBusy || !StartServiceAndConnect} onClick={startService}>
               {serviceStartBusy ? t('serviceStartingBtn') : t('serviceStartBtn')}
             </button>
@@ -4442,29 +4458,29 @@ function App() {
           </div>
         )}
         {!serviceNotRunning && systemInfo.service_available && systemInfo.service_connected === false && (
-          <div className="info-box service-connect-banner" style={{marginBottom: '16px', display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap', backgroundColor: '#fff3cd', borderLeft: '4px solid #ffc107'}}>
-            <span style={{flex: '1 1 320px'}}>🔒 {t('serviceConnectBanner')}</span>
+          <div className="info-box service-connect-banner" style={{marginBottom: '16px', display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap', backgroundColor: 'var(--bg-fff3cd, #fff3cd)', borderLeft: '4px solid var(--bd-ffc107, #ffc107)'}}>
+            <span style={{flex: '1 1 320px'}}><Icon name="lock" /> {t('serviceConnectBanner')}</span>
             <button className="btn" onClick={() => connectService(true)}>{t('serviceConnectBtn')}</button>
             {UseOwnSettings && (
               <button className="btn btn-secondary" onClick={() => UseOwnSettings().catch(err => setServiceConnectError(String(err?.message || err)))}>{t('serviceOwnSettingsBtn')}</button>
             )}
             {serviceConnectError && (
-              <span style={{flexBasis: '100%', color: '#842029'}}>{t('serviceConnectFailed', { error: serviceConnectError })}</span>
+              <span style={{flexBasis: '100%', color: 'var(--fg-842029, #842029)'}}>{t('serviceConnectFailed', { error: serviceConnectError })}</span>
             )}
           </div>
         )}
         {systemInfo.own_settings && (
-          <div className="info-box service-own-settings-banner" style={{marginBottom: '16px', display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap', backgroundColor: '#fff3cd', borderLeft: '4px solid #ffc107'}}>
-            <span style={{flex: '1 1 320px'}}>👤 {t('serviceOwnSettingsBanner')}</span>
+          <div className="info-box service-own-settings-banner" style={{marginBottom: '16px', display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap', backgroundColor: 'var(--bg-fff3cd, #fff3cd)', borderLeft: '4px solid var(--bd-ffc107, #ffc107)'}}>
+            <span style={{flex: '1 1 320px'}}><Icon name="user" /> {t('serviceOwnSettingsBanner')}</span>
             <button className="btn btn-secondary" onClick={connectFromOwnSettings}>{t('serviceConnectBtn')}</button>
             {serviceConnectError && (
-              <span style={{flexBasis: '100%', color: '#842029'}}>{t('serviceConnectFailed', { error: serviceConnectError })}</span>
+              <span style={{flexBasis: '100%', color: 'var(--fg-842029, #842029)'}}>{t('serviceConnectFailed', { error: serviceConnectError })}</span>
             )}
           </div>
         )}
         {jobPolicy.settings_locked && (
           <div className="info-box settings-locked-banner" style={{marginBottom: '16px', display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap'}}>
-            <span>🔒 {t('settingsLockedBanner')}</span>
+            <span><Icon name="lock" /> {t('settingsLockedBanner')}</span>
             <button className="btn btn-secondary" onClick={restartAsAdmin}>{t('jobsPolicyElevateBtn')}</button>
           </div>
         )}
@@ -4475,7 +4491,7 @@ function App() {
         {showPreferences && (
           <div
             style={{
-              position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)',
+              position: 'fixed', inset: 0, background: 'var(--bg-000000-a45, rgba(0,0,0,0.45))',
               display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000,
             }}
             onClick={() => setShowPreferences(false)}
@@ -4486,22 +4502,23 @@ function App() {
                 // the Account tab's natural height (~1200px), capped to the window.
                 width: '760px', maxWidth: '92vw', height: 'min(88vh, 1200px)', maxHeight: '88vh',
                 display: 'flex', flexDirection: 'column',
-                background: '#f3f3f3', border: '1px solid #999', borderRadius: '4px',
-                boxShadow: '0 10px 40px rgba(0,0,0,.3)',
+                background: 'var(--bg-f3f3f3, #f3f3f3)', border: '1px solid var(--bd-999999, #999)', borderRadius: '4px',
+                boxShadow: '0 10px 40px var(--sh-000000-a30, rgba(0,0,0,.3))',
               }}
               onClick={(e) => e.stopPropagation()}
             >
               <div style={{
-                height: '34px', flex: '0 0 auto', background: '#fff', borderBottom: '1px solid #ddd',
+                height: '34px', flex: '0 0 auto', background: 'var(--bg-ffffff, #fff)', borderBottom: '1px solid var(--bd-dddddd, #ddd)',
                 display: 'flex', alignItems: 'center', padding: '0 14px', fontSize: '14px',
-                color: '#3a3a3a', justifyContent: 'space-between',
+                color: 'var(--fg-3a3a3a, #3a3a3a)', justifyContent: 'space-between',
               }}>
                 <span>{t('prefsTitle')}</span>
                 <button
                   onClick={() => setShowPreferences(false)}
-                  style={{background: 'none', border: 'none', cursor: 'pointer', fontSize: '16px', color: '#555'}}
+                  aria-label={t('paperKeyClose')}
+                  style={{background: 'none', border: 'none', cursor: 'pointer', fontSize: '16px', color: 'var(--fg-555555, #555)', display: 'inline-flex'}}
                 >
-                  ✕
+                  <Icon name="cross" />
                 </button>
               </div>
 
@@ -4546,7 +4563,7 @@ function App() {
 
                     {pbsServers.length === 0 ? (
                       <>
-                        <div className="info-box" style={{marginBottom: '20px', backgroundColor: '#eef2ff', borderLeft: '4px solid var(--accent)'}}>
+                        <div className="info-box" style={{marginBottom: '20px', backgroundColor: 'var(--bg-eef2ff, #eef2ff)', borderLeft: '4px solid var(--accent)'}}>
                           <strong>{t('welcomeMessage')}</strong> {t('welcomeText')}<br/>
                           {!config.baseurl && (
                             <>
@@ -4572,7 +4589,7 @@ function App() {
                         </div>
 
                         <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px'}}>
-                          <div style={{fontSize: '13px', fontWeight: 700, color: '#333'}}>
+                          <div style={{fontSize: '13px', fontWeight: 700, color: 'var(--fg-333333, #333)'}}>
                             {t('configuredServers')} ({pbsServers.length})
                           </div>
                           <div style={{display: 'flex', gap: '8px', alignItems: 'center'}}>
@@ -4582,35 +4599,35 @@ function App() {
                             </button>
                           </div>
                         </div>
-                        <div style={{border: '1px solid #e2e8f0', borderRadius: '8px', overflow: 'hidden', marginBottom: '20px'}}>
+                        <div style={{border: '1px solid var(--bd-e2e8f0, #e2e8f0)', borderRadius: '8px', overflow: 'hidden', marginBottom: '20px'}}>
                           {pbsServers.map((server, idx) => {
                             const status = serverStatus[server.id]
                             const dotColor = status === 'online' ? '#10b981' : status === 'offline' ? '#ef4444' : status === 'testing' ? '#3b82f6' : '#cbd5e1'
                             return (
                               <div key={server.id} style={{
                                 display: 'flex', alignItems: 'center', gap: '14px', padding: '14px 16px',
-                                borderTop: idx === 0 ? 'none' : '1px solid #e6e6e6',
+                                borderTop: idx === 0 ? 'none' : '1px solid var(--bd-e6e6e6, #e6e6e6)',
                               }}>
                                 <div style={{flex: 1, minWidth: 0}}>
                                   <strong>{server.name}</strong>
                                   {server.id === defaultPBSID ? (
                                     <span style={{
                                       display: 'inline-block', fontSize: '10px', fontWeight: 700, letterSpacing: '.03em',
-                                      padding: '2px 7px', borderRadius: '3px', background: '#fff3cd', color: '#8a6d00',
-                                      border: '1px solid #f1d98a', verticalAlign: 'middle', marginLeft: '6px',
+                                      padding: '2px 7px', borderRadius: '3px', background: 'var(--bg-fff3cd, #fff3cd)', color: 'var(--fg-8a6d00, #8a6d00)',
+                                      border: '1px solid var(--bd-f1d98a, #f1d98a)', verticalAlign: 'middle', marginLeft: '6px',
                                     }}>
-                                      ⭐ {t('default').toUpperCase()}
+                                      <Icon name="star" /> {t('default').toUpperCase()}
                                     </span>
                                   ) : (
-                                    <a href="#" onClick={(e) => { e.preventDefault(); handleSetDefaultPBS(server.id) }} style={{fontSize: '11px', color: '#3d5aa8', textDecoration: 'none', marginLeft: '8px'}}>
-                                      ☆ {t('setDefault')}
+                                    <a href="#" onClick={(e) => { e.preventDefault(); handleSetDefaultPBS(server.id) }} style={{fontSize: '11px', color: 'var(--fg-3d5aa8, #3d5aa8)', textDecoration: 'none', marginLeft: '8px'}}>
+                                      <Icon name="starOutline" /> {t('setDefault')}
                                     </a>
                                   )}
-                                  {server.description && <div style={{fontSize: '0.85em', color: '#999', marginTop: '2px'}}>{server.description}</div>}
-                                  <div style={{fontSize: '12px', color: '#6c757d', marginTop: '3px'}}>
+                                  {server.description && <div style={{fontSize: '0.85em', color: 'var(--fg-999999, #999)', marginTop: '2px'}}>{server.description}</div>}
+                                  <div style={{fontSize: '12px', color: 'var(--fg-6c757d, #6c757d)', marginTop: '3px'}}>
                                     {server.baseurl} &nbsp;·&nbsp; {server.datastore}/{server.namespace || '-'}
                                   </div>
-                                  <div style={{fontSize: '12px', color: '#888', marginTop: '2px'}}>
+                                  <div style={{fontSize: '12px', color: 'var(--fg-888888, #888)', marginTop: '2px'}}>
                                     <span style={{display: 'inline-block', width: '8px', height: '8px', borderRadius: '50%', marginRight: '5px', background: dotColor}}></span>
                                     {status === 'testing' && t('testing')}
                                     {status === 'online' && t('online')}
@@ -4619,12 +4636,12 @@ function App() {
                                   </div>
                                 </div>
                                 <button className="btn" onClick={() => handleTestPBSConnection(server.id)} disabled={status === 'testing'} style={{padding: '6px 12px', fontSize: '12.5px'}}>
-                                  {status === 'testing' ? `⏳ ${t('testing')}` : t('testServer')}
+                                  {status === 'testing' ? <><Icon name="clock" /> {t('testing')}</> : t('testServer')}
                                 </button>
                                 <button className="btn btn-secondary" onClick={() => handleEditServer(server)} style={{padding: '6px 12px', fontSize: '12.5px'}}>
                                   {t('editServer')}
                                 </button>
-                                <button onClick={() => handleDeletePBSServer(server.id)} style={{padding: '6px 12px', fontSize: '12.5px', backgroundColor: '#fff', color: '#c0392b', border: '1px solid #f0b4ac', borderRadius: '4px', cursor: 'pointer'}}>
+                                <button onClick={() => handleDeletePBSServer(server.id)} style={{padding: '6px 12px', fontSize: '12.5px', backgroundColor: 'var(--bg-ffffff, #fff)', color: 'var(--fg-c0392b, #c0392b)', border: '1px solid var(--bd-f0b4ac, #f0b4ac)', borderRadius: '4px', cursor: 'pointer'}}>
                                   {t('deleteServer')}
                                 </button>
                               </div>
@@ -4648,7 +4665,7 @@ function App() {
                   <>
                     <h2 style={{marginTop: 0}}>{t('prefsEmail')}</h2>
                     <div className="form-group">
-                      <p style={{color: '#718096', fontSize: '13px', marginBottom: '12px'}}>{t('emailNotificationsIntro')}</p>
+                      <p style={{color: 'var(--fg-718096, #718096)', fontSize: '13px', marginBottom: '12px'}}>{t('emailNotificationsIntro')}</p>
 
                       <div style={{display: 'flex', gap: '10px', marginBottom: '10px'}}>
                         <div style={{flex: 2}}>
@@ -4725,14 +4742,14 @@ function App() {
                             }
                           }}
                         >
-                          {testEmailSending ? `⏳ ${tl('sendingTestEmail', 'Sending...')}` : t('sendTestEmailBtn')}
+                          {testEmailSending ? <><Icon name="clock" /> {tl('sendingTestEmail', 'Sending...')}</> : t('sendTestEmailBtn')}
                         </button>
                       </div>
                       {testEmailSending && (
                         <WaitBar label={tl('sendingTestEmailWait', 'Sending the test e-mail through your mail server...')} startedAt={testEmailSending} />
                       )}
                       <div className="info-box" style={{marginTop: '10px'}}>
-                        ℹ️ {t('emailNotificationsHint')}
+                        <Icon name="info" /> {t('emailNotificationsHint')}
                       </div>
                     </div>
                   </>
@@ -4741,10 +4758,10 @@ function App() {
                 {prefsTab === 'shares' && (
                   <>
                     <h2 style={{marginTop: 0}}>{t('prefsSharesTab')}</h2>
-                    <p style={{color: '#4a5568', lineHeight: 1.5}}>{t('sharesIntro')}</p>
+                    <p style={{color: 'var(--fg-4a5568, #4a5568)', lineHeight: 1.5}}>{t('sharesIntro')}</p>
                     {!(systemInfo.os === 'windows' && systemInfo.service_available) ? (
                       <div className="info-box">
-                        ℹ️ {systemInfo.os === 'windows' ? t('sharesNoService') : t('sharesLinux')}
+                        <Icon name="info" /> {systemInfo.os === 'windows' ? t('sharesNoService') : t('sharesLinux')}
                       </div>
                     ) : (
                       <>
@@ -4753,7 +4770,7 @@ function App() {
                         ) : (
                           <table style={{width: '100%', borderCollapse: 'collapse', marginBottom: '12px'}}>
                             <thead>
-                              <tr style={{textAlign: 'left', borderBottom: '1px solid #ddd'}}>
+                              <tr style={{textAlign: 'left', borderBottom: '1px solid var(--bd-dddddd, #ddd)'}}>
                                 <th style={{padding: '6px'}}>{t('sharesServer')}</th>
                                 <th style={{padding: '6px'}}>{t('sharesUser')}</th>
                                 <th />
@@ -4761,7 +4778,7 @@ function App() {
                             </thead>
                             <tbody>
                               {shareLogins.map(l => (
-                                <tr key={l.server} style={{borderBottom: '1px solid #eee'}}>
+                                <tr key={l.server} style={{borderBottom: '1px solid var(--bd-eeeeee, #eee)'}}>
                                   <td style={{padding: '6px', fontFamily: 'monospace'}}>{`\\\\${l.server}`}</td>
                                   <td style={{padding: '6px'}}>{l.username}</td>
                                   <td style={{padding: '6px', textAlign: 'right', whiteSpace: 'nowrap'}}>
@@ -4835,14 +4852,14 @@ function App() {
                           <span>{t('jobsPolicyLabel')}</span>
                         </label>}
                         <div className="info-box" style={{marginTop: '10px'}}>
-                          ℹ️ {jobPolicy.fixed ? t('jobsPolicyHintLinux') : t('jobsPolicyHint')}
+                          <Icon name="info" /> {jobPolicy.fixed ? t('jobsPolicyHintLinux') : t('jobsPolicyHint')}
                         </div>
                         <div style={{marginTop: '10px', display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap'}}>
                           {jobPolicy.is_admin ? (
-                            <span>✅ {t('jobsPolicyIsAdmin')}</span>
+                            <span><Icon name="check" /> {t('jobsPolicyIsAdmin')}</span>
                           ) : (
                             <>
-                              <span>🔒 {t('jobsPolicyNotAdmin')}</span>
+                              <span><Icon name="lock" /> {t('jobsPolicyNotAdmin')}</span>
                               <button className="btn btn-secondary" onClick={restartAsAdmin}>{t('jobsPolicyElevateBtn')}</button>
                             </>
                           )}
@@ -4876,7 +4893,7 @@ function App() {
                         <span>{t('parallelRestoreLabel')}</span>
                       </label>
                       <div className="info-box" style={{marginTop: '10px'}}>
-                        ℹ️ {t('parallelRestoreHint')}
+                        <Icon name="info" /> {t('parallelRestoreHint')}
                       </div>
                     </div>
 
@@ -4902,7 +4919,7 @@ function App() {
                         <span>{t('parallelBackupReadLabel')}</span>
                       </label>
                       <div className="info-box" style={{marginTop: '10px'}}>
-                        ℹ️ {t('parallelBackupReadHint')}
+                        <Icon name="info" /> {t('parallelBackupReadHint')}
                       </div>
                       {config.parallel_backup_read && (
                         <div style={{marginTop: '10px', display: 'flex', alignItems: 'center', gap: '10px'}}>
@@ -4956,7 +4973,7 @@ function App() {
                         </select>
                       </div>
                       <div className="info-box" style={{marginTop: '10px'}}>
-                        ℹ️ {t('maxRunsHint')}
+                        <Icon name="info" /> {t('maxRunsHint')}
                       </div>
                     </div>
 
@@ -4997,7 +5014,7 @@ function App() {
                         ))}
                       </div>
                       <div className="info-box" style={{marginTop: '10px'}}>
-                        ℹ️ {t('speedLimitsHint')}
+                        <Icon name="info" /> {t('speedLimitsHint')}
                       </div>
                     </div>
 
@@ -5027,7 +5044,7 @@ function App() {
                         </select>
                       </div>
                       <div className="info-box" style={{marginTop: '10px'}}>
-                        ℹ️ {t('uploadThreadsHint')}
+                        <Icon name="info" /> {t('uploadThreadsHint')}
                       </div>
                     </div>
 
@@ -5062,7 +5079,7 @@ function App() {
                         </select>
                       </div>
                       <div className="info-box" style={{marginTop: '10px'}}>
-                        ℹ️ {t('chunkTimeoutHint')}
+                        <Icon name="info" /> {t('chunkTimeoutHint')}
                       </div>
                     </div>
 
@@ -5096,7 +5113,7 @@ function App() {
                         </select>
                       </div>
                       <div className="info-box" style={{marginTop: '10px'}}>
-                        ℹ️ {t('compressionHint')}
+                        <Icon name="info" /> {t('compressionHint')}
                       </div>
                     </div>
 
@@ -5107,7 +5124,7 @@ function App() {
                     <h2 style={{marginTop: 0}}>{t('prefsExportTab')}</h2>
                     <div className="form-group" style={{marginTop: '24px'}}>
                       <h3 style={{marginBottom: '8px'}}>{t('settingsPortabilityTitle')}</h3>
-                      <p style={{color: '#718096', fontSize: '13px', marginBottom: '12px'}}>{t('settingsPortabilityIntro')}</p>
+                      <p style={{color: 'var(--fg-718096, #718096)', fontSize: '13px', marginBottom: '12px'}}>{t('settingsPortabilityIntro')}</p>
 
                       <label className="tick-row" style={{marginBottom: '12px'}}>
                         <input
@@ -5118,8 +5135,8 @@ function App() {
                         <span>{t('exportIncludeSecrets')}</span>
                       </label>
                       {exportIncludeSecrets && (
-                        <div className="info-box" style={{marginTop: '-4px', marginBottom: '12px', borderColor: '#e53e3e'}}>
-                          ⚠️ {t('exportSecretsWarning')}
+                        <div className="info-box" style={{marginTop: '-4px', marginBottom: '12px', borderColor: 'var(--bd-e53e3e, #e53e3e)'}}>
+                          <Icon name="warning" /> {t('exportSecretsWarning')}
                         </div>
                       )}
 
@@ -5170,7 +5187,7 @@ function App() {
                     <h2 style={{marginTop: 0}}>{t('navMessageLog')}</h2>
                     <div className="form-group" style={{marginTop: '24px'}}>
                       <h3 style={{marginBottom: '8px'}}>{t('logsTitle')}</h3>
-                      <p style={{color: '#718096', fontSize: '13px', marginBottom: '12px'}}>{t('logsIntro')}</p>
+                      <p style={{color: 'var(--fg-718096, #718096)', fontSize: '13px', marginBottom: '12px'}}>{t('logsIntro')}</p>
                       <button
                         className="btn btn-secondary"
                         onClick={async () => {
@@ -5230,7 +5247,7 @@ function App() {
                           </select>
                         </div>
                         <div className="info-box" style={{marginTop: '10px'}}>
-                          ℹ️ {t('logRetentionHint')}
+                          <Icon name="info" /> {t('logRetentionHint')}
                         </div>
                       </div>
                     )}
@@ -5238,7 +5255,7 @@ function App() {
                 )}
               </div>
 
-              <div style={{display: 'flex', justifyContent: 'flex-end', gap: '10px', padding: '14px 26px', borderTop: '1px solid #ddd', flex: '0 0 auto'}}>
+              <div style={{display: 'flex', justifyContent: 'flex-end', gap: '10px', padding: '14px 26px', borderTop: '1px solid var(--bd-dddddd, #ddd)', flex: '0 0 auto'}}>
                 <button className="btn btn-primary" onClick={() => setShowPreferences(false)}>{t('prefsOK')}</button>
                 <button className="btn" onClick={() => setShowPreferences(false)}>{t('cancel')}</button>
                 <button className="btn" onClick={() => { setShowPreferences(false); openManual('gui', '14-preferences') }}>{t('prefsHelp')}</button>
@@ -5254,8 +5271,8 @@ function App() {
           {/* Not while waiting to connect: the computer's servers are with the
               service, and the Connect banner says so. */}
           {pbsServers.length === 0 && systemInfo.service_connected !== false && (
-            <div className="info-box" style={{marginBottom: '20px', backgroundColor: '#fff3cd', borderLeft: '4px solid #ffc107', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px'}}>
-              <span>{t('noPbsServerBanner')}</span>
+            <div className="info-box" style={{marginBottom: '20px', backgroundColor: 'var(--bg-fff3cd, #fff3cd)', borderLeft: '4px solid var(--bd-ffc107, #ffc107)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px'}}>
+              <span><Icon name="warning" /> {t('noPbsServerBanner')}</span>
               <button className="btn" onClick={() => { setPrefsTab('account'); setShowPreferences(true) }}>
                 {t('openPreferences')}
               </button>
@@ -5265,13 +5282,13 @@ function App() {
           {/* Always visible regardless of whether the form below is open — a
               backup started via "Run Now" on a set never opens the form at all. */}
           {backupCardActive && (
-            <div ref={backupCardRef} style={{marginTop: '10px', marginBottom: '20px', padding: '15px', backgroundColor: '#f8f9fa', borderRadius: '8px', border: '1px solid #dee2e6'}}>
+            <div ref={backupCardRef} style={{marginTop: '10px', marginBottom: '20px', padding: '15px', backgroundColor: 'var(--bg-f8f9fa, #f8f9fa)', borderRadius: '8px', border: '1px solid var(--bd-dee2e6, #dee2e6)'}}>
               <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', marginBottom: '10px'}}>
                 <strong style={{fontSize: '15px', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>{t('backupProgress')}{activeBackupName ? ` - ${activeBackupName}` : ''}</strong>
                 <span style={{display: 'flex', alignItems: 'center', gap: '10px', flex: '0 0 auto'}}>
                   {/* Several backups at once: ‹ 1/3 › steps through them on this card. */}
                   {runningRuns.length > 1 && (
-                    <span style={{display: 'flex', alignItems: 'center', gap: '4px', fontSize: '13px', color: '#495057'}}>
+                    <span style={{display: 'flex', alignItems: 'center', gap: '4px', fontSize: '13px', color: 'var(--fg-495057, #495057)'}}>
                       <button className="btn btn-secondary" style={{padding: '0 8px', fontSize: '14px'}} title={t('prevRunHint')} aria-label={t('prevRunHint')}
                         onClick={() => focusOn(runningRuns[(focusIndex - 1 + runningRuns.length) % runningRuns.length].id)}>‹</button>
                       <span style={{minWidth: '34px', textAlign: 'center'}}>{focusIndex + 1}/{runningRuns.length}</span>
@@ -5279,7 +5296,7 @@ function App() {
                         onClick={() => focusOn(runningRuns[(focusIndex + 1) % runningRuns.length].id)}>›</button>
                     </span>
                   )}
-                  <span style={{fontSize: '18px', fontWeight: 'bold', color: '#0066cc'}}>{shownProgress}%</span>
+                  <span style={{fontSize: '18px', fontWeight: 'bold', color: 'var(--fg-0066cc, #0066cc)'}}>{shownProgress}%</span>
                 </span>
               </div>
 
@@ -5304,7 +5321,7 @@ function App() {
                 const calc = <span className="pending-value">{tl('calculating', 'Calculating...')}</span>
                 const na = <span className="pending-value">{tl('notAvailable', 'Not available')}</span>
                 const row = (label, value) => (
-                  <div style={{fontSize: '13px', color: '#495057', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>
+                  <div style={{fontSize: '13px', color: 'var(--fg-495057, #495057)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>
                     <strong>{label}</strong> {value}
                   </div>
                 )
@@ -5399,10 +5416,10 @@ function App() {
                 // crossed the network.
                 const ratio = compressionRatio(s.uploadedBytes, s.sentBytes)
                 const chunks = s.hasDetail
-                  ? <>{tl('processedNew', 'New')}: {s.newChunks.toLocaleString()}, {tl('processedReused', 'Reused')}: {s.reusedChunks.toLocaleString()} {tl('chunksWord', 'chunks')}{machine && s.blankChunks > 0 && <>, {tl('processedBlank', '{n} of them blank space').replace('{n}', s.blankChunks.toLocaleString())}</>}{notRead > 0 && <> · {tl('processedNotRead', '{size} not read (free space or partitions left out)').replace('{size}', formatBytesDual(notRead))}</>}{machine && s.unreadable > 0 && <span style={{color: '#c0392b', fontWeight: 'bold'}}>, {tl('processedUnreadable', '{size} unreadable (zeros in the image)').replace('{size}', formatBytes(s.unreadable))}</span>}{s.failedChunks > 0 && <span style={{color: '#c0392b', fontWeight: 'bold'}}>, {s.failedChunks.toLocaleString()} {t('failedChunksLabel')}</span>}</>
+                  ? <>{tl('processedNew', 'New')}: {s.newChunks.toLocaleString()}, {tl('processedReused', 'Reused')}: {s.reusedChunks.toLocaleString()} {tl('chunksWord', 'chunks')}{machine && s.blankChunks > 0 && <>, {tl('processedBlank', '{n} of them blank space').replace('{n}', s.blankChunks.toLocaleString())}</>}{notRead > 0 && <> · {tl('processedNotRead', '{size} not read (free space or partitions left out)').replace('{size}', formatBytesDual(notRead))}</>}{machine && s.unreadable > 0 && <span style={{color: 'var(--fg-c0392b, #c0392b)', fontWeight: 'bold'}}>, {tl('processedUnreadable', '{size} unreadable (zeros in the image)').replace('{size}', formatBytes(s.unreadable))}</span>}{s.failedChunks > 0 && <span style={{color: 'var(--fg-c0392b, #c0392b)', fontWeight: 'bold'}}>, {s.failedChunks.toLocaleString()} {t('failedChunksLabel')}</span>}</>
                   : (backupMessage || calc)
                 const fileRow = (
-                  <div style={{fontSize: '13px', color: '#495057', height: '18px', minWidth: 0, overflow: 'hidden', whiteSpace: 'nowrap', display: 'flex', alignItems: 'baseline', gap: '4px'}}>
+                  <div style={{fontSize: '13px', color: 'var(--fg-495057, #495057)', height: '18px', minWidth: 0, overflow: 'hidden', whiteSpace: 'nowrap', display: 'flex', alignItems: 'baseline', gap: '4px'}}>
                     <strong style={{flex: '0 0 auto'}}>{machine ? tl('partitionLabel', 'Partition:') : tl('currentFileLabel', 'Current file:')}</strong> {fileLine}
                   </div>
                 )
@@ -5431,13 +5448,13 @@ function App() {
                 ]
                 return (
                   <>
-                    <div style={{fontSize: '14px', fontWeight: 600, color: '#0066cc', marginBottom: '10px', height: '20px', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis'}}>
-                      {stage}
+                    <div style={{fontSize: '14px', fontWeight: 600, color: 'var(--fg-0066cc, #0066cc)', marginBottom: '10px', height: '20px', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis'}}>
+                      <IconText text={stage} />
                     </div>
                     <div style={{display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gridTemplateRows: `repeat(${left.length}, auto)`, gridAutoFlow: 'column', gap: '10px', marginBottom: '10px'}}>
                       {[...left, ...right].map((cell, i) => <Fragment key={i}>{cell}</Fragment>)}
                     </div>
-                    <div style={{marginTop: '10px', padding: '8px', backgroundColor: '#fff', borderRadius: '4px', fontSize: '13px', color: '#666', border: '1px solid #e9ecef', minHeight: '18px'}}>
+                    <div style={{marginTop: '10px', padding: '8px', backgroundColor: 'var(--bg-ffffff, #fff)', borderRadius: '4px', fontSize: '13px', color: 'var(--fg-666666, #666)', border: '1px solid var(--bd-e9ecef, #e9ecef)', minHeight: '18px'}}>
                       {chunks}
                     </div>
                   </>
@@ -5455,7 +5472,7 @@ function App() {
                   <button className="btn btn-secondary" onClick={handlePauseResumeBackup}
                     disabled={!backupRunning || backupStopRequested || (!backupPause.paused && backupStats.phase === 'finishing')}
                     title={backupPause.paused ? '' : tl('pauseBackupHint', 'Stops reading and uploading until you press Resume. Other backups to this server wait meanwhile.')}>
-                    {backupPause.paused ? `▶ ${tl('resumeBackup', 'Resume')}` : `⏸ ${tl('pauseBackup', 'Pause')}`}
+                    {backupPause.paused ? <><Icon name="play" /> {tl('resumeBackup', 'Resume')}</> : <><Icon name="pause" /> {tl('pauseBackup', 'Pause')}</>}
                   </button>
                 )}
                 <button className="btn btn-secondary" onClick={handleStopBackup} disabled={!backupRunning}>
@@ -5484,9 +5501,9 @@ function App() {
           )}
 
           {!backupCardActive && backupNotice && (
-            <div className={`status ${backupNotice.type} visible`} style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', marginTop: '10px', marginBottom: '20px', ...(backupNotice.type === 'error' ? {borderLeft: '6px solid #d32f2f', background: '#fdecea', color: '#8a1c1c'} : {})}}>
-              <span>{backupNotice.type === 'error' ? '❌ ' : ''}{backupNotice.message}</span>
-              <button style={{background: backupNotice.type === 'error' ? '#d32f2f' : '#718096', border: 'none', color: '#fff', fontSize: '16px', lineHeight: 1, cursor: 'pointer', padding: '4px 10px', borderRadius: '4px'}} onClick={() => setBackupNotice(null)} aria-label="Dismiss">×</button>
+            <div className={`status ${backupNotice.type} visible`} style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', marginTop: '10px', marginBottom: '20px', ...(backupNotice.type === 'error' ? {borderLeft: '6px solid var(--bd-d32f2f, #d32f2f)', background: 'var(--bg-fdecea, #fdecea)', color: 'var(--fg-8a1c1c, #8a1c1c)'} : {})}}>
+              <span>{backupNotice.type === 'error' ? <><Icon name="cross" />{' '}</> : null}{backupNotice.message}</span>
+              <button style={{background: backupNotice.type === 'error' ? 'var(--bg-d32f2f, #d32f2f)' : 'var(--bg-718096, #718096)', border: 'none', color: 'var(--fg-ffffff, #fff)', fontSize: '16px', lineHeight: 1, cursor: 'pointer', padding: '4px 10px', borderRadius: '4px'}} onClick={() => setBackupNotice(null)} aria-label="Dismiss">×</button>
             </div>
           )}
 
@@ -5494,7 +5511,7 @@ function App() {
             <>
               {jobPolicy.supported && jobPolicy.require_admin && !jobPolicy.is_admin && (
                 <div className="info-box" style={{marginBottom: '16px', display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap'}}>
-                  <span>🔒 {t('jobsBanner')}</span>
+                  <span><Icon name="lock" /> {t('jobsBanner')}</span>
                   <button className="btn btn-secondary" onClick={restartAsAdmin}>{t('jobsPolicyElevateBtn')}</button>
                 </div>
               )}
@@ -5548,41 +5565,41 @@ function App() {
                 >
                   {t('oneOffBackup')}
                 </button>
-                <span style={{fontSize: '13px', color: '#666'}}>{t('manageBackupSetsHint')}</span>
+                <span style={{fontSize: '13px', color: 'var(--fg-666666, #666)'}}>{t('manageBackupSetsHint')}</span>
               </div>
 
               <div>
-                <div style={{fontSize: '13px', fontWeight: 700, color: '#333', marginBottom: '6px'}}>{t('yourBackupSets')}</div>
+                <div style={{fontSize: '13px', fontWeight: 700, color: 'var(--fg-333333, #333)', marginBottom: '6px'}}>{t('yourBackupSets')}</div>
                 {scheduledJobs.length === 0 ? (
-                  <p style={{color: '#718096'}}>{t('noBackupSetsYet')}</p>
+                  <p style={{color: 'var(--fg-718096, #718096)'}}>{t('noBackupSetsYet')}</p>
                 ) : (
-                  <div style={{border: '1px solid #e2e8f0', borderRadius: '8px'}}>
+                  <div style={{border: '1px solid var(--bd-e2e8f0, #e2e8f0)', borderRadius: '8px'}}>
                     <div>
                       {scheduledJobs.map((job, idx) => (
                         <div key={job.id} style={{
                           display: 'flex', alignItems: 'center', gap: '10px 14px', padding: '12px 16px', flexWrap: 'wrap',
-                          borderTop: idx === 0 ? 'none' : '1px solid #e6e6e6',
+                          borderTop: idx === 0 ? 'none' : '1px solid var(--bd-e6e6e6, #e6e6e6)',
                         }}>
                           {/* The text keeps room for its lines; on a narrow window the
                               buttons wrap below it instead of squeezing it. */}
                           <div style={{flex: '1 0 auto', maxWidth: '100%', minWidth: 0}}>
-                            <strong style={{color: job.enabled === false ? '#888' : undefined}}>{job.name}</strong>
-                            <div style={{fontSize: '12px', color: '#6c757d', marginTop: '2px', display: 'flex', alignItems: 'center'}}>
+                            <strong style={{color: job.enabled === false ? 'var(--fg-888888, #888)' : undefined}}>{job.name}</strong>
+                            <div style={{fontSize: '12px', color: 'var(--fg-6c757d, #6c757d)', marginTop: '2px', display: 'flex', alignItems: 'center'}}>
                               {/* A disabled set keeps its settings but is not run by the
                                   schedule (Run Now still works); More > Enable turns it back on. */}
                               {job.enabled === false && (
                                 <span title={tl('setDisabledTip', 'This set does not run on its schedule. You can still run it now. Enable it again from More.')} style={{
                                   display: 'inline-block', fontSize: '10px', fontWeight: 700, letterSpacing: '.03em', flexShrink: 0,
-                                  padding: '2px 7px', borderRadius: '3px', background: '#f4f4f4', color: '#666',
-                                  border: '1px solid #ccc', verticalAlign: 'middle', marginRight: '6px', cursor: 'help',
+                                  padding: '2px 7px', borderRadius: '3px', background: 'var(--bg-f4f4f4, #f4f4f4)', color: 'var(--fg-666666, #666)',
+                                  border: '1px solid var(--bd-cccccc, #ccc)', verticalAlign: 'middle', marginRight: '6px', cursor: 'help',
                                 }}>
                                   {tl('setDisabledBadge', 'Disabled').toUpperCase()}
                                 </span>
                               )}
                               <span style={{
                                 display: 'inline-block', fontSize: '10px', fontWeight: 700, letterSpacing: '.03em', flexShrink: 0,
-                                padding: '2px 7px', borderRadius: '3px', background: '#eef0f4', color: '#3d5aa8',
-                                border: '1px solid #ccd4e6', verticalAlign: 'middle', marginRight: '6px',
+                                padding: '2px 7px', borderRadius: '3px', background: 'var(--bg-eef0f4, #eef0f4)', color: 'var(--fg-3d5aa8, #3d5aa8)',
+                                border: '1px solid var(--bd-ccd4e6, #ccd4e6)', verticalAlign: 'middle', marginRight: '6px',
                               }}>
                                 {(() => {
                                   const c = cardSchedule(job)
@@ -5598,16 +5615,16 @@ function App() {
                                   folder)"-style dropdown-option text. */}
                               <span style={{
                                 display: 'inline-block', fontSize: '10px', fontWeight: 700, letterSpacing: '.03em', flexShrink: 0,
-                                padding: '2px 7px', borderRadius: '3px', background: '#eef3ec', color: '#2e7d47',
-                                border: '1px solid '+'#c8e0cf', verticalAlign: 'middle', marginRight: '6px',
+                                padding: '2px 7px', borderRadius: '3px', background: 'var(--bg-eef3ec, #eef3ec)', color: 'var(--fg-2e7d47, #2e7d47)',
+                                border: '1px solid '+'var(--bd-c8e0cf, #c8e0cf)', verticalAlign: 'middle', marginRight: '6px',
                               }}>
                                 {(job.backupType === 'machine' ? t('backupTypeMachine') : t('backupTypeDirectory')).split(' ')[0].toUpperCase()}{job.machineAsVm ? ' (VM)' : ''}
                               </span>
                               {job.backupType === 'machine' && job.readFreeSpace && (
                                 <span title={tl('machineReadFreeSpaceHint', '')} style={{
                                   display: 'inline-block', fontSize: '10px', fontWeight: 700, letterSpacing: '.03em', flexShrink: 0,
-                                  padding: '2px 7px', borderRadius: '3px', background: '#f3eefa', color: '#5b3a8c',
-                                  border: '1px solid #ddd0ee', verticalAlign: 'middle', marginRight: '6px',
+                                  padding: '2px 7px', borderRadius: '3px', background: 'var(--bg-f3eefa, #f3eefa)', color: 'var(--fg-5b3a8c, #5b3a8c)',
+                                  border: '1px solid var(--bd-ddd0ee, #ddd0ee)', verticalAlign: 'middle', marginRight: '6px',
                                 }}>
                                   {tl('machineForensicBadge', 'FORENSIC')}
                                 </span>
@@ -5646,9 +5663,9 @@ function App() {
                                   <span title={tip} className={'snap-badge' + (amber ? ' snap-badge-amber' : '')} style={{
                                     display: 'inline-block', fontSize: '10px', fontWeight: 700, letterSpacing: '.03em', flexShrink: 0,
                                     padding: '2px 7px', borderRadius: '3px', verticalAlign: 'middle', marginRight: '6px', cursor: 'help',
-                                    background: red ? '#fef2f2' : amber ? '#fff4e0' : on ? '#eaf4fb' : '#f4f4f4',
-                                    color: red ? '#b91c1c' : amber ? '#9a5b00' : on ? '#1f6f9f' : '#777',
-                                    border: '1px solid ' + (red ? '#f5c2c0' : amber ? '#f0cf96' : on ? '#c4dfef' : '#ddd'),
+                                    background: red ? 'var(--bg-fef2f2, #fef2f2)' : amber ? 'var(--bg-fff4e0, #fff4e0)' : on ? 'var(--bg-eaf4fb, #eaf4fb)' : 'var(--bg-f4f4f4, #f4f4f4)',
+                                    color: red ? 'var(--fg-b91c1c, #b91c1c)' : amber ? 'var(--fg-9a5b00, #9a5b00)' : on ? 'var(--fg-1f6f9f, #1f6f9f)' : 'var(--fg-777777, #777)',
+                                    border: '1px solid ' + (red ? 'var(--bd-f5c2c0, #f5c2c0)' : amber ? 'var(--bd-f0cf96, #f0cf96)' : on ? 'var(--bd-c4dfef, #c4dfef)' : 'var(--bd-dddddd, #ddd)'),
                                   }}>
                                     {(linux ? tl('snapshotBadge', 'Snapshot') : 'VSS').toUpperCase()}{' '}
                                     {(machineOff ? t('vssOff') : allLive ? tl('snapshotNA', 'N/A') : amber ? tl('snapshotPartly', 'Partly') : on ? t('vssOn') : t('vssOff')).toUpperCase()}
@@ -5663,7 +5680,7 @@ function App() {
                                   <span className="shared-id-badge" style={{
                                     display: 'inline-block', fontSize: '10px', fontWeight: 700, letterSpacing: '.03em', flexShrink: 0,
                                     padding: '2px 7px', borderRadius: '3px', verticalAlign: 'middle', marginRight: '6px', cursor: 'help',
-                                    background: '#fff4e0', color: '#9a5b00', border: '1px solid #f0cf96',
+                                    background: 'var(--bg-fff4e0, #fff4e0)', color: 'var(--fg-9a5b00, #9a5b00)', border: '1px solid var(--bd-f0cf96, #f0cf96)',
                                   }} title={tl('backupIdSharedTip', 'Backup ID {id} is also used on the same server by {names}. Edit the set to give it its own ID.')
                                     .replace('{id}', job.backupId || hostname).replace('{names}', others.map(j => `"${j.name}"`).join(', '))}>
                                     {tl('backupIdSharedBadge', 'Shared ID').toUpperCase()}
@@ -5688,7 +5705,7 @@ function App() {
                                 )}
                                 {/* A run of a schedule waiting for its server (server_trigger.go). */}
                                 {job.enabled !== false && job.waitingForServer && (
-                                  <div id={`card-waiting-${job.id}`} style={{color: '#9a5b00'}}>{t('cardWaitingServer')}</div>
+                                  <div id={`card-waiting-${job.id}`} style={{color: 'var(--fg-9a5b00, #9a5b00)'}}>{t('cardWaitingServer')}</div>
                                 )}
                                 {!cardSchedule(job).manual && job.enabled !== false && !job.waitingForServer && job.nextRun && (() => {
                                   const when = new Date(job.nextRun)
@@ -5705,7 +5722,7 @@ function App() {
                                 })()}
                               </div>
                             </div>
-                            <div style={{fontSize: '12px', color: '#888', marginTop: '2px'}}>
+                            <div style={{fontSize: '12px', color: 'var(--fg-888888, #888)', marginTop: '2px'}}>
                               {t('lastRun')} {job.lastRun ? new Date(job.lastRun).toLocaleString() : t('neverRun')}
                               {job.lastRun && <LastRunAgo when={job.lastRun} />}
                               {(() => {
@@ -5728,7 +5745,7 @@ function App() {
                                   <div style={{marginTop: '2px'}}>
                                     <div style={{display: 'flex', alignItems: 'baseline', gap: '8px'}}>
                                       <span
-                                        style={{color: last.status === 'cancelled' || heldBack ? '#c9a227' : '#d9534f', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0}}
+                                        style={{color: last.status === 'cancelled' || heldBack ? 'var(--fg-c9a227, #c9a227)' : 'var(--fg-d9534f, #d9534f)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0}}
                                         title={line}
                                       >
                                         {line}
@@ -5828,7 +5845,7 @@ function App() {
                               title={serviceBlockedTip}
                               onClick={(e) => { e.stopPropagation(); setOpenSetMenu(openSetMenu === job.id ? null : job.id) }}
                             >
-                              {tl('setMoreMenu', 'More')} ▾
+                              {tl('setMoreMenu', 'More')} <Icon name="chevronDown" />
                             </button>
                             {openSetMenu === job.id && !serviceBlocked && (
                               <div role="menu" className="set-more-menu" onClick={() => setOpenSetMenu(null)}>
@@ -5973,8 +5990,9 @@ function App() {
                     setShowBackupForm(false)
                     setEditingJobId(null)
                   }}
+                  aria-label={t('paperKeyClose')}
                 >
-                  ✕
+                  <Icon name="cross" />
                 </button>
               </div>
             </div>
@@ -6031,7 +6049,7 @@ function App() {
                   </label>
                 </div>
                 {nameClash && (
-                  <div id="set-name-clash" role="alert" style={{color: '#c53030', fontSize: '13px', marginTop: '6px'}}>
+                  <div id="set-name-clash" role="alert" style={{color: 'var(--fg-c53030, #c53030)', fontSize: '13px', marginTop: '6px'}}>
                     {tl('jobNameNotUnique', 'There is already a Backup Set called "{name}". Each set needs its own name.').replace('{name}', nameClash.name)}
                   </div>
                 )}
@@ -6073,7 +6091,7 @@ function App() {
           {backupMode === 'scheduled' && backupFormTab === 'schedule' && (
             <div>
               {editingJobId && (
-                <div className="info-box" style={{backgroundColor: '#fff3cd', borderColor: '#ffc107', marginBottom: '15px'}}>
+                <div className="info-box" style={{backgroundColor: 'var(--bg-fff3cd, #fff3cd)', borderColor: 'var(--bd-ffc107, #ffc107)', marginBottom: '15px'}}>
                   <strong>{t('editMode')}</strong> - {t('editModeText')}
                 </div>
               )}
@@ -6115,7 +6133,7 @@ function App() {
                 }}
               />
               <details style={{marginTop: '8px'}}>
-                <summary style={{cursor: 'pointer', color: 'var(--accent)', fontWeight: 600, fontSize: '0.95em', textDecoration: 'underline', padding: '4px 0'}}>
+                <summary style={{cursor: 'pointer', color: 'var(--accent-text)', fontWeight: 600, fontSize: '0.95em', textDecoration: 'underline', padding: '4px 0'}}>
                   {t('advancedEditAsText')}
                 </summary>
                 {/* Raw path entry, unchanged from before the tree picker — kept for a
@@ -6198,7 +6216,7 @@ function App() {
                   <div style={{fontSize: '13px', marginTop: '6px'}}>
                     {tl('machineVmIdResult', 'Backup ID in PBS:')} <strong>{computeVmBackupId(vmIdNumber, vmIdStyle) || '-'}</strong>
                   </div>
-                  <div style={{fontSize: '12px', color: '#b36b00', marginTop: '6px', maxWidth: '520px'}}>
+                  <div style={{fontSize: '12px', color: 'var(--fg-b36b00, #b36b00)', marginTop: '6px', maxWidth: '520px'}}>
                     {tl('machineVmWarning', 'The snapshot is stored under vm/<ID> so Proxmox VE can list it. A real VM backup with the same ID would share that namespace, so the ID is offset to stay clear of yours. Restore it from Proxmox VE (pick a target Storage) or with the Clonezilla bare-metal restore. The generated VM is bare-bones: SATA disk, OVMF for GPT disks, no network card, TPM or drivers.')}
                   </div>
                 </div>
@@ -6216,7 +6234,7 @@ function App() {
                 />
                 <span>
                   <strong>{tl('machineReadFreeSpace', 'Forensic copy: read free space too')}</strong>
-                  <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px', maxWidth: '560px' }}>
+                  <div style={{ fontSize: '12px', color: 'var(--fg-64748b, #64748b)', marginTop: '2px', maxWidth: '560px' }}>
                     {tl('machineReadFreeSpaceHint', 'Reads every sector, including free space and the paging and hibernation files, so deleted files can be recovered from the image later. Without it they go into the image as zeros without being read. Much slower, and the backups take more space.')}
                   </div>
                 </span>
@@ -6238,14 +6256,14 @@ function App() {
                 />
                 <span>
                   <strong>{tl('machineUseSnapshots', 'Use snapshots')}</strong>
-                  <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px', maxWidth: '560px' }}>
+                  <div style={{ fontSize: '12px', color: 'var(--fg-64748b, #64748b)', marginTop: '2px', maxWidth: '560px' }}>
                     {tl('machineUseSnapshotsHint', 'Mounted disks are read through a snapshot (elastio-snap or dattobd), so the image is consistent. A snapshot needs one of those modules loaded, and root or the service.')}
                   </div>
                 </span>
               </label>
               {machineSnapshotsOff && (
                 <label style={{ display: 'flex', gap: '8px', alignItems: 'flex-start', fontWeight: 'normal', cursor: 'pointer', marginTop: '10px', marginLeft: '24px',
-                  padding: '8px 10px', borderRadius: '6px', border: '1px solid ' + (liveReadAccepted ? '#f0cf96' : '#f5c2c0'), background: liveReadAccepted ? '#fff8ec' : '#fef2f2' }}>
+                  padding: '8px 10px', borderRadius: '6px', border: '1px solid ' + (liveReadAccepted ? 'var(--bd-f0cf96, #f0cf96)' : 'var(--bd-f5c2c0, #f5c2c0)'), background: liveReadAccepted ? 'var(--bg-fff8ec, #fff8ec)' : 'var(--bg-fef2f2, #fef2f2)' }}>
                   <input
                     id="machineLiveReadAccept"
                     type="checkbox"
@@ -6254,8 +6272,8 @@ function App() {
                     style={{ width: 'auto', marginTop: '3px' }}
                   />
                   <span>
-                    <strong>⚠️ {tl('machineLiveReadAccept', 'Run without a snapshot: I accept the backup may be inconsistent')}</strong>
-                    <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px', maxWidth: '540px' }}>
+                    <strong><Icon name="warning" /> {tl('machineLiveReadAccept', 'Run without a snapshot: I accept the backup may be inconsistent')}</strong>
+                    <div style={{ fontSize: '12px', color: 'var(--fg-64748b, #64748b)', marginTop: '2px', maxWidth: '540px' }}>
                       {tl('machineLiveReadAcceptHint', "Mounted disks are read live. Files that change during the backup can be caught half written in the image. Without this tick the set's runs stop.")}
                     </div>
                   </span>
@@ -6275,7 +6293,7 @@ function App() {
                   ? tl('imageFoldersPlaceholderLinux', 'One per line, e.g. /home/name/Documents')
                   : tl('imageFoldersPlaceholder', 'One per line, e.g. C:\\Users\\Name\\Documents')}
               />
-              <div style={{fontSize: '12px', color: '#64748b', marginTop: '4px', maxWidth: '560px'}}>
+              <div style={{fontSize: '12px', color: 'var(--fg-64748b, #64748b)', marginTop: '4px', maxWidth: '560px'}}>
                 {tl('imageFoldersHint', 'Undelete and Roll back look at these folders, reading their files from the disk images. Empty: your Desktop, Documents, Pictures, Music, Videos and Downloads. Folders must be on the disks this set backs up.')}
               </div>
             </div>
@@ -6306,7 +6324,7 @@ function App() {
               {pbsServers.length === 0 && <option value="">{t('noPBSServer')}</option>}
               {pbsServers.map(s => (
                 <option key={s.id} value={s.id}>
-                  {s.name} {s.id === defaultPBSID ? '⭐' : ''}
+                  {s.name}{s.id === defaultPBSID ? ` (${t('default')})` : ''}
                 </option>
               ))}
             </select>
@@ -6323,12 +6341,12 @@ function App() {
               />
               {/* Folder sets get a suggested ID with its own note below. */}
               {!(backupMode === 'scheduled' && backupType !== 'machine') && (
-                <span style={{fontSize: '12px', color: '#999'}}>{t('backupIdDefaultNote')}</span>
+                <span style={{fontSize: '12px', color: 'var(--fg-999999, #999)'}}>{t('backupIdDefaultNote')}</span>
               )}
             </div>
             {backupMode === 'scheduled' && backupType !== 'machine' && (() => {
               if (backupIdAuto) {
-                return <div style={{fontSize: '12px', color: '#4a5568', marginTop: '4px'}}>
+                return <div style={{fontSize: '12px', color: 'var(--fg-4a5568, #4a5568)', marginTop: '4px'}}>
                   {tl('backupIdSuggested', 'Made from this computer\'s name and the set\'s name, so this computer\'s sets sit together on PBS. Type to choose your own.')}
                 </div>
               }
@@ -6337,9 +6355,9 @@ function App() {
               // The shared-ID warning below offers the same suggestion.
               if (setsSharingGroup({ id: editingJobId, pbsServerId: backupPBSID, backupType, machineAsVm: machineAsVM, backupId: config['backup-id'] },
                 scheduledJobs, defaultPBSID, hostname).length > 0) return null
-              return <div style={{fontSize: '12px', color: '#4a5568', marginTop: '4px'}}>
+              return <div style={{fontSize: '12px', color: 'var(--fg-4a5568, #4a5568)', marginTop: '4px'}}>
                 <button type="button" className="link-button" onClick={() => setConfig({...config, 'backup-id': suggestion})}
-                  style={{background: 'none', border: 'none', padding: 0, color: 'var(--accent)', textDecoration: 'underline', cursor: 'pointer', fontSize: '12px'}}>
+                  style={{background: 'none', border: 'none', padding: 0, color: 'var(--accent-text)', textDecoration: 'underline', cursor: 'pointer', fontSize: '12px'}}>
                   {tl('backupIdUseSuggested', 'Use {id}').replace('{id}', suggestion)}
                 </button>{' '}
                 {tl('backupIdChangeNote', '(a new ID starts a new group on PBS: its first incremental run reads every file, and earlier backups stay under the old ID)')}
@@ -6352,12 +6370,12 @@ function App() {
               if (others.length === 0) return null
               const suggestion = backupType === 'machine' ? '' : suggestedBackupId(jobName)
               return <div className="backup-id-shared" style={{fontSize: '12px', marginTop: '6px', padding: '6px 10px', borderRadius: '4px',
-                background: '#fff4e0', color: '#9a5b00', border: '1px solid #f0cf96'}}>
+                background: 'var(--bg-fff4e0, #fff4e0)', color: 'var(--fg-9a5b00, #9a5b00)', border: '1px solid var(--bd-f0cf96, #f0cf96)'}}>
                 {tl('backupIdSharedWarn', 'Also used by {names} on this server. Both sets then share one group on PBS: an incremental (metadata) run compares with the newest snapshot of either set and can end up reading every file, and Undelete and Roll back list both sets\' snapshots.')
                   .replace('{names}', others.map(j => `"${j.name}"`).join(', '))}
                 {suggestion && suggestion !== (config['backup-id'] || '') && <>{' '}
                   <button type="button" className="link-button" onClick={() => { setConfig({...config, 'backup-id': suggestion}); setBackupIdAuto(false) }}
-                    style={{background: 'none', border: 'none', padding: 0, color: 'var(--accent)', textDecoration: 'underline', cursor: 'pointer', fontSize: '12px'}}>
+                    style={{background: 'none', border: 'none', padding: 0, color: 'var(--accent-text)', textDecoration: 'underline', cursor: 'pointer', fontSize: '12px'}}>
                     {tl('backupIdUseSuggested', 'Use {id}').replace('{id}', suggestion)}
                   </button>
                 </>}
@@ -6376,14 +6394,14 @@ function App() {
               {t('useVSS')}
             </label>
             {config.usevss && systemInfo.mode === 'Standalone' && !systemInfo.is_admin && (
-              <div className="info-box" style={{marginTop: '10px', backgroundColor: '#fff3cd', borderColor: '#ffc107'}}>
-                ⚠️ <strong>{t('vssAdminRequired')}</strong><br/>
+              <div className="info-box" style={{marginTop: '10px', backgroundColor: 'var(--bg-fff3cd, #fff3cd)', borderColor: 'var(--bd-ffc107, #ffc107)'}}>
+                <Icon name="warning" /> <strong>{t('vssAdminRequired')}</strong><br/>
                 {t('vssAdminHint')}
               </div>
             )}
             {config.usevss && systemInfo.service_available && (
-              <div className="info-box" style={{marginTop: '10px', backgroundColor: '#d1ecf1', borderColor: '#bee5eb'}}>
-                ℹ️ <strong>{t('vssServiceAvailable')}</strong><br/>
+              <div className="info-box" style={{marginTop: '10px', backgroundColor: 'var(--bg-d1ecf1, #d1ecf1)', borderColor: 'var(--bd-bee5eb, #bee5eb)'}}>
+                <Icon name="info" /> <strong>{t('vssServiceAvailable')}</strong><br/>
                 {t('vssServiceHint')}
               </div>
             )}
@@ -6410,7 +6428,7 @@ function App() {
                 ]}
               />
               {backupType === 'machine' ? (
-                <div style={{fontSize: '12px', color: '#999', marginTop: '6px', maxWidth: '520px'}}>
+                <div style={{fontSize: '12px', color: 'var(--fg-999999, #999)', marginTop: '6px', maxWidth: '520px'}}>
                   {t('changeDetectionMachineNote')}
                 </div>
               ) : (
@@ -6433,10 +6451,10 @@ function App() {
                     </div>
                   )}
                   {changeDetectionMode === 'metadata' && fullReadEvery === 1 && (
-                    <div style={{fontSize: '12px', color: '#b36b00', marginTop: '6px'}}>{t('fullReadEveryOne')}</div>
+                    <div style={{fontSize: '12px', color: 'var(--fg-b36b00, #b36b00)', marginTop: '6px'}}>{t('fullReadEveryOne')}</div>
                   )}
                   {changeDetectionMode !== 'legacy' && (
-                    <div style={{fontSize: '12px', color: '#666', marginTop: '6px', maxWidth: '520px'}}>
+                    <div style={{fontSize: '12px', color: 'var(--fg-666666, #666)', marginTop: '6px', maxWidth: '520px'}}>
                       {changeDetectionMode === 'metadata' ? t('changeDetectionMetadataHint') : t('changeDetectionDataHint')}
                       {' '}{t('changeDetectionRestoreNote')}
                     </div>
@@ -6482,8 +6500,8 @@ function App() {
             )}
           </div>
           {(emailOnSuccess || emailOnFailure) && !smtpHost && (
-            <div className="info-box" style={{backgroundColor: '#fff3cd', borderColor: '#ffc107', marginBottom: '16px'}}>
-              ⚠️ {t('emailNoSmtpWarning')}
+            <div className="info-box" style={{backgroundColor: 'var(--bg-fff3cd, #fff3cd)', borderColor: 'var(--bd-ffc107, #ffc107)', marginBottom: '16px'}}>
+              <Icon name="warning" /> {t('emailNoSmtpWarning')}
             </div>
           )}
 
@@ -6602,8 +6620,8 @@ function App() {
                       </div>
                     )}
                     {afterBackup === 'shutdown' && (
-                      <div className="info-box" id="after-backup-shutdown-warning" style={{marginTop: '10px', backgroundColor: '#fff3cd', borderColor: '#ffc107'}}>
-                        ⚠️ {t('afterBackupShutdownWarning')}
+                      <div className="info-box" id="after-backup-shutdown-warning" style={{marginTop: '10px', backgroundColor: 'var(--bg-fff3cd, #fff3cd)', borderColor: 'var(--bd-ffc107, #ffc107)'}}>
+                        <Icon name="warning" /> {t('afterBackupShutdownWarning')}
                         {wakeOn && <><br />{t('afterBackupShutdownWake')}</>}
                       </div>
                     )}
@@ -6625,8 +6643,8 @@ function App() {
                 />
                 {t('splitFirstBackup')}
               </label>
-              <div className="info-box" style={{marginTop: '10px', backgroundColor: '#f8f9fa', borderColor: '#dee2e6'}}>
-                ℹ️ {t('splitFirstBackupHint')}
+              <div className="info-box" style={{marginTop: '10px', backgroundColor: 'var(--bg-f8f9fa, #f8f9fa)', borderColor: 'var(--bd-dee2e6, #dee2e6)'}}>
+                <Icon name="info" /> {t('splitFirstBackupHint')}
               </div>
             </div>
           )}
@@ -6644,7 +6662,7 @@ function App() {
                   <button className={`btn${setSaveIsMain ? '' : ' btn-secondary'}`} onClick={handleStartBackup}>{t('save')}</button>
                   {setTabIdx < SET_TABS.length - 1 && (
                     <button className={`btn${setSaveIsMain ? ' btn-secondary' : ''}`} onClick={() => setBackupFormTab(SET_TABS[setTabIdx + 1][0])}>
-                      {tl('wizNextPlain', 'Next')} →
+                      {tl('wizNextPlain', 'Next')} <Icon name="arrowRight" />
                     </button>
                   )}
                 </div>
@@ -6658,7 +6676,7 @@ function App() {
               found live 2026-09-25, a run that left progress stuck between 0
               and 100 kept Save disabled for every later add/edit. */}
           <button className="btn" onClick={handleStartBackup} disabled={backupRunning || (progress > 0 && progress < 100)}>
-            {backupRunning || (progress > 0 && progress < 100) ? `⏳ ${t('backupInProgress')}` : `${t('startBackup')}`}
+            {backupRunning || (progress > 0 && progress < 100) ? <><Icon name="clock" /> {t('backupInProgress')}</> : t('startBackup')}
           </button>
           <button className="btn btn-secondary" onClick={handleStopBackup} disabled={!backupRunning}>{t('stopBackup')}</button>
           </div>
@@ -6683,8 +6701,8 @@ function App() {
           {/* Not while waiting to connect: the computer's servers are with the
               service, and the Connect banner says so. */}
           {pbsServers.length === 0 && systemInfo.service_connected !== false && (
-            <div className="info-box" style={{marginBottom: '20px', backgroundColor: '#fff3cd', borderLeft: '4px solid #ffc107', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px'}}>
-              <span>{t('noPbsServerBanner')}</span>
+            <div className="info-box" style={{marginBottom: '20px', backgroundColor: 'var(--bg-fff3cd, #fff3cd)', borderLeft: '4px solid var(--bd-ffc107, #ffc107)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px'}}>
+              <span><Icon name="warning" /> {t('noPbsServerBanner')}</span>
               <button className="btn" onClick={() => { setPrefsTab('account'); setShowPreferences(true) }}>
                 {t('openPreferences')}
               </button>
@@ -6727,13 +6745,13 @@ function App() {
           <div className="info-box" style={{marginTop: 0, marginBottom: '20px'}}>
             <div style={{fontSize: '13px', fontWeight: 600, marginBottom: '6px'}}>{tl('restoreSupportsTitle', 'Restore supports:')}</div>
             <div style={{display: 'flex', flexWrap: 'wrap', gap: '6px 20px', fontSize: '13px'}}>
-              <span>✅ {t('restoreBetaFilesDirs')}</span>
-              <span>✅ {t('restoreBetaSelective')}</span>
-              <span>✅ {t('restoreBetaTimestamps')}</span>
-              <span>✅ {tl('restoreSupportsCreated', 'Creation times (Windows)')}</span>
-              <span>✅ {t('restoreBetaMultiServer')}</span>
-              <span>✅ {t('restoreBetaACLsDone')}</span>
-              <span>✅ {t('restoreSupportsStreams')}</span>
+              <span><Icon name="check" /> {t('restoreBetaFilesDirs')}</span>
+              <span><Icon name="check" /> {t('restoreBetaSelective')}</span>
+              <span><Icon name="check" /> {t('restoreBetaTimestamps')}</span>
+              <span><Icon name="check" /> {tl('restoreSupportsCreated', 'Creation times (Windows)')}</span>
+              <span><Icon name="check" /> {t('restoreBetaMultiServer')}</span>
+              <span><Icon name="check" /> {t('restoreBetaACLsDone')}</span>
+              <span><Icon name="check" /> {t('restoreSupportsStreams')}</span>
             </div>
           </div>
 
@@ -6753,7 +6771,7 @@ function App() {
                 {pbsServers.length === 0 && <option value="">{t('noPBSServer')}</option>}
                 {pbsServers.map(s => (
                   <option key={s.id} value={s.id}>
-                    {s.name} {s.id === defaultPBSID ? '⭐' : ''}
+                    {s.name}{s.id === defaultPBSID ? ` (${t('default')})` : ''}
                   </option>
                 ))}
               </select>
@@ -6783,7 +6801,7 @@ function App() {
                   disabled={restoreIdChoices.length === 0}
                   style={{padding: '0 14px', minWidth: '44px', fontSize: '18px', lineHeight: 1}}
                 >
-                  ▾
+                  <Icon name="chevronDown" />
                 </button>
                 <button
                   type="button"
@@ -6794,14 +6812,14 @@ function App() {
                   disabled={!restoreBackupId}
                   style={{padding: '0 14px', minWidth: '44px'}}
                 >
-                  ✕
+                  <Icon name="cross" />
                 </button>
               </div>
               {showRestoreIdList && restoreIdChoices.length > 0 && (
                 <div
                   role="listbox"
                   aria-label={tl('backupIdPick', 'Choose a backup ID from your Backup Sets')}
-                  style={{position: 'absolute', zIndex: 20, left: 0, right: 0, marginTop: '4px', background: '#fff', border: '1px solid #cbd5e1', borderRadius: '6px', boxShadow: '0 4px 12px rgba(0,0,0,0.12)', maxHeight: '260px', overflowY: 'auto'}}
+                  style={{position: 'absolute', zIndex: 20, left: 0, right: 0, marginTop: '4px', background: 'var(--bg-ffffff, #fff)', border: '1px solid var(--bd-cbd5e1, #cbd5e1)', borderRadius: '6px', boxShadow: '0 4px 12px var(--sh-000000-a12, rgba(0,0,0,0.12))', maxHeight: '260px', overflowY: 'auto'}}
                 >
                   {restoreIdChoices.map(c => (
                     <button
@@ -6810,10 +6828,10 @@ function App() {
                       role="option"
                       aria-selected={c.id === restoreBackupId}
                       onClick={() => { setRestoreBackupId(c.id); setShowRestoreIdList(false); if (c.id !== restoreBackupId) clearRestoreListing() }}
-                      style={{display: 'block', width: '100%', textAlign: 'left', padding: '10px 12px', minHeight: '44px', border: 'none', borderBottom: '1px solid #f1f5f9', background: c.id === restoreBackupId ? '#eef6ee' : '#fff', cursor: 'pointer'}}
+                      style={{display: 'block', width: '100%', textAlign: 'left', padding: '10px 12px', minHeight: '44px', border: 'none', borderBottom: '1px solid var(--bd-f1f5f9, #f1f5f9)', background: c.id === restoreBackupId ? 'var(--bg-eef6ee, #eef6ee)' : 'var(--bg-ffffff, #fff)', cursor: 'pointer'}}
                     >
-                      <div style={{fontSize: '14px', fontWeight: 600, color: '#1f2937'}}>{c.id}</div>
-                      <div style={{fontSize: '12px', color: '#64748b'}}>{c.names.join(', ')}</div>
+                      <div style={{fontSize: '14px', fontWeight: 600, color: 'var(--fg-1f2937, #1f2937)'}}>{c.id}</div>
+                      <div style={{fontSize: '12px', color: 'var(--fg-64748b, #64748b)'}}>{c.names.join(', ')}</div>
                     </button>
                   ))}
                 </div>
@@ -6832,7 +6850,7 @@ function App() {
                 onClick={() => setShowSearch(v => !v)}
                 disabled={searchRunning}
               >
-                🔍 {tl('wizFindFile', 'Find a file instead')}
+                <Icon name="search" /> {tl('wizFindFile', 'Find a file instead')}
               </button>
             )}
             next={{
@@ -6849,11 +6867,11 @@ function App() {
             <div style={{
               marginTop: '16px',
               padding: '14px',
-              border: '1px solid #cbd5e1',
+              border: '1px solid var(--bd-cbd5e1, #cbd5e1)',
               borderRadius: '8px',
-              backgroundColor: '#f8fafc'
+              backgroundColor: 'var(--bg-f8fafc, #f8fafc)'
             }}>
-              <p style={{fontSize: '13px', color: '#64748b', marginTop: 0}}>
+              <p style={{fontSize: '13px', color: 'var(--fg-64748b, #64748b)', marginTop: 0}}>
                 {t('searchHint').replace('{prefix}', (restoreBackupId || hostname || '?'))}
               </p>
 
@@ -6905,11 +6923,11 @@ function App() {
 
               <div style={{marginTop: '12px', display: 'flex', gap: '8px', alignItems: 'center'}}>
                 <button className="btn" type="button" onClick={handleSearch} disabled={searchRunning}>
-                  {searchRunning ? `⏳ ${t('searching')}` : `${t('searchButton')}`}
+                  {searchRunning ? <><Icon name="clock" /> {t('searching')}</> : t('searchButton')}
                 </button>
                 {searchRunning && (
-                  <button className="btn" type="button" onClick={handleCancelSearch} style={{backgroundColor: '#ef4444'}}>
-                    ✖ {t('cancel')}
+                  <button className="btn" type="button" onClick={handleCancelSearch} style={{backgroundColor: 'var(--bg-ef4444, #ef4444)'}}>
+                    <Icon name="cross" /> {t('cancel')}
                   </button>
                 )}
               </div>
@@ -6923,34 +6941,34 @@ function App() {
 
               {searchResult && (
                 <div style={{marginTop: '14px'}}>
-                  <p style={{fontSize: '13px', color: '#334155', margin: '0 0 6px 0'}}>
+                  <p style={{fontSize: '13px', color: 'var(--fg-334155, #334155)', margin: '0 0 6px 0'}}>
                     {t('searchSummary')
                       .replace('{hits}', searchResult.hits ? searchResult.hits.length : 0)
                       .replace('{searched}', searchResult.snapshots_searched || 0)
                       .replace('{assembled}', searchResult.snapshots_assembled || 0)}
-                    {searchResult.truncated ? ` ⚠️ ${t('searchTruncated').replace('{max}', 5000)}` : ''}
-                    {searchResult.cancelled ? ` ⚠️ ${t('searchCancelled')}` : ''}
+                    {searchResult.truncated ? <> <Icon name="warning" className="tone-warning" /> {t('searchTruncated').replace('{max}', 5000)}</> : null}
+                    {searchResult.cancelled ? <> <Icon name="warning" className="tone-warning" /> {t('searchCancelled')}</> : null}
                   </p>
                   {searchResult.snapshots_in_range === 0 && (
-                    <p style={{fontSize: '12px', color: '#b45309', margin: '0 0 8px 0'}}>
+                    <p style={{fontSize: '12px', color: 'var(--fg-b45309, #b45309)', margin: '0 0 8px 0'}}>
                       {t('searchNoSnapshotsInRange')}
                     </p>
                   )}
                   {(searchResult.snapshots_skipped > 0 && !searchAssembleMissing) && (
-                    <p style={{fontSize: '12px', color: '#b45309', margin: '0 0 8px 0'}}>
-                      ⚠️ {t('searchSkippedWarning').replace('{n}', searchResult.snapshots_skipped)}
+                    <p style={{fontSize: '12px', color: 'var(--fg-b45309, #b45309)', margin: '0 0 8px 0'}}>
+                      <Icon name="warning" /> {t('searchSkippedWarning').replace('{n}', searchResult.snapshots_skipped)}
                     </p>
                   )}
 
                   <div style={{
-                    border: '1px solid #cbd5e1',
+                    border: '1px solid var(--bd-cbd5e1, #cbd5e1)',
                     borderRadius: '8px',
                     maxHeight: '320px',
                     overflowY: 'auto',
-                    backgroundColor: '#fff'
+                    backgroundColor: 'var(--bg-ffffff, #fff)'
                   }}>
                     {(!searchResult.hits || searchResult.hits.length === 0) ? (
-                      <p style={{padding: '12px', color: '#718096'}}>{t('searchNoResults')}</p>
+                      <p style={{padding: '12px', color: 'var(--fg-718096, #718096)'}}>{t('searchNoResults')}</p>
                     ) : (
                       searchResult.hits.map((hit, idx) => (
                         <div
@@ -6958,17 +6976,17 @@ function App() {
                           title={hit.origin_path || hit.path}
                           style={{
                             display: 'flex', alignItems: 'center', gap: '10px',
-                            padding: '6px 10px', borderBottom: '1px solid #f1f5f9', fontSize: '13px'
+                            padding: '6px 10px', borderBottom: '1px solid var(--bd-f1f5f9, #f1f5f9)', fontSize: '13px'
                           }}
                         >
                           <div style={{flex: 1, minWidth: 0}}>
                             <div style={{fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>
                               {hit.path.split('/').pop() || hit.path}
                             </div>
-                            <div style={{color: '#64748b', fontSize: '12px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>
+                            <div style={{color: 'var(--fg-64748b, #64748b)', fontSize: '12px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>
                               {hit.origin_path || hit.path}
                             </div>
-                            <div style={{color: '#94a3b8', fontSize: '11px'}}>
+                            <div style={{color: 'var(--fg-94a3b8, #94a3b8)', fontSize: '11px'}}>
                               {hit.backup_id} · {new Date(hit.snapshot_time * 1000).toLocaleString()}
                               {hit.is_dir ? '' : ` · ${formatBytes(hit.size)}`}
                             </div>
@@ -7010,18 +7028,18 @@ function App() {
               <div style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px'}}>
                 <h3 style={{margin: 0}}>{tl('wizChooseSnapshot', 'Choose a snapshot')}</h3>
                 {snapshots.length > 0 && (
-                  <div style={{display: 'flex', border: '1px solid #d0d0d0', borderRadius: '6px', overflow: 'hidden'}}>
+                  <div style={{display: 'flex', border: '1px solid var(--bd-d0d0d0, #d0d0d0)', borderRadius: '6px', overflow: 'hidden'}}>
                     <button
                       type="button"
                       onClick={() => setSnapshotViewModePersisted('tile')}
                       title={t('tileView')}
                       style={{
                         padding: '6px 12px', border: 'none', cursor: 'pointer',
-                        backgroundColor: snapshotViewMode === 'tile' ? 'var(--accent)' : '#f7fafc',
-                        color: snapshotViewMode === 'tile' ? '#fff' : '#333',
+                        backgroundColor: snapshotViewMode === 'tile' ? 'var(--accent)' : 'var(--bg-f7fafc, #f7fafc)',
+                        color: snapshotViewMode === 'tile' ? 'var(--fg-ffffff, #fff)' : 'var(--fg-333333, #333)',
                       }}
                     >
-                      ▦ {t('tileView')}
+                      <Icon name="grid" /> {t('tileView')}
                     </button>
                     <button
                       type="button"
@@ -7029,8 +7047,8 @@ function App() {
                       title={t('listView')}
                       style={{
                         padding: '6px 12px', border: 'none', cursor: 'pointer',
-                        backgroundColor: snapshotViewMode === 'list' ? 'var(--accent)' : '#f7fafc',
-                        color: snapshotViewMode === 'list' ? '#fff' : '#333',
+                        backgroundColor: snapshotViewMode === 'list' ? 'var(--accent)' : 'var(--bg-f7fafc, #f7fafc)',
+                        color: snapshotViewMode === 'list' ? 'var(--fg-ffffff, #fff)' : 'var(--fg-333333, #333)',
                       }}
                     >
                       {t('listView')}
@@ -7045,14 +7063,14 @@ function App() {
               )}
 
               {snapshots.length === 0 ? (
-                <p style={{color: '#718096'}}>{t('noSnapshotFound')}</p>
+                <p style={{color: 'var(--fg-718096, #718096)'}}>{t('noSnapshotFound')}</p>
               ) : snapPage.matching === 0 ? (
-                <p style={{color: '#718096'}}>{tl('listNoneBefore', 'No snapshot at or before that time.')}</p>
+                <p style={{color: 'var(--fg-718096, #718096)'}}>{tl('listNoneBefore', 'No snapshot at or before that time.')}</p>
               ) : snapshotViewMode === 'list' ? (
-                <div style={{marginTop: '12px', border: '1px solid #e2e8f0', borderRadius: '8px', overflow: 'hidden'}}>
+                <div style={{marginTop: '12px', border: '1px solid var(--bd-e2e8f0, #e2e8f0)', borderRadius: '8px', overflow: 'hidden'}}>
                   <div className="snap-list-row" style={{
                     padding: '8px 14px', fontSize: '12px', fontWeight: 'bold',
-                    color: '#718096', backgroundColor: '#f7fafc', borderBottom: '1px solid #e2e8f0',
+                    color: 'var(--fg-718096, #718096)', backgroundColor: 'var(--bg-f7fafc, #f7fafc)', borderBottom: '1px solid var(--bd-e2e8f0, #e2e8f0)',
                     textTransform: 'uppercase', letterSpacing: '0.03em',
                   }}>
                     <span>{t('snapshotDate')}</span>
@@ -7073,20 +7091,20 @@ function App() {
                         className="snap-list-row"
                         style={{
                           padding: '10px 14px', cursor: 'pointer',
-                          borderTop: idx === 0 ? 'none' : '1px solid #e2e8f0',
-                          backgroundColor: isActive ? '#eff6ff' : '#fff',
+                          borderTop: idx === 0 ? 'none' : '1px solid var(--bd-e2e8f0, #e2e8f0)',
+                          backgroundColor: isActive ? 'var(--bg-eff6ff, #eff6ff)' : 'var(--bg-ffffff, #fff)',
                         }}
                       >
                         <span>{snap.time}</span>
-                        <span className="snap-list-id" style={{color: '#718096', fontSize: '14px'}}>
-                          {snap.backup_id}{snap.protected ? ' 🔒' : ''}
+                        <span className="snap-list-id" style={{color: 'var(--fg-718096, #718096)', fontSize: '14px'}}>
+                          {snap.backup_id}{snap.protected ? <>{' '}<Icon name="lock" /></> : null}
                         </span>
-                        <span style={{color: '#718096', fontSize: '14px', textAlign: 'center'}} title={isDiskImageSnapshot(snap) ? tl('diskImageHint', 'Machine backup: a disk image. Browse it to restore files from its NTFS volumes.') : undefined}>
+                        <span style={{color: 'var(--fg-718096, #718096)', fontSize: '14px', textAlign: 'center'}} title={isDiskImageSnapshot(snap) ? tl('diskImageHint', 'Machine backup: a disk image. Browse it to restore files from its NTFS volumes.') : undefined}>
                           {snap.backup_type || 'N/A'}{isDiskImageSnapshot(snap) && <><br/><span style={{fontSize: '11px'}}>{tl('diskImageShort', 'disk image')}</span></>}
                         </span>
-                        <span style={{color: '#718096', fontSize: '14px', textAlign: 'center'}}>{formatBytes(snap.size)}</span>
+                        <span style={{color: 'var(--fg-718096, #718096)', fontSize: '14px', textAlign: 'center'}}>{formatBytes(snap.size)}</span>
                         <button className="btn" style={{justifyContent: 'center'}}>
-                          {isActive ? `✓ ${t('snapshotSelected')}` : t('selectSnapshot')}
+                          {isActive ? <><Icon name="check" /> {t('snapshotSelected')}</> : t('selectSnapshot')}
                         </button>
                       </div>
                     )
@@ -7103,18 +7121,18 @@ function App() {
                         className="card"
                         style={{
                           cursor: 'pointer',
-                          border: isActive ? '2px solid #2563eb' : undefined,
-                          backgroundColor: isActive ? '#eff6ff' : undefined
+                          border: isActive ? '2px solid var(--bd-2563eb, #2563eb)' : undefined,
+                          backgroundColor: isActive ? 'var(--bg-eff6ff, #eff6ff)' : undefined
                         }}
                         onClick={() => handleSelectSnapshot(snap)}
                       >
                         <h3>{snap.time}</h3>
-                        <p style={{color: '#718096', fontSize: '14px', marginTop: '5px'}}>
-                          {snap.backup_id}{snap.protected ? ' 🔒' : ''}<br/>
+                        <p style={{color: 'var(--fg-718096, #718096)', fontSize: '14px', marginTop: '5px'}}>
+                          {snap.backup_id}{snap.protected ? <>{' '}<Icon name="lock" /></> : null}<br/>
                           {t('typeLabel')}: {snap.backup_type || 'N/A'}{isDiskImageSnapshot(snap) ? ` (${tl('diskImageShort', 'disk image')})` : ''} · {formatBytes(snap.size)}
                         </p>
                         <button className="btn" style={{marginTop: '10px', width: '100%'}}>
-                          {isActive ? `✓ ${t('snapshotSelected')}` : t('selectSnapshot')}
+                          {isActive ? <><Icon name="check" /> {t('snapshotSelected')}</> : t('selectSnapshot')}
                         </button>
                       </div>
                     )
@@ -7150,11 +7168,11 @@ function App() {
             <div style={{
               marginBottom: '14px',
               padding: '10px 14px',
-              border: '1px solid #c7d2fe',
-              backgroundColor: '#eef2ff',
+              border: '1px solid var(--bd-c7d2fe, #c7d2fe)',
+              backgroundColor: 'var(--bg-eef2ff, #eef2ff)',
               borderRadius: '8px',
               fontSize: '13px',
-              color: '#1e293b',
+              color: 'var(--fg-1e293b, #1e293b)',
               display: 'grid',
               gridTemplateColumns: 'auto 1fr',
               columnGap: '12px',
@@ -7171,8 +7189,8 @@ function App() {
 
           {/* A disk image: what the tree shows and what a restore brings back */}
           {selectedSnapshot && isDiskImageSnapshot(selectedSnapshot) && (
-            <div style={{marginBottom: '14px', padding: '10px 14px', border: '1px solid #c7d2fe', backgroundColor: '#eef2ff', borderRadius: '8px', fontSize: '13px', color: '#1e293b'}}>
-              💽 {tl('diskImageBanner', 'Machine backup (disk image). Each NTFS volume in the image is a folder below; only the parts of the image you open or restore are downloaded. Files are restored to another folder, with their dates and (with the permissions option) attributes; permissions themselves are not restored from a disk image yet.')}
+            <div style={{marginBottom: '14px', padding: '10px 14px', border: '1px solid var(--bd-c7d2fe, #c7d2fe)', backgroundColor: 'var(--bg-eef2ff, #eef2ff)', borderRadius: '8px', fontSize: '13px', color: 'var(--fg-1e293b, #1e293b)'}}>
+              {tl('diskImageBanner', 'Machine backup (disk image). Each NTFS volume in the image is a folder below; only the parts of the image you open or restore are downloaded. Files are restored to another folder, with their dates and (with the permissions option) attributes; permissions themselves are not restored from a disk image yet.')}
             </div>
           )}
 
@@ -7194,25 +7212,25 @@ function App() {
                   type="button"
                   onClick={handleSelectAllEntries}
                 >
-                  ☑️ {t('selectAllEntries')}
+                  <Icon name="boxChecked" /> {t('selectAllEntries')}
                 </button>
                 <button
                   className="btn btn-secondary"
                   type="button"
                   onClick={handleSelectNoneEntries}
                 >
-                  ☐ {t('selectNoneEntries')}
+                  <Icon name="boxEmpty" /> {t('selectNoneEntries')}
                 </button>
               </div>
-              <p style={{fontSize: '13px', color: '#64748b', marginBottom: '8px', marginTop: '6px'}}>
+              <p style={{fontSize: '13px', color: 'var(--fg-64748b, #64748b)', marginBottom: '8px', marginTop: '6px'}}>
                 {t('treeHint')}
               </p>
               <div style={{
-                border: '1px solid #cbd5e1',
+                border: '1px solid var(--bd-cbd5e1, #cbd5e1)',
                 borderRadius: '8px',
                 maxHeight: '360px',
                 overflowY: 'auto',
-                backgroundColor: '#fff'
+                backgroundColor: 'var(--bg-ffffff, #fff)'
               }}>
                 {(snapshotChildren.get('') || []).length === 0 ? (
                   snapshotLoad.phase === 'reading' ? (
@@ -7220,7 +7238,7 @@ function App() {
                       <WaitBar label={tl('snapshotReading', 'Snapshot found, reading file list...')} startedAt={snapshotLoad.startedAt} slowHint={slowServerHint} />
                     </div>
                   ) : (
-                    <p style={{padding: '12px', color: '#718096'}}>{tl('snapshotEmpty', 'This snapshot has no entries.')}</p>
+                    <p style={{padding: '12px', color: 'var(--fg-718096, #718096)'}}>{tl('snapshotEmpty', 'This snapshot has no entries.')}</p>
                   )
                 ) : (
                   renderTreeChildren('', snapshotChildren, 0)
@@ -7229,7 +7247,7 @@ function App() {
               {serverWait && serverWait.kind === 'folder' && (
                 <WaitBar label={serverWait.label} startedAt={serverWait.startedAt} slowHint={slowServerHint} />
               )}
-              <p style={{marginTop: '6px', fontSize: '12px', color: '#64748b'}}>
+              <p style={{marginTop: '6px', fontSize: '12px', color: 'var(--fg-64748b, #64748b)'}}>
                 {selectedPaths.size === 0
                   ? t('selectionEmptyNone')
                   : t('selectionCountSize')
@@ -7274,9 +7292,9 @@ function App() {
                   gap: '20px',
                   marginBottom: '14px',
                   padding: '10px 14px',
-                  border: '1px solid #cbd5e1',
+                  border: '1px solid var(--bd-cbd5e1, #cbd5e1)',
                   borderRadius: '8px',
-                  backgroundColor: '#f8fafc'
+                  backgroundColor: 'var(--bg-f8fafc, #f8fafc)'
                 }}>
                   <label
                     title={blockerTooltip}
@@ -7295,7 +7313,7 @@ function App() {
                       onChange={() => setRestoreMode('original')}
                     />
                     <strong>{t('restoreModeInPlace')}</strong>
-                    {blocker && <span style={{fontSize: '11px', color: '#dc2626'}}> ({blockerTooltip})</span>}
+                    {blocker && <span style={{fontSize: '11px', color: 'var(--fg-dc2626, #dc2626)'}}> ({blockerTooltip})</span>}
                   </label>
                   <label style={{display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer'}}>
                     <input
@@ -7314,16 +7332,16 @@ function App() {
                   <div style={{
                     marginBottom: '14px',
                     padding: '10px 14px',
-                    border: '1px solid #fca5a5',
-                    backgroundColor: '#fef2f2',
+                    border: '1px solid var(--bd-fca5a5, #fca5a5)',
+                    backgroundColor: 'var(--bg-fef2f2, #fef2f2)',
                     borderRadius: '8px',
                     fontSize: '13px'
                   }}>
-                    <div style={{color: '#991b1b', marginBottom: '6px'}}>
-                      ⚠️ {t('inPlaceWarning').replace('{path}', snapshotMeta?.original_path || '?')}
+                    <div style={{color: 'var(--fg-991b1b, #991b1b)', marginBottom: '6px'}}>
+                      <Icon name="warning" /> {t('inPlaceWarning').replace('{path}', snapshotMeta?.original_path || '?')}
                     </div>
                     {crossHost && (
-                      <label style={{display: 'flex', alignItems: 'center', gap: '6px', color: '#7c2d12'}}>
+                      <label style={{display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--fg-7c2d12, #7c2d12)'}}>
                         <input
                           type="checkbox"
                           checked={restoreAllowCrossHost}
@@ -7362,7 +7380,7 @@ function App() {
                         onChange={(e) => setRestoreKeepTree(e.target.checked)}
                       />
                       {t('keepTreeLabel')}
-                      <span style={{fontSize: '12px', color: '#64748b'}}>
+                      <span style={{fontSize: '12px', color: 'var(--fg-64748b, #64748b)'}}>
                         {restoreKeepTree ? t('keepTreeOnHint') : t('keepTreeOffHint')}
                       </span>
                     </label>
@@ -7444,7 +7462,7 @@ function App() {
                   this tab (2026-09-27), with its Stop button, whichever step
                   is open while a restore runs. */}
               {lastRestoreResult && lastRestoreResult.kind === 'restore' && !restoreLoading && (
-                <div className={`status ${lastRestoreResult.type} visible wiz-result`}>{lastRestoreResult.message}</div>
+                <div className={`status ${lastRestoreResult.type} visible wiz-result`}><IconText text={lastRestoreResult.message} type={lastRestoreResult.type} typeIcon /></div>
               )}
               <WizardNav
                 back={{ label: tl('wizBack', 'Back'), onClick: () => setRestoreStep(4) }}
@@ -7457,7 +7475,7 @@ function App() {
                       disabled={restoreLoading || restoreDone || (isInPlace && crossHost && !restoreAllowCrossHost)}
                       title={restoreDone ? tl('wizCompletedHint', 'Done. Change a choice to run it again.') : undefined}
                     >
-                      {restoreLoading ? `⏳ ${t('restoring')}` : restoreDone ? `✓ ${tl('wizCompleted', 'Completed')}` : `▶️ ${t('restore')}`}
+                      {restoreLoading ? <><Icon name="clock" /> {t('restoring')}</> : restoreDone ? <><Icon name="check" /> {tl('wizCompleted', 'Completed')}</> : <><Icon name="play" /> {t('restore')}</>}
                     </button>
                   </>
                 )}
@@ -7521,7 +7539,7 @@ function App() {
               }}
             />
             <h2 style={{margin: 0}}>{brand.is_default ? t('appTitle') : brand.title}</h2>
-            <span style={{fontSize: '12px', color: '#718096'}}>{t('version')} {versionLabel}</span>
+            <span style={{fontSize: '12px', color: 'var(--fg-718096, #718096)'}}>{t('version')} {versionLabel}</span>
           </div>
 
           <div style={{marginTop: '14px', fontSize: '14px'}}>
@@ -7553,10 +7571,10 @@ function App() {
           <div className="info-box" style={{marginTop: '20px', fontSize: '12px', lineHeight: 1.7}}>
             <div style={{fontWeight: 600}}>{t('legalWarranty')}</div>
             <div style={{marginTop: '6px'}}>
-              {t('copyright')} · <a href={`${PROJECT_REPO}/graphs/contributors`} style={{color: 'var(--accent)'}} target="_blank" data-external="true" rel="noopener noreferrer">{t('viewContributors')}</a>
+              {t('copyright')} · <a href={`${PROJECT_REPO}/graphs/contributors`} style={{color: 'var(--accent-text)'}} target="_blank" data-external="true" rel="noopener noreferrer">{t('viewContributors')}</a>
             </div>
             <div style={{marginTop: '6px'}}>{t('legalLicense')}</div>
-            <div style={{marginTop: '6px', color: '#718096'}}>{t('legalDisclaimer')}</div>
+            <div style={{marginTop: '6px', color: 'var(--fg-718096, #718096)'}}>{t('legalDisclaimer')}</div>
           </div>
         </div>
 
@@ -7565,10 +7583,10 @@ function App() {
           <h2>{t('navReports')}</h2>
 
           {jobHistory.length === 0 ? (
-            <p style={{color: '#718096'}}>{t('reportsEmpty')}</p>
+            <p style={{color: 'var(--fg-718096, #718096)'}}>{t('reportsEmpty')}</p>
           ) : (
             <div style={{display: 'flex', gap: '20px', alignItems: 'flex-start'}}>
-              <div style={{flex: '0 0 320px', border: '1px solid #e2e8f0', borderRadius: '8px', overflow: 'hidden'}}>
+              <div style={{flex: '0 0 320px', border: '1px solid var(--bd-e2e8f0, #e2e8f0)', borderRadius: '8px', overflow: 'hidden'}}>
                 <div style={{maxHeight: '560px', overflowY: 'auto'}}>
                   {jobHistory.map((job, idx) => {
                     const isSelected = findHistory(jobHistory, selectedHistoryId) === job
@@ -7578,23 +7596,23 @@ function App() {
                         onClick={() => setSelectedHistoryId(historyKey(job))}
                         style={{
                           padding: '12px 14px', cursor: 'pointer',
-                          borderTop: idx === 0 ? 'none' : '1px solid #e2e8f0',
-                          backgroundColor: isSelected ? '#eff6ff' : '#fff',
+                          borderTop: idx === 0 ? 'none' : '1px solid var(--bd-e2e8f0, #e2e8f0)',
+                          backgroundColor: isSelected ? 'var(--bg-eff6ff, #eff6ff)' : 'var(--bg-ffffff, #fff)',
                         }}
                       >
                         <div style={{display: 'flex', alignItems: 'center', gap: '8px'}}>
                           <span>{statusIcon(job.status)}</span>
                           <strong style={{fontSize: '14px'}}>{historyName(job, t, language)}</strong>
                         </div>
-                        <div style={{fontSize: '12px', color: '#718096', marginTop: '4px'}}>
+                        <div style={{fontSize: '12px', color: 'var(--fg-718096, #718096)', marginTop: '4px'}}>
                           {new Date(job.timestamp).toLocaleString()}
                           {job.encryption && (
-                            <span style={{marginLeft: '8px', color: job.encryption === 'encrypted' ? '#1a7f37' : '#a06000'}}>
-                              {job.encryption === 'encrypted' ? '🔒 ' + t('reportsEncrypted') : t('reportsUnencrypted')}
+                            <span style={{marginLeft: '8px', color: job.encryption === 'encrypted' ? 'var(--fg-1a7f37, #1a7f37)' : 'var(--fg-a06000, #a06000)'}}>
+                              {job.encryption === 'encrypted' ? <><Icon name="key" /> {t('reportsEncrypted')}</> : t('reportsUnencrypted')}
                             </span>
                           )}
                           {job.changeDetection === 'metadata' && (
-                            <span style={{marginLeft: '8px', color: '#2b6cb0'}}>
+                            <span style={{marginLeft: '8px', color: 'var(--fg-2b6cb0, #2b6cb0)'}}>
                               {job.reusedFiles ? t('reportsReusedShort', {files: fmtNum(job.reusedFiles, language)}) : t('changeDetectionShortMetadata')}
                             </span>
                           )}
@@ -7608,7 +7626,7 @@ function App() {
               <div style={{flex: '1 1 auto'}}>
                 {(() => {
                   const selected = findHistory(jobHistory, selectedHistoryId)
-                  if (!selected) return <p style={{color: '#718096'}}>{t('reportsSelectPrompt')}</p>
+                  if (!selected) return <p style={{color: 'var(--fg-718096, #718096)'}}>{t('reportsSelectPrompt')}</p>
                   return (
                     <div className="card">
                       <h3 style={{marginTop: 0}}>{historyName(selected, t, language)}</h3>
@@ -7650,7 +7668,7 @@ function App() {
                             <span>{fmtNum(selected.restoreFiles || 0, language)}</span>
                             <strong>{tl('reportsSize', 'Size')}</strong>
                             <span>{formatBytes(selected.restoreBytes || 0)}</span>
-                            {selected.restoreVerifyRan && (<><strong>{tl('reportsVerification', 'Verification')}</strong><span style={selected.restoreVerifyFailed > 0 ? {color: '#c0392b', fontWeight: 'bold'} : undefined}>{selected.restoreVerifyFailed > 0 ? tl('reportsVerifyFailed', '{n} file(s) did not match').replace('{n}', fmtNum(selected.restoreVerifyFailed, language)) : tl('reportsVerifyOk', 'All {n} files match').replace('{n}', fmtNum(selected.restoreVerified || 0, language))}</span></>)}
+                            {selected.restoreVerifyRan && (<><strong>{tl('reportsVerification', 'Verification')}</strong><span style={selected.restoreVerifyFailed > 0 ? {color: 'var(--fg-c0392b, #c0392b)', fontWeight: 'bold'} : undefined}>{selected.restoreVerifyFailed > 0 ? tl('reportsVerifyFailed', '{n} file(s) did not match').replace('{n}', fmtNum(selected.restoreVerifyFailed, language)) : tl('reportsVerifyOk', 'All {n} files match').replace('{n}', fmtNum(selected.restoreVerified || 0, language))}</span></>)}
                             <strong>{tl('reportsDuration', 'Duration')}</strong>
                             <span>{formatDuration(selected.durationSec || 0)}</span>
                           </>
@@ -7664,8 +7682,8 @@ function App() {
                         {selected.kind !== 'restore' && selected.encryption && (
                           <>
                             <strong>{t('reportsEncryption')}</strong>
-                            <span style={{color: selected.encryption === 'encrypted' ? '#1a7f37' : '#a06000', fontWeight: 600}}>
-                              {selected.encryption === 'encrypted' ? '🔒 ' + t('reportsEncrypted') : t('reportsUnencrypted')}
+                            <span style={{color: selected.encryption === 'encrypted' ? 'var(--fg-1a7f37, #1a7f37)' : 'var(--fg-a06000, #a06000)', fontWeight: 600}}>
+                              {selected.encryption === 'encrypted' ? <><Icon name="key" /> {t('reportsEncrypted')}</> : t('reportsUnencrypted')}
                             </span>
                           </>
                         )}
@@ -7744,7 +7762,7 @@ function App() {
                           kind: selected.kind === 'restore' ? 'restore' : 'backup',
                         })}
                       >
-                        📄 {t('viewLog')}
+                        <Icon name="file" /> {t('viewLog')}
                       </button>
                     </div>
                   )
@@ -7758,13 +7776,13 @@ function App() {
         <div className={`tab-content ${activeTab === 'messagelog' ? 'active' : ''}`}>
           <h2>{t('navMessageLog')}</h2>
           {messageLog.length === 0 ? (
-            <p style={{color: '#718096'}}>{t('messageLogEmpty')}</p>
+            <p style={{color: 'var(--fg-718096, #718096)'}}>{t('messageLogEmpty')}</p>
           ) : (
-            <div style={{border: '1px solid #e2e8f0', borderRadius: '8px', overflow: 'hidden'}}>
+            <div style={{border: '1px solid var(--bd-e2e8f0, #e2e8f0)', borderRadius: '8px', overflow: 'hidden'}}>
               <div style={{
                 display: 'flex', alignItems: 'center', gap: '16px',
                 padding: '8px 14px', fontSize: '12px', fontWeight: 'bold',
-                color: '#718096', backgroundColor: '#f7fafc', borderBottom: '1px solid #e2e8f0',
+                color: 'var(--fg-718096, #718096)', backgroundColor: 'var(--bg-f7fafc, #f7fafc)', borderBottom: '1px solid var(--bd-e2e8f0, #e2e8f0)',
                 textTransform: 'uppercase', letterSpacing: '0.03em',
               }}>
                 <span style={{flex: '0 0 160px'}}>{t('msgColDateTime')}</span>
@@ -7778,13 +7796,13 @@ function App() {
                     style={{
                       display: 'flex', alignItems: 'center', gap: '16px',
                       padding: '8px 14px', fontSize: '13px',
-                      borderTop: idx === 0 ? 'none' : '1px solid #f0f0f0',
+                      borderTop: idx === 0 ? 'none' : '1px solid var(--bd-f0f0f0, #f0f0f0)',
                     }}
                   >
-                    <span style={{flex: '0 0 160px', color: '#718096'}}>
+                    <span style={{flex: '0 0 160px', color: 'var(--fg-718096, #718096)'}}>
                       {new Date(entry.timestamp).toLocaleString()}
                     </span>
-                    <span style={{flex: '0 0 100px', color: '#718096'}}>
+                    <span style={{flex: '0 0 100px', color: 'var(--fg-718096, #718096)'}}>
                       {entry.source === 'Backup' ? t('msgSourceBackup')
                         : entry.source === 'Restore' ? t('msgSourceRestore')
                         : entry.source}
@@ -7801,7 +7819,7 @@ function App() {
                           return (
                             <>
                               {entry.job_name ? `${entry.job_name}: ` : ''}{what}
-                              <span style={{display: 'block', fontSize: '12px', color: '#718096', marginTop: '2px'}}>
+                              <span style={{display: 'block', fontSize: '12px', color: 'var(--fg-718096, #718096)', marginTop: '2px'}}>
                                 {facts.map(([label, value], i) => (
                                   <Fragment key={label}>{i > 0 && ' · '}<strong>{label}</strong> {value}</Fragment>
                                 ))}
@@ -7819,15 +7837,15 @@ function App() {
                         name: entry.job_name,
                         at: Date.parse(entry.timestamp),
                         kind: entry.source === 'Restore' ? 'restore' : entry.source === 'Backup' ? 'backup' : 'app',
-                      })}>
-                      📄
+                      })} aria-label={t('viewLog')}>
+                      <Icon name="file" />
                     </button>
                   </div>
                 ))}
               </div>
             </div>
           )}
-          <p style={{fontSize: '11px', color: '#a0aec0', marginTop: '10px'}}>{t('msgLogCap')}</p>
+          <p style={{fontSize: '11px', color: 'var(--fg-a0aec0, #a0aec0)', marginTop: '10px'}}>{t('msgLogCap')}</p>
         </div>
 
         {/* View Full Logs */}
@@ -7858,7 +7876,7 @@ function App() {
               ("dev" or "dev-<commit>") says so. */}
           <span>{isDevBuild ? `${t('devBuildBadge')} ${appVersion}` : `${t('version')} ${versionLabel}`}</span>
           <button className="statusbar-link" onClick={() => setShowLimitations(true)}>
-            ℹ️ {t('knownLimitations')}
+            <Icon name="info" /> {t('knownLimitations')}
           </button>
         </div>
       </div>

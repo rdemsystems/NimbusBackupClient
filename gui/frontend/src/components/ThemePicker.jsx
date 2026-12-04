@@ -12,7 +12,25 @@ const PRESETS = {
   blue: { accent: '#3d5aa8', accentHover: '#2f4680', heroStart: '#1e2a4a', heroEnd: '#e9edf7' },
   green: { accent: '#2e8c47', accentHover: '#256f38', heroStart: '#1e3a24', heroEnd: '#e6f5ea' },
   red: { accent: '#b3261e', accentHover: '#8f1e18', heroStart: '#3a0d0a', heroEnd: '#fce4e1' },
-  dark: { accent: '#2b2b2b', accentHover: '#1a1a1a', heroStart: '#0d0d0d', heroEnd: '#4a4a4a' },
+  // Dark makes the whole app dark (theme-dark.css), not just its accent. Its
+  // accent is a mid grey: the near black it had would vanish on dark pages.
+  dark: { accent: '#5a5f66', accentHover: '#4a4f56', heroStart: '#0d0d0d', heroEnd: '#4a4a4a' },
+}
+
+const DARK_KEY = 'salvanza-theme-dark'
+
+// setDark turns the dark pages on or off (the theme-dark class on <html>)
+// and remembers it in the window's local storage for the next start's first
+// frame (applyCachedDark, called from main.jsx before the app is drawn).
+export function setDark(on) {
+  document.documentElement.classList.toggle('theme-dark', on)
+  try { window.localStorage.setItem(DARK_KEY, on ? '1' : '0') } catch { /* storage off */ }
+}
+
+export function applyCachedDark() {
+  try {
+    if (window.localStorage.getItem(DARK_KEY) === '1') document.documentElement.classList.add('theme-dark')
+  } catch { /* nothing cached */ }
 }
 
 const HEX_RE = /^#[0-9a-fA-F]{6}$/
@@ -44,7 +62,8 @@ function gradientFor(colors) {
   return `linear-gradient(90deg, ${colors.heroStart} 0%, ${colors.accent} 60%, ${colors.heroEnd} 100%)`
 }
 
-function applyTheme(colors) {
+function applyTheme(colors, preset) {
+  setDark(preset === 'dark')
   const root = document.documentElement.style
   root.setProperty('--accent', colors.accent)
   root.setProperty('--accent-hover', colors.accentHover)
@@ -85,7 +104,11 @@ export async function hasStoredTheme() {
 // the first time anything ever called applyTheme() this session.
 export async function applyStoredTheme() {
   const saved = await backendGetTheme()
-  if (!saved || !saved.preset) return
+  if (!saved || !saved.preset) {
+    // Nothing saved: not dark, whatever the last start remembered.
+    if (saved !== null) setDark(false)
+    return
+  }
   const customColors = {
     accent: saved.accent || PRESETS[DEFAULT_PRESET].accent,
     accentHover: saved.accentHover || PRESETS[DEFAULT_PRESET].accentHover,
@@ -93,7 +116,7 @@ export async function applyStoredTheme() {
     heroEnd: saved.heroEnd || PRESETS[DEFAULT_PRESET].heroEnd,
   }
   const colors = saved.preset === 'custom' ? customColors : PRESETS[saved.preset]
-  if (colors) applyTheme(colors)
+  if (colors) applyTheme(colors, saved.preset)
 }
 
 export default function ThemePicker() {
@@ -118,7 +141,7 @@ export default function ThemePicker() {
       }
       const colors = saved.preset === 'custom' ? customColors : PRESETS[saved.preset]
       if (saved.preset === 'custom') setCustom(customColors)
-      if (colors) applyTheme(colors)
+      if (colors) applyTheme(colors, saved.preset)
     }).catch(() => {
       // Backend unavailable (dev preview without Wails) — keep CSS defaults.
     })
@@ -132,7 +155,7 @@ export default function ThemePicker() {
   const pick = (name) => {
     setPreset(name)
     const colors = name === 'custom' ? custom : PRESETS[name]
-    applyTheme(colors)
+    applyTheme(colors, name)
     save(name, custom)
   }
 
@@ -145,7 +168,7 @@ export default function ThemePicker() {
     const normalized = normalizeHex(value)
     if (normalized) {
       const applied = { ...next, [field]: normalized }
-      applyTheme(applied)
+      applyTheme(applied, 'custom')
       save('custom', applied)
     }
   }
@@ -155,7 +178,7 @@ export default function ThemePicker() {
   return (
     <div className="card" style={{ marginBottom: '20px' }}>
       <h3 style={{ marginTop: 0 }}>{t('themeTitle')}</h3>
-      <p style={{ color: '#718096', fontSize: '13px', marginBottom: '14px' }}>{t('themeIntro')}</p>
+      <p style={{ color: 'var(--fg-718096, #718096)', fontSize: '13px', marginBottom: '14px' }}>{t('themeIntro')}</p>
 
       <div style={{ display: 'flex', gap: '14px', flexWrap: 'wrap' }}>
         {[...Object.keys(PRESETS), 'custom'].map((name) => (
@@ -163,14 +186,14 @@ export default function ThemePicker() {
             key={name}
             onClick={() => pick(name)}
             style={{
-              border: `2px solid ${preset === name ? 'var(--accent)' : '#ddd'}`,
-              boxShadow: preset === name ? '0 0 0 2px rgba(232,112,3,0.15)' : 'none',
+              border: `2px solid ${preset === name ? 'var(--accent)' : 'var(--bd-dddddd, #ddd)'}`,
+              boxShadow: preset === name ? '0 0 0 2px var(--sh-e87003-a15, rgba(232,112,3,0.15))' : 'none',
               borderRadius: '8px',
               padding: '10px',
               width: '140px',
               cursor: 'pointer',
               textAlign: 'center',
-              backgroundColor: '#fff',
+              backgroundColor: 'var(--bg-ffffff, #fff)',
             }}
           >
             <div
@@ -179,10 +202,10 @@ export default function ThemePicker() {
                 borderRadius: '5px',
                 marginBottom: '8px',
                 background: name === 'custom' ? gradientFor(custom) : gradientFor(PRESETS[name]),
-                border: name === 'custom' ? '1px dashed #999' : 'none',
+                border: name === 'custom' ? '1px dashed var(--bd-999999, #999)' : 'none',
               }}
             />
-            <div style={{ fontSize: '12px', fontWeight: 600, color: '#333' }}>
+            <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--fg-333333, #333)' }}>
               {t(`theme${name.charAt(0).toUpperCase()}${name.slice(1)}`)}
             </div>
           </div>
@@ -191,8 +214,8 @@ export default function ThemePicker() {
 
       {preset === 'custom' && (
         <div style={{
-          marginTop: '18px', padding: '14px', backgroundColor: '#fafafa',
-          border: '1px solid #e2e2e2', borderRadius: '6px',
+          marginTop: '18px', padding: '14px', backgroundColor: 'var(--bg-fafafa, #fafafa)',
+          border: '1px solid var(--bd-e2e2e2, #e2e2e2)', borderRadius: '6px',
           display: 'flex', gap: '18px', flexWrap: 'wrap',
         }}>
           {[
@@ -202,25 +225,25 @@ export default function ThemePicker() {
             ['heroEnd', 'themeFieldHeroEnd'],
           ].map(([field, labelKey]) => (
             <div key={field}>
-              <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#333', marginBottom: '4px' }}>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--fg-333333, #333)', marginBottom: '4px' }}>
                 {t(labelKey)}
               </label>
               <input
                 value={custom[field]}
                 onChange={(e) => editCustomField(field, e.target.value)}
                 placeholder="#rrggbb"
-                style={{ width: '110px', padding: '6px 9px', fontSize: '13px', border: '1px solid #ccc', borderRadius: '4px' }}
+                style={{ width: '110px', padding: '6px 9px', fontSize: '13px', border: '1px solid var(--bd-cccccc, #ccc)', borderRadius: '4px' }}
               />
             </div>
           ))}
-          <div style={{ fontSize: '11px', color: '#999', width: '100%' }}>{t('themeCustomHint')}</div>
+          <div style={{ fontSize: '11px', color: 'var(--fg-999999, #999)', width: '100%' }}>{t('themeCustomHint')}</div>
         </div>
       )}
 
       <div style={{ marginTop: '18px' }}>
-        <div style={{ fontSize: '12px', fontWeight: 700, color: '#555', marginBottom: '6px' }}>{t('themePreview')}</div>
+        <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--fg-555555, #555)', marginBottom: '6px' }}>{t('themePreview')}</div>
         <div style={{
-          background: gradientFor(activeColors), color: '#fff', borderRadius: '6px',
+          background: gradientFor(activeColors), color: 'var(--fg-ffffff, #fff)', borderRadius: '6px',
           padding: '14px 18px', display: 'flex', justifyContent: 'space-between', alignItems: 'center',
         }}>
           <div style={{ fontSize: '16px', fontWeight: 700, fontStyle: 'italic' }}>{t('appTitle')}</div>

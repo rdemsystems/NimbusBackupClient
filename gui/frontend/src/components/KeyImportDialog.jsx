@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from '../i18n/i18nContext'
+import Icon from './Icon'
 
 // KeyImportDialog brings back an encryption key kept away from this computer:
 // a copy of the key file, or a paper key read from its QR code (with the
@@ -22,8 +23,8 @@ function api(name) {
 
 const tile = {
   display: 'flex', gap: '12px', alignItems: 'flex-start', width: '100%', textAlign: 'left',
-  margin: 0, padding: '12px 14px', border: '1px solid #cbd5e1', borderRadius: '6px',
-  background: '#fff', color: '#2d3748', cursor: 'pointer', fontSize: '14px', lineHeight: 1.4,
+  margin: 0, padding: '12px 14px', border: '1px solid var(--bd-cbd5e1, #cbd5e1)', borderRadius: '6px',
+  background: 'var(--bg-ffffff, #fff)', color: 'var(--fg-2d3748, #2d3748)', cursor: 'pointer', fontSize: '14px', lineHeight: 1.4,
 }
 
 export default function KeyImportDialog({ onClose, onImported }) {
@@ -165,36 +166,36 @@ export default function KeyImportDialog({ onClose, onImported }) {
 
   return (
     <div
-      style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1250, padding: '16px' }}
+      style={{ position: 'fixed', inset: 0, background: 'var(--bg-000000-a50, rgba(0,0,0,0.5))', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1250, padding: '16px' }}
       onMouseDown={(e) => { if (e.target === e.currentTarget && !busy) onClose() }}
       onKeyDown={onKeyDown}
     >
       <div ref={boxRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="key-import-title"
-        style={{ maxWidth: '640px', width: '100%', background: '#fff', borderRadius: '8px', overflow: 'hidden', boxShadow: '0 12px 44px rgba(0,0,0,.35)', outline: 'none' }}>
-        <div id="key-import-title" style={{ background: 'var(--accent)', color: '#fff', padding: '12px 18px', fontSize: '16px', fontWeight: 600, display: 'flex', gap: '10px' }}>
-          <span aria-hidden="true">🔑</span><span>{t('keyImportTitle')}</span>
+        style={{ maxWidth: '640px', width: '100%', background: 'var(--bg-ffffff, #fff)', borderRadius: '8px', overflow: 'hidden', boxShadow: '0 12px 44px var(--sh-000000-a35, rgba(0,0,0,.35))', outline: 'none' }}>
+        <div id="key-import-title" style={{ background: 'var(--accent)', color: 'var(--fg-ffffff, #fff)', padding: '12px 18px', fontSize: '16px', fontWeight: 600, display: 'flex', gap: '10px' }}>
+          <Icon name="key" size="20px" /><span>{t('keyImportTitle')}</span>
         </div>
-        <div style={{ padding: '18px', color: '#2d3748', fontSize: '14px', lineHeight: 1.5, maxHeight: '70vh', overflowY: 'auto' }}>
+        <div style={{ padding: '18px', color: 'var(--fg-2d3748, #2d3748)', fontSize: '14px', lineHeight: 1.5, maxHeight: '70vh', overflowY: 'auto' }}>
           {step === 'choose' && (
             <>
               <p style={{ margin: '0 0 12px' }}>{t('keyImportIntro')}</p>
               <div style={{ display: 'grid', gap: '8px' }}>
                 <button ref={firstRef} type="button" style={tile} onClick={fromFile} disabled={!!busy}>
-                  <span aria-hidden="true" style={{ fontSize: '22px' }}>💾</span>
-                  <span><strong>{t('keyImportFile')}</strong><br /><span style={{ color: '#64748b', fontSize: '13px' }}>{t('keyImportFileDesc')}</span></span>
+                  <Icon name="save" size="24px" />
+                  <span><strong>{t('keyImportFile')}</strong><br /><span style={{ color: 'var(--fg-64748b, #64748b)', fontSize: '13px' }}>{t('keyImportFileDesc')}</span></span>
                 </button>
                 <button type="button" style={{ ...tile, ...(cameras === 0 ? { opacity: 0.55, cursor: 'default' } : {}) }}
                   onClick={() => { setMsg(null); setStep('camera') }} disabled={!!busy || !cameras}>
-                  <span aria-hidden="true" style={{ fontSize: '22px' }}>📷</span>
-                  <span><strong>{t('keyImportCamera')}</strong><br /><span style={{ color: '#64748b', fontSize: '13px' }}>{cameras === 0 ? t('keyImportNoCamera') : t('keyImportCameraDesc')}</span></span>
+                  <Icon name="camera" size="24px" />
+                  <span><strong>{t('keyImportCamera')}</strong><br /><span style={{ color: 'var(--fg-64748b, #64748b)', fontSize: '13px' }}>{cameras === 0 ? t('keyImportNoCamera') : t('keyImportCameraDesc')}</span></span>
                 </button>
                 <button type="button" style={tile} onClick={fromPicture} disabled={!!busy}>
-                  <span aria-hidden="true" style={{ fontSize: '22px' }}>🖼️</span>
-                  <span><strong>{t('keyImportPicture')}</strong><br /><span style={{ color: '#64748b', fontSize: '13px' }}>{t('keyImportPictureDesc')}</span></span>
+                  <Icon name="image" size="24px" />
+                  <span><strong>{t('keyImportPicture')}</strong><br /><span style={{ color: 'var(--fg-64748b, #64748b)', fontSize: '13px' }}>{t('keyImportPictureDesc')}</span></span>
                 </button>
                 <button type="button" style={tile} onClick={() => { setMsg(null); setStep('text') }} disabled={!!busy}>
-                  <span aria-hidden="true" style={{ fontSize: '22px' }}>⌨️</span>
-                  <span><strong>{t('keyImportText')}</strong><br /><span style={{ color: '#64748b', fontSize: '13px' }}>{t('keyImportTextDesc')}</span></span>
+                  <Icon name="keyboard" size="24px" />
+                  <span><strong>{t('keyImportText')}</strong><br /><span style={{ color: 'var(--fg-64748b, #64748b)', fontSize: '13px' }}>{t('keyImportTextDesc')}</span></span>
                 </button>
               </div>
             </>
@@ -224,15 +225,15 @@ export default function KeyImportDialog({ onClose, onImported }) {
             <>
               <p style={{ margin: '0 0 10px' }}>{t('keyImportFound')}</p>
               <dl style={{ display: 'grid', gridTemplateColumns: 'max-content 1fr', gap: '6px 12px', margin: '0 0 12px', fontSize: '13px' }}>
-                <dt style={{ color: '#64748b' }}>{t('paperKeyFingerprint')}</dt>
+                <dt style={{ color: 'var(--fg-64748b, #64748b)' }}>{t('paperKeyFingerprint')}</dt>
                 <dd style={{ margin: 0, fontFamily: 'Consolas, monospace', fontWeight: 700, fontSize: '15px', wordBreak: 'break-all' }}>{key.fingerprint || '?'}</dd>
-                {key.created && (<><dt style={{ color: '#64748b' }}>{t('paperKeyCreated')}</dt><dd style={{ margin: 0 }}>{key.created}</dd></>)}
-                {key.hint && (<><dt style={{ color: '#64748b' }}>{t('keyImportHint')}</dt><dd style={{ margin: 0 }}>{key.hint}</dd></>)}
-                {key.source_path && (<><dt style={{ color: '#64748b' }}>{t(source === 'picture' ? 'keyImportPicture' : 'paperKeyFile')}</dt><dd style={{ margin: 0, wordBreak: 'break-all' }}>{key.source_path}</dd></>)}
+                {key.created && (<><dt style={{ color: 'var(--fg-64748b, #64748b)' }}>{t('paperKeyCreated')}</dt><dd style={{ margin: 0 }}>{key.created}</dd></>)}
+                {key.hint && (<><dt style={{ color: 'var(--fg-64748b, #64748b)' }}>{t('keyImportHint')}</dt><dd style={{ margin: 0 }}>{key.hint}</dd></>)}
+                {key.source_path && (<><dt style={{ color: 'var(--fg-64748b, #64748b)' }}>{t(source === 'picture' ? 'keyImportPicture' : 'paperKeyFile')}</dt><dd style={{ margin: 0, wordBreak: 'break-all' }}>{key.source_path}</dd></>)}
               </dl>
               {!key.passphrase_protected && (
-                <p style={{ margin: '0 0 8px', fontWeight: 600, color: key.checked ? '#1a7f37' : '#a06000' }}>
-                  {key.checked ? `✓ ${t('keyImportIntact')}` : t('keyImportUnchecked')}
+                <p style={{ margin: '0 0 8px', fontWeight: 600, color: key.checked ? 'var(--fg-1a7f37, #1a7f37)' : 'var(--fg-a06000, #a06000)' }}>
+                  {key.checked ? <><Icon name="check" /> {t('keyImportIntact')}</> : t('keyImportUnchecked')}
                 </p>
               )}
               {key.passphrase_protected && !key.checked && (
@@ -248,16 +249,16 @@ export default function KeyImportDialog({ onClose, onImported }) {
                 </>
               )}
               {source === 'picture' && !key.passphrase_protected && (
-                <p style={{ margin: '10px 0 0', fontSize: '13px', background: '#fff4d6', border: '1px solid #e0b84c', padding: '8px 10px', borderRadius: '4px' }}>
+                <p style={{ margin: '10px 0 0', fontSize: '13px', background: 'var(--bg-fff4d6, #fff4d6)', border: '1px solid var(--bd-e0b84c, #e0b84c)', padding: '8px 10px', borderRadius: '4px' }}>
                   {t('keyImportPhotoWarning')}
                 </p>
               )}
             </>
           )}
 
-          {typeof busy === 'string' && <p role="status" style={{ margin: '12px 0 0', fontSize: '13px', color: '#64748b' }}>{busy}…</p>}
+          {typeof busy === 'string' && <p role="status" style={{ margin: '12px 0 0', fontSize: '13px', color: 'var(--fg-64748b, #64748b)' }}>{busy}…</p>}
           {msg && (
-            <p role={msg.ok ? 'status' : 'alert'} style={{ margin: '12px 0 0', fontSize: '13px', fontWeight: 600, wordBreak: 'break-word', color: msg.ok ? '#1a7f37' : '#c62828', background: msg.ok ? '#eef8f0' : '#fdecea', padding: '8px 10px', borderRadius: '4px' }}>
+            <p role={msg.ok ? 'status' : 'alert'} style={{ margin: '12px 0 0', fontSize: '13px', fontWeight: 600, wordBreak: 'break-word', color: msg.ok ? 'var(--fg-1a7f37, #1a7f37)' : 'var(--fg-c62828, #c62828)', background: msg.ok ? 'var(--bg-eef8f0, #eef8f0)' : 'var(--bg-fdecea, #fdecea)', padding: '8px 10px', borderRadius: '4px' }}>
               {msg.text}
             </p>
           )}
@@ -350,15 +351,15 @@ function CameraView({ t, onKey, problemText }) {
   return (
     <>
       <p style={{ margin: '0 0 10px' }}>{t('keyImportCameraHint')}</p>
-      <div style={{ position: 'relative', background: '#111', borderRadius: '6px', overflow: 'hidden', aspectRatio: '16 / 9', display: state === 'failed' ? 'none' : 'block' }}>
+      <div style={{ position: 'relative', background: 'var(--bg-111111, #111)', borderRadius: '6px', overflow: 'hidden', aspectRatio: '16 / 9', display: state === 'failed' ? 'none' : 'block' }}>
         {/* Mirrored, like a mirror: moving the page left moves it left. */}
         <video ref={videoRef} muted playsInline aria-label={t('keyImportCamera')}
           style={{ width: '100%', height: '100%', objectFit: 'contain', transform: 'scaleX(-1)', display: 'block' }} />
-        <div aria-hidden="true" style={{ position: 'absolute', top: '50%', left: '50%', height: '70%', aspectRatio: '1 / 1', transform: 'translate(-50%, -50%)', border: '3px solid rgba(255,255,255,.85)', borderRadius: '8px', boxShadow: '0 0 0 2000px rgba(0,0,0,.25)' }} />
+        <div aria-hidden="true" style={{ position: 'absolute', top: '50%', left: '50%', height: '70%', aspectRatio: '1 / 1', transform: 'translate(-50%, -50%)', border: '3px solid var(--bd-ffffff-a85, rgba(255,255,255,.85))', borderRadius: '8px', boxShadow: '0 0 0 2000px var(--sh-000000-a25, rgba(0,0,0,.25))' }} />
       </div>
-      {state === 'starting' && <p role="status" style={{ margin: '8px 0 0', fontSize: '13px', color: '#64748b' }}>{t('keyImportCameraStarting')}</p>}
+      {state === 'starting' && <p role="status" style={{ margin: '8px 0 0', fontSize: '13px', color: 'var(--fg-64748b, #64748b)' }}>{t('keyImportCameraStarting')}</p>}
       {note && (
-        <p role="alert" style={{ margin: '8px 0 0', fontSize: '13px', fontWeight: 600, color: '#c62828', wordBreak: 'break-word' }}>{note}</p>
+        <p role="alert" style={{ margin: '8px 0 0', fontSize: '13px', fontWeight: 600, color: 'var(--fg-c62828, #c62828)', wordBreak: 'break-word' }}>{note}</p>
       )}
     </>
   )

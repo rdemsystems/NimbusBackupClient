@@ -40,3 +40,41 @@ func TestThemeIsPerUser(t *testing.T) {
 		t.Errorf("bob: preset %q, want the machine-wide red, not alice's choice", got.Preset)
 	}
 }
+
+// The size is Normal until a user chooses Compact, each user has their own,
+// and a size the app does not know is refused, not saved.
+func TestUISizeIsPerUserAndNormalByDefault(t *testing.T) {
+	dir := t.TempDir()
+	user := "alice"
+	old := uiSizeFilePath
+	uiSizeFilePath = func() (string, error) { return filepath.Join(dir, user, "ui-size.json"), nil }
+	t.Cleanup(func() { uiSizeFilePath = old })
+
+	a := &App{config: &Config{}}
+	if got := a.GetUISize(); got != "normal" {
+		t.Fatalf("nothing saved: size %q, want normal", got)
+	}
+	if err := a.SaveUISize("compact"); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.GetUISize(); got != "compact" {
+		t.Errorf("alice: size %q, want compact", got)
+	}
+	if err := a.SaveUISize("huge"); err == nil {
+		t.Error("an unknown size was accepted")
+	}
+	if got := a.GetUISize(); got != "compact" {
+		t.Errorf("after a refused size: %q, want compact kept", got)
+	}
+	user = "bob"
+	if got := a.GetUISize(); got != "normal" {
+		t.Errorf("bob: size %q, want normal, not alice's choice", got)
+	}
+	user = "alice"
+	if err := a.SaveUISize("normal"); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.GetUISize(); got != "normal" {
+		t.Errorf("back to normal: %q", got)
+	}
+}

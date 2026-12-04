@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
 import RadioGroup from './RadioGroup'
+import Icon, { IconText } from './Icon'
 import { askConfirm } from './ConfirmDialog'
 import { WizardSteps, WizardSummary, WizardNav } from './WizardSteps.jsx'
 import { openSteps, clampStep, undeleteReached, rollbackReached } from './stepRules.mjs'
@@ -76,7 +77,7 @@ function NotOpenedNote({ tl, folders, text, style }) {
     : tl('notOpenedHintLinux', 'If it is a network share, open it once in the file manager, then try again.')
   return (
     <div className="info-box" style={{marginBottom: '8px', overflowWrap: 'anywhere', ...style}}>
-      ⚠️ {text.replace('{folders}', folders.join(', '))} {hint}
+      <Icon name="warning" /> {text.replace('{folders}', folders.join(', '))} {hint}
     </div>
   )
 }
@@ -112,10 +113,10 @@ export function SetPicker({ ui, jobs, value, onChange }) {
         ))}
       </select>
       {chosen && (
-        <p style={{fontSize: '13px', color: '#718096', marginTop: '6px', overflowWrap: 'anywhere'}}>{describe(chosen)}</p>
+        <p style={{fontSize: '13px', color: 'var(--fg-718096, #718096)', marginTop: '6px', overflowWrap: 'anywhere'}}>{describe(chosen)}</p>
       )}
       {sets.length === 0 && (
-        <p style={{fontSize: '13px', color: '#718096', marginTop: '6px'}}>
+        <p style={{fontSize: '13px', color: 'var(--fg-718096, #718096)', marginTop: '6px'}}>
           {tl('setPickerNoneAny', 'There are no Backup Sets yet. Create one on the Backup page.')}
         </p>
       )}
@@ -174,10 +175,10 @@ function TreeNode({ ui, node, depth, expanded, toggleExpand, selected, setSelect
       <div style={{display: 'flex', alignItems: 'center', gap: '6px', padding: '3px 0', paddingLeft: depth * 18}}>
         <input ref={boxRef} type="checkbox" checked={n === all.length && all.length > 0} onChange={toggleAll} style={{width: 'auto', margin: 0}} aria-label={node.name} />
         <button type="button" className="tree-toggle" onClick={() => toggleExpand(node.key)} aria-expanded={open}
-          style={{background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontWeight: 600, color: '#2d3748', textAlign: 'left'}}>
-          {open ? '▾' : '▸'} 📁 {node.name}
+          style={{background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontWeight: 600, color: 'var(--fg-2d3748, #2d3748)', textAlign: 'left'}}>
+          <Icon name={open ? 'chevronDown' : 'chevronRight'} size="14px" /> <Icon name="folder" /> {node.name}
         </button>
-        <span style={{fontSize: '12px', color: '#718096'}}>
+        <span style={{fontSize: '12px', color: 'var(--fg-718096, #718096)'}}>
           {tl('undeleteNodeCount', '{n} files, {size}').replace('{n}', node.count.toLocaleString()).replace('{size}', formatBytesDual(node.size))}
         </span>
       </div>
@@ -194,13 +195,13 @@ function TreeNode({ ui, node, depth, expanded, toggleExpand, selected, setSelect
                 <input type="checkbox" checked={selected.has(k)} style={{width: 'auto', margin: 0}}
                   onChange={() => { const next = new Set(selected); if (next.has(k)) next.delete(k); else next.add(k); setSelected(next) }} />
                 <span style={{fontFamily: 'Consolas, monospace', fontSize: '12px'}}>{name}</span>
-                <span style={{fontSize: '12px', color: '#718096'}}>
+                <span style={{fontSize: '12px', color: 'var(--fg-718096, #718096)'}}>
                   {formatBytesDual(f.size)} · {f.goneByUnix
                     ? tl('undeleteGoneBetween', 'deleted between {a} and {b}').replace('{a}', fmtDate(f.snapshotUnix)).replace('{b}', fmtDate(f.goneByUnix))
                     : tl('undeleteGoneSince', 'deleted since {a}').replace('{a}', fmtDate(f.snapshotUnix))}
                 </span>
                 {f.movedTo && (
-                  <span style={{fontSize: '12px', color: '#a06000'}}>
+                  <span style={{fontSize: '12px', color: 'var(--fg-a06000, #a06000)'}}>
                     {tl('undeleteMovedTo', 'probably moved to {path}').replace('{path}', f.movedTo)}
                   </span>
                 )}
@@ -299,7 +300,7 @@ export function UndeletePage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
       ? tl('undeleteConfirmOriginal', 'Put {n} files ({size}) back where they were? Files that exist again at those places are left alone.')
       : tl('undeleteConfirmOther', 'Restore {n} files ({size}) to {path}?').replace('{path}', destPath)
     if (!(await askConfirm({
-      title: tl('dlgUndeleteTitle', 'Restore deleted files?'), icon: '♻️',
+      title: tl('dlgUndeleteTitle', 'Restore deleted files?'),
       message: msg.replace('{n}', chosen.length.toLocaleString()).replace('{size}', formatBytesDual(chosenSize)),
       confirmLabel: tl('dlgRestoreBtn', 'Restore'),
     }))) return
@@ -315,12 +316,12 @@ export function UndeletePage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
 
   const lookBackLabel = { '0': tl('undeleteLatest', 'Latest backup'), '7': tl('undeleteDays7', 'Last 7 days'), '30': tl('undeleteDays30', 'Last 30 days') }[days]
   const setName = ((jobs || []).find(j => j.id === jobId) || {}).name || ''
-  const errorBox = error && <div className="info-box" style={{borderColor: '#e53e3e', color: '#c53030', margin: '0 0 12px'}}>❌ {error}</div>
+  const errorBox = error && <div className="info-box" style={{borderColor: 'var(--bd-e53e3e, #e53e3e)', color: 'var(--fg-c53030, #c53030)', margin: '0 0 12px'}}><Icon name="cross" /> {error}</div>
 
   return (
     <div className="card">
       <h2 style={{marginTop: 0}}>{tl('undeleteTitle', 'Undelete')}</h2>
-      <p style={{marginTop: 0, color: '#4a5568', fontSize: '14px'}}>
+      <p style={{marginTop: 0, color: 'var(--fg-4a5568, #4a5568)', fontSize: '14px'}}>
         {tl('undeleteIntro', 'Finds files that are in a Backup Set\'s backups but no longer on disk, and puts them back. Only folder listings are read; no file is opened.')}
       </p>
       {restoreCard}
@@ -381,14 +382,14 @@ export function UndeletePage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
                 ? tl('undeleteNone', 'Nothing is missing: every file in the checked backups is on disk.')
                 : tl('undeleteFound', '{n} files ({size}) are in the backups but not on disk.').replace('{n}', (scan.files || []).length.toLocaleString()).replace('{size}', formatBytesDual((scan.files || []).reduce((s, f) => s + f.size, 0)))}
             </strong>
-            <span style={{color: '#718096'}}> {scan.snapshotsChecked === 1
+            <span style={{color: 'var(--fg-718096, #718096)'}}> {scan.snapshotsChecked === 1
               ? tl('undeleteChecked1', 'Checked the backup of {a}.').replace('{a}', fmtDate(scan.newestUnix))
               : tl('undeleteCheckedN', 'Checked {n} backups, {a} to {b}.').replace('{n}', scan.snapshotsChecked).replace('{a}', fmtDate(scan.oldestUnix)).replace('{b}', fmtDate(scan.newestUnix))}</span>
           </div>
-          {stale && <div className="info-box" style={{marginBottom: '8px'}}>ℹ️ {tl('undeleteStale', 'These results are from before the last undelete. Find deleted files again to refresh them.')}</div>}
+          {stale && <div className="info-box" style={{marginBottom: '8px'}}><Icon name="info" /> {tl('undeleteStale', 'These results are from before the last undelete. Find deleted files again to refresh them.')}</div>}
           {scan.unknown > 0 && (
             <div className="info-box" style={{marginBottom: '8px'}}>
-              ⚠️ {tl('undeleteUnknown', '{n} files are under folders that could not be read now, so they are not listed:').replace('{n}', scan.unknown)} {(scan.unreadableFolders || []).slice(0, 5).join(', ')}
+              <Icon name="warning" /> {tl('undeleteUnknown', '{n} files are under folders that could not be read now, so they are not listed:').replace('{n}', scan.unknown)} {(scan.unreadableFolders || []).slice(0, 5).join(', ')}
             </div>
           )}
           <NotOpenedNote tl={tl} folders={scan.notOpened} text={tl('undeleteNotOpened', "Couldn't open {folders} as the logged in user, so nothing there was checked.")} />
@@ -399,7 +400,7 @@ export function UndeletePage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
                 <button className="btn btn-secondary" onClick={() => { const next = new Set(selected); visible.forEach(f => next.add(fileKey(f))); setSelected(next) }}>{tl('selectAllShown', 'Select all shown')}</button>
                 <button className="btn btn-secondary" onClick={() => { const next = new Set(selected); visible.forEach(f => next.delete(fileKey(f))); setSelected(next) }}>{tl('selectNoneShown', 'Clear shown')}</button>
               </div>
-              <div style={{maxHeight: '420px', overflow: 'auto', border: '1px solid #e2e8f0', borderRadius: '6px', padding: '8px', background: '#fff'}}>
+              <div style={{maxHeight: '420px', overflow: 'auto', border: '1px solid var(--bd-e2e8f0, #e2e8f0)', borderRadius: '6px', padding: '8px', background: 'var(--bg-ffffff, #fff)'}}>
                 {tree.map(n => (
                   <TreeNode key={n.key} ui={ui} node={n} depth={0} expanded={expanded} toggleExpand={toggleExpand} selected={selected} setSelected={setSelected} />
                 ))}
@@ -448,7 +449,7 @@ export function UndeletePage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
               <dd>{dest === 'original' ? tl('undeleteToOriginal', 'Where they were') : (destPath || '?')}</dd>
             </dl>
           </div>
-          {lastResult && !restoreLoading && <div className={`status ${lastResult.type} visible wiz-result`}>{lastResult.message}</div>}
+          {lastResult && !restoreLoading && <div className={`status ${lastResult.type} visible wiz-result`}><IconText text={lastResult.message} type={lastResult.type} typeIcon /></div>}
           <WizardNav
             back={{ label: tl('wizBack', 'Back'), onClick: () => setStep(2) }}
             extra={lastResult && !restoreLoading && (
@@ -458,7 +459,7 @@ export function UndeletePage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
               <button className="btn btn-primary" onClick={start} disabled={done || chosen.length === 0 || restoreLoading || (dest === 'other' && !destPath)}
                 title={done ? tl('wizCompletedHint', 'Done. Change a choice to run it again.') : undefined}>
                 {done
-                  ? `✓ ${tl('wizCompleted', 'Completed')}`
+                  ? <><Icon name="check" /> {tl('wizCompleted', 'Completed')}</>
                   : tl('undeleteStart', 'Undelete {n} files ({size})').replace('{n}', chosen.length.toLocaleString()).replace('{size}', formatBytesDual(chosenSize))}
               </button>
             )}
@@ -476,14 +477,14 @@ function ItemList({ ui, items, total, live }) {
   const { tl, formatBytesDual } = ui
   if (!items || items.length === 0) return null
   return (
-    <div style={{maxHeight: '240px', overflow: 'auto', fontFamily: 'Consolas, monospace', fontSize: '12px', background: '#fff', border: '1px solid #e2e8f0', borderRadius: '6px', padding: '6px 8px', marginTop: '6px'}}>
+    <div style={{maxHeight: '240px', overflow: 'auto', fontFamily: 'Consolas, monospace', fontSize: '12px', background: 'var(--bg-ffffff, #fff)', border: '1px solid var(--bd-e2e8f0, #e2e8f0)', borderRadius: '6px', padding: '6px 8px', marginTop: '6px'}}>
       {items.map((it, i) => (
         <div key={i} style={{whiteSpace: 'nowrap'}}>
           {it.folder}{it.folder.endsWith('\\') || it.folder.endsWith('/') ? '' : '\\'}{it.path.replace(/\//g, '\\')}
-          <span style={{color: '#718096'}}> · {formatBytesDual(it.size)}{live ? ` (${tl('rollbackNowSize', 'now {size}').replace('{size}', formatBytesDual(it.liveSize))})` : ''}</span>
+          <span style={{color: 'var(--fg-718096, #718096)'}}> · {formatBytesDual(it.size)}{live ? ` (${tl('rollbackNowSize', 'now {size}').replace('{size}', formatBytesDual(it.liveSize))})` : ''}</span>
         </div>
       ))}
-      {total > items.length && <div style={{color: '#718096'}}>{tl('rollbackMore', '... and {n} more').replace('{n}', (total - items.length).toLocaleString())}</div>}
+      {total > items.length && <div style={{color: 'var(--fg-718096, #718096)'}}>{tl('rollbackMore', '... and {n} more').replace('{n}', (total - items.length).toLocaleString())}</div>}
     </div>
   )
 }
@@ -653,14 +654,14 @@ export function RollbackPage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
   }[p] || p)
 
   const setName = ((jobs || []).find(j => j.id === jobId) || {}).name || ''
-  const errorBox = error && <div className="info-box" style={{borderColor: '#e53e3e', color: '#c53030', margin: '0 0 12px'}}>❌ {error}</div>
+  const errorBox = error && <div className="info-box" style={{borderColor: 'var(--bd-e53e3e, #e53e3e)', color: 'var(--fg-c53030, #c53030)', margin: '0 0 12px'}}><Icon name="cross" /> {error}</div>
   const summarySet = [tl('wizStepSet', 'Set'), setName]
   const summaryBackup = [tl('wizStepBackup', 'Backup'), snapUnix ? fmtDate(snapUnix) : '']
 
   return (
     <div className="card">
       <h2 style={{marginTop: 0}}>{tl('rollbackTitle', 'Roll back')}</h2>
-      <p style={{marginTop: 0, color: '#4a5568', fontSize: '14px'}}>
+      <p style={{marginTop: 0, color: 'var(--fg-4a5568, #4a5568)', fontSize: '14px'}}>
         {tl('rollbackIntro', 'Puts a Backup Set\'s folders back as they were at a chosen backup. You see what would change first, and everything it replaces or removes is kept so the roll back can be undone.')}
       </p>
       {restoreCard}
@@ -677,22 +678,22 @@ export function RollbackPage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
       />
 
       {step === 1 && (<>
-      {lastResult && !restoreLoading && <div className={`status ${lastResult.type} visible wiz-result`}>{lastResult.message}</div>}
+      {lastResult && !restoreLoading && <div className={`status ${lastResult.type} visible wiz-result`}><IconText text={lastResult.message} type={lastResult.type} typeIcon /></div>}
       <div className="wiz-panel">
         <h3>{tl('wizWhichFolders', 'Which folders?')}</h3>
         <SetPicker ui={{...ui, idSuffix: 'rollback'}} jobs={jobs} value={jobId} onChange={setJobId} />
         {loadingSnaps && <WaitBar label={tl('rollbackListing', 'Listing the set\'s backups...')} startedAt={loadingSnaps} slowHint={t('listSlowHint') !== 'listSlowHint' ? t('listSlowHint') : ''} />}
         {records.length > 0 && (
-          <div style={{marginTop: '8px', paddingTop: '12px', borderTop: '1px dashed #d5dde8'}}>
+          <div style={{marginTop: '8px', paddingTop: '12px', borderTop: '1px dashed var(--bd-d5dde8, #d5dde8)'}}>
             <h3 style={{margin: '0 0 8px', fontSize: '15px'}}>{tl('rollbackEarlier', 'Earlier roll backs of this set')}</h3>
-            <div style={{border: '1px solid #e2e8f0', borderRadius: '6px', background: '#fff'}}>
+            <div style={{border: '1px solid var(--bd-e2e8f0, #e2e8f0)', borderRadius: '6px', background: 'var(--bg-ffffff, #fff)'}}>
               {records.map((r, i) => (
-                <div key={r.path} style={{display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', padding: '8px 10px', borderTop: i === 0 ? 'none' : '1px solid #edf2f7'}}>
+                <div key={r.path} style={{display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', padding: '8px 10px', borderTop: i === 0 ? 'none' : '1px solid var(--bd-edf2f7, #edf2f7)'}}>
                   <div style={{flex: '1 1 300px', fontSize: '13px'}}>
                     <strong>{new Date(r.created).toLocaleString()}</strong>{' '}
                     {tl('rollbackRecordTo', 'to the backup of {when}').replace('{when}', r.snapshotId ? new Date(r.snapshotId).toLocaleString() : '?')}
                     {' · '}{policyName(r.policy)}{' · '}{r.status}
-                    <div style={{color: '#718096'}}>
+                    <div style={{color: 'var(--fg-718096, #718096)'}}>
                       {tl('rollbackRecordCounts', 'restored {a}, replaced {b}, removed {c}; kept {size}')
                         .replace('{a}', Math.max(0, r.restored - r.moved)).replace('{b}', r.moved).replace('{c}', r.removed).replace('{size}', formatBytesDual(r.bytes))}
                     </div>
@@ -723,7 +724,7 @@ export function RollbackPage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
       <div className="wiz-panel">
         <h3 id="rollback-snap-label">{tl('wizWhichBackup', 'Roll back to which backup?')}</h3>
         {snaps.length === 0 ? (
-          <p style={{fontSize: '13px', color: '#718096'}}>{tl('rollbackNoBackups', 'This set has no backups on its server yet.')}</p>
+          <p style={{fontSize: '13px', color: 'var(--fg-718096, #718096)'}}>{tl('rollbackNoBackups', 'This set has no backups on its server yet.')}</p>
         ) : (
           <>
             {/* The date box picks the newest backup at or before it and
@@ -734,14 +735,14 @@ export function RollbackPage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
               beforeLabel={tl('rollbackAtTime', 'The backup at or before:')} />
             {/* No scroll box of its own: on its own step the page scrolls. */}
             {page.matching === 0 ? (
-              <p style={{fontSize: '13px', color: '#718096'}}>{tl('rollbackNoneBefore', 'There is no backup at or before that time.')}</p>
+              <p style={{fontSize: '13px', color: 'var(--fg-718096, #718096)'}}>{tl('rollbackNoneBefore', 'There is no backup at or before that time.')}</p>
             ) : (
-              <div role="radiogroup" aria-labelledby="rollback-snap-label" style={{marginTop: '8px', border: '1px solid #e2e8f0', borderRadius: '6px', background: '#fff'}}>
+              <div role="radiogroup" aria-labelledby="rollback-snap-label" style={{marginTop: '8px', border: '1px solid var(--bd-e2e8f0, #e2e8f0)', borderRadius: '6px', background: 'var(--bg-ffffff, #fff)'}}>
                 {page.shown.map((s, i) => (
-                  <label key={s.unix} style={{display: 'flex', alignItems: 'center', gap: '8px', padding: '6px 10px', margin: 0, fontWeight: 'normal', cursor: 'pointer', borderTop: i === 0 ? 'none' : '1px solid #edf2f7', background: snapUnix === s.unix ? '#eff6ff' : undefined}}>
+                  <label key={s.unix} style={{display: 'flex', alignItems: 'center', gap: '8px', padding: '6px 10px', margin: 0, fontWeight: 'normal', cursor: 'pointer', borderTop: i === 0 ? 'none' : '1px solid var(--bd-edf2f7, #edf2f7)', background: snapUnix === s.unix ? 'var(--bg-eff6ff, #eff6ff)' : undefined}}>
                     <input type="radio" name="rollback-snap" checked={snapUnix === s.unix} onChange={() => setSnapUnix(s.unix)} style={{width: 'auto', margin: 0}} />
                     <span>{fmtDate(s.unix)}</span>
-                    <span style={{fontSize: '12px', color: '#718096'}}>{formatBytesDual(s.size)}{s.unix === newestUnix ? ' · ' + tl('rollbackNewest', 'newest') : ''}{s.protected ? ' · 🔒' : ''}</span>
+                    <span style={{fontSize: '12px', color: 'var(--fg-718096, #718096)'}}>{formatBytesDual(s.size)}{s.unix === newestUnix ? ' · ' + tl('rollbackNewest', 'newest') : ''}{s.protected ? <>{' · '}<Icon name="lock" /></> : null}</span>
                   </label>
                 ))}
               </div>
@@ -785,26 +786,26 @@ export function RollbackPage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
             <div className="info-box" style={{margin: 0}}>
               <strong>{tl('rollbackMissing', 'Missing now')}</strong><br />
               {tl('rollbackFilesSize', '{n} files, {size}').replace('{n}', preview.missingCount.toLocaleString()).replace('{size}', formatBytesDual(preview.missingBytes))}
-              <div style={{fontSize: '12px', color: '#4a5568'}}>{tl('rollbackMissingHint', 'In the backup, gone from disk: restored')}</div>
+              <div style={{fontSize: '12px', color: 'var(--fg-4a5568, #4a5568)'}}>{tl('rollbackMissingHint', 'In the backup, gone from disk: restored')}</div>
             </div>
             <div className="info-box" style={{margin: 0}}>
               <strong>{tl('rollbackChanged', 'Changed since')}</strong><br />
               {tl('rollbackFilesSize', '{n} files, {size}').replace('{n}', preview.changedCount.toLocaleString()).replace('{size}', formatBytesDual(preview.changedBytes))}
-              <div style={{fontSize: '12px', color: '#4a5568'}}>{tl('rollbackChangedHint', 'Different size or time: replaced by the backup\'s version')}</div>
+              <div style={{fontSize: '12px', color: 'var(--fg-4a5568, #4a5568)'}}>{tl('rollbackChangedHint', 'Different size or time: replaced by the backup\'s version')}</div>
             </div>
             <div className="info-box" style={{margin: 0}}>
               <strong>{tl('rollbackAdded', 'Added since')}</strong><br />
               {tl('rollbackFilesSize', '{n} files, {size}').replace('{n}', preview.newCount.toLocaleString()).replace('{size}', formatBytesDual(preview.newBytes))}
               {preview.newDirCount > 0 ? tl('rollbackPlusFolders', ', {n} folders').replace('{n}', preview.newDirCount.toLocaleString()) : ''}
-              <div style={{fontSize: '12px', color: '#4a5568'}}>{tl('rollbackAddedHint', 'Not in the backup: kept, unless you choose exact')}</div>
+              <div style={{fontSize: '12px', color: 'var(--fg-4a5568, #4a5568)'}}>{tl('rollbackAddedHint', 'Not in the backup: kept, unless you choose exact')}</div>
             </div>
             <div className="info-box" style={{margin: 0}}>
               <strong>{tl('rollbackUnchanged', 'Unchanged')}</strong><br />
               {tl('rollbackFiles', '{n} files').replace('{n}', preview.unchanged.toLocaleString())}
-              <div style={{fontSize: '12px', color: '#4a5568'}}>{tl('rollbackUnchangedHint', 'Left as they are')}</div>
+              <div style={{fontSize: '12px', color: 'var(--fg-4a5568, #4a5568)'}}>{tl('rollbackUnchangedHint', 'Left as they are')}</div>
             </div>
           </div>
-          {preview.unknown > 0 && <div className="info-box" style={{marginTop: '10px'}}>⚠️ {tl('rollbackUnknown', '{n} files are under folders that could not be read now; they are left alone.').replace('{n}', preview.unknown.toLocaleString())}</div>}
+          {preview.unknown > 0 && <div className="info-box" style={{marginTop: '10px'}}><Icon name="warning" /> {tl('rollbackUnknown', '{n} files are under folders that could not be read now; they are left alone.').replace('{n}', preview.unknown.toLocaleString())}</div>}
           <NotOpenedNote tl={tl} folders={preview.notOpened} text={tl('rollbackNotOpened', "Couldn't open {folders} as the logged in user, so it is left alone.")} style={{marginTop: '10px'}} />
           <details style={{marginTop: '10px'}}><summary>{tl('rollbackShowMissing', 'Missing files')} ({preview.missingCount.toLocaleString()})</summary><ItemList ui={ui} items={preview.missing} total={preview.missingCount} /></details>
           <details><summary>{tl('rollbackShowChanged', 'Changed files')} ({preview.changedCount.toLocaleString()})</summary><ItemList ui={ui} items={preview.changed} total={preview.changedCount} live /></details>
@@ -846,7 +847,7 @@ export function RollbackPage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
           {tl('rollbackBackupFirst', 'Back up the set first (keeps today\'s state as a backup too)')}
         </label>
         {backupFirst && isMachineSet && (
-          <div style={{fontSize: '12px', color: '#718096', margin: '2px 0 6px 22px'}}>
+          <div style={{fontSize: '12px', color: 'var(--fg-718096, #718096)', margin: '2px 0 6px 22px'}}>
             {tl('rollbackBackupFirstMachine', 'This set backs up whole disks: the backup first takes about as long as its usual backup.')}
           </div>
         )}
@@ -855,7 +856,7 @@ export function RollbackPage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
           {tl('verifyAfterRestore', 'Verify after restore')}
         </label>
         <div className="info-box" style={{marginTop: '10px', marginBottom: 0}}>
-          ↩️ {tl('wizRollbackSafetyNote', 'Before anything is replaced or removed it is moved to {folder} on the same disk, so Undo on the first step can put it back. While the roll back runs, this set\'s scheduled backups wait.').replace('{folder}', (preview.safetyFolders || []).join(', '))}
+          {tl('wizRollbackSafetyNote', 'Before anything is replaced or removed it is moved to {folder} on the same disk, so Undo on the first step can put it back. While the roll back runs, this set\'s scheduled backups wait.').replace('{folder}', (preview.safetyFolders || []).join(', '))}
         </div>
       </div>
       <WizardNav
@@ -901,16 +902,16 @@ export function ServiceControl({ ui }) {
     <div className="form-group" style={{marginTop: '24px'}}>
       <h3 style={{marginBottom: '8px'}}>{tl('serviceTitle', 'Run as Service')}</h3>
       {!st.supported ? (
-        <p style={{fontSize: '13px', color: '#4a5568'}}>{tl('serviceLinux', 'The background service is for Windows. On Linux, scheduled Backup Sets run while this app is open.')}</p>
+        <p style={{fontSize: '13px', color: 'var(--fg-4a5568, #4a5568)'}}>{tl('serviceLinux', 'The background service is for Windows. On Linux, scheduled Backup Sets run while this app is open.')}</p>
       ) : (
         <>
-          <p style={{fontSize: '13px', color: '#4a5568', marginTop: 0}}>
+          <p style={{fontSize: '13px', color: 'var(--fg-4a5568, #4a5568)', marginTop: 0}}>
             {linux
               ? tl('serviceIntroLinux', 'With the service installed, scheduled Backup Sets run in the background as root, also when nobody is logged in and this app is closed. Without it, they run only while this app is open.')
               : tl('serviceIntro', 'With the service installed, scheduled Backup Sets run in the background as Local System, also when nobody is signed in and this app is closed. Without it, they run only while this app is open.')}
           </p>
           {linux && !st.installed && (
-            <div className="info-box" style={{marginBottom: '8px'}}>ℹ️ {tl('serviceLinuxSettings', "Installing copies your Backup Sets and settings to {dir}, where the service keeps them; only root can open that folder. This app then works on them through the service: connecting asks for an administrator's password. Your own copy is left as it was.").replace('{dir}', st.settingsDir || '/var/lib/salvanza')}</div>
+            <div className="info-box" style={{marginBottom: '8px'}}><Icon name="info" /> {tl('serviceLinuxSettings', "Installing copies your Backup Sets and settings to {dir}, where the service keeps them; only root can open that folder. This app then works on them through the service: connecting asks for an administrator's password. Your own copy is left as it was.").replace('{dir}', st.settingsDir || '/var/lib/salvanza')}</div>
           )}
           <div style={{fontSize: '14px', marginBottom: '8px'}}>
             <strong>{tl('serviceStatusLabel', 'Status:')}</strong>{' '}
@@ -919,23 +920,23 @@ export function ServiceControl({ ui }) {
               : tl('serviceNotInstalled', 'Not installed')}
           </div>
           {st.installed && (
-            <div style={{fontSize: '13px', color: '#4a5568', marginBottom: '8px'}}>
+            <div style={{fontSize: '13px', color: 'var(--fg-4a5568, #4a5568)', marginBottom: '8px'}}>
               {st.serviceMode
-                ? '✅ ' + tl('serviceInUse', 'This app hands backups and schedules to the service.')
+                ? <><Icon name="check" className="tone-success" /> {tl('serviceInUse', 'This app hands backups and schedules to the service.')}</>
                 : tl('serviceNotInUse', 'This app is running the schedules itself.')}
             </div>
           )}
           {st.installed && st.otherExe && (
-            <div className="info-box" style={{marginBottom: '8px'}}>⚠️ {tl('serviceOtherExe', 'The installed service runs {path}, not the copy beside this app.').replace('{path}', st.exePath)}</div>
+            <div className="info-box" style={{marginBottom: '8px'}}><Icon name="warning" /> {tl('serviceOtherExe', 'The installed service runs {path}, not the copy beside this app.').replace('{path}', st.exePath)}</div>
           )}
           {!st.installed && !st.exeAvailable && (
-            <div className="info-box" style={{marginBottom: '8px'}}>ℹ️ {linux
+            <div className="info-box" style={{marginBottom: '8px'}}><Icon name="info" /> {linux
               ? tl('serviceNoExeLinux', '{file} is missing. It comes with the .deb and .rpm packages.').replace('{file}', st.expectedExe)
               : tl('serviceNoExe', '{file} is not in this app\'s folder. It comes in the download; put it beside the app to install the service.').replace('{file}', st.expectedExe)}</div>
           )}
           {!st.isAdmin && (
             <div style={{display: 'flex', gap: '10px', alignItems: 'center', marginBottom: '8px', flexWrap: 'wrap'}}>
-              <span>🔒 {tl('serviceNeedsAdmin', 'Installing, starting, stopping and removing the service need an administrator.')}</span>
+              <span><Icon name="lock" /> {tl('serviceNeedsAdmin', 'Installing, starting, stopping and removing the service need an administrator.')}</span>
               {ui.restartAsAdmin && <button className="btn btn-secondary" onClick={ui.restartAsAdmin}>{tl('jobsPolicyElevateBtn', 'Restart as administrator')}</button>}
             </div>
           )}
@@ -961,8 +962,8 @@ export function ServiceControl({ ui }) {
               }}>{busy === 'remove' ? '…' : tl('serviceRemove', 'Remove')}</button>
             )}
           </div>
-          {st.message && !error && <div className="info-box" style={{marginTop: '10px'}}>⚠️ {st.message}</div>}
-          {error && <div className="info-box" style={{borderColor: '#e53e3e', color: '#c53030', marginTop: '10px'}}>❌ {error}</div>}
+          {st.message && !error && <div className="info-box" style={{marginTop: '10px'}}><Icon name="warning" /> {st.message}</div>}
+          {error && <div className="info-box" style={{borderColor: 'var(--bd-e53e3e, #e53e3e)', color: 'var(--fg-c53030, #c53030)', marginTop: '10px'}}><Icon name="cross" /> {error}</div>}
         </>
       )}
     </div>

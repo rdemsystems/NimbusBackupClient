@@ -3,6 +3,7 @@ import { useTranslation } from '../i18n/i18nContext'
 import { askConfirm, showNotice } from './ConfirmDialog'
 import PaperKeyDialog from './PaperKeyDialog'
 import KeyImportDialog from './KeyImportDialog'
+import Icon from './Icon'
 
 // Wails bindings are resolved by App.jsx on window.go; this component receives
 // them as props so it stays testable/usable when the runtime is absent (the dev
@@ -126,7 +127,7 @@ export default function EncryptionKeyField({
     let message = t(result.already_there ? 'keyImportAlready' : 'keyImportSaved')
       .replace('{path}', () => saved.path).replace('{fp}', () => saved.fingerprint || '?')
     if (saved.passphrase_protected) message += ' ' + t('keyImportSavedProtected')
-    await showNotice({ title: t('keyImportDoneTitle'), icon: '🔑', message })
+    await showNotice({ title: t('keyImportDoneTitle'), icon: 'key', message })
   }
 
   const handleGenerate = async () => {
@@ -136,7 +137,7 @@ export default function EncryptionKeyField({
       let path = await openNew()
       if (!path) return
       if (!(await askConfirm({
-        title: tl('dlgKeyCreateTitle', 'Create an encryption key?'), icon: '🔑',
+        title: tl('dlgKeyCreateTitle', 'Create an encryption key?'), icon: 'key',
         message: t('encryptionKeyConfirm').replace('{path}', path),
         confirmLabel: tl('dlgKeyCreateBtn', 'Create key'),
       }))) return
@@ -145,12 +146,12 @@ export default function EncryptionKeyField({
       // Trust the backend's own view: it only returns a usable key file.
       if (result) setInfo(result)
       await showNotice({
-        title: tl('dlgKeyCreatedTitle', 'Encryption key created'), icon: '🔑',
+        title: tl('dlgKeyCreatedTitle', 'Encryption key created'), icon: 'key',
         message: t('encryptionKeyCreated').replace('{path}', path).replace('{fp}', result?.fingerprint || '?'),
       })
     } catch (err) {
       await showNotice({
-        title: tl('dlgKeyFailedTitle', 'The key could not be created'), icon: '❌',
+        title: tl('dlgKeyFailedTitle', 'The key could not be created'), icon: 'cross',
         message: t('encryptionKeyGenerateFailed').replace('{err}', () => String(err)),
       })
     } finally {
@@ -164,9 +165,9 @@ export default function EncryptionKeyField({
     try {
       const r = await restrict(value || '')
       if (r) setInfo(r)
-      await showNotice({ title: t('encryptionKeyRestrict'), icon: '🔒', message: r && r.open_to_others ? t('encryptionKeyOpenToOthers') : t('encryptionKeyRestricted') })
+      await showNotice({ title: t('encryptionKeyRestrict'), icon: 'lock', message: r && r.open_to_others ? t('encryptionKeyOpenToOthers') : t('encryptionKeyRestricted') })
     } catch (err) {
-      await showNotice({ title: t('encryptionKeyRestrict'), icon: '❌', message: t('encryptionKeyRestrictFailed').replace('{err}', () => String(err)) })
+      await showNotice({ title: t('encryptionKeyRestrict'), icon: 'cross', message: t('encryptionKeyRestrictFailed').replace('{err}', () => String(err)) })
     } finally {
       setBusy(false)
     }
@@ -177,9 +178,9 @@ export default function EncryptionKeyField({
     setBusy(true)
     try {
       const dest = await saveCopy(value || '')
-      if (dest) await showNotice({ title: t('encryptionKeySaveCopy'), icon: '🔑', message: t('encryptionKeyCopySaved').replace('{path}', dest) })
+      if (dest) await showNotice({ title: t('encryptionKeySaveCopy'), icon: 'key', message: t('encryptionKeyCopySaved').replace('{path}', dest) })
     } catch (err) {
-      await showNotice({ title: t('encryptionKeySaveCopy'), icon: '❌', message: t('encryptionKeyCopyFailed').replace('{err}', () => String(err)) })
+      await showNotice({ title: t('encryptionKeySaveCopy'), icon: 'cross', message: t('encryptionKeyCopyFailed').replace('{err}', () => String(err)) })
     } finally {
       setBusy(false)
     }
@@ -191,7 +192,7 @@ export default function EncryptionKeyField({
     try {
       setPaperKey(await paper(value || ''))
     } catch (err) {
-      await showNotice({ title: t('paperKeyTitle'), icon: '❌', message: String(err) })
+      await showNotice({ title: t('paperKeyTitle'), icon: 'cross', message: String(err) })
     } finally {
       setBusy(false)
     }
@@ -230,21 +231,21 @@ export default function EncryptionKeyField({
       </div>
 
       <div style={{ marginTop: '6px', fontSize: '12px', lineHeight: '1.4' }}>
-        <div style={{ color: '#666' }}>{t('encryptionKeyHint')}</div>
-        {!(value || '') && <div style={{ color: '#a06000' }}>{t('encryptionKeyUnset')}</div>}
+        <div style={{ color: 'var(--fg-666666, #666)' }}>{t('encryptionKeyHint')}</div>
+        {!(value || '') && <div style={{ color: 'var(--fg-a06000, #a06000)' }}>{t('encryptionKeyUnset')}</div>}
         {info && info.usable && info.fingerprint && (
-          <div style={{ color: '#1a7f37', wordBreak: 'break-all' }}>
+          <div style={{ color: 'var(--fg-1a7f37, #1a7f37)', wordBreak: 'break-all' }}>
             {t('encryptionKeyOk').replace('{fp}', info.fingerprint)}
           </div>
         )}
         {reason && (
-          <div style={{ color: '#c62828', wordBreak: 'break-word' }}>{reason}</div>
+          <div style={{ color: 'var(--fg-c62828, #c62828)', wordBreak: 'break-word' }}>{reason}</div>
         )}
         {info && info.open_to_others && (
-          <div style={{ color: '#c62828', marginTop: '4px', display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-            <span>⚠️ {t('encryptionKeyOpenToOthers')}</span>
+          <div style={{ color: 'var(--fg-c62828, #c62828)', marginTop: '4px', display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+            <span><Icon name="warning" /> {t('encryptionKeyOpenToOthers')}</span>
             <button type="button" className="btn btn-secondary" style={{ margin: 0, padding: '4px 10px', fontSize: '12px' }} onClick={handleRestrict} disabled={!restrict || busy}>
-              🔒 {t('encryptionKeyRestrict')}
+              <Icon name="lock" /> {t('encryptionKeyRestrict')}
             </button>
           </div>
         )}
@@ -253,13 +254,13 @@ export default function EncryptionKeyField({
       {haveKey && (
         <div style={{ marginTop: '10px', fontSize: '13px' }}>
           <div style={{ fontWeight: 600, marginBottom: '4px' }}>{t('encryptionKeyBackupTitle')}</div>
-          <div style={{ color: '#666', fontSize: '12px', marginBottom: '6px' }}>{t('encryptionKeyBackupIntro')}</div>
+          <div style={{ color: 'var(--fg-666666, #666)', fontSize: '12px', marginBottom: '6px' }}>{t('encryptionKeyBackupIntro')}</div>
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
             <button type="button" className="btn btn-secondary" style={{ margin: 0, padding: '6px 12px' }} onClick={handleSaveCopy} disabled={!saveCopy || busy}>
-              💾 {t('encryptionKeySaveCopy')}
+              <Icon name="save" /> {t('encryptionKeySaveCopy')}
             </button>
             <button type="button" className="btn btn-secondary" style={{ margin: 0, padding: '6px 12px' }} onClick={handlePaper} disabled={!paper || busy}>
-              🖨️ {t('encryptionKeyPaper')}
+              <Icon name="print" /> {t('encryptionKeyPaper')}
             </button>
           </div>
         </div>
@@ -270,7 +271,7 @@ export default function EncryptionKeyField({
       {info && info.passphrase_protected && (
         <div style={{ marginTop: '10px', fontSize: '13px' }}>
           <div style={{ fontWeight: 600, marginBottom: '4px' }}>{t('encryptionPassphraseTitle')}</div>
-          <div style={{ color: '#666', fontSize: '12px', marginBottom: '6px' }}>{t('encryptionPassphraseIntro')}</div>
+          <div style={{ color: 'var(--fg-666666, #666)', fontSize: '12px', marginBottom: '6px' }}>{t('encryptionPassphraseIntro')}</div>
           <label style={{ display: 'flex', gap: '6px', alignItems: 'flex-start', marginBottom: '4px', fontWeight: 'normal' }}>
             <input
               type="radio"
@@ -292,7 +293,7 @@ export default function EncryptionKeyField({
             <span>{t('encryptionPassphraseRemember')}</span>
           </label>
           {mode === 'ask' && (
-            <div style={{ color: '#a06000', fontSize: '12px' }}>{t('encryptionPassphraseAskNote')}</div>
+            <div style={{ color: 'var(--fg-a06000, #a06000)', fontSize: '12px' }}>{t('encryptionPassphraseAskNote')}</div>
           )}
           {mode === 'remember' && (
             <div style={{ marginTop: '6px' }}>
@@ -313,11 +314,11 @@ export default function EncryptionKeyField({
                 </button>
               </div>
               {verifyMsg && (
-                <div style={{ color: verifyMsg.ok ? '#1a7f37' : '#c62828', fontSize: '13px', fontWeight: 600, marginTop: '6px', wordBreak: 'break-word' }}>
+                <div style={{ color: verifyMsg.ok ? 'var(--fg-1a7f37, #1a7f37)' : 'var(--fg-c62828, #c62828)', fontSize: '13px', fontWeight: 600, marginTop: '6px', wordBreak: 'break-word' }}>
                   {verifyMsg.text}
                 </div>
               )}
-              <div style={{ color: '#a06000', fontSize: '12px', marginTop: '4px' }}>{t('encryptionPassphraseRememberNote')}</div>
+              <div style={{ color: 'var(--fg-a06000, #a06000)', fontSize: '12px', marginTop: '4px' }}>{t('encryptionPassphraseRememberNote')}</div>
             </div>
           )}
         </div>

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from '../i18n/i18nContext'
+import Icon, { ICON_NAMES, splitSymbol } from './Icon'
 
 // In-app replacement for window.confirm and window.alert, which WebView2
 // shows as a bare system box titled "wails.localhost". Mount <ConfirmHost />
@@ -74,7 +75,10 @@ export default function ConfirmHost() {
   const danger = !!req.danger
   const cancelFirst = danger || !!req.focusCancel
   const headerBg = danger ? '#c53030' : 'var(--accent)'
-  const icon = req.icon || (danger ? '⚠️' : isNotice ? 'ℹ️' : '❓')
+  // req.icon is an icon's name ('key', 'lock', 'user'); an emoji from an
+  // older caller is turned into its icon.
+  const icon = (ICON_NAMES.includes(req.icon) ? req.icon : splitSymbol(req.icon || '').icon) ||
+    (danger ? 'warning' : isNotice ? 'info' : 'question')
   const title = req.title || (isNotice ? tl('noticeTitle', 'Information') : tl('confirmTitle', 'Please confirm'))
   const okLabel = req.confirmLabel || (isNotice ? tl('prefsOK', 'OK') : tl('confirmContinue', 'Continue'))
   const cancelLabel = req.cancelLabel || tl('cancel', 'Cancel')
@@ -94,7 +98,7 @@ export default function ConfirmHost() {
   return (
     <div
       style={{
-        position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)',
+        position: 'fixed', inset: 0, background: 'var(--bg-000000-a50, rgba(0,0,0,0.5))',
         display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1300, padding: '16px',
       }}
       onMouseDown={(e) => { if (e.target === e.currentTarget) answer(isNotice ? undefined : false) }}
@@ -107,30 +111,30 @@ export default function ConfirmHost() {
         aria-labelledby="confirm-dialog-title"
         aria-describedby="confirm-dialog-body"
         style={{
-          maxWidth: '520px', width: '100%', background: '#fff', borderRadius: '8px',
-          overflow: 'hidden', boxShadow: '0 12px 44px rgba(0,0,0,.35)',
+          maxWidth: '520px', width: '100%', background: 'var(--bg-ffffff, #fff)', borderRadius: '8px',
+          overflow: 'hidden', boxShadow: '0 12px 44px var(--sh-000000-a35, rgba(0,0,0,.35))',
         }}
       >
         <div
           id="confirm-dialog-title"
           style={{
-            background: headerBg, color: '#fff', padding: '12px 18px',
+            background: headerBg, color: 'var(--fg-ffffff, #fff)', padding: '12px 18px',
             fontSize: '16px', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '10px',
           }}
         >
-          <span aria-hidden="true">{icon}</span>
+          <Icon name={icon} size="20px" />
           <span>{title}</span>
         </div>
         <div
           id="confirm-dialog-body"
-          style={{ padding: '18px', color: '#2d3748', lineHeight: 1.55, fontSize: '14px', whiteSpace: 'pre-line', overflowWrap: 'anywhere', maxHeight: '60vh', overflowY: 'auto' }}
+          style={{ padding: '18px', color: 'var(--fg-2d3748, #2d3748)', lineHeight: 1.55, fontSize: '14px', whiteSpace: 'pre-line', overflowWrap: 'anywhere', maxHeight: '60vh', overflowY: 'auto' }}
         >
           {req.message}
           {req.details && req.details.length > 0 && (
             <dl style={{ display: 'grid', gridTemplateColumns: 'max-content 1fr', gap: '4px 14px', margin: '12px 0 0', fontSize: '13px' }}>
               {req.details.map(([k, v]) => (
                 <div key={k} style={{ display: 'contents' }}>
-                  <dt style={{ color: '#64748b' }}>{k}</dt>
+                  <dt style={{ color: 'var(--fg-64748b, #64748b)' }}>{k}</dt>
                   <dd style={{ margin: 0, fontWeight: 500 }}>{v}</dd>
                 </div>
               ))}
@@ -150,7 +154,7 @@ export default function ConfirmHost() {
           )}
           <button
             className="btn"
-            style={{ margin: 0, ...(danger ? { background: '#c53030' } : {}) }}
+            style={{ margin: 0, ...(danger ? { background: 'var(--bg-c53030, #c53030)' } : {}) }}
             onClick={() => answer(isNotice ? undefined : true)}
             data-autofocus={cancelFirst ? undefined : true}
           >

@@ -205,12 +205,12 @@ export default function DirectoryTree({ roots, excludes, onChange }) {
   }
 
   return (
-    <div style={{ border: '1px solid #d0d0d0', borderRadius: 4, overflow: 'hidden' }}>
+    <div style={{ border: '1px solid var(--bd-d0d0d0, #d0d0d0)', borderRadius: 4, overflow: 'hidden' }}>
       {topLevelDirs.length > 0 && (
         <label style={{
           display: 'flex', alignItems: 'center', gap: '8px', padding: '6px 10px',
-          backgroundColor: '#f0f0f0', borderBottom: '1px solid #d0d0d0', fontWeight: 600,
-          fontSize: '13px', color: '#555', cursor: 'pointer',
+          backgroundColor: 'var(--bg-f0f0f0, #f0f0f0)', borderBottom: '1px solid var(--bd-d0d0d0, #d0d0d0)', fontWeight: 600,
+          fontSize: '13px', color: 'var(--fg-555555, #555)', cursor: 'pointer',
         }}>
           <input ref={selectAllRef} type="checkbox" checked={allChecked} onChange={handleSelectAll} />
           {t('selectAllEntries')}
@@ -222,7 +222,7 @@ export default function DirectoryTree({ roots, excludes, onChange }) {
             <Spinner size="tiny" label={t('dirTreeLoadingDrives')} />
           </div>
         )}
-        {rootEntries === 'error' && <div style={{ padding: 12, color: '#b91c1c' }}>{t('dirTreeDrivesError')}</div>}
+        {rootEntries === 'error' && <div style={{ padding: 12, color: 'var(--fg-b91c1c, #b91c1c)' }}>{t('dirTreeDrivesError')}</div>}
         {treeRoots.length > 0 && (
           <Tree
             aria-label={t('dirTreeAria')}

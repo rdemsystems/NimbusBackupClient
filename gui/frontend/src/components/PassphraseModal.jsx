@@ -56,7 +56,7 @@ export default function PassphraseModal({ EventsOn }) {
   return (
     <div
       style={{
-        position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)',
+        position: 'fixed', inset: 0, background: 'var(--bg-000000-a45, rgba(0,0,0,0.45))',
         display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100,
       }}
     >
@@ -66,8 +66,8 @@ export default function PassphraseModal({ EventsOn }) {
         onSubmit={(e) => { e.preventDefault(); if (!busy && passphrase) submit(false) }}
       >
         <h3 style={{ marginTop: 0 }}>{t('encryptionPromptTitle')}</h3>
-        <p style={{ color: '#4a5568', lineHeight: 1.5, marginTop: 0 }}>{t('encryptionPromptBody')}</p>
-        <div style={{ fontSize: '12px', color: '#666', wordBreak: 'break-all', marginBottom: '10px' }}>
+        <p style={{ color: 'var(--fg-4a5568, #4a5568)', lineHeight: 1.5, marginTop: 0 }}>{t('encryptionPromptBody')}</p>
+        <div style={{ fontSize: '12px', color: 'var(--fg-666666, #666)', wordBreak: 'break-all', marginBottom: '10px' }}>
           <div>{req.path}</div>
           {req.fingerprint && <div>{t('encryptionPromptFingerprint').replace('{fp}', req.fingerprint)}</div>}
         </div>
@@ -84,7 +84,7 @@ export default function PassphraseModal({ EventsOn }) {
           />
         </div>
         {error && (
-          <div style={{ color: '#c62828', fontSize: '13px', marginTop: '8px', wordBreak: 'break-word' }}>{error}</div>
+          <div style={{ color: 'var(--fg-c62828, #c62828)', fontSize: '13px', marginTop: '8px', wordBreak: 'break-word' }}>{error}</div>
         )}
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '16px' }}>
           <button type="button" className="btn btn-secondary" onClick={() => submit(true)} disabled={busy} style={{ margin: 0 }}>

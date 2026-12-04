@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import Icon from './Icon'
 
 // View Full Logs: the log files the app and the background service write,
 // newest first, and the one picked, a page at a time (the end of it, or the
@@ -107,31 +108,31 @@ export default function LogsPage({ t, language, active, request, onOpenFolder, o
   // As Reports shows times: the computer's own format.
   const when = (f) => new Date(f.kind === 'run' && f.started ? f.started : f.modified).toLocaleString()
   const selFile = sel && files.find(f => f.folder === sel.folder && f.name === sel.name)
-  const lineStyle = (s) => /\[ERROR\]|FAILED|Failed|failed|Cannot |CRITICAL|panic/.test(s) ? { color: '#c0392b' }
-    : /WARNING|⚠️|Skipped|skipped/.test(s) ? { color: '#a06000' } : undefined
+  const lineStyle = (s) => /\[ERROR\]|FAILED|Failed|failed|Cannot |CRITICAL|panic/.test(s) ? { color: 'var(--fg-c0392b, #c0392b)' }
+    : /WARNING|⚠️|Skipped|skipped/.test(s) ? { color: 'var(--fg-a06000, #a06000)' } : undefined
 
   return (
     <div>
       <h2>{t('logsTitle')}</h2>
       {serviceLogs && serviceLogs.state === 'locked' && !serviceLogs.listed && (
         <div className="info-box" style={{ marginBottom: '8px' }}>
-          ℹ️ {serviceLockedNote}
+          <Icon name="info" /> {serviceLockedNote}
           {onOpenServiceFolder && <> <button className="btn btn-secondary" onClick={onOpenServiceFolder}>{serviceFolderLabel}</button></>}
         </div>
       )}
       {files.length === 0 ? (
-        <p style={{ color: '#718096' }}>{t('logsNone')}</p>
+        <p style={{ color: 'var(--fg-718096, #718096)' }}>{t('logsNone')}</p>
       ) : (
         <div style={{ display: 'flex', gap: '16px', alignItems: 'flex-start' }}>
-          <div style={{ flex: '0 0 280px', border: '1px solid #e2e8f0', borderRadius: '8px', overflow: 'hidden' }}>
+          <div style={{ flex: '0 0 280px', border: '1px solid var(--bd-e2e8f0, #e2e8f0)', borderRadius: '8px', overflow: 'hidden' }}>
             <div style={{ maxHeight: '620px', overflowY: 'auto' }}>
               {files.map((f, i) => {
                 const on = sel && sel.folder === f.folder && sel.name === f.name
                 return (
                   <div key={`${f.folder}/${f.name}`} onClick={() => pick(f)} title={f.name}
-                    style={{ padding: '9px 12px', cursor: 'pointer', borderTop: i === 0 ? 'none' : '1px solid #e2e8f0', backgroundColor: on ? '#eff6ff' : '#fff' }}>
+                    style={{ padding: '9px 12px', cursor: 'pointer', borderTop: i === 0 ? 'none' : '1px solid var(--bd-e2e8f0, #e2e8f0)', backgroundColor: on ? 'var(--bg-eff6ff, #eff6ff)' : 'var(--bg-ffffff, #fff)' }}>
                     <div style={{ fontSize: '13px', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label(f)}</div>
-                    <div style={{ fontSize: '12px', color: '#718096' }}>{when(f)} · {formatBytes(f.size)}{f.compressed ? ' (gz)' : ''}</div>
+                    <div style={{ fontSize: '12px', color: 'var(--fg-718096, #718096)' }}>{when(f)} · {formatBytes(f.size)}{f.compressed ? ' (gz)' : ''}</div>
                   </div>
                 )
               })}
@@ -152,10 +153,10 @@ export default function LogsPage({ t, language, active, request, onOpenFolder, o
               {onOpenServiceFolder && serviceLogs && serviceLogs.state !== 'none' && !(serviceLogs.state === 'locked' && !serviceLogs.listed) &&
                 <button className="btn btn-secondary" title={serviceFolderTip || undefined} onClick={onOpenServiceFolder}>{serviceFolderLabel}</button>}
             </div>
-            {notice && <div className="info-box" style={{ marginBottom: '8px' }}>ℹ️ {notice}</div>}
-            {err && <div className="status error visible" style={{ marginBottom: '8px' }}>❌ {err}</div>}
+            {notice && <div className="info-box" style={{ marginBottom: '8px' }}><Icon name="info" /> {notice}</div>}
+            {err && <div className="status error visible" style={{ marginBottom: '8px' }}><Icon name="cross" /> {err}</div>}
             {selFile && (
-              <div style={{ fontSize: '12px', color: '#718096', marginBottom: '6px' }}>
+              <div style={{ fontSize: '12px', color: 'var(--fg-718096, #718096)', marginBottom: '6px' }}>
                 {selFile.name}
                 {view && <> · {t('logsShowing', { shown: view.lines.length.toLocaleString(language), total: view.matching.toLocaleString(language) })}</>}
                 {loading && <> · {t('logsLoading')}</>}
@@ -166,14 +167,14 @@ export default function LogsPage({ t, language, active, request, onOpenFolder, o
                 {t('logsShowMore')}
               </button>
             )}
-            <div ref={boxRef} style={{ height: '560px', overflow: 'auto', border: '1px solid #e2e8f0', borderRadius: '6px', backgroundColor: '#fbfbfc', padding: '8px', fontFamily: 'Consolas, "DejaVu Sans Mono", monospace', fontSize: '12px', lineHeight: 1.45 }}>
+            <div ref={boxRef} style={{ height: '560px', overflow: 'auto', border: '1px solid var(--bd-e2e8f0, #e2e8f0)', borderRadius: '6px', backgroundColor: 'var(--bg-fbfbfc, #fbfbfc)', padding: '8px', fontFamily: 'Consolas, "DejaVu Sans Mono", monospace', fontSize: '12px', lineHeight: 1.45 }}>
               {view && view.lines.map((s, i) => (
                 <div key={i} ref={i === view.focus ? focusRef : null}
-                  style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all', ...(i === view.focus ? { backgroundColor: '#fff3bf' } : {}), ...lineStyle(s) }}>
+                  style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all', ...(i === view.focus ? { backgroundColor: 'var(--bg-fff3bf, #fff3bf)' } : {}), ...lineStyle(s) }}>
                   {s}
                 </div>
               ))}
-              {view && view.lines.length === 0 && <span style={{ color: '#718096' }}>{t('logsNoLines')}</span>}
+              {view && view.lines.length === 0 && <span style={{ color: 'var(--fg-718096, #718096)' }}>{t('logsNoLines')}</span>}
             </div>
           </div>
         </div>

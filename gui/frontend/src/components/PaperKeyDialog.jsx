@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from '../i18n/i18nContext'
+import Icon from './Icon'
 
 // PaperKeyDialog shows an encryption key laid out for printing (from the
 // backend's EncryptionPaperKey): fingerprint, the key file's text and a QR
@@ -111,39 +112,39 @@ export default function PaperKeyDialog({ paperKey, onClose }) {
   const pk = paperKey
   return (
     <div
-      style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1250, padding: '16px' }}
+      style={{ position: 'fixed', inset: 0, background: 'var(--bg-000000-a50, rgba(0,0,0,0.5))', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1250, padding: '16px' }}
       onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}
       onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); onClose() } }}
     >
       <div role="dialog" aria-modal="true" aria-labelledby="paper-key-title"
-        style={{ maxWidth: '640px', width: '100%', background: '#fff', borderRadius: '8px', overflow: 'hidden', boxShadow: '0 12px 44px rgba(0,0,0,.35)' }}>
-        <div id="paper-key-title" style={{ background: 'var(--accent)', color: '#fff', padding: '12px 18px', fontSize: '16px', fontWeight: 600, display: 'flex', gap: '10px' }}>
-          <span aria-hidden="true">🔑</span><span>{t('paperKeyTitle')}</span>
+        style={{ maxWidth: '640px', width: '100%', background: 'var(--bg-ffffff, #fff)', borderRadius: '8px', overflow: 'hidden', boxShadow: '0 12px 44px var(--sh-000000-a35, rgba(0,0,0,.35))' }}>
+        <div id="paper-key-title" style={{ background: 'var(--accent)', color: 'var(--fg-ffffff, #fff)', padding: '12px 18px', fontSize: '16px', fontWeight: 600, display: 'flex', gap: '10px' }}>
+          <Icon name="key" size="20px" /><span>{t('paperKeyTitle')}</span>
         </div>
-        <div style={{ padding: '18px', color: '#2d3748', fontSize: '14px', lineHeight: 1.5, maxHeight: '65vh', overflowY: 'auto' }}>
+        <div style={{ padding: '18px', color: 'var(--fg-2d3748, #2d3748)', fontSize: '14px', lineHeight: 1.5, maxHeight: '65vh', overflowY: 'auto' }}>
           <p style={{ margin: '0 0 8px' }}>{t('paperKeyIntro')}</p>
-          <p style={{ margin: '0 0 12px', fontWeight: 600, color: pk.passphrase_protected ? '#2d3748' : '#c62828' }}>
+          <p style={{ margin: '0 0 12px', fontWeight: 600, color: pk.passphrase_protected ? 'var(--fg-2d3748, #2d3748)' : 'var(--fg-c62828, #c62828)' }}>
             {pk.passphrase_protected ? t('paperKeyProtected') : t('paperKeyUnprotected')}
           </p>
           <div style={{ display: 'flex', gap: '16px', alignItems: 'flex-start', flexWrap: 'wrap' }}>
-            <img alt="QR" src={`data:image/png;base64,${pk.qr_png}`} style={{ width: '180px', height: '180px', imageRendering: 'pixelated', border: '1px solid #e2e8f0' }} />
+            <img alt="QR" src={`data:image/png;base64,${pk.qr_png}`} style={{ width: '180px', height: '180px', imageRendering: 'pixelated', border: '1px solid var(--bd-e2e8f0, #e2e8f0)' }} />
             <dl style={{ display: 'grid', gridTemplateColumns: 'max-content 1fr', gap: '4px 12px', margin: 0, fontSize: '13px', flex: '1 1 240px', minWidth: 0 }}>
-              <dt style={{ color: '#64748b' }}>{t('paperKeyFingerprint')}</dt>
+              <dt style={{ color: 'var(--fg-64748b, #64748b)' }}>{t('paperKeyFingerprint')}</dt>
               <dd style={{ margin: 0, fontFamily: 'Consolas, monospace', fontWeight: 600, wordBreak: 'break-all' }}>{pk.fingerprint}</dd>
-              {pk.created && (<><dt style={{ color: '#64748b' }}>{t('paperKeyCreated')}</dt><dd style={{ margin: 0 }}>{pk.created}</dd></>)}
-              <dt style={{ color: '#64748b' }}>{t('paperKeyFile')}</dt>
+              {pk.created && (<><dt style={{ color: 'var(--fg-64748b, #64748b)' }}>{t('paperKeyCreated')}</dt><dd style={{ margin: 0 }}>{pk.created}</dd></>)}
+              <dt style={{ color: 'var(--fg-64748b, #64748b)' }}>{t('paperKeyFile')}</dt>
               <dd style={{ margin: 0, wordBreak: 'break-all' }}>{pk.path}</dd>
             </dl>
           </div>
           {browserMsg && (
-            <p role="status" style={{ margin: '12px 0 0', fontSize: '13px', color: browserMsg.ok ? '#2d3748' : '#c62828', background: browserMsg.ok ? '#f1f5f9' : '#fdecea', padding: '8px 10px', borderRadius: '4px' }}>
+            <p role="status" style={{ margin: '12px 0 0', fontSize: '13px', color: browserMsg.ok ? 'var(--fg-2d3748, #2d3748)' : 'var(--fg-c62828, #c62828)', background: browserMsg.ok ? 'var(--bg-f1f5f9, #f1f5f9)' : 'var(--bg-fdecea, #fdecea)', padding: '8px 10px', borderRadius: '4px' }}>
               {browserMsg.text}
             </p>
           )}
         </div>
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', padding: '0 18px 18px', flexWrap: 'wrap' }}>
           <button ref={closeRef} type="button" className="btn btn-secondary" style={{ margin: 0 }} onClick={onClose}>{t('paperKeyClose')}</button>
-          <button type="button" className="btn" style={{ margin: 0 }} onClick={handlePrint} disabled={busy}>🖨️ {t('paperKeyPrint')}</button>
+          <button type="button" className="btn" style={{ margin: 0 }} onClick={handlePrint} disabled={busy}><Icon name="print" /> {t('paperKeyPrint')}</button>
         </div>
       </div>
     </div>

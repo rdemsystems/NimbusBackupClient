@@ -1,12 +1,13 @@
 import { useTranslation } from '../i18n/i18nContext'
 import { useState } from 'react'
+import Icon from './Icon'
 
 // Flags are bundled SVG images: Windows ships no flag emoji glyphs, so the
 // emoji rendered as bare two-letter codes there while Linux showed flags.
 const flagUrls = import.meta.glob('../assets/flags/*.svg', { eager: true, query: '?url', import: 'default' })
 const Flag = ({ code }) => (
   <img src={flagUrls[`../assets/flags/${code}.svg`]} alt="" width="20" height="15"
-    style={{ borderRadius: '2px', boxShadow: '0 0 0 1px rgba(0,0,0,0.15)', flexShrink: 0 }} />
+    style={{ borderRadius: '2px', boxShadow: '0 0 0 1px var(--sh-000000-a15, rgba(0,0,0,0.15))', flexShrink: 0 }} />
 )
 
 function LanguageSwitcher() {
@@ -58,18 +59,18 @@ function LanguageSwitcher() {
       alignItems: 'center',
       gap: '8px',
       padding: '8px 16px',
-      border: '1px solid #ddd',
+      border: '1px solid var(--bd-dddddd, #ddd)',
       borderRadius: '8px',
-      backgroundColor: '#f8f9fa',
+      backgroundColor: 'var(--bg-f8f9fa, #f8f9fa)',
       cursor: 'pointer',
       fontWeight: '500',
-      color: '#4a5568',
+      color: 'var(--fg-4a5568, #4a5568)',
       transition: 'all 0.2s'
     }}
     >
     <Flag code={currentLanguage.flag} />
     <span>{currentLanguage.name}</span>
-    <span>{isOpen ? '▲' : '▼'}</span>
+    <Icon name={isOpen ? 'chevronUp' : 'chevronDown'} size="14px" />
     </button>
 
     {isOpen && (
@@ -84,10 +85,10 @@ function LanguageSwitcher() {
         width: '210px',
         maxHeight: '70vh',
         overflowY: 'auto',
-        backgroundColor: 'white',
-        border: '1px solid #ddd',
+        backgroundColor: 'var(--bg-ffffff, white)',
+        border: '1px solid var(--bd-dddddd, #ddd)',
         borderRadius: '8px',
-        boxShadow: '0 2px 10px rgba(0,0,0,0.1)',
+        boxShadow: '0 2px 10px var(--sh-000000-a10, rgba(0,0,0,0.1))',
                 zIndex: 100,
                 marginTop: '4px'
       }}>
@@ -105,7 +106,7 @@ function LanguageSwitcher() {
           backgroundColor: 'transparent',
           cursor: 'pointer',
           textAlign: 'left',
-          color: language === lang.code ? 'var(--accent)' : '#4a5568',
+          color: language === lang.code ? 'var(--accent-text)' : 'var(--fg-4a5568, #4a5568)',
           fontWeight: language === lang.code ? 'bold' : 'normal',
           transition: 'all 0.2s'
         }}
