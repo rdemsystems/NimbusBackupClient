@@ -245,7 +245,7 @@ $(CLONEZILLA_PBSNBD): $(shell find nbd -name '*.go' -o -name go.mod -o -name go.
 
 # The command line, static like pbsnbd: the backup wizard runs its
 # backup-disk, and both wizards its server-details.
-$(CLONEZILLA_CLI): $(shell find cli clientcommon directorybackup machinebackup machinebackuplib pbscommon snapshot nbd tui gui/api pkg/retry pkg/security -name '*.go' -o -name go.mod -o -name go.sum 2>/dev/null)
+$(CLONEZILLA_CLI): $(shell find cli clientcommon directorybackup machinebackup machinebackuplib pbscommon snapshot nbd tui gui/api gui/imagefs pkg/retry pkg/security -name '*.go' -o -name go.mod -o -name go.sum 2>/dev/null)
 	@echo "🔨 Building salvanza-cli (static linux/$(CLONEZILLA_GOARCH))..."
 	@mkdir -p $(CLONEZILLA_CACHE)
 	cd cli && GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=$(CLONEZILLA_GOARCH) go build -trimpath -ldflags="-s -w -X main.version=$(VERSION)" \
@@ -304,7 +304,7 @@ gui-dev:
 # pkg/security are standalone modules and MUST be built with GOWORK=off,
 # otherwise the go tool refuses to run ("directory prefix . does not contain
 # modules listed in go.work").
-WORKSPACE_MODULES  := pbscommon clientcommon machinebackuplib machinebackup snapshot nbd gui gui/api cli tui
+WORKSPACE_MODULES  := pbscommon clientcommon machinebackuplib machinebackup snapshot nbd gui gui/api gui/imagefs cli tui
 STANDALONE_MODULES := directorybackup pkg/retry pkg/security
 
 # Tests

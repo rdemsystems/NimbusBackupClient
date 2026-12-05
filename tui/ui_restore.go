@@ -284,8 +284,13 @@ func (r *restoreView) loadSnapshots(g Group, after func([]SnapshotInfo)) {
 					enc, c = "yes", colWarn
 				}
 				arch := fmt.Sprint(len(s.Archives))
-				if len(s.Archives) == 0 {
-					arch = "none (disk image)"
+				switch {
+				case s.isImage() && len(s.Images) > 1:
+					arch = fmt.Sprintf("disk image (%d disks)", len(s.Images))
+				case s.isImage():
+					arch = "disk image"
+				case len(s.Archives) == 0:
+					arch = "none"
 				}
 				r.snapTable.SetCell(i+1, 0, cell(s.Time.Format("Mon 2 Jan 2006 15:04"), colText))
 				r.snapTable.SetCell(i+1, 1, cell(human(float64(s.Size)), colDim))
@@ -313,11 +318,15 @@ func (r *restoreView) pickSnapshot(row int) {
 	r.pendingTick = nil
 	s := r.snap
 	r.mu.Unlock()
-	if len(s.Archives) == 0 {
-		r.a.errorBox("This snapshot is a disk image, not files. Restore it with the bare-metal restore.")
+	if len(s.Archives) == 0 && !s.isImage() {
+		r.a.errorBox("This snapshot holds no files to browse.")
 		return
 	}
-	root := tview.NewTreeNode(tag(colDim) + "reading the file list...").SetSelectable(false)
+	wait := "reading the file list..."
+	if s.isImage() {
+		wait = "reading the disk image's partitions and files, this can take a minute..."
+	}
+	root := tview.NewTreeNode(tag(colDim) + wait).SetSelectable(false)
 	r.tree.SetRoot(root).SetCurrentNode(root)
 	r.mu.Lock()
 	r.selected = map[string]bool{} // the ticks of the snapshot before do not carry over
@@ -550,8 +559,19 @@ func (r *restoreView) includes() []string {
 	return out
 }
 
+// snapIsImage says whether the chosen snapshot is a disk image.
+func (r *restoreView) snapIsImage() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.snap.isImage()
+}
+
 func (r *restoreView) refreshInfo() {
 	inc := r.includes()
+	whole := "  (the whole backup)"
+	if r.snapIsImage() {
+		whole = "  (the whole partition)"
+	}
 	var b strings.Builder
 	if len(inc) == 0 {
 		b.WriteString(tag(colDim) + "Nothing ticked.\nRestoring now restores the whole snapshot.\n")
@@ -562,7 +582,7 @@ func (r *restoreView) refreshInfo() {
 				fmt.Fprintf(&b, "%s...[-]\n", tag(colDim))
 				break
 			}
-			shown := archiveBase(p) + "  (the whole backup)"
+			shown := archiveBase(p) + whole
 			if i := strings.Index(p, "/"); i >= 0 {
 				shown = p[i+1:]
 			}
@@ -628,6 +648,7 @@ func (r *restoreView) toDestination() {
 		home, _ := os.UserHomeDir()
 		r.dest.SetText(filepath.Join(home, "Salvanza restore "+time.Now().Format("2006-01-02 1504")))
 	}
+	r.buildDestForm() // its hint depends on the snapshot (a disk image cannot go in place)
 	r.show(3)
 }
 
@@ -639,6 +660,10 @@ func (r *restoreView) start() {
 	}
 	if err := r.takeOwnerMap(); err != nil { // ui_restore_owner.go
 		r.a.errorBox("Owners: " + err.Error())
+		return
+	}
+	if job.InPlace && r.snapIsImage() {
+		r.a.errorBox("A disk image cannot be put back in place. Choose \"Into a folder\" and a folder to restore into.")
 		return
 	}
 	if job.InPlace {

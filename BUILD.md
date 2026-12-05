@@ -26,7 +26,7 @@ Then open a new, non-elevated shell and check `go version` and `gcc --version`.
 
 ## The workspace
 
-`go.work` lists `gui`, `gui/api`, `cli`, `pbscommon`, `clientcommon`, `machinebackuplib`, `machinebackup`, `snapshot` and `nbd`. `directorybackup`, `pkg/retry` and `pkg/security` are separate modules and are not in it. `directorybackup`, `machinebackup` and `nbd` are libraries now: the program is `cli` (`salvanza-cli`), whose `go.mod` points at all of them, so it is built with `GOWORK=off` ([below](#command-line)).
+`go.work` lists `gui`, `gui/api`, `gui/imagefs`, `cli`, `pbscommon`, `clientcommon`, `machinebackuplib`, `machinebackup`, `snapshot` and `nbd`. `directorybackup`, `pkg/retry` and `pkg/security` are separate modules and are not in it. `directorybackup`, `machinebackup` and `nbd` are libraries now: the program is `cli` (`salvanza-cli`), whose `go.mod` points at all of them, so it is built with `GOWORK=off` ([below](#command-line)).
 
 ## GUI and service (Windows)
 

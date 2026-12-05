@@ -169,6 +169,9 @@ func (r *restoreView) buildDestForm() {
 	f.AddFormItem(r.check("Verify after restore ", o.verify, false, func(v bool) { o.verify = v }))
 
 	var hint []string
+	if r.snapIsImage() {
+		hint = append(hint, "Files from a disk image go into a folder, never back over the disk.")
+	}
 	if inPlace {
 		hint = append(hint, "In place replaces what is there; the folder each backed-up folder came from is in the backup.")
 	} else if o.more && !o.replace {

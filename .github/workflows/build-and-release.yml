@@ -171,8 +171,8 @@ jobs:
           GOWORK: off
         run: |
           rc=0
-          # gui/api is its own module, so the gui job's ./... leaves it out.
-          for m in pbscommon pkg/retry pkg/security gui/api tui; do
+          # gui/api and gui/imagefs are their own modules, so the gui job's ./... leaves them out.
+          for m in pbscommon pkg/retry pkg/security gui/api gui/imagefs tui; do
             echo "::group::go test $m"
             # go mod tidy first: these library modules are normally built via the
             # workspace / replace directives, so their own go.mod/go.sum can lack
@@ -684,7 +684,7 @@ jobs:
           # (cli/, for the backup wizard) with the local modules they are
           # built from, the Go workspace, the ISO workflow itself, and the
           # Makefile (its clonezilla target is the local build of the same ISO).
-          iso_paths='^(clonezilla-patch/|nbd/|cli/|clientcommon/|directorybackup/|machinebackup/|machinebackuplib/|snapshot/|tui/|gui/api/|pbscommon/|pkg/retry/|pkg/security/|patch-clonezilla\.sh$|go\.work(\.sum)?$|Makefile$|\.github/workflows/build-clonezilla-iso\.yml$)'
+          iso_paths='^(clonezilla-patch/|nbd/|cli/|clientcommon/|directorybackup/|machinebackup/|machinebackuplib/|snapshot/|tui/|gui/api/|gui/imagefs/|pbscommon/|pkg/retry/|pkg/security/|patch-clonezilla\.sh$|go\.work(\.sum)?$|Makefile$|\.github/workflows/build-clonezilla-iso\.yml$)'
           has_commit() { git cat-file -e "$1^{commit}" 2>/dev/null; }
           build=false
           range=""

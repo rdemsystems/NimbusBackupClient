@@ -297,8 +297,12 @@ func (d *demoBackend) RestoreSnapshots(serverID string, g Group) ([]SnapshotInfo
 			Archives: []string{"backup.pxar.didx"}, Size: 412e6 + int64(i)*1e6, HasCatalog: true,
 		})
 	}
-	if g.ID == "DESKTOP-01-disk" {
-		out[0].Archives = nil
+	if g.ID == "DESKTOP-01-disk" { // a machine backup: disk images, no folder archive
+		for i := range out {
+			out[i].Archives, out[i].HasCatalog = nil, false
+			out[i].Images = []string{"drive-scsi0.img.fidx"}
+			out[i].Size = 38e9
+		}
 	}
 	if g.ID == "DESKTOP-01-photos" {
 		for i := range out {
@@ -320,6 +324,21 @@ func (d *demoBackend) RestoreCatalog(serverID string, s SnapshotInfo, passphrase
 		}
 	}
 	mod := s.Time
+	if s.isImage() {
+		v1, v2 := "Partition 1 - EFI (FAT32, 104.9 MB)", "Partition 2 - Windows (NTFS, 127.3 GB)"
+		return []CatalogItem{
+			{Path: v1, Dir: true},
+			{Path: v1 + "/EFI", Dir: true},
+			{Path: v1 + "/EFI/boot.efi", Size: 1.4e6, Mod: mod},
+			{Path: v2, Dir: true},
+			{Path: v2 + "/Users", Dir: true},
+			{Path: v2 + "/Users/mick", Dir: true},
+			{Path: v2 + "/Users/mick/notes.txt", Size: 1200, Mod: mod},
+			{Path: v2 + "/Users/mick/tax-return.pdf", Size: 310e3, Mod: mod},
+			{Path: v2 + "/Windows", Dir: true},
+			{Path: v2 + "/Windows/win.ini", Size: 92, Mod: mod},
+		}, nil
+	}
 	a := "backup.pxar.didx"
 	items := []CatalogItem{
 		{Path: a, Dir: true},

@@ -18,7 +18,7 @@ Shared code: `pbscommon` (PBS protocol, pxar, chunking, encryption), `clientcomm
 
 ## Build System
 
-- `go.work` covers `gui`, `gui/api`, `cli`, `pbscommon`, `clientcommon`, `machinebackuplib`, `machinebackup`, `snapshot` and `nbd`. `directorybackup`, `pkg/retry` and `pkg/security` are standalone modules: test them with `GOWORK=off`
+- `go.work` covers `gui`, `gui/api`, `gui/imagefs` (the disk image readers the app and the text window share), `cli`, `pbscommon`, `clientcommon`, `machinebackuplib`, `machinebackup`, `snapshot` and `nbd`. `directorybackup`, `pkg/retry` and `pkg/security` are standalone modules: test them with `GOWORK=off`
 - Command line: `GOWORK=off go build` in `cli/` (its `go.mod` points at the sibling modules), or `make cli`
 - GUI: `wails build` in `gui/` (Wails v2.13.0). The built frontend in `gui/frontend/dist` is committed, so Node.js is only needed to change the frontend
 - Service: `go build -tags service` in `gui/`

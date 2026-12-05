@@ -347,18 +347,6 @@ func TestRestoreWizardFromSourceToDone(t *testing.T) {
 	h.waitFor("Backups on the server")
 }
 
-func TestRestoreRefusesADiskImage(t *testing.T) {
-	h := newHarness(t, 130, 40)
-	h.typ('6')
-	h.waitFor("host/DESKTOP-01-disk")
-	h.key(tcell.KeyDown, 0)
-	h.key(tcell.KeyDown, 0)
-	h.key(tcell.KeyEnter, 0)
-	h.waitFor("none (disk image)")
-	h.key(tcell.KeyEnter, 0)
-	h.waitFor("disk image, not files")
-}
-
 func TestTypingInTheDestinationFieldIsNotAShortcut(t *testing.T) {
 	h := newHarness(t, 130, 40)
 	h.typ('6')

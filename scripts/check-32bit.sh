@@ -80,7 +80,7 @@ done
 #    check, and the screens hold little that depends on the word size.
 step "linux/386 vet tui" inmod tui auto env GOARCH=386 go vet ./...
 t4=$(date +%s)
-for mg in pbscommon:auto clientcommon:auto machinebackuplib:auto machinebackup:auto nbd:auto gui/api:auto \
+for mg in pbscommon:auto clientcommon:auto machinebackuplib:auto machinebackup:auto nbd:auto gui/api:auto gui/imagefs:auto \
   cli:off directorybackup:off pkg/retry:off pkg/security:off; do
   m=${mg%%:*}
   (

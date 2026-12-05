@@ -130,6 +130,8 @@ A snapshot of several folders restores each into a folder of its own below the d
 
 **Encrypted backups.** The server's encryption key is the one the service has stored for it (set up under [Servers and encryption keys](#6-servers-and-encryption-keys) or in the app). If the key has a passphrase and the service has not stored it, the window asks for it once, masked, when you open the snapshot, and uses it for the restore. A wrong passphrase is explained and asked for again. A server with no key set up says so.
 
+Files from a disk image. A machine backup is listed as "disk image" in the Archives column. Open it like any other snapshot: its files tree has one folder for each partition, such as "Partition 2 - Windows (NTFS, 127.3 GB)", with "Disk 2" in front when the backup holds several disks. NTFS, FAT, exFAT, ext2/3/4 and XFS partitions open; swap, LVM, BitLocker and unknown ones are left out. Nothing is mounted or downloaded: the partition table and each partition's file list are read from the backup, then only the parts holding the files you tick. A large partition can take a minute to list. Tick files and folders and go on as above. The files always go into a folder, never back over a disk, so "Back where they came from" is refused for a disk image. File contents and modification times come back, and on Linux the permissions of ext and XFS files (and their owners, as root). Windows permissions and alternate data streams of NTFS files are not put back here: use the app's Restore page for those ([GUI manual, section 9.6](GUI.md#96-files-from-a-machine-backup)). An encrypted disk image asks for the key's passphrase in the same way.
+
 ## 6. Servers and encryption keys
 
 Screen 5 lists the servers; the details of the selected one show beside the list, never its login.
@@ -231,7 +233,7 @@ The Ctrl keys work everywhere, in the way of nano; the plain letters and numbers
 ## 11. What it does not do yet
 
 * The **paper key** (printing it, reading it back) is in the app only, by design.
-* A disk image (a machine backup) is not restored here: use the [bare-metal restore](BMR.md).
+* A whole disk image cannot be put back on a disk here: use the [bare-metal restore](BMR.md). Single files and folders from inside one can be restored ([section 5](#5-restore)).
 * Searching for a file across snapshots is in the app only for now; here, open a snapshot and tick by pattern.
 * The window is in English only.
 
