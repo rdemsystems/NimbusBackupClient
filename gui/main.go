@@ -1773,6 +1773,7 @@ func (a *App) startRestore(pbsID, backupID, snapshotID, destPath, mode string,
 		OnProgress:         emit,
 		ParallelExtraction: a.config.ParallelRestore,
 		VerifyAfterRestore: verifyAfterRestore,
+		OwnerMap:           takeRestoreOwnerMap(), // restore_owner.go
 	}
 	restoreChoicesInto(&opts, choices)
 	var fileEmitMu sync.Mutex

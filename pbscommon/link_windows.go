@@ -358,6 +358,8 @@ func (pr *PXARReader) createWindowsLink(e PXARTreeEntry, fullPath string, overwr
 		Path: fullPath, ArchivePath: e.Path,
 		Mode: os.ModeSymlink | 0777, ModTime: e.ModTime, ModNanos: e.ModNanos, ModTimeSet: e.ModTimeSet,
 		LinkTarget: LinkTargetText(lm), LinkKind: lm.Kind,
+		// The recorded owner, for a Unix archive (WriteUnixPermsScript).
+		RawMode: e.Mode, UID: e.UID, GID: e.GID, FixedPerms: pr.fixedFileMode != 0,
 	}
 }
 

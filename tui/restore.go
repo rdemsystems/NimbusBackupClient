@@ -484,6 +484,7 @@ func restoreFilesWith(a Access, s SnapshotInfo, job RestoreJob, progress func(fi
 			res.Targets = append(res.Targets, target)
 			base = func(p string) string { return filepath.Join(target, filepath.FromSlash(p)) }
 		}
+		archRoot := res.Targets[len(res.Targets)-1]
 
 		var archMeta *pbscommon.BackupFileMeta
 		if fileMeta != nil {
@@ -495,6 +496,10 @@ func restoreFilesWith(a Access, s SnapshotInfo, job RestoreJob, progress func(fi
 		// permissions of a Windows or pre-2.0 archive never applied, and
 		// Windows links made again as the kind they were.
 		ch.PrepareReader(reader, meta, archMeta)
+		// Owners mapped in the Restore screen (ui_restore_owner.go).
+		if ch.Owners() {
+			reader.SetOwnerMap(restoreOwnerMap.Load())
+		}
 		reader.SetHashFiles(job.Verify)
 		rewriter, err := ch.OverwriteRewriter(reader, base)
 		if err != nil {
@@ -516,6 +521,13 @@ func restoreFilesWith(a Access, s SnapshotInfo, job RestoreJob, progress func(fi
 		}
 		if n := fin.MetaNote(); n != "" {
 			notes = append(notes, n)
+		}
+		// A Unix backup restored on Windows: its owners and modes, which
+		// Windows cannot hold, kept in a script that puts them back on Unix.
+		if runtime.GOOS == "windows" && !ch.IgnoreOwnership && !ch.IgnorePermissions && reader.UnixPermsWanted(nil) {
+			if _, err := pbscommon.WriteUnixPermsScript(archRoot, s.Type+"/"+s.BackupID+"/"+s.Time.UTC().Format(time.RFC3339)+" "+arch, files); err != nil {
+				return res, err
+			}
 		}
 		for _, f := range files {
 			switch {

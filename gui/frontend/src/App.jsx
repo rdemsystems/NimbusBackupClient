@@ -41,6 +41,7 @@ const ABOUT_LINK_LABEL = {
   source: 'aboutLinkSource', issues: 'aboutLinkIssues', license: 'aboutLinkLicense',
 }
 import { describe as describeSchedule, badgeKey, scheduleProblem, jobScheduling, jobTriggers } from './components/schedules'
+import RestoreOwnerFields, { sendRestoreOwnerMap } from './components/RestoreOwnerFields'
 // Wails runtime imports (will be available when built with Wails)
 let OpenSnapshotTree, ListSnapshotChildren, SnapshotSelectionBytes
 let GetConfigWithHostname, TestConnection, StartBackup, StartMachineBackup, ListSnapshots, ListSnapshotContents, GetSnapshotMeta, RestoreSnapshot, OpenRestoreDestDialog, ListPhysicalDisks, GetVersion, EventsOn, SearchFiles, CancelSearch, CancelBackup, CancelRestore, GetBrand, OpenBrowser, ListDirectory
@@ -3938,6 +3939,7 @@ function App() {
     showStatus(`${t('statusRestoring').replace('{time}', selectedSnapshot.time)}`, 'info')
 
     try {
+      await sendRestoreOwnerMap() // components/RestoreOwnerFields.jsx
       // Every option salvanza-cli restore has (gui/restore_choices.go).
       await window.go.main.App.RestoreSnapshotWith({
         pbs_id: restorePBSID || '',
@@ -7515,6 +7517,7 @@ function App() {
                 <h3>{tl('wizOptions', 'Options')}</h3>
                 <RestoreOptionsPanel t={t} tl={tl} os={systemInfo.os} canSetOwners={!!systemInfo.can_set_owners}
                   isInPlace={isInPlace} value={restoreOptions} onChange={setRestoreOptions} />
+                <RestoreOwnerFields tl={tl} />
                 <h3 style={{marginBottom: 0}}>{tl('wizReadyRestore', 'Ready to restore')}</h3>
                 <dl className="wiz-sum-list">
                   {summary.filter(([, v]) => v).map(([k, v]) => (

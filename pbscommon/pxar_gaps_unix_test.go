@@ -38,12 +38,11 @@ func reportGap(t *testing.T, id, title string, present bool, detail string) {
 }
 
 func TestRestoreGaps(t *testing.T) {
-	// GAP-1: richard is uid 1000 on a laptop and 1512 on a desktop. A
-	// root restore of their home puts back uid 1000, the archive's: on the
-	// desktop they cannot read their own ~/.ssh, and uid 1000 may be someone
-	// else there. There is no way to restore as another owner or to map one
-	// uid to another. (A restore run as uid 1512 is fine: it owns all it
-	// restores; the matrix checks that.)
+	// GAP-1, closed: richard is uid 1000 on a laptop and 1512 on a desktop.
+	// A root restore of their home puts back uid 1000, the archive's, unless
+	// the restore maps the owners: uid 1000 as 1512, or every file to one
+	// owner (OwnerMap). (A restore run as uid 1512 owns all it restores
+	// anyway; the matrix checks that.)
 	t.Run("GAP-1 owner mapping", func(t *testing.T) {
 		if os.Geteuid() != 0 {
 			t.Skip("needs root")
@@ -63,26 +62,57 @@ func TestRestoreGaps(t *testing.T) {
 			}
 		}
 		pxar, _, _ := writePosixArchive(t, src)
-		dest := t.TempDir()
-		pr := NewPXARReader(pxar)
-		pr.SetRestoreOwnership(true)
-		res, err := pr.ExtractAll(dest)
+		restore := func(m *OwnerMap) map[string][2]uint32 {
+			dest := t.TempDir()
+			pr := NewPXARReader(pxar)
+			pr.SetRestoreOwnership(true)
+			pr.SetOwnerMap(m)
+			res, err := pr.ExtractWithRewriter(func(p string) string { return filepath.Join(dest, "r", filepath.FromSlash(p)) }, nil, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			FinishDirs(res, true)
+			got := map[string][2]uint32{}
+			for _, rel := range []string{"", "home", "home/.ssh", "home/.ssh/id_ed25519"} {
+				fi, err := os.Lstat(filepath.Join(dest, "r", filepath.FromSlash(rel)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				st := fi.Sys().(*syscall.Stat_t)
+				got[rel] = [2]uint32{uint32(st.Uid), uint32(st.Gid)}
+			}
+			return got
+		}
+		if got := restore(nil); got["home/.ssh/id_ed25519"] != [2]uint32{1000, 1000} {
+			t.Errorf("GAP-1: without a map the key is owned by %v, want the recorded 1000:1000", got["home/.ssh/id_ed25519"])
+		}
+		m, err := ParseOwnerMap("", []string{"1000:1512"}, []string{"1000:1512"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		FinishDirs(res, true)
-		fi, err := os.Lstat(filepath.Join(dest, "home", ".ssh", "id_ed25519"))
+		got := restore(m)
+		for _, rel := range []string{"home", "home/.ssh", "home/.ssh/id_ed25519"} {
+			if got[rel] != [2]uint32{1512, 1512} {
+				t.Errorf("GAP-1: with uid and gid 1000 mapped to 1512, %s is owned by %v", rel, got[rel])
+			}
+		}
+		if got[""] != [2]uint32{0, 0} {
+			t.Errorf("GAP-1: root's folder changed owner to %v with a map that does not name uid 0", got[""])
+		}
+		m, err = ParseOwnerMap("1512:1512", nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		uid := fi.Sys().(*syscall.Stat_t).Uid
-		reportGap(t, "GAP-1", "Restore onto a computer where the user's uid differs", uid == 1000,
-			fmt.Sprintf("a root restore gives richard's home to uid %d (the archive's), not to their uid on this computer (1512); no option to choose the owner or map uids", uid))
+		for rel, o := range restore(m) {
+			if o != [2]uint32{1512, 1512} {
+				t.Errorf("GAP-1: with every file given to 1512:1512, %q is owned by %v", rel, o)
+			}
+		}
 	})
 
-	// GAP-3: two names of one file (a hard link) are backed up as two
-	// files and restored as two files: the link is lost and the data is
-	// stored twice. pxar has a hard link entry; the writer does not use it.
+	// GAP-3, closed (ea535223 on Linux, then every Unix system): two names
+	// of one file are one HARDLINK record in the archive and one file with
+	// two names after a restore.
 	t.Run("GAP-3 hard links", func(t *testing.T) {
 		src := t.TempDir()
 		a, b := filepath.Join(src, "a"), filepath.Join(src, "b")
@@ -102,13 +132,27 @@ func TestRestoreGaps(t *testing.T) {
 		if errA != nil || errB != nil {
 			t.Fatalf("restore: %v %v", errA, errB)
 		}
-		reportGap(t, "GAP-3", "Hard links", !os.SameFile(fa, fb),
-			"two names of one file come back as two separate files (the data is also stored twice)")
+		if !os.SameFile(fa, fb) {
+			t.Error("GAP-3: two names of one file came back as two separate files")
+		}
+		entries, err := NewPXARReader(pxar).ListEntries()
+		if err != nil {
+			t.Fatal(err)
+		}
+		links := 0
+		for _, e := range entries {
+			if e.IsHardlink {
+				links++
+			}
+		}
+		if links != 1 {
+			t.Errorf("GAP-3: %d hard link records in the archive, want 1", links)
+		}
 	})
 
-	// GAP-4: FIFOs and sockets (and, as root, device nodes) are skipped:
-	// reading them would hang the backup, but the official client records
-	// them as entries without data and restores them.
+	// GAP-4, closed (86ec9a99 on Linux, then every Unix system): FIFOs and
+	// sockets (and, as root, device nodes) are recorded as entries without
+	// data, never opened, and made again by a restore.
 	t.Run("GAP-4 special files", func(t *testing.T) {
 		src := t.TempDir()
 		if err := unix.Mkfifo(filepath.Join(src, "fifo"), 0o644); err != nil {
@@ -125,8 +169,10 @@ func TestRestoreGaps(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() { _ = l.Close() }()
+		haveSocket := true
 		if err := os.Rename(filepath.Join(sockDir, "s"), filepath.Join(src, "socket")); err != nil {
 			t.Logf("socket not moved into the tree (%v): FIFO only", err)
+			haveSocket = false
 		}
 		pxar, _, _ := writePosixArchive(t, src)
 		entries, err := NewPXARReader(pxar).ListEntries()
@@ -137,7 +183,25 @@ func TestRestoreGaps(t *testing.T) {
 		for _, e := range entries {
 			kept[e.Path] = true
 		}
-		reportGap(t, "GAP-4", "FIFOs, sockets and device nodes", !kept["fifo"],
-			fmt.Sprintf("not in the archive (FIFO kept: %v, socket kept: %v); the official client keeps them as entries without data", kept["fifo"], kept["socket"]))
+		if !kept["fifo"] || (haveSocket && !kept["socket"]) {
+			t.Errorf("GAP-4: not in the archive (FIFO kept: %v, socket kept: %v)", kept["fifo"], kept["socket"])
+		}
+		// Short, for the socket's path (104 bytes on the BSDs and macOS).
+		dest, err := os.MkdirTemp("/tmp", "gapr-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = os.RemoveAll(dest) }()
+		if _, err := NewPXARReader(pxar).ExtractAll(dest); err != nil {
+			t.Fatal(err)
+		}
+		if fi, err := os.Lstat(filepath.Join(dest, "fifo")); err != nil || fi.Mode()&os.ModeNamedPipe == 0 {
+			t.Errorf("GAP-4: FIFO not restored: %v %v", fi, err)
+		}
+		if haveSocket {
+			if fi, err := os.Lstat(filepath.Join(dest, "socket")); err != nil || fi.Mode()&os.ModeSocket == 0 {
+				t.Errorf("GAP-4: socket not restored: %v %v", fi, err)
+			}
+		}
 	})
 }

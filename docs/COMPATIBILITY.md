@@ -74,8 +74,12 @@ What a folder backup keeps of each file besides its contents:
 |---|---|---|---|
 | Linux | Stored as links | Real permissions, owner, time to the nanosecond | In the archive as the official client keeps them: extended attributes, POSIX ACLs, file capabilities, file attributes (chattr), quota project ids, hard links, FIFOs, sockets and device nodes; the SELinux label in the details file |
 | Windows | Stored as links, junctions too, with their kind and their own permissions and attributes (since 2.1; earlier versions skipped them) | NTFS permissions (owner, group, access list) | Attributes, creation time, alternate data streams, extended attributes |
-| macOS | Stored as links | Real permissions, owner, time to the nanosecond | ACLs, birth (creation) time, file flags (hidden, locked and the others), extended attributes (Finder tags and info, resource forks, the quarantine mark) |
-| BSD, Solaris | Stored as links | Real permissions, owner, time to the nanosecond | None |
+| macOS | Stored as links | Real permissions, owner, time to the nanosecond | ACLs, birth (creation) time, file flags (hidden, locked and the others), extended attributes (Finder tags and info, resource forks, the quarantine mark); hard links, FIFOs, sockets and device nodes |
+| FreeBSD, NetBSD | Stored as links | Real permissions, owner, time to the nanosecond | In the archive: user namespace extended attributes (as `user.*`), POSIX.1e ACLs, hard links, FIFOs, sockets and device nodes; in the details file: the system namespace, NFSv4 ACLs (ZFS) |
+| Solaris, illumos | Stored as links | Real permissions, owner, time to the nanosecond | In the archive: named attributes (as `user.*`), POSIX-draft ACLs (UFS), hard links, FIFOs, sockets and device nodes; in the details file: NFSv4 ACLs (ZFS) |
+| OpenBSD | Stored as links | Real permissions, owner, time to the nanosecond | Hard links, FIFOs, sockets and device nodes (OpenBSD has no extended attributes or ACLs) |
+
+A backup from Linux, macOS, the BSDs or Solaris restored on Windows gets Windows symbolic links for its relative links, and its owners and modes in `unix-permissions.salvanza.sh` (Windows cannot hold them). A root restore on Unix can map owners to other numbers (`-owner`, `-map-uid`, `-map-gid`), which the official client cannot.
 
 ## Proxmox Backup Server
 
@@ -94,7 +98,9 @@ applied by Salvanza; see the [command line manual](manual/CLI.md). On Linux,
 extended attributes, POSIX ACLs, file capabilities, file attributes, quota
 project ids, hard links, FIFOs, sockets and device nodes are in the archive
 itself from version 2.1 and carry both ways (tested with 4.2.8); macOS
-extended attributes are in the archive too. The official client does not put
+extended attributes are in the archive too, and so are the extended
+attributes and POSIX ACLs of FreeBSD, NetBSD, Solaris and illumos (their
+archives extracted by the official client's pxar 4.2.10 on Linux match). The official client does not put
 the no-dump attribute back; Salvanza does. Salvanza 2.0 and earlier restore a
 2.1 Linux backup's files, and from the details file its extended attributes
 and ACLs, but not its file attributes, special files or further hard link

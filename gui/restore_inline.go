@@ -107,6 +107,9 @@ type RestoreOptions struct {
 	// always were, so Undelete, Roll back and other callers are unchanged.
 	// restoreChoicesInto sets the switches above to match.
 	Choices *pbscommon.RestoreChoices
+	// OwnerMap, when set, changes the owners a root restore on Unix puts back
+	// (restore_owner.go); nil restores the recorded ones.
+	OwnerMap *pbscommon.OwnerMap
 
 	// Ctx, when set, bounds the whole restore: cancelling it aborts an
 	// in-flight chunk fetch immediately (see DIDXReaderAt.SetContext) instead
@@ -1567,6 +1570,9 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 		includes []string
 	}
 	var planned []plannedArchive
+	// unixPerms: every archive restored was made on Unix, so a restore on
+	// Windows keeps its owners and modes (pbscommon.WriteUnixPermsScript).
+	unixPerms := true
 	for _, archiveName := range archiveNames {
 		wrapper := displayNames[archiveName]
 		includes, referenced := archiveSelection(opts, wrapper, archiveName, includesToCheck)
@@ -1727,6 +1733,10 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 			stage("transferring", archiveDetail)
 			reader.SetHashFiles(opts.VerifyAfterRestore)
 			reader.SetRestoreOwnership(opts.restoreOwners())
+			if opts.OwnerMap != nil && opts.restoreOwners() {
+				reader.SetOwnerMap(opts.OwnerMap)
+				writeBackupLog(fmt.Sprintf("Owners of %s: %s", archiveName, opts.OwnerMap))
+			}
 			reader.SetRestoreTimes(!opts.KeepNewTimes)
 			// The details the archive records itself (Linux extended
 			// attributes, POSIX ACLs, file capabilities, file attributes such
@@ -1738,6 +1748,9 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 			}
 			if m := metaByArchive[archiveName]; m != nil && m.OS == "windows" {
 				reader.SetMadeOnWindows(true)
+			}
+			if !reader.UnixPermsWanted(metaByArchive[archiveName]) {
+				unixPerms = false
 			}
 			if combinedACLMeta != nil {
 				// Windows links are made again as the kind they were (file or
@@ -1848,6 +1861,16 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 	errorSkipCount, verifyFailures, err := finishExtraction(opts, extracted, extractEnd, progress, stage)
 	if err != nil {
 		return err
+	}
+
+	// A Unix backup restored on Windows: its owners and modes, which Windows
+	// cannot hold, kept in a script that puts them back on Unix.
+	if runtime.GOOS == "windows" && unixPerms && opts.Mode != RestoreModeOriginal && opts.DestPath != "" {
+		if p, err := pbscommon.WriteUnixPermsScript(opts.DestPath, opts.BackupID+" "+opts.SnapshotTime.UTC().Format(time.RFC3339), extracted); err != nil {
+			writeBackupLog("Unix owners and permissions not kept: " + err.Error())
+		} else if p != "" {
+			writeBackupLog("Unix owners and permissions, which Windows cannot hold, are kept in " + p + ": run it as root after copying the folder to a Unix system")
+		}
 	}
 
 	// Best-effort per file: an apply failure is logged, never fails the

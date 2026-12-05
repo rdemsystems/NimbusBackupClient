@@ -119,6 +119,7 @@ func (a *App) buildRestore() tview.Primitive {
 	r.pages.AddPage("2", step3, true, false)
 	r.pages.AddPage("3", r.destForm, true, false)
 	r.pages.AddPage("4", r.progress, true, false)
+	r.addOwnerFields() // the Owners button and form, ui_restore_owner.go
 	r.root = tview.NewFlex().SetDirection(tview.FlexRow).AddItem(r.steps, 1, 0, false).AddItem(r.pages, 0, 1, true)
 
 	// Esc: one step back (the screen's own keys come first)
@@ -614,6 +615,10 @@ func (r *restoreView) start() {
 	job := r.job()
 	if !job.InPlace && job.Dest == "" {
 		r.a.errorBox("Choose a folder to restore into.")
+		return
+	}
+	if err := r.takeOwnerMap(); err != nil { // ui_restore_owner.go
+		r.a.errorBox("Owners: " + err.Error())
 		return
 	}
 	if job.InPlace {

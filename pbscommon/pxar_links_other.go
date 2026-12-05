@@ -1,11 +1,12 @@
-//go:build !linux
+//go:build !unix
 
 package pbscommon
 
 import "os"
 
-// recordsLinuxKinds: off Linux, hard links are archived as separate files and
-// FIFOs, sockets and device nodes are skipped (see pxar_links_linux.go).
+// recordsLinuxKinds: on Windows, hard links are archived as separate files and
+// FIFOs, sockets and device nodes are skipped (see pxar_links_linux.go and
+// pxar_links_unix.go).
 const recordsLinuxKinds = false
 
 type devIno struct{ dev, ino uint64 }

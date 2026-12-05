@@ -33,6 +33,10 @@ type restoreOptions struct {
 	ignoreDeviceErrors, ignoreMissingSignature                bool
 	preludeTarget                                             string
 	noTimes                                                   bool
+	// Owner mapping (not in the official client): restore as a chosen owner,
+	// or with some recorded uids and gids changed.
+	owner          string
+	mapUID, mapGID listFlag
 }
 
 // choices are the options as the shared restore code takes them.
@@ -77,6 +81,9 @@ func restoreMain() {
 	fs.BoolVar(&r.ignoreMissingSignature, "ignore-missing-signature", false, "Accepted for scripts written for the official client")
 	fs.StringVar(&r.preludeTarget, "prelude-target", "", "Write the archive's prelude (split archives made with exclude patterns) to this file")
 	fs.BoolVar(&r.noTimes, "no-times", false, "Leave the restored files and folders with the time of the restore instead of the recorded one")
+	fs.StringVar(&r.owner, "owner", "", "Give every restored file this owner: user, user:group or :group, names or numbers on this computer (root, Unix only; not in the official client)")
+	fs.Var(&r.mapUID, "map-uid", "Restore files recorded as uid FROM as TO (a number or a user name here), as FROM:TO; repeat or separate with commas (root, Unix only; not in the official client)")
+	fs.Var(&r.mapGID, "map-gid", "Restore files recorded as gid FROM as TO (a number or a group name here), as FROM:TO; repeat or separate with commas (root, Unix only; not in the official client)")
 	pos := spec.parse(fs, os.Args[1:])
 	if err := o.resolve(); err != nil {
 		fail(spec.name, err)
@@ -342,6 +349,10 @@ func extractPxar(o *pbsOpts, rc *pbscommon.PBSClient, m *pbscommon.BackupManifes
 		}
 	}
 
+	ownerMap, err := pbscommon.ParseOwnerMap(r.owner, r.mapUID, r.mapGID)
+	if err != nil {
+		return err
+	}
 	// The side-car: the details this client records beside the archive.
 	var archMeta *pbscommon.BackupFileMeta
 	if fm, err := rc.DownloadFileMeta(); err == nil && fm != nil {
@@ -353,6 +364,14 @@ func extractPxar(o *pbsOpts, rc *pbscommon.PBSClient, m *pbscommon.BackupManifes
 	// them with its options to leave some out, and Windows links made again
 	// as the kind they were with their exact names.
 	ch.PrepareReader(reader, nil, archMeta)
+	if ownerMap != nil {
+		if !ch.Owners() {
+			fmt.Fprintln(os.Stderr, "Note: -owner, -map-uid and -map-gid only change anything in a restore run as root on Unix without -ignore-ownership")
+		} else {
+			fmt.Fprintf(os.Stderr, "Owners: %s\n", ownerMap)
+		}
+		reader.SetOwnerMap(ownerMap)
+	}
 	if o.verbose {
 		reader.SetFileCallback(func(p string) { fmt.Fprintln(os.Stderr, p) })
 	}
@@ -394,6 +413,15 @@ func extractPxar(o *pbsOpts, rc *pbscommon.PBSClient, m *pbscommon.BackupManifes
 	metaNote := ""
 	if n := fin.MetaNote(); n != "" {
 		metaNote = "; " + n
+	}
+	// A Unix backup restored on Windows: its owners and modes, which Windows
+	// cannot hold, kept in a script that puts them back on Unix.
+	if runtime.GOOS == "windows" && !r.ignoreOwnership && !r.ignorePerms && reader.UnixPermsWanted(nil) {
+		if p, err := pbscommon.WriteUnixPermsScript(target, name, files); err != nil {
+			fmt.Fprintln(os.Stderr, "Unix owners and permissions not kept: "+err.Error())
+		} else if p != "" {
+			fmt.Fprintf(os.Stderr, "Unix owners and permissions, which Windows cannot hold, are kept in %s (run it as root on a Unix copy of the folder)\n", p)
+		}
 	}
 	if o.verbose {
 		for _, n := range fin.Notes {

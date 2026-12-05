@@ -1,0 +1,55 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+	"sync"
+
+	"pbscommon"
+)
+
+// Owner mapping for the app's restore (GAP-1 of the restore matrix): restore
+// as a chosen owner, or with some recorded uids and gids changed. The restore
+// screen sends its fields with SetRestoreOwnerMap just before it calls
+// RestoreSnapshot, which takes them for that one restore. Not in the official
+// client.
+
+var pendingOwnerMap struct {
+	sync.Mutex
+	m *pbscommon.OwnerMap
+}
+
+// RestoreOwnerMapAvailable reports whether owner mapping does anything here:
+// only a restore run as root on Unix puts owners back.
+func (a *App) RestoreOwnerMapAvailable() bool { return restoreOwnershipEnabled() }
+
+// SetRestoreOwnerMap checks the restore screen's owner fields and keeps them
+// for the next restore: owner ("user", "user:group" or ":group"), and uid
+// and gid maps ("FROM:TO", several separated by commas). All empty restores
+// the recorded owners.
+func (a *App) SetRestoreOwnerMap(owner, mapUIDs, mapGIDs string) error {
+	list := func(s string) []string {
+		if s = strings.TrimSpace(s); s != "" {
+			return []string{s}
+		}
+		return nil
+	}
+	m, err := pbscommon.ParseOwnerMap(owner, list(mapUIDs), list(mapGIDs))
+	if err != nil {
+		return fmt.Errorf("owners: %w", err)
+	}
+	pendingOwnerMap.Lock()
+	pendingOwnerMap.m = m
+	pendingOwnerMap.Unlock()
+	return nil
+}
+
+// takeRestoreOwnerMap returns the map set for this restore and clears it, so
+// a later restore (Undelete, Roll back, the next one) does not reuse it.
+func takeRestoreOwnerMap() *pbscommon.OwnerMap {
+	pendingOwnerMap.Lock()
+	defer pendingOwnerMap.Unlock()
+	m := pendingOwnerMap.m
+	pendingOwnerMap.m = nil
+	return m
+}

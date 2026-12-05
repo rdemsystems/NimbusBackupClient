@@ -60,6 +60,37 @@ type FileMetaEntry struct {
 	// well (see filemeta_mac_xattr_darwin.go). macOS only, added 2026-12-05.
 	MacXattrs     map[string][]byte `json:"mx,omitempty"`
 	MacXattrsLeft []string          `json:"mxl,omitempty"`
+	// FreeBSD, NetBSD and Solaris, added 2026-12-05; older readers ignore
+	// them. OSXattrs are extended attributes the archive's records cannot
+	// carry, under the archive's naming ("user.<name>", "system.<name>"): the
+	// system namespace of the BSDs, and attributes too large for a record.
+	// NFS4ACL is an NFSv4 ACL (ZFS; UFS with nfsv4acls), for which pxar has no
+	// record.
+	OSXattrs map[string][]byte `json:"ox,omitempty"`
+	NFS4ACL  *NFS4ACL          `json:"n4,omitempty"`
+}
+
+// Kinds of NFSv4 ACL (NFS4ACL.Kind): the entry layout of the system that
+// recorded it, which only the same kind of system puts back.
+const (
+	NFS4KindBSD     = "bsd"     // FreeBSD and NetBSD struct acl entries
+	NFS4KindSolaris = "solaris" // Solaris and illumos ace_t entries
+)
+
+// NFS4ACL is an NFSv4 ACL as the system lists it.
+type NFS4ACL struct {
+	Kind    string    `json:"k"`
+	Entries []NFS4ACE `json:"e"`
+}
+
+// NFS4ACE is one entry: on the BSDs ae_tag, ae_id, ae_perm, ae_entry_type and
+// ae_flags; on Solaris a_who, a_access_mask, a_type and a_flags (Tag unused).
+type NFS4ACE struct {
+	Tag   uint32 `json:"t,omitempty"`
+	ID    uint32 `json:"i"`
+	Perm  uint32 `json:"p"`
+	Type  uint16 `json:"y,omitempty"`
+	Flags uint16 `json:"f,omitempty"`
 }
 
 // Kinds of Windows link (LinkMeta.Kind).
