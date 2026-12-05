@@ -16,9 +16,6 @@ import (
 // (the local listing cache, then assembling) and the names the frontend and
 // the tests already use.
 
-// maxSearchHits caps how many matches we collect before stopping.
-const maxSearchHits = pbscommon.MaxSearchHits
-
 // searchCancelled is flipped by CancelFileSearch to abort an in-flight search
 // between snapshots. A single global is enough: the GUI only runs one search
 // at a time.
