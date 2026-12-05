@@ -355,6 +355,13 @@ func restoreFiles(a Access, s SnapshotInfo, includes []string, dest string, over
 		}
 		// Immutable, append-only and the other file attributes last.
 		pbscommon.ApplyEntryFlags(files)
+		// A Unix backup restored on Windows: its owners and modes, which
+		// Windows cannot hold, kept in a script that puts them back on Unix.
+		if runtime.GOOS == "windows" && reader.UnixPermsWanted(nil) {
+			if _, err := pbscommon.WriteUnixPermsScript(target, s.Type+"/"+s.BackupID+"/"+s.Time.UTC().Format(time.RFC3339)+" "+arch, files); err != nil {
+				return total, err
+			}
+		}
 		for _, f := range files {
 			switch {
 			case f.Skipped && !f.Expected:

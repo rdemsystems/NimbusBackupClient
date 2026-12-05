@@ -474,6 +474,15 @@ func extractPxar(o *pbsOpts, rc *pbscommon.PBSClient, m *pbscommon.BackupManifes
 	// File attributes such as immutable and append-only last: nothing can
 	// change those files and folders afterwards.
 	detailNotes = append(detailNotes, pbscommon.ApplyEntryFlags(files)...)
+	// A Unix backup restored on Windows: its owners and modes, which Windows
+	// cannot hold, kept in a script that puts them back on Unix.
+	if runtime.GOOS == "windows" && !r.ignoreOwnership && !r.ignorePerms && reader.UnixPermsWanted(nil) {
+		if p, err := pbscommon.WriteUnixPermsScript(target, name, files); err != nil {
+			fmt.Fprintln(os.Stderr, "Unix owners and permissions not kept: "+err.Error())
+		} else if p != "" {
+			fmt.Fprintf(os.Stderr, "Unix owners and permissions, which Windows cannot hold, are kept in %s (run it as root on a Unix copy of the folder)\n", p)
+		}
+	}
 	if len(detailNotes) > 0 {
 		metaNote += fmt.Sprintf("; %d details from the archive not applied (for example %s)", len(detailNotes), detailNotes[0])
 		if o.verbose {
