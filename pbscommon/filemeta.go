@@ -37,6 +37,30 @@ type FileMetaEntry struct {
 	// only, added 2026-10-14; older readers ignore them.
 	Streams []StreamEntry `json:"t,omitempty"`
 	EAs     []EAEntry     `json:"e,omitempty"`
+	// Link describes a Windows symbolic link or junction stored as a link
+	// (the archive holds it as a symlink entry with the target text). SDDLIdx,
+	// Attrs and Created are then the link's own, not its target's. Windows
+	// only, added 2026-12-05; older readers ignore it.
+	Link *LinkMeta `json:"l,omitempty"`
+}
+
+// Kinds of Windows link (LinkMeta.Kind).
+const (
+	LinkKindFile     = "file"     // symbolic link to a file (mklink)
+	LinkKindDir      = "dir"      // symbolic link to a folder (mklink /D)
+	LinkKindJunction = "junction" // junction, a mount point (mklink /J)
+)
+
+// LinkMeta is what a restore needs to make a Windows link again exactly as it
+// was: its kind, and the reparse point's substitute and print names (Sub is
+// the name Windows follows, such as \??\C:\Users\Public; Print the one shown,
+// such as C:\Users\Public). Relative marks a symbolic link whose target is
+// relative to the folder that holds it.
+type LinkMeta struct {
+	Kind     string `json:"k"`
+	Relative bool   `json:"rel,omitempty"`
+	Sub      string `json:"sub,omitempty"`
+	Print    string `json:"pr,omitempty"`
 }
 
 // StreamEntry is one alternate data stream. Skipped is empty when its

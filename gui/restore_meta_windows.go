@@ -60,8 +60,13 @@ func applyNTFSMetadata(destPath string, entry FileMetaEntry, sddls []string) err
 	// A name Windows takes for a device (com1, nul.txt) is only reached in
 	// the \\?\ form; every call below hands the path to Windows.
 	destPath = pbscommon.OSPath(destPath)
+	isLink := entry.Link != nil
 	if entry.Attrs != 0 {
-		if pathW, err := windows.UTF16PtrFromString(destPath); err == nil {
+		if isLink {
+			// The link's own attributes (Windows' built-in junctions are
+			// hidden and system), never its target's.
+			_ = pbscommon.SetLinkAttributes(destPath, entry.Attrs)
+		} else if pathW, err := windows.UTF16PtrFromString(destPath); err == nil {
 			_ = windows.SetFileAttributes(pathW, entry.Attrs)
 		}
 	}
@@ -108,13 +113,19 @@ func applyNTFSMetadata(destPath string, entry FileMetaEntry, sddls []string) err
 	}
 
 	_ = restorePrivileges()
-	err = windows.SetNamedSecurityInfo(destPath, windows.SE_FILE_OBJECT, secInfo, owner, group, dacl, nil)
+	set := func(si windows.SECURITY_INFORMATION, o *windows.SID) error {
+		if isLink {
+			return setLinkSecurity(destPath, si, o, group, dacl)
+		}
+		return windows.SetNamedSecurityInfo(destPath, windows.SE_FILE_OBJECT, si, o, group, dacl, nil)
+	}
+	err = set(secInfo, owner)
 	if err != nil && secInfo&windows.OWNER_SECURITY_INFORMATION != 0 &&
 		(errors.Is(err, windows.ERROR_INVALID_OWNER) || errors.Is(err, windows.ERROR_ACCESS_DENIED) || errors.Is(err, windows.ERROR_PRIVILEGE_NOT_HELD)) {
 		// The recorded owner cannot be set here (not elevated, or an account
 		// this computer does not know). Put the permissions back anyway and
 		// leave the owner as the restoring account.
-		if err2 := windows.SetNamedSecurityInfo(destPath, windows.SE_FILE_OBJECT, secInfo&^windows.OWNER_SECURITY_INFORMATION, nil, group, dacl, nil); err2 == nil {
+		if err2 := set(secInfo&^windows.OWNER_SECURITY_INFORMATION, nil); err2 == nil {
 			return fmt.Errorf("%w (%s): %v", errOwnerKept, owner.String(), err)
 		}
 	}
@@ -122,4 +133,20 @@ func applyNTFSMetadata(destPath string, entry FileMetaEntry, sddls []string) err
 		return fmt.Errorf("SetNamedSecurityInfo: %w", err)
 	}
 	return nil
+}
+
+// setLinkSecurity puts a security descriptor on a link itself, through a
+// handle opened on the link: SetNamedSecurityInfo would follow it and change
+// the target's permissions instead.
+func setLinkSecurity(path string, si windows.SECURITY_INFORMATION, owner, group *windows.SID, dacl *windows.ACL) error {
+	access := uint32(windows.READ_CONTROL | windows.WRITE_DAC)
+	if si&(windows.OWNER_SECURITY_INFORMATION|windows.GROUP_SECURITY_INFORMATION) != 0 {
+		access |= windows.WRITE_OWNER
+	}
+	h, err := pbscommon.OpenLinkHandle(path, access)
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(h)
+	return windows.SetSecurityInfo(h, windows.SE_FILE_OBJECT, si, owner, group, dacl, nil)
 }

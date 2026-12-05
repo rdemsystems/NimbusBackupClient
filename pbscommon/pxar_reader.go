@@ -105,6 +105,16 @@ type PXARReader struct {
 	// goroutine.
 	createdLinks map[string]struct{}
 
+	// pendingLinks are the links of a Windows restore, made after every file
+	// and folder is in place (createPendingLinks). linkInfo, when set, gives
+	// a link's recorded kind and names by archive path (the metadata record).
+	pendingLinks []pendingLink
+	linkInfo     func(archivePath string) *LinkMeta
+	// noPerms caches RecordsNoPermissions for the symlink extractor.
+	noPermsOnce   sync.Once
+	noPerms       bool
+	madeOnWindows bool
+
 	// lazyPayload defers a split archive's PXAR_PAYLOAD header check from the
 	// walk to the first read of that file's content (see payloadSection).
 	// The extractors and SelectionRanges set it for their own walk: checking
@@ -222,13 +232,69 @@ func (pr *PXARReader) underCreatedLink(path string) bool {
 	}
 }
 
+// SetLinkInfo gives a Windows restore each link's recorded kind (file or
+// folder symbolic link, junction) and exact names, by archive path, from the
+// backup's metadata record. Without it (or for a link it does not know) the
+// kind follows from the target. Call before Extract*.
+func (pr *PXARReader) SetLinkInfo(fn func(archivePath string) *LinkMeta) { pr.linkInfo = fn }
+
+// pendingLink is a link a Windows restore makes last.
+type pendingLink struct {
+	e         PXARTreeEntry
+	fullPath  string
+	overwrite bool
+}
+
+// deferWindowsLinks: on Windows links are made after everything else, so no
+// file is ever written through one and a junction's target folder exists by
+// then when it is restored too.
+const deferWindowsLinks = runtime.GOOS == "windows"
+
+// createPendingLinks makes the links deferred during the walk, in archive
+// order, and returns their results.
+func (pr *PXARReader) createPendingLinks() []PXARExtractedFile {
+	links := pr.pendingLinks
+	pr.pendingLinks = nil
+	out := make([]PXARExtractedFile, 0, len(links))
+	for _, l := range links {
+		out = append(out, pr.createWindowsLink(l.e, l.fullPath, l.overwrite))
+	}
+	return out
+}
+
+// SetMadeOnWindows tells the reader the archive was made on Windows (the
+// backup's meta file says so), so a Unix restore turns its link targets
+// into Unix ones (unixTargetOfWindowsLink). Call before Extract*.
+func (pr *PXARReader) SetMadeOnWindows(on bool) { pr.madeOnWindows = on }
+
+// windowsMadeArchive reports whether the archive was made on Windows: said
+// by SetMadeOnWindows, or seen from its records holding no real permissions
+// (RecordsNoPermissions), which for an archive holding symbolic links means
+// a Windows one.
+func (pr *PXARReader) windowsMadeArchive() bool {
+	if pr.madeOnWindows {
+		return true
+	}
+	pr.noPermsOnce.Do(func() { pr.noPerms = pr.RecordsNoPermissions() })
+	return pr.noPerms
+}
+
 // extractSymlink creates one symbolic link entry.
 func (pr *PXARReader) extractSymlink(e PXARTreeEntry, fullPath string, overwrite bool) PXARExtractedFile {
 	skip := func(reason string, expected bool) PXARExtractedFile {
 		return PXARExtractedFile{Path: fullPath, Skipped: true, Expected: expected, SkipReason: reason}
 	}
 	if runtime.GOOS == "windows" {
-		return skip("symbolic link not restored on Windows", true)
+		return pr.createWindowsLink(e, fullPath, overwrite)
+	}
+	if pr.windowsMadeArchive() {
+		// A Windows link: a relative target works here with forward
+		// slashes; an absolute one (C:\x) means nothing on this system.
+		t, ok, reason := unixTargetOfWindowsLink(e.LinkTarget)
+		if !ok {
+			return skip(reason, true)
+		}
+		e.LinkTarget = t
 	}
 	if err := pr.writableDir(filepath.Dir(fullPath)); err != nil {
 		return skip(fmt.Sprintf("mkdir parent: %v", err), false)
@@ -258,6 +324,7 @@ func (pr *PXARReader) extractSymlink(e PXARTreeEntry, fullPath string, overwrite
 	return PXARExtractedFile{
 		Path: fullPath, ArchivePath: e.Path,
 		Mode: os.ModeSymlink | 0777, ModTime: e.ModTime, ModNanos: e.ModNanos, ModTimeSet: e.ModTimeSet,
+		LinkTarget: e.LinkTarget,
 	}
 }
 
@@ -438,6 +505,10 @@ type PXARExtractedFile struct {
 	// HardlinkTo is, for a hard link the restore made, the restored path of
 	// the file it is another name of.
 	HardlinkTo string
+	// LinkTarget is, for a link the restore made, the target it was made
+	// with; LinkKind is file, dir or junction for one made on Windows.
+	LinkTarget string
+	LinkKind   string
 }
 
 // NewPXARReader creates a new PXAR reader from an in-memory byte slice. Kept for
@@ -1508,7 +1579,7 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 	}
 	includes := NormalizeIncludes(includePaths)
 	extracted := make([]PXARExtractedFile, 0, 64)
-	var links []pendingLink // hard links, made once every file is written
+	var links []pendingHardlink // hard links, made once every file is written
 
 	extractEntry := func(e PXARTreeEntry, payload *io.SectionReader) error {
 		if !pathMatches(e.Path, includes) {
@@ -1542,7 +1613,7 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 			return nil
 		}
 		if e.IsHardlink {
-			links = append(links, pendingLink{e: e, fullPath: fullPath})
+			links = append(links, pendingHardlink{e: e, fullPath: fullPath})
 			return nil
 		}
 		if e.IsSpecial() {
@@ -1550,6 +1621,10 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 			return nil
 		}
 		if e.IsSymlink {
+			if deferWindowsLinks {
+				pr.pendingLinks = append(pr.pendingLinks, pendingLink{e, fullPath, overwrite})
+				return nil
+			}
 			extracted = append(extracted, pr.extractSymlink(e, fullPath, overwrite))
 			return nil
 		}
@@ -1708,20 +1783,24 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 	// that fails partway restarts clean rather than return a partial,
 	// possibly-confusing result.
 	top := pr.noteTopFolder(rewriter, includes, overwrite)
+	pr.pendingLinks = nil
 	err := pr.walkIncludes(cb, includes, func() {
 		extracted = extracted[:0]
 		links = nil
+		pr.pendingLinks = nil
 		pr.doneBytes.Store(0)
 	})
 	if err == nil {
 		extracted = pr.makeHardlinks(links, extracted, overwrite)
+		extracted = append(extracted, pr.createPendingLinks()...)
 		extracted = top.append(pr, extracted)
 	}
+	pr.pendingLinks = nil
 	return extracted, err
 }
 
-// pendingLink is a hard link found by the walk, made after the files.
-type pendingLink struct {
+// pendingHardlink is a hard link found by the walk, made after the files.
+type pendingHardlink struct {
 	e        PXARTreeEntry
 	fullPath string
 }
@@ -1732,7 +1811,7 @@ type pendingLink struct {
 // is not part of the restore (not selected, or not restored) is not made and
 // counts as failed: the official client stops the restore with an error
 // there; this one reports it and goes on with the rest.
-func (pr *PXARReader) makeHardlinks(links []pendingLink, extracted []PXARExtractedFile, overwrite bool) []PXARExtractedFile {
+func (pr *PXARReader) makeHardlinks(links []pendingHardlink,extracted []PXARExtractedFile, overwrite bool) []PXARExtractedFile {
 	if len(links) == 0 {
 		return extracted
 	}
@@ -1953,7 +2032,7 @@ func (pr *PXARReader) extractWithRewriterParallel(rewriter PathRewriter, include
 	startPool()
 
 	var queued bool
-	var links []pendingLink // hard links, made once every file is written (all workers done)
+	var links []pendingHardlink // hard links, made once every file is written (all workers done)
 	extractEntry := func(e PXARTreeEntry, payload *io.SectionReader) error {
 		if !pathMatches(e.Path, includes) {
 			return nil
@@ -1977,7 +2056,7 @@ func (pr *PXARReader) extractWithRewriterParallel(rewriter PathRewriter, include
 			return nil
 		}
 		if e.IsHardlink {
-			links = append(links, pendingLink{e: e, fullPath: fullPath})
+			links = append(links, pendingHardlink{e: e, fullPath: fullPath})
 			return nil
 		}
 		if e.IsSpecial() {
@@ -1985,6 +2064,10 @@ func (pr *PXARReader) extractWithRewriterParallel(rewriter PathRewriter, include
 			return nil
 		}
 		if e.IsSymlink {
+			if deferWindowsLinks {
+				pr.pendingLinks = append(pr.pendingLinks, pendingLink{e, fullPath, overwrite})
+				return nil
+			}
 			appendResult(pr.extractSymlink(e, fullPath, overwrite))
 			return nil
 		}
@@ -2053,12 +2136,14 @@ func (pr *PXARReader) extractWithRewriterParallel(rewriter PathRewriter, include
 	// (found live 2026-10-01: 129,662-chunk walk of a 458GB snapshot for a
 	// 1,698-chunk folder). Any failure falls back to the full walk.
 	top := pr.noteTopFolder(rewriter, includes, overwrite)
+	pr.pendingLinks = nil
 	walkErr := pr.walkIncludes(cb, includes, func() {
 		stopPool()
 		mu.Lock()
 		extracted = extracted[:0]
 		mu.Unlock()
 		links = nil
+		pr.pendingLinks = nil
 		pr.doneBytes.Store(0)
 		startPool()
 	})
@@ -2066,9 +2151,13 @@ func (pr *PXARReader) extractWithRewriterParallel(rewriter PathRewriter, include
 	stopPool()
 
 	if walkErr == nil {
+		// Every file is written (the pool is stopped): hard links and the
+		// deferred symbolic links come last.
 		extracted = pr.makeHardlinks(links, extracted, overwrite)
+		extracted = append(extracted, pr.createPendingLinks()...)
 		extracted = top.append(pr, extracted)
 	}
+	pr.pendingLinks = nil
 	return extracted, walkErr
 }
 

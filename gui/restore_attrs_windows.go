@@ -23,6 +23,11 @@ func applyFileAttributes(path string, attrs uint32) {
 	}
 }
 
+// applyLinkAttributes sets the attributes of a link itself, not its target.
+func applyLinkAttributes(path string, attrs uint32) {
+	_ = pbscommon.SetLinkAttributes(path, attrs)
+}
+
 // clearReadOnly lets an existing read-only file be replaced.
 func clearReadOnly(path string) {
 	p, err := syscall.UTF16PtrFromString(pbscommon.OSPath(path))

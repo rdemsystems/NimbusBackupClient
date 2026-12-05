@@ -63,7 +63,7 @@ What a folder backup keeps of each file besides its contents:
 | | Symbolic links | Permissions and owner | Other |
 |---|---|---|---|
 | Linux | Stored as links | Real permissions, owner, time to the nanosecond | In the archive as the official client keeps them: extended attributes, POSIX ACLs, file capabilities, file attributes (chattr), quota project ids, hard links, FIFOs, sockets and device nodes; the SELinux label in the details file |
-| Windows | Skipped, as are junctions | NTFS permissions (owner, group, access list) | Attributes, creation time, alternate data streams, extended attributes |
+| Windows | Stored as links, junctions too, with their kind and their own permissions and attributes (since 2.1; earlier versions skipped them) | NTFS permissions (owner, group, access list) | Attributes, creation time, alternate data streams, extended attributes |
 | BSD, Solaris, macOS | Skipped | Fixed: 0777, owner 1000, whole seconds | None |
 
 ## Proxmox Backup Server
