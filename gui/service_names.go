@@ -14,3 +14,8 @@ var (
 	packagedAppDir     = "/usr/lib/" + product().FileBase
 	packagedServiceExe = "/usr/libexec/" + product().FileBase + "/" + serviceExeBase()
 )
+
+// macServiceLogsDir is the macOS background service's log folder,
+// /Library/Logs/Salvanza (the other macOS names are in
+// service_names_darwin.go).
+var macServiceLogsDir = "/Library/Logs/" + product().Folder

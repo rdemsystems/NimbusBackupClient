@@ -20,10 +20,11 @@ It is new after version 2.0.
 
 ## 1. Start it
 
-Run it as **administrator** (Windows) or **root** (Linux), with the Salvanza service running:
+Run it as **administrator** (Windows) or **root** (Linux and macOS; an administrator of the Mac uses `sudo`), with the Salvanza service running:
 
 ```
 salvanza-cli tui
+sudo salvanza-cli tui      # macOS, or Linux as a user who may use sudo
 ```
 
 The service gives its API token only to administrators and root. A launcher that already has the token can pass it in the environment variable `SALVANZA_API_TOKEN`; `-token-file <file>` names the token file when it is not in the service's settings folder, and `-url <address>` the service's address when it is not `http://127.0.0.1:18765`.
@@ -32,7 +33,7 @@ The service gives its API token only to administrators and root. A launcher that
 
 **Colours.** The window uses the app's blue where the terminal can show it (true colour or 256 colours). A terminal with only 8 or 16 colours, such as the Linux text console, gets the plain ANSI colours instead: white (bold, which is what makes it bright white there) on blue for buttons and fields, on black, so nothing depends on how the terminal rounds a colour. The window decides from `TERM` and `COLORTERM`. If your terminal does not say what it can do, set `SALVANZA_TUI_COLORS` to `8`, `16`, `256` or `truecolor` to choose.
 
-If the window says "the Salvanza service is not running or not reachable", start the service ([GUI manual, section 15](GUI.md#15-background-service-tray-and-closing-the-window)). If it says the service refused the token, you are not running as administrator or root. On a computer with no Salvanza package and no desktop, such as Slackware or Alpine, install the service from the service archive first ([Linux without a package](GUI.md#linux-without-a-package-slackware-alpine-and-others)); the window then works with it as on any other computer.
+If the window says "the Salvanza service is not running or not reachable", start the service ([GUI manual, section 15](GUI.md#15-background-service-tray-and-closing-the-window)). If it says the service refused the token, you are not running as administrator or root. On a computer with no Salvanza package and no desktop, such as Slackware or Alpine, install the service from the service archive first ([Linux without a package](GUI.md#linux-without-a-package-slackware-alpine-and-others)); the window then works with it as on any other computer. On a Mac, install the service from the macOS service archive ([CLI manual, macOS: the background service](CLI.md#macos-the-background-service)): there is no desktop app for macOS, so this window is how the service is set up and how files are restored there. The service's token is in `/Library/Application Support/Salvanza` on a Mac.
 
 The window needs a terminal at least 80 columns wide and 24 lines high; it uses more room when there is any. Closing it does not stop backups: they run in the service.
 
@@ -190,4 +191,5 @@ The Ctrl keys work everywhere, in the way of nano; the plain letters and numbers
 
 * The **paper key** (printing it, reading it back) is in the app only, by design.
 * A disk image (a machine backup) is not restored here: use the [bare-metal restore](BMR.md).
+* The Restore screen puts back the files' contents, owners (as root), permissions, times and links. The details a backup keeps in its separate permissions file (`proxmox-client-acls.json.gz.blob`: NTFS permissions, and on macOS ACLs and file flags) are put back by Undelete and Roll back, which run in the service program, and by the desktop app's Restore, not by this screen yet.
 * The window is in English only.

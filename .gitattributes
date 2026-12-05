@@ -13,6 +13,7 @@ packaging/arch/* text eol=lf
 packaging/debian/* text eol=lf
 packaging/fedora/* text eol=lf
 packaging/linux/service/* text eol=lf
+packaging/macos/* text eol=lf
 # The init scripts for systems without systemd, embedded in the app.
 gui/initscripts/* text eol=lf
 # The elastio-snap source bundled for the snapshot module installer, kept

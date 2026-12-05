@@ -54,6 +54,7 @@ func main() {
 		svcConfig.Name = linuxServiceUnit
 		svcConfig.Description = "Runs scheduled backups to Proxmox Backup Server"
 	}
+	platformServiceConfig(svcConfig)
 
 	backupSvc := &BackupService{}
 	s, err := service.New(backupSvc, svcConfig)

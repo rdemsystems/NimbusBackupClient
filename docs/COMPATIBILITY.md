@@ -39,15 +39,25 @@ command line with `install.sh`; see [Linux without a package](manual/GUI.md#linu
 in the GUI manual. Without any service, the app still
 runs its Backup Sets itself while it is open.
 
+On macOS (Intel x64 and Apple silicon arm64) there is no app, but there is the
+background service: the macOS service archive
+(`salvanza-service-<version>-macos-x64.tar.gz` or `-macos-arm64.tar.gz`)
+installs it as a launchd daemon with `install.sh`; see
+[macOS: the background service](manual/CLI.md#macos-the-background-service).
+Tested on macOS 15 (Intel, in a virtual machine): started by launchd at boot,
+Backup Sets on their timetable and run by hand, restore with the text window;
+Apple silicon expected to work (the same code, built for arm64).
+
 The text-mode window (`salvanza-cli tui`) works through the background service,
-so it runs where the service does: on the Windows and Linux systems above, over
-SSH or on a text console as well.
+so it runs where the service does: on the Windows, Linux and macOS systems
+above, over SSH or on a text console as well.
 
 ## The command line (salvanza-cli)
 
-A single file with nothing to install alongside it. On macOS, the BSDs and
-Solaris it is the whole client, with no app or background service: the system's
-own scheduler runs it ([launchd on macOS, cron elsewhere](manual/CLI.md#10-scheduling)).
+A single file with nothing to install alongside it. On the BSDs and Solaris it
+is the whole client, with no app or background service: the system's own
+scheduler runs it ([cron](manual/CLI.md#10-scheduling)). On macOS it comes with
+the background service, or runs on its own as a launchd job.
 
 | System | Folder backups | Machine backups | Snapshot |
 |---|---|---|---|
