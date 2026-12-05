@@ -80,6 +80,17 @@ type Config struct {
 	// the config file: a descriptor only means something to one run.
 	KeyFD *int `json:"-"`
 
+	// CryptMode is encrypt (the default with a key), sign-only or none, as
+	// proxmox-backup-client --crypt-mode.
+	CryptMode string `json:"crypt-mode"`
+
+	// MasterPubkeyFile is an RSA public key (PEM) the key is also stored
+	// with in each snapshot (rsa-encrypted.key.blob), as
+	// proxmox-backup-client --master-pubkey-file; MasterPubkeyFD reads it
+	// from an open file descriptor instead.
+	MasterPubkeyFile string `json:"master-pubkey-file"`
+	MasterPubkeyFD   *int   `json:"-"`
+
 	// NoCompressEncrypted writes chunks encrypted with KeyFile uncompressed,
 	// the form version 2.0 and earlier wrote and the only one they restore.
 	// False (the default) compresses them before they are encrypted, as
@@ -297,6 +308,9 @@ func loadConfig() *Config {
 	keyFileFlag := flag.String("keyfile", "", "Path to a Proxmox Backup Server encryption key file (encrypts chunks and signs the manifest; same format as proxmox-backup-client key create)")
 	keyFilePassphraseFlag := flag.String("keyfile-passphrase", "", "Passphrase for a scrypt/PBKDF2 protected -keyfile (PBS_ENCRYPTION_PASSWORD or its _FD, _FILE and _CMD forms; prompted for when omitted)")
 	keyFDFlag := flag.Int("keyfd", -1, "Read the encryption key from this open file descriptor instead of -keyfile (as proxmox-backup-client --keyfd)")
+	cryptModeFlag := flag.String("crypt-mode", "", "With a key: encrypt (the default) encrypts the data; sign-only stores it unencrypted and only signs the snapshot with the key; none does not use the key")
+	masterPubkeyFileFlag := flag.String("master-pubkey-file", "", "RSA public key (PEM, from salvanza-cli key create-master-key or proxmox-backup-client) to store the key with in each snapshot, encrypted, so a lost key can be recovered with the master private key")
+	masterPubkeyFDFlag := flag.Int("master-pubkey-fd", -1, "Read the master public key from this open file descriptor instead of -master-pubkey-file")
 	noCompressEncryptedFlag := flag.Bool("no-compress-encrypted", false, clientcommon.NoCompressEncryptedFlagHelp)
 	var excludeFlags dirListFlag
 	flag.Var(&excludeFlags, "exclude", "Leave out files and folders matching this pattern; repeat for several. Without / or \\ it matches a name at any depth (*.tmp, node_modules); with one it is taken from the folder backed up (logs/*.log, C:\\Users\\alice\\Temp). Not case sensitive. Adds to the config file's \"exclude\" list")
@@ -335,6 +349,9 @@ func loadConfig() *Config {
 	}
 	if *keyFDFlag >= 0 {
 		config.KeyFD = keyFDFlag
+	}
+	if *masterPubkeyFDFlag >= 0 {
+		config.MasterPubkeyFD = masterPubkeyFDFlag
 	}
 	pbscommon.ApplyPBSEnvVars(&config.BaseURL, &config.AuthID, &config.Secret, &config.Datastore, &config.CertFingerprint)
 	config.Namespace = pbscommon.NamespaceFromEnv()
@@ -400,6 +417,12 @@ func loadConfig() *Config {
 	}
 	if *keyFilePassphraseFlag != "" {
 		config.KeyFilePassphrase = *keyFilePassphraseFlag
+	}
+	if *cryptModeFlag != "" {
+		config.CryptMode = *cryptModeFlag
+	}
+	if *masterPubkeyFileFlag != "" {
+		config.MasterPubkeyFile = *masterPubkeyFileFlag
 	}
 	if *noCompressEncryptedFlag {
 		config.NoCompressEncrypted = true

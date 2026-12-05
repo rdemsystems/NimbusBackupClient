@@ -57,6 +57,7 @@ func commands() []command {
 		{"namespace", "list, create, remove and move namespaces", namespaceMain, nil},
 		{"status", "the datastore's size, use and free space", statusMain, nil},
 		{"task", "list, follow and stop server tasks", taskMain, nil},
+		{"key", "create and manage encryption keys and the RSA master key", keyMain, nil},
 	}
 }
 

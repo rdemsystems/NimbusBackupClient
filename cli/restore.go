@@ -112,6 +112,9 @@ func runRestore(o *pbsOpts, r restoreOptions, snapArg, archiveArg, target string
 	if err := checkManifestKey(&m, crypt); err != nil {
 		return err
 	}
+	if err := pbscommon.VerifyManifestSignature(rawManifest, crypt); err != nil {
+		return err
+	}
 	name, payloadName, err := serverArchiveName(archiveArg, &m)
 	if err != nil {
 		// A blob that is in the snapshot but not in its manifest: the

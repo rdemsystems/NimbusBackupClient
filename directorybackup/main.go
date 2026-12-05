@@ -455,6 +455,11 @@ func Main() {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
+	signKey, rsaKey, err := cryptModeAndMasterKey(cfg, &crypt)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
 	crypt = clientcommon.BackupCrypt(crypt, !cfg.NoCompressEncrypted)
 
 	// newClient builds a PBS client for one backup group. A multi-directory run
@@ -471,6 +476,8 @@ func Main() {
 			Namespace:       cfg.Namespace,
 			Insecure:        insecure,
 			Crypt:           crypt,
+			SignKey:         signKey,
+			RSAEncryptedKey: rsaKey,
 			// Empty is default, zstd level 3, as before.
 			CompressionLevel: pbscommon.ParseCompressionLevel(cfg.Compression),
 			Manifest: pbscommon.BackupManifest{
