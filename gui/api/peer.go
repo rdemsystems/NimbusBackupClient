@@ -32,7 +32,10 @@ import (
 //     must belong to root (/proc/net/tcp and tcp6; the Linux notes below
 //     say why both). A program without root cannot open a socket as root, and
 //     root can do anything anyway.
-//   - macOS and other systems: no check yet (peer_other.go).
+//   - macOS: as Linux, root must own the connection's socket and every socket
+//     listening on the port, read from netstat and ps (peer_darwin.go says
+//     why that is trusted).
+//   - Other systems: no check yet (peer_other.go).
 //
 // A connection that fails the check is closed before anything is sent, and
 // the dial fails with a *ServicePeerError: the app sees a service that is not

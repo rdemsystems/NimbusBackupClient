@@ -38,6 +38,46 @@ func TestParseNetstatDarwin(t *testing.T) {
 	}
 }
 
+// A second reading must show the sockets the verdict used, with the same
+// processes; other connections to the service may come and go.
+func TestSameHolders(t *testing.T) {
+	before, err := parseNetstatDarwin(netstatSample)
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := before[0].TCPRow
+	if err := sameHolders(before, before, end); err != nil {
+		t.Fatalf("same table: %v", err)
+	}
+	change := func(f func([]netstatRow) []netstatRow) []netstatRow {
+		return f(append([]netstatRow(nil), before...))
+	}
+	// The listener now held by another process (its pid reused or passed on).
+	if err := sameHolders(before, change(func(r []netstatRow) []netstatRow { r[2].PID = 413; return r }), end); err != errHoldersChanged {
+		t.Errorf("listener changed hands: %v", err)
+	}
+	// The listener gone.
+	if err := sameHolders(before, change(func(r []netstatRow) []netstatRow { return append(r[:2:2], r[3:]...) }), end); err != errHoldersChanged {
+		t.Errorf("listener gone: %v", err)
+	}
+	// The connection's own end gone.
+	if err := sameHolders(before, change(func(r []netstatRow) []netstatRow { return r[1:] }), end); err != errHoldersChanged {
+		t.Errorf("connection gone: %v", err)
+	}
+	// Another connection to the service closed in between: no matter.
+	other := append(change(func(r []netstatRow) []netstatRow { return r }), netstatRow{
+		TCPRow: TCPRow{Local: netip.MustParseAddrPort("127.0.0.1:18765"), Remote: netip.MustParseAddrPort("127.0.0.1:50999")}, PID: 412})
+	if err := sameHolders(other, before, end); err != nil {
+		t.Errorf("another connection closed: %v", err)
+	}
+	// A connection not yet accepted (pid 0) that is accepted by the second
+	// reading proves nothing either way.
+	waiting := change(func(r []netstatRow) []netstatRow { r[0].PID = 0; return r })
+	if err := sameHolders(waiting, before, end); err != nil {
+		t.Errorf("accepted in between: %v", err)
+	}
+}
+
 func TestParseNetstatDarwinNoHeading(t *testing.T) {
 	if _, err := parseNetstatDarwin("tcp4 0 0 127.0.0.1.1 127.0.0.1.2 ESTABLISHED 1 2 3 4 5\n"); err == nil {
 		t.Fatal("a row without the heading must be refused")

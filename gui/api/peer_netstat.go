@@ -69,6 +69,44 @@ func parseNetstatDarwin(text string) ([]netstatRow, error) {
 	return rows, nil
 }
 
+// errHoldersChanged: a socket the verdict rested on closed or passed to
+// another process while its user was looked up.
+var errHoldersChanged = fmt.Errorf("the sockets on the service's port changed while they were checked")
+
+// sameHolders checks a second reading of the table (after) against the one
+// the verdict used (before): every socket the verdict rested on, the
+// service's end of the connection (end) and each socket listening on its
+// port, is still there and held by the same process. Without it, a process
+// that exited between netstat and ps could leave its pid to a root process.
+// A row with no process yet (pid 0, not accepted) proves nothing and is
+// skipped.
+func sameHolders(before, after []netstatRow, end TCPRow) error {
+	port := end.Local.Port()
+	type sock struct {
+		local, remote netip.AddrPort
+		listening     bool
+	}
+	now := make(map[sock]int, len(after))
+	for _, r := range after {
+		if r.Local.Port() == port && !r.TimeWait {
+			now[sock{unmapped(r.Local), unmapped(r.Remote), r.Listening}] = r.PID
+		}
+	}
+	for _, r := range before {
+		if r.PID <= 0 || r.Local.Port() != port || r.TimeWait {
+			continue
+		}
+		isEnd := !r.Listening && unmapped(r.Local) == unmapped(end.Local) && unmapped(r.Remote) == unmapped(end.Remote)
+		if !r.Listening && !isEnd {
+			continue // another connection to the service: not part of the verdict
+		}
+		if pid, ok := now[sock{unmapped(r.Local), unmapped(r.Remote), r.Listening}]; !ok || pid != r.PID {
+			return errHoldersChanged
+		}
+	}
+	return nil
+}
+
 // parseNetstatAddr reads "127.0.0.1.18765", "::1.18765", "*.18765" or "*.*"
 // ("*" is the any address; a "*" port is 0).
 func parseNetstatAddr(s string) (netip.AddrPort, error) {
