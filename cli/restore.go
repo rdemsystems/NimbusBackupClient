@@ -350,6 +350,14 @@ func extractPxar(o *pbsOpts, rc *pbscommon.PBSClient, m *pbscommon.BackupManifes
 	if o.verbose {
 		reader.SetFileCallback(func(p string) { fmt.Fprintln(os.Stderr, p) })
 	}
+	// The side-car: the details this client records beside the archive.
+	var archMeta *pbscommon.BackupFileMeta
+	if fm, err := rc.DownloadFileMeta(); err == nil && fm != nil {
+		archMeta = fm.Archives[strings.TrimSuffix(strings.TrimSuffix(name, ".mpxar.didx"), ".pxar.didx")]
+	}
+	// Windows links are made again as the kind they were (file or folder
+	// symbolic link, junction) with their exact names.
+	reader.SetLinkInfo(pbscommon.LinkInfoFor(archMeta))
 
 	includes, err := restoreSelection(rc, m, reader, name, r.patterns)
 	if err != nil {
@@ -411,23 +419,22 @@ func extractPxar(o *pbsOpts, rc *pbscommon.PBSClient, m *pbscommon.BackupManifes
 		defaultModes(files)
 	}
 
-	// The side-car's details (Linux extended attributes and ACLs recorded
-	// there, Windows permissions, attributes, creation times and streams).
+	// The side-car's details, by the same code as the app's restore: Linux
+	// extended attributes the archive does not hold (the SELinux label) and,
+	// for older backups, the ACLs and attributes recorded there; Windows
+	// permissions, attributes, creation times, streams and links' own; macOS
+	// ACLs, flags, birth times and large attributes.
 	metaNote := ""
-	if fm, err := rc.DownloadFileMeta(); err == nil && fm != nil {
-		base := strings.TrimSuffix(strings.TrimSuffix(name, ".mpxar.didx"), ".pxar.didx")
-		if am := fm.Archives[base]; am != nil {
-			res := pbscommon.ApplyFileMeta(am, files, pbscommon.FileMetaApplyOptions{
-				ACLs:         !r.ignoreACLs,
-				Xattrs:       !r.ignoreXattrs,
-				Attrs:        runtime.GOOS == "windows" && !r.ignorePerms,
-				Created:      runtime.GOOS == "windows" && !r.noTimes,
-				KeepNewTimes: r.noTimes,
-			})
-			if res.Failed > 0 {
-				metaNote = fmt.Sprintf("; recorded permissions or attributes not put back on %d (for example %s)", res.Failed, res.Errors[0])
-			}
-		}
+	res, _ := pbscommon.ApplyFileMeta(archMeta, files, pbscommon.FileMetaApplyOptions{
+		ACLs:         !r.ignoreACLs,
+		Xattrs:       !r.ignoreXattrs,
+		Attrs:        !r.ignorePerms,
+		Streams:      !r.ignoreXattrs,
+		Created:      (runtime.GOOS == "windows" || runtime.GOOS == "darwin") && !r.noTimes,
+		KeepNewTimes: r.noTimes,
+	})
+	if n := res.Failed + res.StreamsFailed + res.CreatedFailed; n > 0 && len(res.Errors) > 0 {
+		metaNote = fmt.Sprintf("; recorded permissions or attributes not put back on %d (for example %s)", n, res.Errors[0])
 	}
 
 	restored, dirs, kept, leftOut, failed := 0, 0, 0, 0, 0

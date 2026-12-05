@@ -26,7 +26,7 @@ func TestACLItems(t *testing.T) {
 	}
 	var got []string
 	for _, it := range aclItems(meta, files) {
-		got = append(got, it.file.ArchivePath)
+		got = append(got, it.File.ArchivePath)
 	}
 	want := []string{".", "old/new", "old/new/f.txt", "sel"}
 	if !reflect.DeepEqual(got, want) {

@@ -11,17 +11,19 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// The Windows details of the side-car, as the app puts them back
-// (gui/restore_meta_windows.go, gui/restore_attrs_windows.go).
-
-func applyXattrs(string, map[string][]byte, bool, bool) error { return nil }
+// The Windows details of the side-car: NTFS permissions, file attributes and
+// creation times, of files, folders and links (a link's own, never its
+// target's).
 
 var procAdjustTokenPrivilegesApply = windows.NewLazySystemDLL("advapi32.dll").NewProc("AdjustTokenPrivileges")
 
-// restorePrivilegesOnce switches on, once, the privileges that let an
-// elevated restore set any recorded owner. Windows keeps them disabled even
-// for an administrator.
-var restorePrivilegesOnce = sync.OnceFunc(func() {
+// restorePrivileges switches on, once per process, the privileges that let
+// an elevated restore put back any recorded owner (SeRestorePrivilege) and
+// take over files it does not own (SeTakeOwnershipPrivilege). Windows holds
+// them disabled even for an administrator; without them SetNamedSecurityInfo
+// refuses an owner other than the restoring account or its groups ("This
+// security ID may not be assigned as the owner of this object").
+var restorePrivileges = sync.OnceFunc(func() {
 	var token windows.Token
 	if windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &token) != nil {
 		return
@@ -34,20 +36,25 @@ var restorePrivilegesOnce = sync.OnceFunc(func() {
 		}
 		tp := windows.Tokenprivileges{PrivilegeCount: 1}
 		tp.Privileges[0] = windows.LUIDAndAttributes{Luid: luid, Attributes: windows.SE_PRIVILEGE_ENABLED}
+		// Called directly: the x/sys wrapper drops ERROR_NOT_ALL_ASSIGNED,
+		// and a privilege the token does not hold is simply not enabled.
 		_, _, _ = procAdjustTokenPrivilegesApply.Call(uintptr(token), 0, uintptr(unsafe.Pointer(&tp)), uintptr(unsafe.Sizeof(tp)), 0, 0)
 	}
 })
 
-// applyCreationTime sets the creation time (a FILETIME) of a file or folder,
-// a link's own.
-func applyCreationTime(path string, created int64) error {
+// ApplyCreationTime sets a restored file's or folder's creation time to the
+// captured FILETIME (0 = not captured, left alone). Only the creation time is
+// written; the modification time the extraction set stays as it is.
+func ApplyCreationTime(destPath string, created int64) error {
 	if created <= 0 {
 		return nil
 	}
-	p, err := windows.UTF16PtrFromString(OSPath(path))
+	p, err := windows.UTF16PtrFromString(OSPath(destPath))
 	if err != nil {
 		return err
 	}
+	// BACKUP_SEMANTICS opens folders too; OPEN_REPARSE_POINT sets the link's
+	// own time, not its target's.
 	h, err := windows.CreateFile(p, windows.FILE_WRITE_ATTRIBUTES,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil,
 		windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
@@ -56,12 +63,25 @@ func applyCreationTime(path string, created int64) error {
 	}
 	defer windows.CloseHandle(h)
 	ft := windows.Filetime{LowDateTime: uint32(created), HighDateTime: uint32(created >> 32)}
-	return windows.SetFileTime(h, &ft, nil, nil)
+	if err := windows.SetFileTime(h, &ft, nil, nil); err != nil {
+		return fmt.Errorf("SetFileTime: %w", err)
+	}
+	return nil
 }
 
-// applyFileAttrs sets read-only, hidden, system and archive.
-func applyFileAttrs(path string, attrs uint32) {
-	a := attrs & (0x1 | 0x2 | 0x4 | 0x20)
+// applyEntryCreationTime puts back an entry's recorded creation time.
+func applyEntryCreationTime(destPath string, e FileMetaEntry) error {
+	return ApplyCreationTime(destPath, e.Created)
+}
+
+// restorableAttrs are the file attributes a restore puts back: read-only,
+// hidden, system and archive. The others (compressed, encrypted, sparse,
+// reparse) describe how NTFS stored the file and are not set this way.
+const restorableAttrs = 0x1 | 0x2 | 0x4 | 0x20
+
+// ApplyFileAttributes sets read-only, hidden, system and archive.
+func ApplyFileAttributes(path string, attrs uint32) {
+	a := attrs & restorableAttrs
 	if a == 0 {
 		a = 0x80 // FILE_ATTRIBUTE_NORMAL
 	}
@@ -70,47 +90,84 @@ func applyFileAttrs(path string, attrs uint32) {
 	}
 }
 
-// applySecurity sets the recorded owner, group and DACL. When the owner
-// cannot be set here, the rest is set and ErrFileMetaOwnerKept returned.
-func applySecurity(path string, entry FileMetaEntry, sddls []string) error {
-	if entry.SDDLIdx < 0 || entry.SDDLIdx >= len(sddls) || sddls[entry.SDDLIdx] == "" {
-		return errNoSecurity
+// ApplyLinkAttributes sets the attributes of a link itself, not its target.
+func ApplyLinkAttributes(path string, attrs uint32) {
+	_ = SetLinkAttributes(path, attrs)
+}
+
+// ApplySidecarSecurity restores a single file's, folder's or link's captured
+// attributes (opt.Attrs) and security descriptor, owner, group and DACL
+// (opt.ACLs). Best effort: a missing SDDL is nothing to do; an SDDL that
+// cannot be parsed or set is returned for the log. When the recorded owner
+// cannot be set here (not elevated, or an account this computer does not
+// know), the permissions are still put back and ErrFileMetaOwnerKept is
+// returned.
+func ApplySidecarSecurity(destPath string, entry FileMetaEntry, sddls []string, opt FileMetaApplyOptions) error {
+	// A name Windows takes for a device (com1, nul.txt) is only reached in
+	// the \\?\ form; every call below hands the path to Windows.
+	destPath = OSPath(destPath)
+	isLink := entry.Link != nil
+	if opt.Attrs && entry.Attrs != 0 {
+		if isLink {
+			// The link's own attributes (Windows' built-in junctions are
+			// hidden and system), never its target's.
+			_ = SetLinkAttributes(destPath, entry.Attrs)
+		} else if pathW, err := windows.UTF16PtrFromString(destPath); err == nil {
+			_ = windows.SetFileAttributes(pathW, entry.Attrs)
+		}
 	}
-	sd, err := windows.SecurityDescriptorFromString(sddls[entry.SDDLIdx])
+	if !opt.ACLs || entry.SDDLIdx < 0 || entry.SDDLIdx >= len(sddls) {
+		return nil
+	}
+	sddl := sddls[entry.SDDLIdx]
+	if sddl == "" {
+		return nil
+	}
+	sd, err := windows.SecurityDescriptorFromString(sddl)
 	if err != nil {
 		return fmt.Errorf("parse SDDL: %w", err)
 	}
-	var info windows.SECURITY_INFORMATION
+	var secInfo windows.SECURITY_INFORMATION
 	owner, _, err := sd.Owner()
-	if err == nil && owner != nil {
-		info |= windows.OWNER_SECURITY_INFORMATION
-	} else {
+	if err != nil {
 		owner = nil
+	} else if owner != nil {
+		secInfo |= windows.OWNER_SECURITY_INFORMATION
 	}
 	group, _, err := sd.Group()
-	if err == nil && group != nil {
-		info |= windows.GROUP_SECURITY_INFORMATION
-	} else {
+	if err != nil {
 		group = nil
+	} else if group != nil {
+		secInfo |= windows.GROUP_SECURITY_INFORMATION
 	}
 	dacl, _, err := sd.DACL()
-	if err == nil && dacl != nil {
-		info |= windows.DACL_SECURITY_INFORMATION
-	} else {
+	if err != nil {
 		dacl = nil
+	} else if dacl != nil {
+		secInfo |= windows.DACL_SECURITY_INFORMATION
 	}
-	if info == 0 {
-		return errNoSecurity
+	if secInfo == 0 {
+		return nil
 	}
-	if control, _, err := sd.Control(); err == nil && control&windows.SE_DACL_PROTECTED != 0 && info&windows.DACL_SECURITY_INFORMATION != 0 {
-		info |= windows.PROTECTED_DACL_SECURITY_INFORMATION
+	// A DACL that did not inherit at the source must not start inheriting
+	// here (the restored file would gain the destination folder's entries).
+	if control, _, err := sd.Control(); err == nil && control&windows.SE_DACL_PROTECTED != 0 && secInfo&windows.DACL_SECURITY_INFORMATION != 0 {
+		secInfo |= windows.PROTECTED_DACL_SECURITY_INFORMATION
 	}
-	restorePrivilegesOnce()
-	p := OSPath(path)
-	err = windows.SetNamedSecurityInfo(p, windows.SE_FILE_OBJECT, info, owner, group, dacl, nil)
-	if err != nil && info&windows.OWNER_SECURITY_INFORMATION != 0 &&
+
+	restorePrivileges()
+	set := func(si windows.SECURITY_INFORMATION, o *windows.SID) error {
+		if isLink {
+			return setLinkSecurity(destPath, si, o, group, dacl)
+		}
+		return windows.SetNamedSecurityInfo(destPath, windows.SE_FILE_OBJECT, si, o, group, dacl, nil)
+	}
+	err = set(secInfo, owner)
+	if err != nil && secInfo&windows.OWNER_SECURITY_INFORMATION != 0 &&
 		(errors.Is(err, windows.ERROR_INVALID_OWNER) || errors.Is(err, windows.ERROR_ACCESS_DENIED) || errors.Is(err, windows.ERROR_PRIVILEGE_NOT_HELD)) {
-		if windows.SetNamedSecurityInfo(p, windows.SE_FILE_OBJECT, info&^windows.OWNER_SECURITY_INFORMATION, nil, group, dacl, nil) == nil {
+		// The recorded owner cannot be set here. Put the permissions back
+		// anyway and leave the owner as the restoring account.
+		if err2 := set(secInfo&^windows.OWNER_SECURITY_INFORMATION, nil); err2 == nil {
 			return fmt.Errorf("%w (%s): %v", ErrFileMetaOwnerKept, owner.String(), err)
 		}
 	}
@@ -118,4 +175,20 @@ func applySecurity(path string, entry FileMetaEntry, sddls []string) error {
 		return fmt.Errorf("SetNamedSecurityInfo: %w", err)
 	}
 	return nil
+}
+
+// setLinkSecurity puts a security descriptor on a link itself, through a
+// handle opened on the link: SetNamedSecurityInfo would follow it and change
+// the target's permissions instead.
+func setLinkSecurity(path string, si windows.SECURITY_INFORMATION, owner, group *windows.SID, dacl *windows.ACL) error {
+	access := uint32(windows.READ_CONTROL | windows.WRITE_DAC)
+	if si&(windows.OWNER_SECURITY_INFORMATION|windows.GROUP_SECURITY_INFORMATION) != 0 {
+		access |= windows.WRITE_OWNER
+	}
+	h, err := OpenLinkHandle(path, access)
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(h)
+	return windows.SetSecurityInfo(h, windows.SE_FILE_OBJECT, si, owner, group, dacl, nil)
 }

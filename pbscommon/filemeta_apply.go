@@ -3,19 +3,24 @@ package pbscommon
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"time"
 )
 
-// The metadata side-car (FileMetaBlobName) put back on restored files by a
-// restore that is not the app's: the command line's restore (salvanza-cli
-// restore). It follows the app's own restore (gui/restore_inline.go, its ACL
-// phase, and gui/restore_meta_*.go): streams and extended attributes first,
-// the creation time, the file attributes, then the permissions in a second
-// pass, because a folder's permissions reach what inherits from it at once.
+// The metadata side-car (FileMetaBlobName) put back on restored files. Every
+// restore uses this one path: the app's (gui/restore_inline.go, which
+// Undelete and Roll back also run), the text window's and the command
+// line's. The order follows what each detail needs: alternate data streams
+// and the side-car's extended attributes first while the file is writable,
+// the creation (birth) time, the file attributes, and the permissions last in
+// a second pass, because a folder's permissions reach what inherits from it at
+// once and may take away the right to change the rest.
 
 // DownloadFileMeta reads the side-car of the snapshot the reader session pbs
 // is open on. A snapshot without one (made before it existed, by the official
@@ -41,26 +46,140 @@ func (pbs *PBSClient) DownloadFileMeta() (*CombinedBackupFileMeta, error) {
 	return &meta, nil
 }
 
+// LinkInfoFor returns the lookup a restore hands the reader (SetLinkInfo) to
+// make each Windows link again as the kind it was, from one archive's
+// metadata record (nil when the record has no links: older backups, other
+// systems).
+func LinkInfoFor(meta *BackupFileMeta) func(string) *LinkMeta {
+	if meta == nil {
+		return nil
+	}
+	links := map[string]*LinkMeta{}
+	for i := range meta.Entries {
+		if l := meta.Entries[i].Link; l != nil {
+			links[meta.Entries[i].Path] = l
+		}
+	}
+	if len(links) == 0 {
+		return nil
+	}
+	return func(p string) *LinkMeta { return links[p] }
+}
+
+// FileMetaItem is one restored file or folder and what the side-car recorded
+// for it.
+type FileMetaItem struct {
+	Path  string
+	Entry FileMetaEntry
+	SDDLs []string
+	File  PXARExtractedFile
+}
+
+// IsLink reports whether the item is a link the restore made: its own
+// attributes and permissions are set, never its target's.
+func (it FileMetaItem) IsLink() bool {
+	return it.Entry.Link != nil || it.File.Mode&os.ModeSymlink != 0
+}
+
+// FileMetaItems lists what one archive's recorded metadata is put back on,
+// the archive's top folder first: files inherit from it.
+//
+// Entries that were not written are left out, and so is a folder that was
+// already there and keeps its own time (an ancestor of the selection, or a
+// folder the restore may not overwrite), as in FinishDirs: restoring one file
+// must not change the permissions of the folders above it, which on Windows
+// also changes what everything else in them inherits.
+func FileMetaItems(meta *BackupFileMeta, files []PXARExtractedFile) []FileMetaItem {
+	if meta == nil {
+		return nil
+	}
+	idx := make(map[string]FileMetaEntry, len(meta.Entries))
+	for _, e := range meta.Entries {
+		idx[e.Path] = e
+	}
+	var top, rest []FileMetaItem
+	for _, f := range files {
+		if f.Skipped || f.ArchivePath == "" || (f.IsDir && f.Existed && f.KeepOwnTime) {
+			continue
+		}
+		entry, ok := idx[f.ArchivePath]
+		if !ok {
+			continue
+		}
+		// An entry that carries its details in the archive's own records
+		// gets those from there (the reader applies them): from the side-car
+		// only the attributes the archive cannot carry, such as the SELinux
+		// label. Older backups have no such records and keep all of them.
+		if f.Meta != nil && len(entry.Xattrs) > 0 {
+			kept := make(map[string][]byte, len(entry.Xattrs))
+			for name, v := range entry.Xattrs {
+				if !XattrInArchive(name) {
+					kept[name] = v
+				}
+			}
+			entry.Xattrs = kept
+		}
+		it := FileMetaItem{Path: f.Path, Entry: entry, SDDLs: meta.SDDLs, File: f}
+		if f.ArchivePath == ArchiveTopPath {
+			top = append(top, it)
+		} else {
+			rest = append(rest, it)
+		}
+	}
+	return append(top, rest...)
+}
+
 // FileMetaApplyOptions say which of the recorded details a restore puts back.
 type FileMetaApplyOptions struct {
-	ACLs    bool // POSIX ACLs (Linux), NTFS owner, group and DACL (Windows)
-	Xattrs  bool // extended attributes other than ACLs (Linux), alternate data streams and NTFS extended attributes (Windows)
-	Attrs   bool // Windows file attributes (read-only, hidden, system, archive)
-	Created bool // Windows creation time
+	// ACLs: the NTFS owner, group and access list (Windows), the POSIX ACLs
+	// recorded in the side-car (Linux), the ACL (macOS).
+	ACLs bool
+	// Xattrs: the side-car's other extended attributes (Linux, such as the
+	// SELinux label; macOS, those too large for the archive).
+	Xattrs bool
+	// Attrs: the file attributes (Windows: read-only, hidden, system,
+	// archive; macOS: the file flags).
+	Attrs bool
+	// Streams: alternate data streams and NTFS extended attributes (Windows).
+	Streams bool
+	// Created: the creation time (Windows) or birth time (macOS).
+	Created bool
 	// KeepNewTimes leaves the modification time a stream write changed as it
 	// is (the restore was asked not to put times back).
 	KeepNewTimes bool
+
+	// Ctx, when set, stops the apply between files once it is done.
+	Ctx context.Context
+	// Progress, when set, is called after each item of each pass: pass is 0
+	// or 1, of passes; n the item's index, of total.
+	Progress func(pass, passes, n, total int)
+	// Log, when set, receives the per-file messages and the summary lines.
+	Log func(string)
 }
+
+// security reports whether the second pass (permissions, file attributes,
+// side-car attributes) runs.
+func (o FileMetaApplyOptions) security() bool { return o.ACLs || o.Xattrs || o.Attrs }
 
 // FileMetaApplyResult counts what was put back, and the failures with the
 // first few messages.
 type FileMetaApplyResult struct {
-	Applied, Failed, OwnerKept int
-	Errors                     []string
+	Applied, Failed, OwnerKept     int
+	CreatedApplied, CreatedFailed  int
+	StreamsWritten, StreamsSkipped int
+	StreamsFailed, EAFiles         int
+	// MacOnly counts the entries with details only a restore on macOS puts
+	// back (a macOS backup restored elsewhere).
+	MacOnly int
+	Errors  []string
 }
 
 func (r *FileMetaApplyResult) fail(path string, err error) {
 	r.Failed++
+	r.note(path, err)
+}
+
+func (r *FileMetaApplyResult) note(path string, err error) {
 	if len(r.Errors) < 20 {
 		r.Errors = append(r.Errors, path+": "+err.Error())
 	}
@@ -71,98 +190,138 @@ func (r *FileMetaApplyResult) fail(path string, err error) {
 // does not know).
 var ErrFileMetaOwnerKept = errors.New("owner not restored")
 
-// ApplyFileMeta puts the recorded details of one archive back on the files a
-// restore wrote (files, as the extraction returned them). Entries not written,
-// and a folder that was there before and keeps its own time (an ancestor of
-// the selection), are left alone, as the app does.
-func ApplyFileMeta(meta *BackupFileMeta, files []PXARExtractedFile, opt FileMetaApplyOptions) FileMetaApplyResult {
+// ErrFileMetaCancelled is returned when Ctx ends during the apply.
+var ErrFileMetaCancelled = errors.New("restore cancelled while applying ACLs")
+
+// fileMetaLogLimit is how many files of each kind of failure are named in the
+// log; the counts cover all of them.
+const fileMetaLogLimit = 50
+
+// ApplyFileMeta puts one archive's recorded details back on the files a
+// restore wrote (files, as the extraction returned them).
+func ApplyFileMeta(meta *BackupFileMeta, files []PXARExtractedFile, opt FileMetaApplyOptions) (FileMetaApplyResult, error) {
+	return ApplyFileMetaItems(FileMetaItems(meta, files), opt)
+}
+
+// ApplyFileMetaItems puts the recorded details back on items (FileMetaItems).
+// Each failure is counted and logged and never stops the rest: the files'
+// contents are already safely on disk. The only error is ErrFileMetaCancelled.
+func ApplyFileMetaItems(items []FileMetaItem, opt FileMetaApplyOptions) (FileMetaApplyResult, error) {
 	var res FileMetaApplyResult
-	if meta == nil {
-		return res
+	if len(items) == 0 {
+		return res, nil
 	}
-	idx := make(map[string]FileMetaEntry, len(meta.Entries))
-	for _, e := range meta.Entries {
-		idx[e.Path] = e
-	}
-	type item struct {
-		path  string
-		entry FileMetaEntry
-		file  PXARExtractedFile
-	}
-	var top, rest []item
-	for _, f := range files {
-		if f.Skipped || f.ArchivePath == "" || (f.IsDir && f.Existed && f.KeepOwnTime) {
-			continue
-		}
-		e, ok := idx[f.ArchivePath]
-		if !ok {
-			continue
-		}
-		it := item{path: f.Path, entry: e, file: f}
-		if f.ArchivePath == ArchiveTopPath {
-			top = append(top, it)
-		} else {
-			rest = append(rest, it)
+	logf := func(format string, a ...any) {
+		if opt.Log != nil {
+			opt.Log(fmt.Sprintf(format, a...))
 		}
 	}
-	items := append(top, rest...)
-	for _, it := range items {
-		if opt.Xattrs && (len(it.entry.Streams) > 0 || len(it.entry.EAs) > 0) {
-			w, _, err := WriteStreamsAndEAs(it.path, it.entry.Streams, it.entry.EAs)
+	cancelled := func() bool { return opt.Ctx != nil && opt.Ctx.Err() != nil }
+	passes := 1
+	if opt.security() {
+		passes = 2
+	}
+	progress := func(pass, n int) {
+		if opt.Progress != nil {
+			opt.Progress(pass, passes, n, len(items))
+		}
+	}
+	for n, it := range items {
+		if cancelled() {
+			return res, ErrFileMetaCancelled
+		}
+		// Alternate data streams and extended attributes first, while the
+		// file is still writable (the attributes and ACL come after).
+		// Writing a stream changes the modification time, so it is set
+		// again from the backup.
+		if opt.Streams && (len(it.Entry.Streams) > 0 || len(it.Entry.EAs) > 0) {
+			w, sk, err := WriteStreamsAndEAs(it.Path, it.Entry.Streams, it.Entry.EAs)
+			res.StreamsWritten += w
+			res.StreamsSkipped += sk
 			if err != nil {
-				res.fail(it.path, err)
+				res.StreamsFailed++
+				res.note(it.Path, err)
+				if res.StreamsFailed <= fileMetaLogLimit {
+					logf("Alternate data streams or extended attributes not all restored on %s: %v", it.Path, err)
+				}
+			} else if len(it.Entry.EAs) > 0 {
+				res.EAFiles++
 			}
-			if (w > 0 || len(it.entry.EAs) > 0) && !opt.KeepNewTimes && (it.file.ModTimeSet || it.file.ModTime != 0) {
-				mt := time.Unix(it.file.ModTime, int64(it.file.ModNanos))
-				_ = os.Chtimes(OSPath(it.path), mt, mt)
+			if (w > 0 || len(it.Entry.EAs) > 0) && !opt.KeepNewTimes && (it.File.ModTimeSet || it.File.ModTime != 0) {
+				mt := time.Unix(it.File.ModTime, int64(it.File.ModNanos))
+				_ = os.Chtimes(OSPath(it.Path), mt, mt)
 			}
 		}
-		if opt.Created && it.entry.Created > 0 {
-			if err := applyCreationTime(it.path, it.entry.Created); err != nil {
-				res.fail(it.path, err)
-			}
-		}
-		if opt.Attrs && it.entry.Attrs != 0 {
-			applyFileAttrs(it.path, it.entry.Attrs)
-		}
-		if wantsXattrs(it.entry.Xattrs, opt) {
-			if err := applyXattrs(it.path, it.entry.Xattrs, opt.ACLs, opt.Xattrs); err != nil {
-				res.fail(it.path, err)
+		// Creation time next: the ACL applied after may take away the
+		// right to change it.
+		if opt.Created && it.Entry.Created > 0 {
+			if err := applyEntryCreationTime(it.Path, it.Entry); err != nil {
+				res.CreatedFailed++
+				res.note(it.Path, err)
+				if res.CreatedFailed <= fileMetaLogLimit {
+					logf("Creation time not set on %s: %v", it.Path, err)
+				}
 			} else {
-				res.Applied++
+				res.CreatedApplied++
 			}
 		}
+		if opt.Attrs && it.Entry.Attrs != 0 {
+			if it.IsLink() {
+				ApplyLinkAttributes(it.Path, it.Entry.Attrs)
+			} else {
+				ApplyFileAttributes(it.Path, it.Entry.Attrs)
+			}
+		}
+		progress(0, n)
 	}
-	if opt.ACLs {
-		for _, it := range items {
-			err := applySecurity(it.path, it.entry, meta.SDDLs)
+	if opt.security() {
+		for n, it := range items {
+			if cancelled() {
+				return res, ErrFileMetaCancelled
+			}
+			err := ApplySidecarSecurity(it.Path, it.Entry, it.SDDLs, opt)
 			switch {
 			case errors.Is(err, ErrFileMetaOwnerKept):
 				res.Applied++
 				res.OwnerKept++
-			case errors.Is(err, errNoSecurity):
+				if res.OwnerKept <= fileMetaLogLimit {
+					logf("Permissions restored on %s, but not its owner: %v", it.Path, err)
+				}
 			case err != nil:
-				res.fail(it.path, err)
+				res.fail(it.Path, err)
+				logf("NTFS metadata apply failed for %s: %v", it.Path, err)
 			default:
 				res.Applied++
 			}
+			progress(1, n)
 		}
 	}
-	return res
-}
-
-// wantsXattrs: the entry records an extended attribute the options put back.
-func wantsXattrs(x map[string][]byte, opt FileMetaApplyOptions) bool {
-	for n := range x {
-		if IsPOSIXACLXattr(n) && opt.ACLs || !IsPOSIXACLXattr(n) && opt.Xattrs {
-			return true
+	if opt.Created {
+		logf("Creation times: applied %d, failed %d", res.CreatedApplied, res.CreatedFailed)
+	}
+	if res.StreamsWritten+res.StreamsSkipped+res.StreamsFailed+res.EAFiles > 0 {
+		logf("Alternate data streams: %d restored, %d recorded by name only (not restored); extended attributes restored on %d files; %d files failed",
+			res.StreamsWritten, res.StreamsSkipped, res.EAFiles, res.StreamsFailed)
+	}
+	if opt.security() && runtime.GOOS != "darwin" {
+		// What a macOS backup recorded that only macOS can put back.
+		for _, it := range items {
+			if d := MacOnlyDetails(it.Entry); d != "" {
+				res.MacOnly++
+				if res.MacOnly <= fileMetaLogLimit {
+					logf("Not restored on %s, macOS only: %s of %s", runtime.GOOS, d, it.Path)
+				}
+			}
+		}
+		if res.MacOnly > 0 {
+			logf("macOS details (ACLs, file flags, extended attributes kept in the metadata) left out on %d files: only a restore on macOS puts them back", res.MacOnly)
 		}
 	}
-	return false
+	if opt.security() {
+		logf("NTFS ACLs/attributes: applied %d (owner kept as the restoring account on %d), failed %d", res.Applied, res.OwnerKept, res.Failed)
+	}
+	return res, nil
 }
-
-// errNoSecurity: nothing recorded to put back (not counted).
-var errNoSecurity = errors.New("no security descriptor recorded")
 
 // IsPOSIXACLXattr reports whether an extended attribute's name is one of
 // the two that hold a POSIX ACL.

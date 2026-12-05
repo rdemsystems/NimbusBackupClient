@@ -103,18 +103,14 @@ func TestRestoreLinkOwnSecurity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	items := aclItems(meta, res)
-	for _, it := range items {
-		if isLinkItem(it) {
-			applyLinkAttributes(it.path, it.entry.Attrs)
-		} else {
-			applyFileAttributes(it.path, it.entry.Attrs)
-		}
-	}
-	for _, it := range items {
-		if err := applyNTFSMetadata(it.path, it.entry, it.sddls); err != nil && !strings.Contains(err.Error(), "owner") {
-			t.Errorf("%s: %v", it.path, err)
-		}
+	// The app's own apply, as a restore with permissions runs it.
+	if _, err := pbscommon.ApplyFileMeta(meta, res, pbscommon.FileMetaApplyOptions{ACLs: true, Xattrs: true, Attrs: true,
+		Log: func(s string) {
+			if strings.HasPrefix(s, "NTFS metadata apply failed") {
+				t.Error(s)
+			}
+		}}); err != nil {
+		t.Fatal(err)
 	}
 	rj, rf := filepath.Join(dest, "My Music"), filepath.Join(dest, "f.lnk.txt")
 	// The recorded entries: inherited ones (ID) come from the new parent,

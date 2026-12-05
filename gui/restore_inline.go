@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -27,10 +26,6 @@ const (
 	parallelPrefetchWindow = restoreChunkCache/(parallelExtractWorkers+1) - 1
 	parallelExtractWorkers = 4
 )
-
-// errOwnerKept: a file's permissions were restored but not its recorded
-// owner, which stays the restoring account (applyNTFSMetadata on Windows).
-var errOwnerKept = errors.New("owner not restored")
 
 // RestoreMode picks where extracted files land on disk.
 //
@@ -1835,9 +1830,6 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 			items = append(items, aclItems(j.meta, j.files)...)
 		}
 		if len(items) > 0 {
-			applied, failed, ownerKept := 0, 0, 0
-			cApplied, cFailed := 0, 0
-			sWritten, sSkipped, sFailed, eaFiles := 0, 0, 0, 0
 			label := "Restoring ACLs and attributes"
 			if opts.RestoreACLs {
 				stage("acls", "")
@@ -1846,111 +1838,30 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 				label = "Restoring creation times"
 			}
 			lastEmit := time.Time{}
-			// Two passes: the permissions come after everything else, because
-			// a folder's permissions reach what inherits from it at once and
-			// may take away the right to write the rest there.
-			passes := 1
-			if opts.RestoreACLs {
-				passes = 2
-			}
-			emit := func(pass, n int) {
-				if time.Since(lastEmit) < 250*time.Millisecond {
-					return
-				}
-				lastEmit = time.Now()
-				done := float64(pass*len(items)+n+1) / float64(passes*len(items))
-				progress(0.95+0.05*done, fmt.Sprintf("%s: %d of %d files", label, n+1, len(items)))
-			}
-			for n, it := range items {
-				if opts.Ctx != nil && opts.Ctx.Err() != nil {
-					return fmt.Errorf("restore cancelled while applying ACLs")
-				}
-				// Alternate data streams and extended attributes first, while the
-				// file is still writable (the attributes and ACL come after).
-				// Writing a stream changes the modification time, so it is set
-				// again from the backup.
-				if !opts.SkipStreams && (len(it.entry.Streams) > 0 || len(it.entry.EAs) > 0) {
-					w, sk, serr := pbscommon.WriteStreamsAndEAs(it.path, it.entry.Streams, it.entry.EAs)
-					sWritten += w
-					sSkipped += sk
-					if serr != nil {
-						sFailed++
-						if sFailed <= 50 {
-							writeBackupLog(fmt.Sprintf("Alternate data streams or extended attributes not all restored on %s: %v", it.path, serr))
-						}
-					} else if len(it.entry.EAs) > 0 {
-						eaFiles++
+			// The one apply every restore uses (pbscommon.ApplyFileMetaItems):
+			// streams, creation time and attributes first, the permissions in a
+			// second pass, because a folder's permissions reach what inherits
+			// from it at once and may take away the right to write the rest.
+			_, aerr := pbscommon.ApplyFileMetaItems(items, pbscommon.FileMetaApplyOptions{
+				ACLs:         opts.RestoreACLs,
+				Xattrs:       opts.RestoreACLs,
+				Attrs:        opts.RestoreACLs,
+				Streams:      !opts.SkipStreams,
+				Created:      restoreCreated,
+				KeepNewTimes: opts.KeepNewTimes,
+				Ctx:          opts.Ctx,
+				Log:          writeBackupLog,
+				Progress: func(pass, passes, n, total int) {
+					if time.Since(lastEmit) < 250*time.Millisecond {
+						return
 					}
-					if (w > 0 || len(it.entry.EAs) > 0) && !opts.KeepNewTimes && (it.file.ModTimeSet || it.file.ModTime != 0) {
-						mt := time.Unix(it.file.ModTime, int64(it.file.ModNanos))
-						_ = os.Chtimes(it.path, mt, mt)
-					}
-				}
-				// Creation time next: the ACL applied after may take away the
-				// right to change it.
-				if restoreCreated && it.entry.Created > 0 {
-					if cerr := applyEntryCreationTime(it.path, it.entry); cerr != nil {
-						cFailed++
-						if cFailed <= 50 {
-							writeBackupLog(fmt.Sprintf("Creation time not set on %s: %v", it.path, cerr))
-						}
-					} else {
-						cApplied++
-					}
-				}
-				if opts.RestoreACLs && it.entry.Attrs != 0 {
-					if isLinkItem(it) {
-						applyLinkAttributes(it.path, it.entry.Attrs)
-					} else {
-						applyFileAttributes(it.path, it.entry.Attrs)
-					}
-				}
-				emit(0, n)
-			}
-			if opts.RestoreACLs {
-				for n, it := range items {
-					if opts.Ctx != nil && opts.Ctx.Err() != nil {
-						return fmt.Errorf("restore cancelled while applying ACLs")
-					}
-					if aerr := applyNTFSMetadata(it.path, it.entry, it.sddls); errors.Is(aerr, errOwnerKept) {
-						applied++
-						ownerKept++
-						if ownerKept <= 50 {
-							writeBackupLog(fmt.Sprintf("Permissions restored on %s, but not its owner: %v", it.path, aerr))
-						}
-					} else if aerr != nil {
-						failed++
-						writeBackupLog(fmt.Sprintf("NTFS metadata apply failed for %s: %v", it.path, aerr))
-					} else {
-						applied++
-					}
-					emit(1, n)
-				}
-			}
-			if restoreCreated {
-				writeBackupLog(fmt.Sprintf("Creation times: applied %d, failed %d", cApplied, cFailed))
-			}
-			if sWritten+sSkipped+sFailed+eaFiles > 0 {
-				writeBackupLog(fmt.Sprintf("Alternate data streams: %d restored, %d recorded by name only (not restored); extended attributes restored on %d files; %d files failed",
-					sWritten, sSkipped, eaFiles, sFailed))
-			}
-			if opts.RestoreACLs && runtime.GOOS != "darwin" {
-				// What a macOS backup recorded that only macOS can put back.
-				macOnly := 0
-				for _, it := range items {
-					if d := pbscommon.MacOnlyDetails(it.entry); d != "" {
-						macOnly++
-						if macOnly <= 50 {
-							writeBackupLog(fmt.Sprintf("Not restored on %s, macOS only: %s of %s", runtime.GOOS, d, it.path))
-						}
-					}
-				}
-				if macOnly > 0 {
-					writeBackupLog(fmt.Sprintf("macOS details (ACLs, file flags, extended attributes kept in the metadata) left out on %d files: only a restore on macOS puts them back", macOnly))
-				}
-			}
-			if opts.RestoreACLs {
-				writeBackupLog(fmt.Sprintf("NTFS ACLs/attributes: applied %d (owner kept as the restoring account on %d), failed %d", applied, ownerKept, failed))
+					lastEmit = time.Now()
+					done := float64(pass*total+n+1) / float64(passes*total)
+					progress(0.95+0.05*done, fmt.Sprintf("%s: %d of %d files", label, n+1, total))
+				},
+			})
+			if aerr != nil {
+				return aerr
 			}
 		}
 	}

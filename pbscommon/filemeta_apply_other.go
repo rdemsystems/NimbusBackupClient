@@ -1,14 +1,16 @@
-//go:build !linux && !windows
+//go:build !linux && !windows && !darwin
 
 package pbscommon
 
-// The side-car's details have no apply here yet: Linux and Windows have
-// theirs (filemeta_apply_linux.go, filemeta_apply_windows.go).
+// The side-car's details have nothing to apply here (the BSDs, Solaris):
+// Windows, Linux and macOS have theirs (filemeta_apply_<os>.go).
 
-func applyXattrs(string, map[string][]byte, bool, bool) error { return nil }
+func ApplySidecarSecurity(string, FileMetaEntry, []string, FileMetaApplyOptions) error { return nil }
 
-func applyCreationTime(string, int64) error { return nil }
+func ApplyCreationTime(string, int64) error { return nil }
 
-func applyFileAttrs(string, uint32) {}
+func applyEntryCreationTime(string, FileMetaEntry) error { return nil }
 
-func applySecurity(string, FileMetaEntry, []string) error { return errNoSecurity }
+func ApplyFileAttributes(string, uint32) {}
+
+func ApplyLinkAttributes(string, uint32) {}

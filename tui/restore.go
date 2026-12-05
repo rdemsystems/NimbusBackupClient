@@ -254,6 +254,12 @@ func restoreFiles(a Access, s SnapshotInfo, includes []string, dest string, over
 	}
 	c.Connect(true, s.Type)
 	defer c.Close()
+	// The details this client records beside the archive (the side-car:
+	// Windows permissions, attributes, creation times, streams and links;
+	// Linux attributes the archive cannot hold, such as the SELinux label;
+	// macOS ACLs, flags and birth times), put back as the app's restore does.
+	// A snapshot without one (the official client's) gives nil.
+	fileMeta, _ := c.DownloadFileMeta()
 
 	total, failed, firstFail := 0, 0, ""
 	for _, arch := range s.Archives {
@@ -320,6 +326,13 @@ func restoreFiles(a Access, s SnapshotInfo, includes []string, dest string, over
 		if fm := reader.PlaceholderFileMode(nil); fm != 0 {
 			reader.SetFixedPermissions(fm)
 		}
+		var archMeta *pbscommon.BackupFileMeta
+		if fileMeta != nil {
+			archMeta = fileMeta.Archives[archiveBase(arch)]
+		}
+		// Windows links are made again as the kind they were (file or folder
+		// symbolic link, junction) with their exact names.
+		reader.SetLinkInfo(pbscommon.LinkInfoFor(archMeta))
 		files, err := reader.ExtractFiltered(target, pbscommon.NormalizeIncludes(mine), overwrite)
 		if err != nil {
 			// Stopped before FinishDirs: a folder the extraction opened to
@@ -331,6 +344,13 @@ func restoreFiles(a Access, s SnapshotInfo, includes []string, dest string, over
 		// FinishDirs also closes again a folder the extraction opened
 		// (Unlocked), from its earlier mode, so no RelockDirs here.
 		pbscommon.FinishDirs(files, owner)
+		// The side-car's details, as a restore with permissions in the app.
+		if _, err := pbscommon.ApplyFileMeta(archMeta, files, pbscommon.FileMetaApplyOptions{
+			ACLs: true, Xattrs: true, Attrs: true, Streams: true,
+			Created: runtime.GOOS == "windows" || runtime.GOOS == "darwin",
+		}); err != nil {
+			return total, err
+		}
 		// Immutable, append-only and the other file attributes last.
 		pbscommon.ApplyEntryFlags(files)
 		for _, f := range files {

@@ -97,8 +97,8 @@ func collectTree(t *testing.T, root string) *BackupFileMeta {
 func applyACLItems(t *testing.T, meta *BackupFileMeta, files []pbscommon.PXARExtractedFile) {
 	t.Helper()
 	for _, it := range aclItems(meta, files) {
-		if err := applyNTFSMetadata(it.path, it.entry, it.sddls); err != nil {
-			t.Errorf("%s: %v", it.path, err)
+		if err := applyNTFSMetadata(it.Path, it.Entry, it.SDDLs); err != nil {
+			t.Errorf("%s: %v", it.Path, err)
 		}
 	}
 }

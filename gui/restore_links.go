@@ -11,19 +11,7 @@ import (
 // again as the kind it was, from one archive's metadata record (nil when the
 // record has no links: older backups, other systems).
 func linkInfoFor(meta *BackupFileMeta) func(string) *pbscommon.LinkMeta {
-	if meta == nil {
-		return nil
-	}
-	links := map[string]*pbscommon.LinkMeta{}
-	for i := range meta.Entries {
-		if l := meta.Entries[i].Link; l != nil {
-			links[meta.Entries[i].Path] = l
-		}
-	}
-	if len(links) == 0 {
-		return nil
-	}
-	return func(p string) *pbscommon.LinkMeta { return links[p] }
+	return pbscommon.LinkInfoFor(meta)
 }
 
 // linkNoteLimit is how many links a restore to another place names in its
@@ -51,9 +39,4 @@ func logLinksKeptTargets(files []pbscommon.PXARExtractedFile) {
 	if n > 0 {
 		writeBackupLog(fmt.Sprintf("Note: %d link(s) restored to a new place keep their recorded targets; a target given as a full path still points to the original place, not into the restored copy", n))
 	}
-}
-
-// isLinkItem reports whether a metadata item is a link the restore made.
-func isLinkItem(it aclItem) bool {
-	return it.entry.Link != nil || it.file.Mode&os.ModeSymlink != 0
 }

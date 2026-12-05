@@ -9,13 +9,19 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// applyXattrs sets the recorded extended attributes of one restored file:
-// the POSIX ACL ones when acls is true, the others when other is true. Lsetxattr
-// sets a symlink's own attributes, not its target's. One failure does not stop
-// the others.
-func applyXattrs(path string, xattrs map[string][]byte, acls, other bool) error {
-	names := make([]string, 0, len(xattrs))
-	for n := range xattrs {
+// ApplySidecarSecurity sets the extended attributes the side-car recorded for
+// one restored file or folder: the POSIX ACL ones (system.posix_acl_access,
+// system.posix_acl_default, set like any other attribute) when opt.ACLs, the
+// others (such as the SELinux label) when opt.Xattrs. Lsetxattr sets a
+// symbolic link's own attributes, never its target's. One failure (a
+// security.* attribute that needs a capability the restore does not hold)
+// does not stop the others; all of them are returned together.
+func ApplySidecarSecurity(destPath string, entry FileMetaEntry, sddls []string, opt FileMetaApplyOptions) error {
+	if len(entry.Xattrs) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(entry.Xattrs))
+	for n := range entry.Xattrs {
 		names = append(names, n)
 	}
 	sort.Strings(names)
@@ -23,25 +29,31 @@ func applyXattrs(path string, xattrs map[string][]byte, acls, other bool) error 
 	tried := 0
 	for _, n := range names {
 		if IsPOSIXACLXattr(n) {
-			if !acls {
+			if !opt.ACLs {
 				continue
 			}
-		} else if !other {
+		} else if !opt.Xattrs {
 			continue
 		}
 		tried++
-		if err := unix.Lsetxattr(path, n, xattrs[n], 0); err != nil {
+		if err := unix.Lsetxattr(destPath, n, entry.Xattrs[n], 0); err != nil {
 			errs = append(errs, fmt.Sprintf("%s: %v", n, err))
 		}
 	}
 	if len(errs) > 0 {
-		return fmt.Errorf("%d of %d extended attributes not set: %v", len(errs), tried, errs)
+		return fmt.Errorf("%d of %d xattrs failed: %v", len(errs), tried, errs)
 	}
 	return nil
 }
 
-func applyCreationTime(string, int64) error { return nil }
+// ApplyCreationTime: Linux has no settable creation (birth) time, so a
+// Windows or macOS snapshot restored here keeps the time the file was written.
+func ApplyCreationTime(string, int64) error { return nil }
 
-func applyFileAttrs(string, uint32) {}
+func applyEntryCreationTime(string, FileMetaEntry) error { return nil }
 
-func applySecurity(string, FileMetaEntry, []string) error { return errNoSecurity }
+// ApplyFileAttributes: Windows file attributes have no meaning here.
+func ApplyFileAttributes(string, uint32) {}
+
+// ApplyLinkAttributes: as ApplyFileAttributes.
+func ApplyLinkAttributes(string, uint32) {}
