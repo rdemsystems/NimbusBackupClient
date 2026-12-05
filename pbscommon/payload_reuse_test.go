@@ -372,8 +372,24 @@ func TestPayloadReuseLookupNeedsExactMetadata(t *testing.T) {
 		"a": {Mode: 0o100644, UID: 1, GID: 2, Secs: 100, Nanos: 5, Size: 10},
 	}}
 	r := NewPayloadReuse(prev, nil, nil)
-	if _, ok := r.Lookup("a", 0o100644, 1, 2, 100, 5, 10); !ok {
+	if _, ok := r.Lookup("a", 0o100644, 1, 2, 100, 5, 10, nil); !ok {
 		t.Fatal("identical metadata not matched")
+	}
+	// A change in the details beyond the ENTRY (an extended attribute, an
+	// ACL, a file attribute) is a change too.
+	changed := (&EntryMeta{Xattrs: []Xattr{{Name: "user.x", Value: []byte("1")}}}).Key()
+	if _, ok := r.Lookup("a", 0o100644, 1, 2, 100, 5, 10, changed); ok {
+		t.Error("a new extended attribute matched")
+	}
+	prev.Files["c"] = PreviousFile{Mode: 0o100644, UID: 1, GID: 2, Secs: 100, Nanos: 5, Size: 10, Meta: changed}
+	if _, ok := r.Lookup("c", 0o100644, 1, 2, 100, 5, 10, nil); ok {
+		t.Error("a removed extended attribute matched")
+	}
+	if _, ok := r.Lookup("c", 0o100644, 1, 2, 100, 5, 10, (&EntryMeta{Flags: FlagImmutable}).Key()); ok {
+		t.Error("changed file attributes matched")
+	}
+	if _, ok := r.Lookup("c", 0o100644, 1, 2, 100, 5, 10, changed); !ok {
+		t.Error("the same details not matched")
 	}
 	for i, c := range []struct {
 		mode, uid, gid uint32
@@ -384,11 +400,11 @@ func TestPayloadReuseLookupNeedsExactMetadata(t *testing.T) {
 		{0o100600, 1, 2, 100, 5, 10}, {0o100644, 9, 2, 100, 5, 10}, {0o100644, 1, 9, 100, 5, 10},
 		{0o100644, 1, 2, 101, 5, 10}, {0o100644, 1, 2, 100, 6, 10}, {0o100644, 1, 2, 100, 5, 11},
 	} {
-		if _, ok := r.Lookup("a", c.mode, c.uid, c.gid, c.secs, c.nanos, c.size); ok {
+		if _, ok := r.Lookup("a", c.mode, c.uid, c.gid, c.secs, c.nanos, c.size, nil); ok {
 			t.Errorf("case %d: changed metadata matched", i)
 		}
 	}
-	if _, ok := r.Lookup("b", 0o100644, 1, 2, 100, 5, 10); ok {
+	if _, ok := r.Lookup("b", 0o100644, 1, 2, 100, 5, 10, nil); ok {
 		t.Error("unknown path matched")
 	}
 }

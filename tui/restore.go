@@ -313,6 +313,10 @@ func restoreFiles(a Access, s SnapshotInfo, includes []string, dest string, over
 		// folder times, then folder permissions once the contents are written.
 		owner := runtime.GOOS != "windows" && os.Geteuid() == 0
 		reader.SetRestoreOwnership(owner)
+		// The details the archive records (extended attributes, POSIX ACLs,
+		// file capabilities, file attributes, quota project id), as the
+		// official client restores them by default.
+		reader.SetRestoreDetails(pbscommon.EntryMetaOptions{Xattrs: true, Attributes: true})
 		if fm := reader.PlaceholderFileMode(nil); fm != 0 {
 			reader.SetFixedPermissions(fm)
 		}
@@ -327,6 +331,8 @@ func restoreFiles(a Access, s SnapshotInfo, includes []string, dest string, over
 		// FinishDirs also closes again a folder the extraction opened
 		// (Unlocked), from its earlier mode, so no RelockDirs here.
 		pbscommon.FinishDirs(files, owner)
+		// Immutable, append-only and the other file attributes last.
+		pbscommon.ApplyEntryFlags(files)
 		for _, f := range files {
 			switch {
 			case f.Skipped && !f.Expected:

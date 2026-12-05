@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -39,34 +38,21 @@ func NewXattrCollector(root, hostname string) *XattrCollector {
 	}
 }
 
-// Listxattr/Getxattr retry with a growing buffer on ERANGE.
+// listxattrBuf/getxattrBuf read an entry's own attributes, never through a
+// symbolic link (llistxattr/lgetxattr; see pxar_entrymeta_linux.go).
 func listxattrBuf(path string) ([]byte, error) {
-	for size := 256; ; size *= 4 {
-		buf := make([]byte, size)
-		n, err := syscall.Listxattr(path, buf)
-		if err == syscall.ERANGE {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		return buf[:n], nil
+	names, err := listXattrNames(path)
+	if err != nil {
+		return nil, err
 	}
+	var b []byte
+	for _, n := range names {
+		b = append(append(b, n...), 0)
+	}
+	return b, nil
 }
 
-func getxattrBuf(path, name string) ([]byte, error) {
-	for size := 256; ; size *= 4 {
-		buf := make([]byte, size)
-		n, err := syscall.Getxattr(path, name, buf)
-		if err == syscall.ERANGE {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		return append([]byte(nil), buf[:n]...), nil
-	}
-}
+func getxattrBuf(path, name string) ([]byte, error) { return getXattr(path, name) }
 
 func splitXattrNames(raw []byte) []string {
 	var names []string

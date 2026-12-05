@@ -115,6 +115,10 @@ type PXARReader struct {
 	// Listing keeps the eager check, so a bad reference still fails there.
 	lazyPayload bool
 
+	// metaOpts says which recorded details (extended attributes and ACLs,
+	// file attributes) extraction applies; see SetRestoreDetails.
+	metaOpts EntryMetaOptions
+
 	// selectedProgress makes the extractors count progress as the content
 	// bytes of selected files only (directories and unselected entries add
 	// nothing), matching a total of SelectionRanges' selected bytes. Off, they
@@ -188,6 +192,13 @@ func (pr *PXARReader) PlaceholderFileMode(meta *BackupMeta) os.FileMode {
 	}
 	return 0o755
 }
+
+// SetRestoreDetails chooses which details recorded in the archive's own
+// records extraction applies: o.Xattrs the extended attributes, POSIX ACLs
+// and file capabilities, o.Attributes the file attributes (immutable,
+// append-only and the others) and the quota project id. Off by default.
+// Call before Extract*.
+func (pr *PXARReader) SetRestoreDetails(o EntryMetaOptions) { pr.metaOpts = o }
 
 // SetRestoreTimes switches setting each file's recorded modification time
 // on (the default) or off. Off, files keep the time they were written.
@@ -341,6 +352,9 @@ type PXARTreeEntry struct {
 	// PXAR_PAYLOAD header in the payload stream (HasPayloadRef set).
 	PayloadOffset uint64
 	HasPayloadRef bool
+	// Meta is the entry's flags and metadata records (extended attributes,
+	// POSIX ACL, file capabilities, quota project id); nil when it has none.
+	Meta *EntryMeta
 }
 
 // PXARExtractedFile represents an extracted file (or directory) with metadata.
@@ -395,6 +409,14 @@ type PXARExtractedFile struct {
 	// SHA256 is the hash of the payload as written, set only for files when
 	// the reader was told to hash (SetHashFiles).
 	SHA256 []byte
+	// Meta is the entry's recorded details (see PXARTreeEntry.Meta) and
+	// MetaOpts which of them the restore applies (SetRestoreDetails). A
+	// file's extended attributes and ACL are applied as it is written, a
+	// folder's by FinishDirs, and file attributes such as immutable by
+	// ApplyEntryFlags last. MetaNotes says what could not be applied.
+	Meta      *EntryMeta
+	MetaOpts  EntryMetaOptions
+	MetaNotes []string
 }
 
 // NewPXARReader creates a new PXAR reader from an in-memory byte slice. Kept for
@@ -612,6 +634,37 @@ func (pr *PXARReader) walkRange(cb walkCallback, startOffset, endOffset int64, i
 	wholeArchive := startOffset == 0 && endOffset == pr.size && !rootSeen
 	rootClosed := false
 
+	// pendingMeta collects the flags and metadata records of the entry whose
+	// ENTRY was read last (they follow it, before its payload or its first
+	// child). A folder is handed over once they are read, at the next
+	// FILENAME or GOODBYE, so it carries them too.
+	var pendingMeta *EntryMeta
+	var pendingDir *PXARTreeEntry
+	takeMeta := func() *EntryMeta {
+		m := pendingMeta
+		pendingMeta = nil
+		if m.IsZero() {
+			return nil
+		}
+		return m
+	}
+	flushDir := func() error {
+		if pendingDir == nil {
+			return nil
+		}
+		d := *pendingDir
+		pendingDir = nil
+		d.Meta = takeMeta()
+		d.Weight = pr.offset - lastEmit
+		lastEmit = pr.offset
+		if err := cb(d, nil); err != nil {
+			return err
+		}
+		pathStack = append(pathStack, currentPath)
+		currentPath = d.Path
+		return nil
+	}
+
 walkLoop:
 	for {
 		if pr.offset >= endOffset {
@@ -641,6 +694,10 @@ walkLoop:
 
 		switch header.Type {
 		case PXAR_FILENAME:
+			if err := flushDir(); err != nil {
+				return err
+			}
+			pendingMeta = nil
 			if spanMode && len(pathStack) == 0 {
 				topLevelNames++
 				if topLevelNames > 1 {
@@ -661,30 +718,25 @@ walkLoop:
 				return fmt.Errorf("read entry: %w", err)
 			}
 			mode, uid, gid, mtimeSecs, nanos := parseEntryFields(data)
+			pendingMeta = &EntryMeta{Flags: entryFlagsField(data)}
 
 			if mode&IFMT == IFDIR {
 				// Directory entry. The first ENTRY in the archive is the root
 				// (no preceding FILENAME) and is not emitted as its own entry.
+				// Others are handed over once their records are read
+				// (flushDir).
 				if !rootSeen {
 					rootSeen = true
 				} else {
-					subPath := joinArchivePath(currentPath, pendingName)
-					weight := pr.offset - lastEmit
-					lastEmit = pr.offset
-					if err := cb(PXARTreeEntry{
-						Path:    subPath,
+					pendingDir = &PXARTreeEntry{
+						Path:    joinArchivePath(currentPath, pendingName),
 						IsDir:   true,
 						Mode:    uint32(mode),
 						ModTime: int64(mtimeSecs), ModTimeSet: true,
 						ModNanos: nanos,
 						UID:      uid,
 						GID:      gid,
-						Weight:   weight,
-					}, nil); err != nil {
-						return err
 					}
-					pathStack = append(pathStack, currentPath)
-					currentPath = subPath
 				}
 				pendingName = ""
 				hasPendingFile = false
@@ -716,6 +768,7 @@ walkLoop:
 					UID:      pendingUID,
 					GID:      pendingGID,
 					Weight:   weight,
+					Meta:     takeMeta(),
 				}, payload); err != nil {
 					return err
 				}
@@ -760,6 +813,7 @@ walkLoop:
 
 					PayloadOffset: refOffset,
 					HasPayloadRef: true,
+					Meta:          takeMeta(),
 				}, payload); err != nil {
 					return err
 				}
@@ -786,6 +840,7 @@ walkLoop:
 					IsSymlink:  true,
 					LinkTarget: string(bytes.TrimRight(data, "\x00")),
 					Weight:     weight,
+					Meta:       takeMeta(),
 				}, nil); err != nil {
 					return err
 				}
@@ -793,7 +848,28 @@ walkLoop:
 				pendingName = ""
 			}
 
+		case PXAR_XATTR, PXAR_ACL_USER, PXAR_ACL_GROUP, PXAR_ACL_GROUP_OBJ, PXAR_ACL_DEFAULT,
+			PXAR_ACL_DEFAULT_USER, PXAR_ACL_DEFAULT_GROUP, PXAR_FCAPS, PXAR_QUOTA_PROJID:
+			// The entry's metadata records (pxar_entrymeta.go).
+			if contentSize > maxXattrLen {
+				return fmt.Errorf("pxar metadata record of %d bytes at offset %d is too large", contentSize, pr.offset)
+			}
+			pr.skip(16)
+			data, err := pr.read(contentSize)
+			if err != nil {
+				return fmt.Errorf("read metadata record: %w", err)
+			}
+			if pendingMeta != nil {
+				if err := pendingMeta.parseRecord(header.Type, data); err != nil {
+					return fmt.Errorf("%s: %w", joinArchivePath(currentPath, pendingName), err)
+				}
+			}
+
 		case PXAR_GOODBYE:
+			if err := flushDir(); err != nil {
+				return err
+			}
+			pendingMeta = nil
 			if spanMode && len(pathStack) == 0 {
 				// The parent directory's own GOODBYE: past the target.
 				break walkLoop
@@ -808,11 +884,13 @@ walkLoop:
 			}
 
 		default:
-			// Symlinks, devices, xattrs, ACLs, FCAPs, hardlinks, quota etc.
-			// These are skipped for now — they belong to file metadata that
-			// the upcoming NTFS sidecar work will handle properly.
+			// Records this reader does not use (the format version and
+			// prelude of a split archive) are read past.
 			pr.skip(int64(header.Size))
 		}
+	}
+	if err := flushDir(); err != nil {
+		return err
 	}
 	if wholeArchive && rootSeen && !rootClosed {
 		return fmt.Errorf("%w (it stops at offset %d of %d, before its last folder is closed)", ErrArchiveIncomplete, pr.offset, pr.size)
@@ -951,6 +1029,48 @@ func (pr *PXARReader) ResolveArchivePathBST(path string) (targetStart, targetEnd
 // Layout: mode(u64) | flags(u64) | uid(u32) | gid(u32) | mtime.secs(u64) |
 // mtime.nanos(u32) | mtime.padding(u32) = 40 bytes.
 func parseEntryFields(data []byte) (mode uint64, uid, gid uint32, mtimeSecs uint64, nanos uint32) {
+	mode, uid, gid, mtimeSecs, nanos = parseEntryFieldsOnly(data)
+	return
+}
+
+// entryFlagsField is the ENTRY's flags (file attributes), at bytes 8 to 16.
+func entryFlagsField(data []byte) uint64 {
+	if len(data) >= 16 {
+		return binary.LittleEndian.Uint64(data[8:16])
+	}
+	return 0
+}
+
+// metaAfter reads the metadata records that follow an ENTRY ending at off,
+// up to the first record of another kind, without moving the walk cursor.
+func (pr *PXARReader) metaAfter(off int64, flags uint64) *EntryMeta {
+	m := &EntryMeta{Flags: flags}
+	var raw [16]byte
+	for off+16 <= pr.size {
+		if _, err := pr.ra.ReadAt(raw[:], off); err != nil {
+			break
+		}
+		typ := binary.LittleEndian.Uint64(raw[0:8])
+		size := binary.LittleEndian.Uint64(raw[8:16])
+		if !isMetaRecord(typ) || size < 16 || size-16 > maxXattrLen || size > uint64(pr.size-off) {
+			break
+		}
+		data := make([]byte, size-16)
+		if _, err := pr.ra.ReadAt(data, off+16); err != nil {
+			break
+		}
+		if m.parseRecord(typ, data) != nil {
+			break
+		}
+		off += int64(size)
+	}
+	if m.IsZero() {
+		return nil
+	}
+	return m
+}
+
+func parseEntryFieldsOnly(data []byte) (mode uint64, uid, gid uint32, mtimeSecs uint64, nanos uint32) {
 	if len(data) >= 32 {
 		mode = binary.LittleEndian.Uint64(data[0:8])
 		mtimeSecs = binary.LittleEndian.Uint64(data[24:32])
@@ -996,6 +1116,7 @@ func (pr *PXARReader) folderEntryAt(start int64, path string) (PXARTreeEntry, er
 			return PXARTreeEntry{
 				Path: path, IsDir: true, Mode: uint32(mode),
 				ModTime: int64(secs), ModTimeSet: true, ModNanos: nanos, UID: uid, GID: gid,
+				Meta: pr.metaAfter(off+int64(size), entryFlagsField(data)),
 			}, nil
 		}
 		off += int64(size)
@@ -1344,6 +1465,7 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 				Path: fullPath, ArchivePath: e.Path, IsDir: true,
 				Mode: os.FileMode(e.Mode & 0777), ModTime: e.ModTime, ModNanos: e.ModNanos, ModTimeSet: e.ModTimeSet,
 				RawMode: e.Mode, UID: e.UID, GID: e.GID, KeepOwnTime: keepTime, Existed: existed, FixedPerms: pr.fixedFileMode != 0,
+				Meta: e.Meta, MetaOpts: pr.metaOpts,
 			})
 			return nil
 		}
@@ -1391,6 +1513,7 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 			return nil
 		}
 		tmpPath := out.Name()
+		notes := pr.beforeContent(out, e)
 		_ = out.Chmod(pr.fileModeFor(e.Mode))
 		copyStart := time.Now()
 		sum, copyErr := pr.copyPayload(out, payload)
@@ -1428,6 +1551,7 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 		if pr.restoreOwner && pr.fixedFileMode == 0 {
 			applyModeOwner(osp, e.Mode, e.UID, e.GID, true)
 		}
+		notes = append(notes, applyEntrySecurity(osp, e.Meta, pr.metaOpts)...)
 		if !pr.keepNewTimes && (e.ModTimeSet || e.ModTime != 0) { // 0 from the archive = 1970-01-01; negative = pre-1970
 			fsStart = time.Now()
 			t := time.Unix(e.ModTime, int64(e.ModNanos))
@@ -1438,6 +1562,7 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 			Path: fullPath, ArchivePath: e.Path, Size: e.Size,
 			Mode: os.FileMode(e.Mode & 0777), ModTime: e.ModTime, ModNanos: e.ModNanos, ModTimeSet: e.ModTimeSet,
 			RawMode: e.Mode, UID: e.UID, GID: e.GID, SHA256: sum,
+			Meta: e.Meta, MetaOpts: pr.metaOpts, MetaNotes: notes,
 		})
 		return nil
 	}
@@ -1529,6 +1654,7 @@ func (t topFolder) append(pr *PXARReader, extracted []PXARExtractedFile) []PXARE
 		Path: t.path, ArchivePath: ArchiveTopPath, IsDir: true,
 		Mode: os.FileMode(root.Mode & 0o777), ModTime: root.ModTime, ModNanos: root.ModNanos, ModTimeSet: root.ModTimeSet,
 		RawMode: root.Mode, UID: root.UID, GID: root.GID, KeepOwnTime: t.keepTime, FixedPerms: pr.fixedFileMode != 0,
+		Meta: root.Meta, MetaOpts: pr.metaOpts,
 	})
 }
 
@@ -1556,7 +1682,8 @@ func (pr *PXARReader) rootEntry() (PXARTreeEntry, bool) {
 				return PXARTreeEntry{}, false
 			}
 			return PXARTreeEntry{IsDir: true, Mode: uint32(mode), UID: uid, GID: gid,
-				ModTime: int64(secs), ModTimeSet: true, ModNanos: nanos}, true
+				ModTime: int64(secs), ModTimeSet: true, ModNanos: nanos,
+				Meta: pr.metaAfter(off+int64(size), entryFlagsField(data))}, true
 		}
 		off += int64(size)
 	}
@@ -1694,6 +1821,7 @@ func (pr *PXARReader) extractWithRewriterParallel(rewriter PathRewriter, include
 				Path: fullPath, ArchivePath: e.Path, IsDir: true,
 				Mode: os.FileMode(e.Mode & 0777), ModTime: e.ModTime, ModNanos: e.ModNanos, ModTimeSet: e.ModTimeSet,
 				RawMode: e.Mode, UID: e.UID, GID: e.GID, KeepOwnTime: keepTime, Existed: existed, FixedPerms: pr.fixedFileMode != 0,
+				Meta: e.Meta, MetaOpts: pr.metaOpts,
 			})
 			return nil
 		}
@@ -1777,6 +1905,7 @@ func (pr *PXARReader) extractOneFileParallel(e PXARTreeEntry, fullPath string, p
 		}
 	}
 	tmpPath := out.Name()
+	notes := pr.beforeContent(out, e)
 	_ = out.Chmod(pr.fileModeFor(e.Mode))
 
 	copyStart := time.Now()
@@ -1815,6 +1944,7 @@ func (pr *PXARReader) extractOneFileParallel(e PXARTreeEntry, fullPath string, p
 	if pr.restoreOwner && pr.fixedFileMode == 0 {
 		applyModeOwner(osp, e.Mode, e.UID, e.GID, true)
 	}
+	notes = append(notes, applyEntrySecurity(osp, e.Meta, pr.metaOpts)...)
 	if !pr.keepNewTimes && (e.ModTimeSet || e.ModTime != 0) { // 0 from the archive = 1970-01-01; negative = pre-1970
 		fsStart = time.Now()
 		t := time.Unix(e.ModTime, int64(e.ModNanos))
@@ -1825,7 +1955,21 @@ func (pr *PXARReader) extractOneFileParallel(e PXARTreeEntry, fullPath string, p
 		Path: fullPath, ArchivePath: e.Path, Size: e.Size,
 		Mode: os.FileMode(e.Mode & 0777), ModTime: e.ModTime, ModNanos: e.ModNanos, ModTimeSet: e.ModTimeSet,
 		RawMode: e.Mode, UID: e.UID, GID: e.GID, SHA256: sum,
+		Meta: e.Meta, MetaOpts: pr.metaOpts, MetaNotes: notes,
 	}
+}
+
+// beforeContent applies, to a new restored file that is still empty and
+// the restoring account's, the details that must come first: its extended
+// attributes (a read-only mode set next would stop a restore that does not
+// run as root from adding them) and the file attributes that only take
+// effect on an empty file (metadata.rs apply_initial_flags).
+func (pr *PXARReader) beforeContent(f *os.File, e PXARTreeEntry) []string {
+	if e.Meta == nil {
+		return nil
+	}
+	applyEntryInitialFlags(f, e.Meta, pr.metaOpts)
+	return applyEntryXattrs(f.Name(), e.Meta, pr.metaOpts)
 }
 
 // isUnsafeArchivePath reports whether a PXAR entry path could escape the restore

@@ -1,6 +1,7 @@
 package pbscommon
 
 import (
+	"fmt"
 	"os"
 	"sort"
 	"time"
@@ -48,7 +49,15 @@ func ApplyDirTimes(extracted []PXARExtractedFile) (applied, failed int) {
 // the selection, or a folder the restore may not overwrite) is left as it
 // is, and so is one from an archive that records no real permissions
 // (FixedPerms). Failures are ignored: the content is already on disk.
-func FinishDirs(extracted []PXARExtractedFile, owner bool) {
+//
+// A folder's details recorded in the archive (PXARExtractedFile.Meta) are
+// applied here too, as the official client applies them when it leaves a
+// folder (extract.rs leave_directory): its extended attributes before its
+// mode, its ACL (default ACL included), file capabilities and project id
+// after it. Only now, so files written into it did not inherit its default
+// ACL. The returned notes say what could not be applied, one per line with
+// the folder's path; file attributes come later (ApplyEntryFlags).
+func FinishDirs(extracted []PXARExtractedFile, owner bool) []string {
 	var dirs []PXARExtractedFile
 	for _, f := range extracted {
 		if f.IsDir && !f.Skipped && !(f.Existed && f.KeepOwnTime) && !f.FixedPerms {
@@ -56,13 +65,66 @@ func FinishDirs(extracted []PXARExtractedFile, owner bool) {
 		}
 	}
 	sort.SliceStable(dirs, func(i, j int) bool { return len(dirs[i].Path) > len(dirs[j].Path) })
+	var notes []string
 	for _, d := range dirs {
+		p := OSPath(d.Path)
+		for _, n := range applyEntryXattrs(p, d.Meta, d.MetaOpts) {
+			notes = append(notes, d.Path+": "+n)
+		}
 		if owner {
 			ApplyDirMetadata(d.Path, d.RawMode, d.UID, d.GID)
 		} else {
 			applyDirMode(d.Path, d.RawMode, d.PrevMode, d.Unlocked)
 		}
+		for _, n := range applyEntrySecurity(p, d.Meta, d.MetaOpts) {
+			notes = append(notes, d.Path+": "+n)
+		}
 	}
+	return notes
+}
+
+// ApplyEntryFlags sets the recorded file attributes (immutable, append-only,
+// no-dump and the others, and FAT attributes) of every restored file and
+// folder, deepest first. It is the last step of a restore: an immutable or
+// append-only file or folder cannot be changed afterwards, not even to add a
+// hard link to it (official: metadata.rs apply runs apply_flags last). Only
+// entries restored with Attributes on (SetRestoreDetails) are touched; the
+// notes say what could not be set.
+func ApplyEntryFlags(extracted []PXARExtractedFile) []string {
+	var list []PXARExtractedFile
+	for _, f := range extracted {
+		if f.Skipped || f.Meta == nil || f.Meta.Flags == 0 || !f.MetaOpts.Attributes {
+			continue
+		}
+		if f.IsDir && (f.Existed && f.KeepOwnTime || f.FixedPerms) {
+			continue
+		}
+		list = append(list, f)
+	}
+	sort.SliceStable(list, func(i, j int) bool { return len(list[i].Path) > len(list[j].Path) })
+	var notes []string
+	for _, f := range list {
+		if applyFlagsOS == nil {
+			notes = append(notes, f.Path+": "+entryMetaUnsupported("File attributes ("+FlagNames(f.Meta.Flags)+")"))
+			continue
+		}
+		if err := applyFlagsOS(OSPath(f.Path), f.Meta.Flags); err != nil {
+			notes = append(notes, fmt.Sprintf("%s: file attributes (%s) not restored: %v", f.Path, FlagNames(f.Meta.Flags), err))
+		}
+	}
+	return notes
+}
+
+// MetaNotes gathers what the restore could not apply of the entries' recorded
+// details (PXARExtractedFile.MetaNotes), one line each with the path.
+func MetaNotes(extracted []PXARExtractedFile) []string {
+	var out []string
+	for _, f := range extracted {
+		for _, n := range f.MetaNotes {
+			out = append(out, f.Path+": "+n)
+		}
+	}
+	return out
 }
 
 // RelockDirs gives the folders an extraction opened to write into

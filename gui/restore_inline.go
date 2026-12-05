@@ -1714,6 +1714,10 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 			reader.SetHashFiles(opts.VerifyAfterRestore)
 			reader.SetRestoreOwnership(restoreOwnershipEnabled())
 			reader.SetRestoreTimes(!opts.KeepNewTimes)
+			// The details the archive records itself (Linux extended
+			// attributes, POSIX ACLs, file capabilities, file attributes such
+			// as immutable, quota project id), with the permissions option.
+			reader.SetRestoreDetails(pbscommon.EntryMetaOptions{Xattrs: opts.RestoreACLs, Attributes: opts.RestoreACLs})
 			if fm := reader.PlaceholderFileMode(metaByArchive[archiveName]); fm != 0 {
 				reader.SetFixedPermissions(fm)
 				writeBackupLog(fmt.Sprintf("%s records no real permissions or owners (made on Windows, or by a client before 2.0): files restored as %04o, folders as created, owned by the restoring account", archiveName, fm))
@@ -1920,6 +1924,10 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 		}
 	}
 
+	// File attributes such as immutable and append-only last: nothing can
+	// change those files and folders afterwards.
+	logMetaNotes("File attributes", pbscommon.ApplyEntryFlags(extracted))
+
 	progress(1.0, "Restore completed")
 
 	// v2-H-09: a selective restore is a success only if at least one REQUESTED path
@@ -1946,6 +1954,19 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 		return fmt.Errorf("restore finished but %d restored file(s) failed verification against the snapshot (see logs)", len(verifyFailures))
 	}
 	return nil
+}
+
+// logMetaNotes writes to the job log what a restore could not apply of the
+// details recorded in the archive (extended attributes, ACLs, file
+// attributes...), the first 50 lines and a count. These never fail a restore.
+func logMetaNotes(what string, notes []string) {
+	for i, n := range notes {
+		if i >= 50 {
+			writeBackupLog(fmt.Sprintf("%s not restored: ... and %d more", what, len(notes)-i))
+			break
+		}
+		writeBackupLog(fmt.Sprintf("%s not restored: %s", what, n))
+	}
 }
 
 // finishExtraction runs what every restore does once its files are on disk,
@@ -1987,6 +2008,7 @@ func finishExtraction(opts RestoreOptions, extracted []pbscommon.PXARExtractedFi
 	writeBackupLog(fmt.Sprintf("Extraction complete: %d files, %d dirs, %d skipped (expected), %d failed",
 		successCount, dirCount, skipCount, errorSkipCount))
 	progress(extractEnd, fmt.Sprintf("Extracted %d files", successCount))
+	logMetaNotes("File details", pbscommon.MetaNotes(extracted))
 
 	if dirCount > 0 {
 		if opts.KeepNewTimes {
@@ -2001,8 +2023,9 @@ func finishExtraction(opts RestoreOptions, extracted []pbscommon.PXARExtractedFi
 			writeBackupLog(fmt.Sprintf("Folder timestamps: applied %d, failed %d", dApplied, dFailed))
 		}
 		// Folder modes (and owners for a root restore), now that their
-		// contents are written.
-		pbscommon.FinishDirs(extracted, restoreOwnershipEnabled())
+		// contents are written, with the folders' recorded extended
+		// attributes and ACLs.
+		logMetaNotes("Folder details", pbscommon.FinishDirs(extracted, restoreOwnershipEnabled()))
 		if opts.Ctx != nil && opts.Ctx.Err() != nil {
 			return errorSkipCount, nil, fmt.Errorf("restore cancelled while setting folder timestamps")
 		}

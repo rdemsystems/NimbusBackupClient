@@ -34,7 +34,8 @@ func applyNTFSMetadata(destPath string, entry FileMetaEntry, sddls []string) err
 	}
 	var errs []string
 	for name, val := range entry.Xattrs {
-		if err := unix.Setxattr(destPath, name, val, 0); err != nil {
+		// Lsetxattr: never through a symbolic link onto its target.
+		if err := unix.Lsetxattr(destPath, name, val, 0); err != nil {
 			errs = append(errs, fmt.Sprintf("%s: %v", name, err))
 		}
 	}

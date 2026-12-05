@@ -652,13 +652,15 @@ func (a *PXARArchive) reuseCandidate(path string, info os.FileInfo) bool {
 		return false
 	}
 	mode, uid, gid, secs, nanos := a.entryMetaFor(info, IFREG)
-	_, ok := a.Reuse.Lookup(a.archivePath(path), uint32(mode), uid, gid, int64(secs), nanos, uint64(info.Size()))
+	// The file's other details are not read here (a hint only): one whose
+	// details changed is then read without read-ahead.
+	_, ok := a.Reuse.lookup(a.archivePath(path), uint32(mode), uid, gid, int64(secs), nanos, uint64(info.Size()), nil, false)
 	return ok
 }
 
 // writeFileHead writes a regular file's FILENAME and ENTRY records and
 // returns where the ENTRY starts in the unflushed metadata buffer.
-func (a *PXARArchive) writeFileHead(basename string, fileInfo os.FileInfo) int {
+func (a *PXARArchive) writeFileHead(basename string, fileInfo os.FileInfo, meta *EntryMeta) int {
 	fname_entry := &PXARFilenameEntry{
 		hdr: PXAR_FILENAME,
 		len: uint64(16) + uint64(len(basename)) + 1,
@@ -670,21 +672,10 @@ func (a *PXARArchive) writeFileHead(basename string, fileInfo os.FileInfo) int {
 	a.buffer.WriteByte(0x00)
 
 	fMode, fUID, fGID, fSecs, fNanos := a.entryMetaFor(fileInfo, IFREG)
-	entry := &PXARFileEntry{
-		hdr:   PXAR_ENTRY,
-		len:   56,
-		mode:  fMode,
-		flags: 0,
-		uid:   fUID,
-		gid:   fGID,
-		mtime: MTime{
-			secs:    fSecs,
-			nanos:   fNanos,
-			padding: 0,
-		},
-	}
 	entryAt := a.buffer.Len()
-	binary.Write(&a.buffer, binary.LittleEndian, entry)
+	// ENTRY, then the file's extended attributes, ACL, capabilities and
+	// project id records (pxar_write_meta.go).
+	writeEntryRecord(&a.buffer, fMode, fUID, fGID, fSecs, fNanos, meta)
 	return entryAt
 }
 
@@ -713,10 +704,12 @@ func (a *PXARArchive) markEntryIncomplete(entryAt int) {
 // finds it unchanged and the padding budget allows: FILENAME, ENTRY and a
 // PXAR_PAYLOAD_REF into the reused range, without opening the file. done is
 // false when the file must be read normally.
-func (a *PXARArchive) tryReuseFile(path, basename string, fileInfo os.FileInfo) (CatalogFile, bool, error) {
+func (a *PXARArchive) tryReuseFile(path, basename string, fileInfo os.FileInfo, meta *EntryMeta) (CatalogFile, bool, error) {
 	mode, uid, gid, secs, nanos := a.entryMetaFor(fileInfo, IFREG)
 	size := uint64(fileInfo.Size())
-	pf, ok := a.Reuse.Lookup(a.archivePath(path), uint32(mode), uid, gid, int64(secs), nanos, size)
+	// A change in the file's attributes, ACL, capabilities or flags counts as
+	// a change too (official: metadata == previous metadata, create.rs).
+	pf, ok := a.Reuse.Lookup(a.archivePath(path), uint32(mode), uid, gid, int64(secs), nanos, size, meta.Key())
 	if !ok {
 		return CatalogFile{}, false, nil
 	}
@@ -737,7 +730,7 @@ func (a *PXARArchive) tryReuseFile(path, basename string, fileInfo os.FileInfo) 
 				fmt.Sprintf("Metadata collect failed for file %s: %v", path, err))
 		}
 	}
-	a.writeFileHead(basename, fileInfo)
+	a.writeFileHead(basename, fileInfo, meta)
 	binary.Write(&a.buffer, binary.LittleEndian, PXAR_PAYLOAD_REF)
 	binary.Write(&a.buffer, binary.LittleEndian, uint64(32))
 	binary.Write(&a.buffer, binary.LittleEndian, newOffset)
@@ -1198,20 +1191,14 @@ func (a *PXARArchive) WriteDir(path string, dirname string, toplevel bool) (Cata
 	dir_start_pos := a.pos
 
 	dMode, dUID, dGID, dSecs, dNanos := a.entryMetaFor(fileInfo, IFDIR)
-	entry := &PXARFileEntry{
-		hdr:   PXAR_ENTRY,
-		len:   56,
-		mode:  dMode,
-		flags: 0,
-		uid:   dUID, // fixed 1000 off Linux: Windows has no POSIX owners or modes
-		gid:   dGID,
-		mtime: MTime{
-			secs:    dSecs,
-			nanos:   dNanos,
-			padding: 0,
-		},
+	// uid/gid are a fixed 1000 off Linux: Windows has no POSIX owners or
+	// modes. The folder's own details are read with the file system of the
+	// folder it sits in (the top folder's with its own), as create.rs does.
+	parentDir := filepath.Dir(path)
+	if toplevel {
+		parentDir = path
 	}
-	binary.Write(&a.buffer, binary.LittleEndian, entry)
+	writeEntryRecord(&a.buffer, dMode, dUID, dGID, dSecs, dNanos, a.entryDetails(path, fileInfo, parentDir))
 
 	if err := a.Flush(); err != nil {
 		return CatalogDir{}, err
@@ -1238,7 +1225,7 @@ func (a *PXARArchive) WriteDir(path string, dirname string, toplevel bool) (Cata
 		}
 		sort.Strings(vfNames)
 
-		now := uint64(entry.mtime.secs)
+		now := dSecs
 		for _, name := range vfNames {
 			startpos := a.pos
 			F, err := a.WriteVirtualFile(name, a.VirtualFiles[name], now)
@@ -1570,9 +1557,13 @@ func (a *PXARArchive) WriteFile(path string, basename string, prefetched *prefet
 		return CatalogFile{}, nil
 	}
 
+	// The file's extended attributes, ACL, capabilities, flags and project
+	// id, recorded after its ENTRY.
+	meta := a.entryDetails(path, fileInfo, filepath.Dir(path))
+
 	// Metadata change detection: an unchanged file is not read at all.
 	if a.Split && a.Reuse != nil && !a.NoMTime {
-		cf, done, err := a.tryReuseFile(path, basename, fileInfo)
+		cf, done, err := a.tryReuseFile(path, basename, fileInfo, meta)
 		if err != nil {
 			return CatalogFile{}, err
 		}
@@ -1635,7 +1626,7 @@ func (a *PXARArchive) WriteFile(path string, basename string, prefetched *prefet
 		}
 	}
 
-	entryAt := a.writeFileHead(basename, fileInfo)
+	entryAt := a.writeFileHead(basename, fileInfo, meta)
 
 	// The PXAR stream is a flat byte sequence: the next entry's header begins
 	// immediately after exactly declaredSize payload bytes. We commit declaredSize

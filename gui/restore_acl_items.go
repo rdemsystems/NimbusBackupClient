@@ -29,6 +29,19 @@ func aclItems(meta *BackupFileMeta, files []pbscommon.PXARExtractedFile) []aclIt
 		if !ok {
 			continue
 		}
+		// An entry that carries its details in the archive's own records
+		// gets those from there (the reader applies them): from the side-car
+		// only the attributes the archive cannot carry, such as the SELinux
+		// label. Older backups have no such records and keep all of them.
+		if f.Meta != nil && len(entry.Xattrs) > 0 {
+			kept := make(map[string][]byte, len(entry.Xattrs))
+			for name, v := range entry.Xattrs {
+				if !pbscommon.XattrInArchive(name) {
+					kept[name] = v
+				}
+			}
+			entry.Xattrs = kept
+		}
 		it := aclItem{path: f.Path, entry: entry, sddls: meta.SDDLs, file: f}
 		if f.ArchivePath == pbscommon.ArchiveTopPath {
 			top = append(top, it)

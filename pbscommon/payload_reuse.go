@@ -44,6 +44,8 @@ type PreviousFile struct {
 	Nanos  uint32
 	Size   uint64
 	Offset uint64 // position of its PXAR_PAYLOAD header in the previous payload stream
+	// Meta is EntryMeta.Key of the previous entry: flags and metadata records.
+	Meta []byte
 }
 
 // PreviousSplitArchive is what metadata change detection knows about the
@@ -109,7 +111,7 @@ func NewPreviousSplitArchive(entries []PXARTreeEntry, payloadIndex []byte) (*Pre
 		}
 		p.Files[e.Path] = PreviousFile{
 			Mode: e.Mode, UID: e.UID, GID: e.GID, Secs: e.ModTime, Nanos: e.ModNanos,
-			Size: e.Size, Offset: e.PayloadOffset,
+			Size: e.Size, Offset: e.PayloadOffset, Meta: e.Meta.Key(),
 		}
 	}
 	return p, nil
@@ -161,10 +163,18 @@ func NewPayloadReuse(prev *PreviousSplitArchive, forceBoundary func() error, inj
 }
 
 // Lookup returns the previous file at archive path rel if its metadata and
-// size are unchanged.
-func (r *PayloadReuse) Lookup(rel string, mode uint32, uid, gid uint32, secs int64, nanos uint32, size uint64) (PreviousFile, bool) {
+// size are unchanged. metaKey is EntryMeta.Key of the file now: its flags,
+// extended attributes, ACL, capabilities and project id must match too.
+func (r *PayloadReuse) Lookup(rel string, mode uint32, uid, gid uint32, secs int64, nanos uint32, size uint64, metaKey []byte) (PreviousFile, bool) {
+	return r.lookup(rel, mode, uid, gid, secs, nanos, size, metaKey, true)
+}
+
+func (r *PayloadReuse) lookup(rel string, mode uint32, uid, gid uint32, secs int64, nanos uint32, size uint64, metaKey []byte, checkMeta bool) (PreviousFile, bool) {
 	pf, ok := r.prev.Files[rel]
 	if !ok || pf.Size != size || pf.Mode != mode || pf.UID != uid || pf.GID != gid || pf.Secs != secs || pf.Nanos != nanos {
+		return PreviousFile{}, false
+	}
+	if checkMeta && !bytes.Equal(pf.Meta, metaKey) {
 		return PreviousFile{}, false
 	}
 	return pf, true
