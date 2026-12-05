@@ -82,13 +82,26 @@ func TestLinuxEntryMetaRoundTrip(t *testing.T) {
 	}
 	def := buildKernelACL(7, []ACLEntry{{ID: 1002, Perm: 5}}, 5, []ACLEntry{{ID: 2002, Perm: 7}}, 7, 0)
 	must(unix.Lsetxattr(d, xattrNameACLDefault, def, 0))
+	// The privileged parts run only where the privilege exists: root in a
+	// container without CAP_SYS_ADMIN (the CI container) may not set trusted.*
+	// attributes, and without CAP_LINUX_IMMUTABLE not the immutable attribute.
+	priv := root
 	if root {
-		must(unix.Lsetxattr(f, "trusted.t", []byte("root only"), 0))
-		must(unix.Lsetxattr(f, xattrNameFCaps, capNetBindService(), 0))
+		if err := unix.Lsetxattr(f, "trusted.t", []byte("root only"), 0); err != nil {
+			t.Logf("trusted.* attributes not settable here (%v): that part is left out", err)
+			priv = false
+		}
+		if err := unix.Lsetxattr(f, xattrNameFCaps, capNetBindService(), 0); err != nil {
+			t.Logf("file capabilities not settable here (%v): that part is left out", err)
+			priv = false
+		}
 	}
 	setFlagsForTest(t, f, false, FlagNoDump)
-	if root {
-		setFlagsForTest(t, filepath.Join(d, "inner"), false, FlagImmutable)
+	if priv {
+		if err := linuxApplyFlags(filepath.Join(d, "inner"), FlagImmutable); err != nil {
+			t.Logf("immutable not settable here (%v): that part is left out", err)
+			priv = false
+		}
 		t.Cleanup(func() { clearFlags(filepath.Join(d, "inner")) })
 	}
 
@@ -108,7 +121,7 @@ func TestLinuxEntryMetaRoundTrip(t *testing.T) {
 	if m := want["d"]; m == nil || m.ACL.Default == nil || m.ACL.Default.Mask != 7 || len(m.ACL.DefaultUsers) != 1 || len(m.ACL.DefaultGroups) != 1 {
 		t.Fatalf("collected for d: %+v", m)
 	}
-	if root && (want["f.txt"].FCaps == nil || want["d/inner"].Flags&FlagImmutable == 0) {
+	if priv && (want["f.txt"].FCaps == nil || want["d/inner"].Flags&FlagImmutable == 0) {
 		t.Fatalf("root details missing: %+v %+v", want["f.txt"], want["d/inner"])
 	}
 
@@ -137,7 +150,7 @@ func TestLinuxEntryMetaRoundTrip(t *testing.T) {
 		notes := MetaNotes(res)
 		notes = append(notes, FinishDirs(res, root)...)
 		notes = append(notes, ApplyEntryFlags(res)...)
-		if root && len(notes) > 0 {
+		if priv && len(notes) > 0 {
 			t.Errorf("notes as root: %v", notes)
 		}
 		t.Cleanup(func() { clearFlags(filepath.Join(dest, "d", "inner")) })
