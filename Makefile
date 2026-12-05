@@ -1,7 +1,7 @@
 # Salvanza for Proxmox Backup Server - build system
 # Builds the command line (salvanza-cli), the app (salvanza-gui) and the service (salvanza-svc)
 
-.PHONY: all cli gui deb pkgarch pkgfedora service-archive stage-source msi msi-win7 msi-win7-x86 clonezilla clonezilla-x86 clonezilla-i686 clean test help install-deps
+.PHONY: all cli gui deb pkgarch pkgfedora service-archive service-archive-macos stage-source msi msi-win7 msi-win7-x86 clonezilla clonezilla-x86 clonezilla-i686 clean test help install-deps
 
 # Version from git tag (exact match) or git short SHA
 # Falls back to wails.json if not in a git repo
@@ -58,6 +58,7 @@ help:
 	@echo "  pkgarch      - Build the Arch package (salvanza, on Arch)"
 	@echo "  pkgfedora    - Build the Fedora RPM (docker fedora:44)"
 	@echo "  service-archive - Service + command line for Linux without a package (Slackware, Alpine)"
+	@echo "  service-archive-macos - Service + command line for macOS (x64 and arm64, launchd)"
 	@echo "  stage-source - Stage the source tarball used by pkgarch"
 	@echo "  msi          - Build the Windows MSI installers on Linux (docker + wine): <Brand>-<version>-windows-x64.msi"
 	@echo "  msi-win7     - Optional Windows 7 installers: <Brand>-<version>-windows7-x64.msi"
@@ -134,6 +135,14 @@ pkgarch:
 SERVICE_ARCH ?= amd64
 service-archive:
 	@sh packaging/linux/service/build-service-archive.sh $(BUILD_DIR) $(SERVICE_ARCH)
+
+# The service and the command line for macOS, both processors:
+# salvanza-service-<version>-macos-x64.tar.gz (Intel) and -macos-arm64.tar.gz
+# (Apple silicon), with the launchd install.sh. Cross-built without cgo, so
+# any computer with Go builds them.
+service-archive-macos:
+	@sh packaging/macos/build-service-archive.sh $(BUILD_DIR) amd64
+	@sh packaging/macos/build-service-archive.sh $(BUILD_DIR) arm64
 
 # Source tarball the distro packages are built from (uncommitted changes incl.)
 stage-source:

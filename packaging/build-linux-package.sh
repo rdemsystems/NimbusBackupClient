@@ -13,6 +13,11 @@
 #   service  golang:<PBS_GO>-trixie: the service archive for Linux with no
 #            Salvanza package (Slackware, Alpine...),
 #            packaging/linux/service/build-service-archive.sh
+#   macos-service  golang:<PBS_GO>-trixie: the service archive for macOS (the
+#            service and the command line, cross-built without cgo, with the
+#            launchd install.sh), packaging/macos/build-service-archive.sh.
+#            Built in a container of this computer's own processor for either
+#            PBS_ARCH, so arm64 needs no emulation
 #
 # Environment:
 #   PBS_ARCH     amd64 or arm64 (default: the host's). A foreign architecture
@@ -40,8 +45,8 @@ set -eu
 
 KIND=${1:-}
 case "$KIND" in
-    deb | rpm | arch | service) : ;;
-    *) echo "usage: $0 <deb|rpm|arch|service> [output-dir]" >&2; exit 2 ;;
+    deb | rpm | arch | service | macos-service) : ;;
+    *) echo "usage: $0 <deb|rpm|arch|service|macos-service> [output-dir]" >&2; exit 2 ;;
 esac
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -91,18 +96,22 @@ case "$KIND" in
     deb) IMAGE=ubuntu:22.04 ;;
     rpm) IMAGE=fedora:44 ;;
     arch) IMAGE=archlinux:latest ;;
-    service) IMAGE=golang:$GO_SERIES-trixie ;;
+    service | macos-service) IMAGE=golang:$GO_SERIES-trixie ;;
 esac
+# The container's processor: the package's, except for macOS, which is
+# cross-built from this computer's own.
+PLATFORM=linux/$ARCH
+[ "$KIND" = macos-service ] && PLATFORM=linux/$(host_arch)
 
 echo "==> $KIND for $ARCH, version $VERSION, in $IMAGE"
 
 # The source goes in read-only; the build works on a copy inside the
 # container, so nothing in the checkout changes (make pkgarch edits the
 # PKGBUILD) and no root-owned files are left behind.
-docker run --rm -i --platform "linux/$ARCH" \
+docker run --rm -i --platform "$PLATFORM" \
     -v "$ROOT":/src:ro \
     -v "$OUT_DIR":/out \
-    -e KIND="$KIND" -e VERSION="$VERSION" -e BASE="$BASE" -e SHA="$SHA" \
+    -e KIND="$KIND" -e VERSION="$VERSION" -e BASE="$BASE" -e SHA="$SHA" -e PKG_ARCH="$ARCH" \
     -e GO_SERIES="$GO_SERIES" -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
     "$IMAGE" sh -s <<'CONTAINER'
 set -eu
@@ -190,6 +199,20 @@ service)
     n=$(tar -tzf "$p" | grep -cE '/(salvanza-svc|salvanza-cli|install\.sh|README\.txt|init/salvanza\.(sysv|openrc|service))$' || true)
     echo "==> files in the service archive: $n of 7"
     [ "$n" = 7 ]
+    ;;
+macos-service)
+    export GOFLAGS=-buildvcs=false
+    echo "==> $(go version)"
+    copy_source /build
+    cd /build
+    PBS_VERSION="$VERSION" sh packaging/macos/build-service-archive.sh /tmp/pkg "$PKG_ARCH"
+    p=$(ls /tmp/pkg/*.tar.gz)
+    # Both programs (macOS ones), install.sh and README.txt.
+    n=$(tar -tzf "$p" | grep -cE '/(salvanza-svc|salvanza-cli|install\.sh|README\.txt)$' || true)
+    echo "==> files in the macOS service archive: $n of 4"
+    [ "$n" = 4 ]
+    tar -xzf "$p" -C /tmp --wildcards '*/salvanza-svc'
+    head -c 4 /tmp/salvanza-service-*/salvanza-svc | od -An -tx1 | grep -qE 'cf fa ed fe' || { echo "error: salvanza-svc is not a macOS program" >&2; exit 1; }
     ;;
 esac
 cp /tmp/pkg/* /out/

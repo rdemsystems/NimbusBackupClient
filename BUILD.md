@@ -83,6 +83,7 @@ Every file in a release is named `<name>-<version>-<system>-<processor>`, with t
 | `Salvanza-BMR-<version>-x86.iso` | Optional 32-bit ISO, not in a release |
 | `salvanza-cli-<version>-<system>-<processor>.zip` / `.tar.gz` | Command line only: `windows-x64` (.zip), `linux-x64`, `linux-arm64`, `macos-x64`, `macos-arm64`, `freebsd-x64`, `openbsd-x64`, `netbsd-x64`, `solaris-x64`; optional `windows7-x64` and `windows7-x86` (.zip) |
 | `salvanza-service-<version>-linux-x64.tar.gz`, `-linux-arm64.tar.gz` | Service and command line for Linux without a package |
+| `salvanza-service-<version>-macos-x64.tar.gz`, `-macos-arm64.tar.gz` | Service (launchd daemon) and command line for macOS: `make service-archive-macos` or `packaging/build-linux-package.sh macos-service` |
 | `SHA256SUMS.txt` | Checksums of every file |
 
 The .deb, .rpm and Arch packages keep the names their package tools give them: `salvanza_<version>_amd64.deb`, `salvanza-<version>-1.fc44.x86_64.rpm`, `salvanza-<version>-1-x86_64.pkg.tar.zst`, and the `arm64` / `aarch64` ones.

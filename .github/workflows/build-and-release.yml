@@ -605,6 +605,39 @@ jobs:
           name: linux-${{ matrix.kind }}-${{ matrix.arch }}
           path: dist/*
 
+  # The service archive for macOS (Intel x64 and Apple silicon arm64): the
+  # background service and the command line, cross-built without cgo by the
+  # same script as the Linux packages, with the launchd install.sh. Both
+  # processors build on one Linux runner (no emulation needed).
+  build-macos-service:
+    name: macOS service archive (${{ matrix.arch }})
+    needs: [security, test]
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build the archive
+        env:
+          PBS_ARCH: ${{ matrix.arch }}
+        run: |
+          if [ "${{ github.ref_type }}" = tag ]; then
+            PBS_VERSION=$(echo "${GITHUB_REF_NAME#v}" | tr '-' '~')
+            export PBS_VERSION
+          fi
+          sh packaging/build-linux-package.sh macos-service dist
+          ls -l dist
+
+      - name: Upload the archive
+        uses: actions/upload-artifact@v6
+        with:
+          name: macos-service-${{ matrix.arch }}
+          path: dist/*
+
   # Decides whether this run builds the bare-metal restore ISO, and its
   # version. The ISO takes 15 minutes or so and changes far less often than the
   # app, so a branch push or pull request builds it only when something that
@@ -722,9 +755,10 @@ jobs:
       && needs.cli-archives.result == 'success'
       && needs.build-gui.result == 'success'
       && needs.build-linux.result == 'success'
+      && needs.build-macos-service.result == 'success'
       && needs.iso-changes.result == 'success'
       && (needs.build-iso.result == 'success' || needs.build-iso.result == 'skipped')
-    needs: [build-cli, check-32bit, cli-archives, build-gui, build-linux, iso-changes, build-iso]
+    needs: [build-cli, check-32bit, cli-archives, build-gui, build-linux, build-macos-service, iso-changes, build-iso]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -771,6 +805,9 @@ jobs:
           # Linux packages: .deb and .rpm (amd64, arm64), Arch (x86_64), and
           # the service archive (amd64, arm64).
           cp artifacts/linux-*/* release/
+
+          # The macOS service archive (x64, arm64).
+          cp artifacts/macos-service-*/* release/
 
           # The bare-metal restore ISO, as it is: it is not put in an archive
           # (it is compressed already). Copied only when it was built.
@@ -902,6 +939,12 @@ jobs:
           | `salvanza-<version>-1.fc44.x86_64.rpm`, `...aarch64.rpm` | Fedora |
           | `salvanza-<version>-1-x86_64.pkg.tar.zst` | Arch Linux, Manjaro, EndeavourOS |
           | `salvanza-service-<version>-linux-x64.tar.gz`, `...-linux-arm64.tar.gz` | Slackware, Alpine and other Linux with no package: the background service and the command line, no app. Unpack it and run `sh install.sh` as root ([how](https://github.com/${{ github.repository }}/blob/${{ steps.version.outputs.VERSION }}/docs/manual/GUI.md#linux-without-a-package-slackware-alpine-and-others)) |
+
+          macOS (no app; the text window `salvanza-cli tui` sets the service up):
+
+          | File | For |
+          |---|---|
+          | `salvanza-service-<version>-macos-arm64.tar.gz`, `...-macos-x64.tar.gz` | Apple silicon and Intel Macs: the background service (a launchd daemon) and the command line. Unpack it and run `sudo sh install.sh` ([how](https://github.com/${{ github.repository }}/blob/${{ steps.version.outputs.VERSION }}/docs/manual/CLI.md#macos-the-background-service)) |
 
           The command line, `salvanza-cli`, is in every installer and package
           and in the per-platform archives,
