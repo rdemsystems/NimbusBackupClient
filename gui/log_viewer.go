@@ -52,6 +52,9 @@ var serviceLogsFolder = func() string {
 		}
 		return filepath.Join(programData, folderName())
 	}
+	if runtime.GOOS == "darwin" {
+		return macServiceLogsDir
+	}
 	return "/var/log/" + folderNameLower()
 }
 

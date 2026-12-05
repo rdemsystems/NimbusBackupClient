@@ -36,7 +36,8 @@ func Run(args []string, stdout, stderr io.Writer, version string) int {
 
 A text-mode window for the Backup Sets, running backups, history, Message Log
 and servers of this computer's Salvanza service. Run it as administrator
-(Windows) or root (Linux): the service's token is readable only to them. The
+(Windows) or root (Linux, macOS: sudo): the service's token is readable only
+to them. The
 token can also be given in the environment variable SALVANZA_API_TOKEN.
 
 Keys: Tab or 1-5 switch screen, r run now, p pause or resume, s stop,
@@ -464,16 +465,19 @@ func checkLogs(be Backend, stdout, stderr io.Writer) int {
 
 // DefaultTokenPath finds the service's api-token file: the settings folder of
 // the installed brand (Salvanza, or another brand's) under ProgramData on
-// Windows or /var/lib on Linux.
+// Windows, /Library/Application Support on macOS or /var/lib on Linux.
 func DefaultTokenPath() string {
 	var roots []string
-	if runtime.GOOS == "windows" {
+	switch runtime.GOOS {
+	case "windows":
 		pd := os.Getenv("ProgramData")
 		if pd == "" {
 			pd = `C:\ProgramData`
 		}
 		roots = []string{pd}
-	} else {
+	case "darwin":
+		roots = []string{"/Library/Application Support"}
+	default:
 		roots = []string{"/var/lib"}
 	}
 	for _, root := range roots {

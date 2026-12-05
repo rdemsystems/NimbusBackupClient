@@ -37,6 +37,13 @@ func init() {
 		} else {
 			logDir = filepath.Join("C:\\ProgramData", folderName())
 		}
+	} else if runtime.GOOS == "darwin" {
+		// /Library/Logs/<brand folder>, where Console lists it (service_names.go).
+		logDir = macServiceLogsDir
+		// launchd keeps standard error in a file of its own in the same
+		// folder, which nothing rotates: the lines go to the log files here
+		// only, and standard error keeps what goes wrong outside them.
+		echoLogsToStderr = isatty(os.Stderr)
 	} else {
 		logDir = "/var/log/" + folderNameLower()
 		adoptPlainFolder(logDir, []string{"/var/log/proxmoxbackupclient"})
@@ -152,5 +159,19 @@ func writeLogToLogger(logger *RotatingLogger, prefix string, message string) {
 	}
 
 	// Also write to stderr for console output
-	fmt.Fprint(os.Stderr, logLine)
+	if echoLogsToStderr {
+		fmt.Fprint(os.Stderr, logLine)
+	}
+}
+
+// echoLogsToStderr: every log line is also written to standard error, which
+// systemd's journal and the Windows console take. Not under launchd on macOS
+// (see init).
+var echoLogsToStderr = true
+
+// isatty reports whether f is a terminal (a character device): the service
+// run by hand rather than by launchd.
+func isatty(f *os.File) bool {
+	fi, err := f.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }
