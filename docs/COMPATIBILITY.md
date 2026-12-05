@@ -125,8 +125,9 @@ both clients' archives hold the same entries, restored by either client, and
 the recorded patterns are byte for byte the same. Two differences are on
 purpose: `-skip-nodump` can leave out files marked `chattr +d`, which the
 official client always backs up, and `-dry-run` walks the folders and needs no
-server, where the official one only names the archives. A Linux Backup Set
-saved before 2.1 stays on one file system from 2.1 on.
+server, where the official one only names the archives. A restore by either
+client puts `.pxarexclude-cli` back as a file. A Linux Backup Set saved before
+2.1 keeps backing up every file system, as it did; new sets stay on one.
 
 ## The restore ISO
 

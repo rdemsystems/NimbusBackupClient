@@ -595,13 +595,21 @@ A machine set also has **Folders for Undelete and Roll back**, one per line. Und
 
 **Files to exclude (one per line, optional)**, Directory sets only. See [exclusions](#exclusions).
 
-On Linux a Directory set also has **File systems and special folders**, the choices of the official client (version 2.1 and later):
+Below the list, a Directory set has the choices of the command line's `backup-folder` (version 2.1 and later):
 
-- **Stay on the file system of each folder**, ticked by default: a folder where another file system is mounted (another disk, a tmpfs, a network share, a btrfs subvolume) is backed up as an empty folder and named in the run's log. Below it, **Also back up the file systems these paths are on** lists paths, one per line, whose file systems are backed up all the same. Untick it to back up every file system mounted inside the set's folders.
+- **Read the patterns as the official Proxmox client does**: the list is read with the official client's rules (case sensitive; a pattern with a `/` matches at any depth unless it starts with `/`; see [CLI.md](CLI.md#the-official-clients-pattern-rules)) instead of the rules above. A folder or file left out in the folder tree on the Source tab is still left out: its full path is taken as the same place from the top of its folder.
 - **Leave out lost+found folders** leaves out every `lost+found`, at any depth.
+
+On Linux it also has **File systems and special folders**, the official client's choices:
+
+- **Stay on the file system of each folder**, ticked for a new set: a folder where another file system is mounted (another disk, a tmpfs, a network share, a btrfs subvolume) is backed up as an empty folder and named in the run's log. Below it, **Also back up the file systems these paths are on** lists paths, one per line, whose file systems are backed up all the same. Untick it to back up every file system mounted inside the set's folders.
 - **Leave out files and folders marked no dump (chattr +d)**. Off by default: the official client backs them up.
 
-Whatever is ticked, virtual file systems such as `/proc`, `/sys` and `/dev/pts` are never backed up (their folders are kept empty), and a `.pxarexclude` file in a folder leaves out what its patterns match there and below, as with the official client. The set's exclusion patterns are recorded in each archive as the official client records them (a `.pxarexclude-cli` file at its root, or in the prelude of a split archive), so a restore puts back a `.pxarexclude-cli` file listing them. [CLI.md](CLI.md#what-a-linux-backup-walks) has the details. Sets saved before 2.1 stay on one file system from 2.1 on; untick the first box to keep backing up every file system. A one-off backup stays on each folder's file system.
+A Linux set saved before 2.1 keeps backing up every file system, as it did: when the 2.1 service (or the app, without a service) first starts, it writes that choice into each such set, and its Exclusions tab shows the first box unticked with a note saying why. Tick the box to make the set stay on one file system, as new sets do. A one-off backup stays on each folder's file system.
+
+Whatever is ticked, virtual file systems such as `/proc`, `/sys` and `/dev/pts` are never backed up (their folders are kept empty), and a `.pxarexclude` file in a folder leaves out what its patterns match there and below, as with the official client. The set's exclusion patterns are recorded in each archive as the official client records them (a `.pxarexclude-cli` file at its root, or in the prelude of a split archive). A restore puts the `.pxarexclude-cli` file back with the other files, as the official client's restore does. [CLI.md](CLI.md#what-a-linux-backup-walks) has the details.
+
+**Dry run: show what would be backed up** walks the set's folders with the exclusions and choices on screen, as a run would, and lists for each folder how many files and folders it would back up and their size, each mount point or system folder it would skip and why, and each entry the exclusions leave out. No file contents are read, nothing is uploaded and the set need not be saved first. With the background service the service walks the folders, so it sees what the set's runs see. The text window's set editor (`salvanza-cli tui`) has the same choices and a **Dry run** button on its Options page.
 
 ### 6.3 When to run tab
 
