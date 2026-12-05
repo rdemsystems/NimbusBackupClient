@@ -402,6 +402,7 @@ func Main() {
 	noMTime = cfg.NoMTime
 	excludeList = cfg.ExcludeList
 	readAhead = cfg.ReadAhead
+	walkSettings = cfg.Walk()
 
 	// Errors go to stderr with a non-zero exit, never a message box: a box
 	// waits for a click that an unattended scheduled run never gets (and on
@@ -412,6 +413,11 @@ func Main() {
 		}
 		fmt.Fprintf(os.Stderr, "Options can also come from -config <file> and the PBS_* environment variables. Run %s -help for all of them.\n", clientcommon.ToolName())
 		os.Exit(1)
+	}
+
+	// -dry-run: say what would be backed up, without connecting or uploading.
+	if cfg.DryRun {
+		os.Exit(dryRun(cfg))
 	}
 	if line := cfg.ApplySpeedLimits(); line != "" {
 		fmt.Println(line)
@@ -855,6 +861,11 @@ var excludeList []string
 // readAhead is the -read-ahead setting (see Config).
 var readAhead int
 
+// walkSettings are the -all-file-systems, -include-dev,
+// -skip-lost-and-found, -skip-nodump and -exclude-style settings (see
+// Config.Walk).
+var walkSettings pbscommon.WalkSettings
+
 func backup_real(client *pbscommon.PBSClient, newchunk, reusechunk *atomic.Uint64, pxarOut string, backupdir string, originalPath string, vssUsed bool) ([]string, error) {
 	client.Connect(false, "host")
 	knownChunks := haxmap.New[string, bool]()
@@ -874,12 +885,18 @@ func backup_real(client *pbscommon.PBSClient, newchunk, reusechunk *atomic.Uint6
 		archive.ArchiveName = "backup.mpxar.didx"
 		archive.Split = true
 	}
+	// Other file systems, lost+found, chattr +d and the pattern rules
+	// (-all-file-systems, -include-dev, -skip-lost-and-found, -skip-nodump,
+	// -exclude-style).
+	if err := walkSettings.Apply(archive); err != nil {
+		return nil, err
+	}
 
 	// -progress: walk the folder once to know how much there is, then draw the
 	// bar from the file content as it is archived. Standard input has no
 	// pre-pass; its bar is indeterminate (see backup_stream).
 	if progressBar != nil {
-		files, bytes := countBackupEntries(backupdir, originalPath)
+		files, bytes := countBackupEntries(archive, backupdir)
 		notice("%d files, %s to back up", files, clientcommon.FormatBytes(bytes))
 		progressBar.StartCopy(files, bytes)
 		archive.OnFile = func(path string) {

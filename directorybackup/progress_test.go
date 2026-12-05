@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"pbscommon"
 )
 
 // The pre-pass counts the regular files the archive will read, leaving out
@@ -34,14 +36,12 @@ func TestCountBackupEntries(t *testing.T) {
 		t.Logf("cannot make a symlink here, the rest of the test still counts: %v", err)
 	}
 
-	oldExcludes := excludeList
-	excludeList = []string{"*.tmp"}
-	defer func() { excludeList = oldExcludes }()
 	oldBar := progressBar
 	progressBar = nil
 	defer func() { progressBar = oldBar }()
 
-	gotFiles, gotBytes := countBackupEntries(dir, dir)
+	archive := &pbscommon.PXARArchive{ExcludeList: []string{"*.tmp"}, ExcludeRoot: dir}
+	gotFiles, gotBytes := countBackupEntries(archive, dir)
 	// a.txt 5, sub/b.bin 3, sub/deep/c.dat 2, sub/other.dat 1
 	wantFiles := 4
 	if linked {

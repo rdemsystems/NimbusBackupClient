@@ -599,6 +599,21 @@ type PXARArchive struct {
 	// more than one name, so that its other names become HARDLINK records
 	// (pxar_write_links.go), as the official client writes them.
 	hardlinks map[devIno]hardlinkTarget
+
+	// --- What the walk enters (pxar_walk.go; WalkSettings.Apply sets them) ---
+	// OneFileSystem keeps the walk on the file system of the folder backed
+	// up and of IncludeDevices (Linux): a folder where another file system is
+	// mounted is archived empty, as the official client does by default.
+	OneFileSystem  bool
+	IncludeDevices []uint64
+	// SkipLostAndFound leaves out every entry named lost+found.
+	SkipLostAndFound bool
+	// SkipNoDump leaves out files and folders marked chattr +d (Linux).
+	SkipNoDump bool
+	// OfficialPatterns reads ExcludeList with the official client's rules
+	// (pxar_patterns.go) instead of isExcluded's.
+	OfficialPatterns bool
+	walk             walkState
 }
 
 // PayloadPos returns how many bytes have been written to the payload stream.
@@ -981,9 +996,8 @@ func (a *PXARArchive) startPrefetch(dirPath string, files []os.DirEntry) *prefet
 			continue
 		}
 		fullPath := filepath.Join(dirPath, file.Name())
-		if len(a.ExcludeList) > 0 && isExcluded(relExcludePath(a.root, fullPath), file.Name(), a.ExcludeRoot, a.ExcludeList, false) {
-			continue
-		}
+		// files is already without the entries the walk leaves out
+		// (filterChildren).
 		info, err := file.Info()
 		if err != nil || isLinkEntry(fullPath, info) || info.Size() > maxPrefetchFileSize {
 			continue
@@ -1135,22 +1149,42 @@ func (a *PXARArchive) WriteDir(path string, dirname string, toplevel bool) (Cata
 		return CatalogDir{}, nil // Return nil error to continue backup
 	}
 
-	files, err := os.ReadDir(OSPath(path))
-	if err != nil {
-		err = a.retrySource(path, err, "reading directory", func() (e error) { files, e = os.ReadDir(OSPath(path)); return })
-	}
-	if a.walkMustStop(err) {
-		return CatalogDir{}, err
-	}
-	if err != nil {
-		if toplevel {
-			// Toplevel directory MUST be readable — this is a fatal error
-			return CatalogDir{}, fmt.Errorf("cannot read backup root directory: %s: %w", path, err)
+	// What the walk enters (pxar_walk.go): the top sets it up; a folder where
+	// another file system is mounted may be kept empty.
+	skipContents := false
+	if toplevel {
+		if err := a.beginWalk(path, fileInfo); err != nil {
+			return CatalogDir{}, err
 		}
-		// Sub-directories: skip and continue backup
-		skipMsg := fmt.Sprintf("Cannot read directory: %s (Error: %v)", path, err)
-		a.addReadError(skipMsg)
-		return CatalogDir{}, nil
+	} else {
+		var leave func()
+		skipContents, leave = a.enterDir(path, fileInfo)
+		defer leave()
+	}
+
+	var files []os.DirEntry
+	if !skipContents {
+		files, err = os.ReadDir(OSPath(path))
+		if err != nil {
+			err = a.retrySource(path, err, "reading directory", func() (e error) { files, e = os.ReadDir(OSPath(path)); return })
+		}
+		if a.walkMustStop(err) {
+			return CatalogDir{}, err
+		}
+		if err != nil {
+			if toplevel {
+				// The top folder must be readable: this is a fatal error.
+				return CatalogDir{}, fmt.Errorf("cannot read backup root directory: %s: %w", path, err)
+			}
+			// Sub-directories: skip and continue backup
+			skipMsg := fmt.Sprintf("Cannot read directory: %s (Error: %v)", path, err)
+			a.addReadError(skipMsg)
+			return CatalogDir{}, nil
+		}
+		// This folder's .pxarexclude applies to it and the folders below,
+		// then the patterns, chattr +d and the like leave entries out.
+		defer a.readPxarExclude(path)()
+		files = a.filterChildren(path, files)
 	}
 
 	//Avoid writing filename entry on root
@@ -1186,6 +1220,10 @@ func (a *PXARArchive) WriteDir(path string, dirname string, toplevel bool) (Cata
 		binary.Write(&a.buffer, binary.LittleEndian, PXAR_FORMAT_VERSION)
 		binary.Write(&a.buffer, binary.LittleEndian, uint64(24))
 		binary.Write(&a.buffer, binary.LittleEndian, uint64(2))
+		// The exclusion patterns, if any, as the prelude (pxar_walk.go).
+		if err := a.writePrelude(); err != nil {
+			return CatalogDir{}, err
+		}
 		binary.Write(&a.payloadBuffer, binary.LittleEndian, PXAR_PAYLOAD_START_MARKER)
 		binary.Write(&a.payloadBuffer, binary.LittleEndian, uint64(16))
 		if err := a.flushPayload(); err != nil {
@@ -1269,15 +1307,8 @@ func (a *PXARArchive) WriteDir(path string, dirname string, toplevel bool) (Cata
 
 		startpos := a.pos
 
-		// User-configured exclusions (H-04): prune the entry (and its subtree for
-		// directories) before it enters the archive, recorded as policy not error.
-		if len(a.ExcludeList) > 0 {
-			childPath := filepath.Join(path, file.Name())
-			if isExcluded(relExcludePath(a.root, childPath), file.Name(), a.ExcludeRoot, a.ExcludeList, file.IsDir()) {
-				a.ExcludedFiles = append(a.ExcludedFiles, childPath)
-				continue
-			}
-		}
+		// User-configured exclusions (H-04) were taken out by filterChildren
+		// above, recorded as policy, not error.
 
 		if file.IsDir() {
 			// Skip Windows system folders (VSS snapshots, recycle bin, etc.)
@@ -1326,6 +1357,27 @@ func (a *PXARArchive) WriteDir(path string, dirname string, toplevel bool) (Cata
 			goodbyteitems = append(goodbyteitems, GoodByeItem{
 				offset: startpos,
 				hash:   siphash.Hash(0x83ac3f1cfbb450db, 0xaa4f1b6879369fbd, []byte(file.Name())),
+				len:    a.pos - startpos,
+			})
+		}
+	}
+
+	// The exclusion patterns of a classic archive, last in its root folder,
+	// as the official client writes .pxarexclude-cli (pxar_walk.go).
+	if toplevel {
+		if err := a.Flush(); err != nil {
+			return CatalogDir{}, err
+		}
+		startpos := a.pos
+		F, ok, err := a.writeRecordedExcludes()
+		if err != nil {
+			return CatalogDir{}, fmt.Errorf("failed to write %s: %w", PxarExcludeCLIName, err)
+		}
+		if ok {
+			catalog_files = append(catalog_files, F)
+			goodbyteitems = append(goodbyteitems, GoodByeItem{
+				offset: startpos,
+				hash:   siphash.Hash(0x83ac3f1cfbb450db, 0xaa4f1b6879369fbd, []byte(PxarExcludeCLIName)),
 				len:    a.pos - startpos,
 			})
 		}
@@ -1864,6 +1916,11 @@ func (a *PXARArchive) writeSymlinkRecord(basename string, info os.FileInfo, targ
 // WriteVirtualFile writes an in-memory file into the PXAR archive.
 // Used for injecting metadata files (e.g. .proxmox_backup_client_meta.json) without a real file on disk.
 func (a *PXARArchive) WriteVirtualFile(filename string, data []byte, mtime uint64) (CatalogFile, error) {
+	return a.writeVirtualFileAs(filename, data, IFREG|0o444, 1000, 1000, mtime)
+}
+
+// writeVirtualFileAs is WriteVirtualFile with the entry's mode and owner.
+func (a *PXARArchive) writeVirtualFileAs(filename string, data []byte, mode uint64, uid, gid uint32, mtime uint64) (CatalogFile, error) {
 	fname_entry := &PXARFilenameEntry{
 		hdr: PXAR_FILENAME,
 		len: uint64(16) + uint64(len(filename)) + 1,
@@ -1875,10 +1932,10 @@ func (a *PXARArchive) WriteVirtualFile(filename string, data []byte, mtime uint6
 	entry := &PXARFileEntry{
 		hdr:   PXAR_ENTRY,
 		len:   56,
-		mode:  IFREG | 0o444,
+		mode:  mode,
 		flags: 0,
-		uid:   1000,
-		gid:   1000,
+		uid:   uid,
+		gid:   gid,
 		mtime: MTime{
 			secs:    mtime,
 			nanos:   0,

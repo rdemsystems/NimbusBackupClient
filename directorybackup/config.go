@@ -116,6 +116,27 @@ type Config struct {
 	// the config file's list.
 	ExcludeList []string `json:"exclude"`
 
+	// ExcludeStyle is how ExcludeList is read: "" or "default" with this
+	// program's rules above; "official" with the official client's (case
+	// sensitive; a pattern with a / matches at any depth unless it starts
+	// with /; see pbscommon/pxar_patterns.go).
+	ExcludeStyle string `json:"exclude-style"`
+
+	// What the backup walks on Linux, as the official client's options of the
+	// same names: by default it stays on the folder's own file system (a
+	// folder where another is mounted is kept, empty); AllFileSystems enters
+	// them all, IncludeDev also the file systems of these paths.
+	// SkipLostAndFound leaves out every entry named lost+found, SkipNoDump
+	// the files and folders marked chattr +d.
+	AllFileSystems   bool     `json:"all-file-systems"`
+	IncludeDev       []string `json:"include-dev"`
+	SkipLostAndFound bool     `json:"skip-lost-and-found"`
+	SkipNoDump       bool     `json:"skip-nodump"`
+
+	// DryRun walks the folders and says what would be backed up, without
+	// connecting to the server or uploading anything (-dry-run).
+	DryRun bool `json:"-"`
+
 	// Compression is how hard chunks are compressed before they go to PBS:
 	// none, fastest, default (zstd level 3), better or best; empty is
 	// default.
@@ -154,6 +175,17 @@ func (c *Config) Dirs() []string {
 		}
 	}
 	return dirs
+}
+
+// Walk is the run's choices about what a folder backup walks.
+func (c *Config) Walk() pbscommon.WalkSettings {
+	return pbscommon.WalkSettings{
+		AllFileSystems:   c.AllFileSystems,
+		IncludeDev:       c.IncludeDev,
+		SkipLostAndFound: c.SkipLostAndFound,
+		SkipNoDump:       c.SkipNoDump,
+		OfficialPatterns: c.ExcludeStyle == "official",
+	}
 }
 
 // dirListFlag is a repeatable string flag (-backupdir a -backupdir b).
@@ -205,10 +237,24 @@ func (c *Config) problems() []string {
 	if c.ReadAhead < 0 || c.ReadAhead > MaxReadAhead {
 		p = append(p, fmt.Sprintf("-read-ahead is %d: use 0 (off) to %d files", c.ReadAhead, MaxReadAhead))
 	}
-	for _, pat := range c.ExcludeList {
-		if problem := excludePatternProblem(pat); problem != "" {
-			p = append(p, problem)
+	switch c.ExcludeStyle {
+	case "", "default":
+		for _, pat := range c.ExcludeList {
+			if problem := excludePatternProblem(pat); problem != "" {
+				p = append(p, problem)
+			}
 		}
+	case "official":
+		for _, pat := range c.ExcludeList {
+			if err := pbscommon.CheckOfficialExclude(pat); err != nil {
+				p = append(p, fmt.Sprintf("-exclude %q is not a valid pattern: %v", pat, err))
+			}
+		}
+	default:
+		p = append(p, fmt.Sprintf("-exclude-style is %q: use default or official", c.ExcludeStyle))
+	}
+	if problem := c.Walk().Problem(); problem != "" {
+		p = append(p, problem)
 	}
 	return p
 }
@@ -245,6 +291,13 @@ func excludePatternProblemOn(pat, goos string) string {
 // ticket password may be omitted, and is then asked for before connecting.
 func (c *Config) missing() []string {
 	var m []string
+	if c.DryRun {
+		// A dry run only walks the folders: no server is needed.
+		if len(c.Dirs()) == 0 && c.BackupStreamName == "" {
+			m = append(m, "-backupdir (or -backupstream)")
+		}
+		return m
+	}
 	if c.BaseURL == "" {
 		m = append(m, "-baseurl")
 	}
@@ -317,6 +370,13 @@ func loadConfig() *Config {
 	compressionFlag := flag.String("compression", "", "How hard chunks are compressed before they go to PBS: none, fastest, default (zstd level 3), better or best (default: default). Has no effect on an encrypted backup with -no-compress-encrypted")
 	readAheadFlag := flag.Int("read-ahead", 0, "Read up to this many files of each folder in the background ahead of the one being archived, 1 to 32, which helps when reading from the disk is the slow part; 0 or left out reads one file at a time. Each file read ahead, up to 128 MB, is held in memory until it is archived, so a folder can hold up to this many at a time (and its parent folders theirs, while it is backed up). The archive is the same either way")
 	noMTimeFlag := flag.Bool("no-mtime", false, "Record 1970-01-01 as every file and folder time instead of the real one, so time-only changes (a folder whose contents come and go) do not change the archive and re-upload its chunks; restored items get 1970-01-01 (advanced, optional)")
+	excludeStyleFlag := flag.String("exclude-style", "", "How -exclude patterns are read: default (the rules above) or official (as proxmox-backup-client --exclude: case sensitive, a pattern with a / matches at any depth unless it starts with /, a trailing / matches folders only, ! brings back what an earlier pattern left out)")
+	allFileSystemsFlag := flag.Bool("all-file-systems", false, "Linux: also back up the file systems mounted inside the folder. By default only the folder's own file system is backed up and a folder where another one is mounted is kept, empty, as proxmox-backup-client does")
+	var includeDevFlags dirListFlag
+	flag.Var(&includeDevFlags, "include-dev", "Linux: also back up the file system this path is on when it is mounted inside the folder; repeat for several (as proxmox-backup-client --include-dev)")
+	skipLostFoundFlag := flag.Bool("skip-lost-and-found", false, "Leave out every file or folder named lost+found (as proxmox-backup-client --skip-lost-and-found)")
+	skipNoDumpFlag := flag.Bool("skip-nodump", false, "Linux: leave out files and folders marked with chattr +d (no dump)")
+	dryRunFlag := flag.Bool("dry-run", false, "Walk the folders and say what would be backed up (files, folders, size, what is left out and why), without connecting to the server or uploading anything")
 	progressFlag := flag.Bool("progress", false, "Draw a progress bar on standard error while the backup runs. The folder is walked once beforehand to count its files and bytes (-backupstream has no size to count: its bar is indeterminate). The per-chunk lines are left out; other messages go above the bar")
 
 	mailHostFlag := flag.String("mail-host", "", "mail notification system: mail server host(optional)")
@@ -338,7 +398,7 @@ func loadConfig() *Config {
 
 	// A stray argument, an unknown option or (on Windows) a quote in a path
 	// stops here with what is wrong; -help prints the usage.
-	clientcommon.ParseFlags(flag.CommandLine, os.Args[1:], usageSummary, "backupdir", "pxarout", "keyfile", "config")
+	clientcommon.ParseFlags(flag.CommandLine, os.Args[1:], usageSummary, "backupdir", "pxarout", "keyfile", "config", "include-dev")
 	if *versionFlag {
 		fmt.Println(clientcommon.VersionString(clientcommon.ToolName(), version))
 		os.Exit(0)
@@ -434,6 +494,22 @@ func loadConfig() *Config {
 		config.Progress = true
 	}
 	config.ExcludeList = append(config.ExcludeList, excludeFlags...)
+	if *excludeStyleFlag != "" {
+		config.ExcludeStyle = *excludeStyleFlag
+	}
+	if *allFileSystemsFlag {
+		config.AllFileSystems = true
+	}
+	config.IncludeDev = append(config.IncludeDev, includeDevFlags...)
+	if *skipLostFoundFlag {
+		config.SkipLostAndFound = true
+	}
+	if *skipNoDumpFlag {
+		config.SkipNoDump = true
+	}
+	if *dryRunFlag {
+		config.DryRun = true
+	}
 	if *compressionFlag != "" {
 		config.Compression = *compressionFlag
 	}
