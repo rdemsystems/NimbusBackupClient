@@ -88,6 +88,11 @@ func (r *restoreView) rebuildDest() {
 	if idx >= 0 && idx < r.destForm.GetFormItemCount() {
 		r.destForm.SetFocus(idx)
 	}
+	// The item that had the keyboard is gone with the old items: give it to
+	// the new one.
+	if r.step == 3 && !r.a.modal {
+		r.a.app.SetFocus(r.destForm)
+	}
 }
 
 // later runs fn on the screen's loop once the current key is handled: a form
@@ -269,7 +274,7 @@ func (r *restoreView) askPatterns() {
 		if n := r.tickByPatterns(pats); n == 0 {
 			a.setFlash("nothing matches " + strings.Join(pats, ", "))
 		} else {
-			a.setFlash(fmt.Sprintf("%d items ticked by pattern", n))
+			a.setFlash(fmt.Sprintf("ticked by pattern: %d", n))
 		}
 	}
 	form.AddButton("Tick", apply)
