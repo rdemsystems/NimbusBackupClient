@@ -183,6 +183,9 @@ func (r *restoreView) buildDestForm() {
 	if len(hint) > 0 {
 		addHint(f, tag(colDim)+strings.Join(hint, " "), 2)
 	}
+	if restoreOwnerOpen != nil { // root on Unix only, ui_restore_owner.go
+		f.AddButton("Owners", restoreOwnerOpen)
+	}
 	f.AddButton("Restore", r.start).AddButton("Back", func() { r.show(2) })
 }
 

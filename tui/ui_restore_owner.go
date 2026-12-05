@@ -16,7 +16,7 @@ import (
 // every restored file one owner, or restore some recorded uids and gids as
 // others, for a restore onto a computer where the same people have other
 // numbers. It changes anything only in a restore run as root on Unix, so the
-// Owners button, after Restore and Back on the destination step, is shown
+// Owners button, before Restore and Back on the destination step, is shown
 // there only; it opens a small form of its own, so the destination step's
 // fields and keys stay as they are. The official client has no such option.
 
@@ -79,11 +79,17 @@ func (r *restoreView) addOwnerFields() {
 		return ev
 	})
 	r.pages.AddPage(ownerPage, form, true, false)
-	r.destForm.AddButton("Owners", func() {
+	restoreOwnerOpen = func() {
 		r.pages.SwitchToPage(ownerPage)
 		r.a.app.SetFocus(form)
-	})
+	}
+	// The destination form is built again whenever a choice changes it, so
+	// buildDestForm adds the Owners button itself (before Restore and Back).
+	r.buildDestForm()
 }
+
+// restoreOwnerOpen opens the Owners form; nil where the form is not shown.
+var restoreOwnerOpen func()
 
 // showOwnerSummary puts the chosen owners in the destination step's title.
 func (r *restoreView) showOwnerSummary() {

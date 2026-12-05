@@ -27,10 +27,9 @@ func TestRestoreOwnersForm(t *testing.T) {
 	if !strings.Contains(h.screen(), "Owners") {
 		t.Fatalf("no Owners button:\n%s", h.screen())
 	}
-	h.key(tcell.KeyTab, 0) // overwrite
-	h.key(tcell.KeyTab, 0) // Restore
-	h.key(tcell.KeyTab, 0) // Back
-	h.key(tcell.KeyTab, 0) // Owners
+	h.key(tcell.KeyBacktab, 0) // from the first item round to the Back button
+	h.key(tcell.KeyBacktab, 0) // Restore
+	h.key(tcell.KeyBacktab, 0) // Owners
 	h.key(tcell.KeyEnter, 0)
 	h.waitFor("Owner of every file")
 	h.key(tcell.KeyTab, 0) // Restore uids as
