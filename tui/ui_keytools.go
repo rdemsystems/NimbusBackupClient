@@ -108,7 +108,7 @@ func (e *serverEditor) saveKeyCopy() {
 	}
 	home, _ := os.UserHomeDir()
 	dest := tview.NewInputField().SetLabel("Save the copy as ").SetFieldWidth(60).SetText(filepath.Join(home, filepath.Base(path)))
-	e.keyForm("keycopy", "Save a copy of the key file", 9, func(f *tview.Form, done func()) {
+	e.keyForm("keycopy", "Save a copy of the key file", 10,func(f *tview.Form, done func()) {
 		f.AddFormItem(dest)
 		addHint(f, tag(colDim)+"Keep the copy away from this computer. A key with a passphrase stays protected by it.", 2)
 		f.AddButton("Save", func() {
@@ -181,7 +181,7 @@ func (e *serverEditor) changePassphrase() {
 		return tview.NewInputField().SetLabel(label).SetFieldWidth(40).SetMaskCharacter('*')
 	}
 	cur, n1, n2 := masked("Current passphrase "), masked("New passphrase "), masked("New passphrase again ")
-	e.keyForm("keypass", "Change the key's passphrase", 12, func(f *tview.Form, done func()) {
+	e.keyForm("keypass", "Change the key's passphrase", 15,func(f *tview.Form, done func()) {
 		f.AddFormItem(cur).AddFormItem(n1).AddFormItem(n2)
 		addHint(f, tag(colDim)+"The key stays the same, so its backups still restore. Copies made earlier keep the old passphrase. A passphrase the service remembers for it is replaced.", 2)
 		f.AddButton("Change", func() {
@@ -225,7 +225,7 @@ func (e *serverEditor) createMasterKey() {
 	dir := tview.NewInputField().SetLabel("Folder ").SetFieldWidth(60).SetText(home)
 	p1 := tview.NewInputField().SetLabel("Passphrase ").SetFieldWidth(40).SetMaskCharacter('*')
 	p2 := tview.NewInputField().SetLabel("Passphrase again ").SetFieldWidth(40).SetMaskCharacter('*')
-	e.keyForm("mastercreate", "Create a master key", 15, func(f *tview.Form, done func()) {
+	e.keyForm("mastercreate", "Create a master key", 19,func(f *tview.Form, done func()) {
 		f.AddFormItem(dir).AddFormItem(p1).AddFormItem(p2)
 		addHint(f, tag(colWarn)+"master-private.pem and its passphrase are the only way to open the key copies. Keep them away from this computer (a USB stick in a drawer, a password manager). This window never stores them. Lose them and a lost key cannot be recovered, by anyone.", 4)
 		f.AddButton("Create", func() {
@@ -285,7 +285,7 @@ func (e *serverEditor) importMasterKey() {
 		return
 	}
 	path := tview.NewInputField().SetLabel("master-public.pem ").SetFieldWidth(60)
-	e.keyForm("masterimport", "Use a master public key file", 9, func(f *tview.Form, done func()) {
+	e.keyForm("masterimport", "Use a master public key file", 10,func(f *tview.Form, done func()) {
 		f.AddFormItem(path)
 		addHint(f, tag(colDim)+"Only the public half: the private half stays away from this computer.", 2)
 		f.AddButton("Use", func() {
@@ -386,7 +386,7 @@ func (e *serverEditor) recoverKey() {
 			})
 		}()
 	}
-	e.keyForm("keyrecover", "Recover a lost key with the master key", 15, func(f *tview.Form, done func()) {
+	e.keyForm("keyrecover", "Recover a lost key with the master key", 19,func(f *tview.Form, done func()) {
 		f.AddFormItem(priv).AddFormItem(pass).AddFormItem(from).AddFormItem(copyFile)
 		addHint(f, tag(colDim)+"Backups made with a master public key hold a copy of their key. salvanza-cli restore <snapshot> rsa-encrypted.key <file> saves one as a file.", 2)
 		f.AddButton("Recover", func() {
