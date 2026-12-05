@@ -1404,6 +1404,7 @@ func (a *App) help() {
 		k("b", "back up folders now, without a Backup Set") +
 		k("u, k", "Undelete files of the selected set, Roll the set back") +
 		k("6", "Restore: browse a backup and restore files") +
+		k("/", "Restore, first step: find a file in all the snapshots") +
 		k("Servers", "n new, Enter edit, d delete, t test, u default, f pin") +
 		k("7, 8, 9", "Reports (w: period), Log files, Preferences") +
 		k("0", "Manage a server: snapshots, prune, namespaces, tasks") +
@@ -1421,7 +1422,7 @@ func (a *App) help() {
 	})
 	flex := tview.NewFlex().
 		AddItem(nil, 0, 1, false).
-		AddItem(tview.NewFlex().SetDirection(tview.FlexRow).AddItem(nil, 0, 1, false).AddItem(t, 27, 0, true).AddItem(nil, 0, 1, false), 64, 0, true).
+		AddItem(tview.NewFlex().SetDirection(tview.FlexRow).AddItem(nil, 0, 1, false).AddItem(t, 28, 0, true).AddItem(nil, 0, 1, false), 64, 0, true).
 		AddItem(nil, 0, 1, false)
 	a.modal = true
 	a.pages.AddPage("help", flex, true, true)

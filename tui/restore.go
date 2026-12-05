@@ -386,6 +386,24 @@ func readBackupMeta(reader *pbscommon.PXARReader) *pbscommon.BackupMeta {
 	return &m
 }
 
+// openArchiveReader opens a data archive of the connected snapshot for
+// reading: a classic archive, or the metadata half of a split one with its
+// payload half.
+func openArchiveReader(c *pbscommon.PBSClient, arch string) (*pbscommon.PXARReader, error) {
+	ra, size, err := c.NewDIDXReaderAt(arch, 64, nil)
+	if err != nil {
+		return nil, fmt.Errorf("opening %s: %w", arch, err)
+	}
+	if strings.HasSuffix(arch, splitMeta) {
+		pra, psize, perr := c.NewDIDXReaderAt(strings.TrimSuffix(arch, splitMeta)+splitPayload, 64, nil)
+		if perr != nil {
+			return nil, fmt.Errorf("opening the payload of %s: %w", arch, perr)
+		}
+		return pbscommon.NewSplitPXARReaderAt(ra, size, pra, psize)
+	}
+	return pbscommon.NewPXARReaderAt(ra, size), nil
+}
+
 // restoreFilesWith restores with every option of the Restore screen. The
 // finishing steps (owners, times, the archive's records, the side-car,
 // overwrite by kind) are the shared ones of salvanza-cli and the app
@@ -432,22 +450,9 @@ func restoreFilesWith(a Access, s SnapshotInfo, job RestoreJob, progress func(fi
 		if !use {
 			continue // nothing ticked in this archive
 		}
-		ra, size, err := c.NewDIDXReaderAt(arch, 64, nil)
+		reader, err := openArchiveReader(c, arch)
 		if err != nil {
-			return res, fmt.Errorf("opening %s: %w", arch, err)
-		}
-		var reader *pbscommon.PXARReader
-		if strings.HasSuffix(arch, splitMeta) {
-			pra, psize, perr := c.NewDIDXReaderAt(strings.TrimSuffix(arch, splitMeta)+splitPayload, 64, nil)
-			if perr != nil {
-				return res, fmt.Errorf("opening the payload of %s: %w", arch, perr)
-			}
-			reader, err = pbscommon.NewSplitPXARReaderAt(ra, size, pra, psize)
-			if err != nil {
-				return res, err
-			}
-		} else {
-			reader = pbscommon.NewPXARReaderAt(ra, size)
+			return res, err
 		}
 		if progress != nil {
 			reader.SetFileCallback(progress)

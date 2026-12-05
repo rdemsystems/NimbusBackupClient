@@ -917,16 +917,7 @@ func resolveArchiveDisplayNames(opts RestoreOptions, archiveNames []string, canc
 // of it on Linux matched nothing, found 2026-11-07.) "" for a drive or share
 // root ("C:\", "/") or no path, which are no folder name: the archive's own
 // name is used then.
-func originalFolderName(p string) string {
-	p = strings.TrimRight(p, `/\`)
-	if i := strings.LastIndexAny(p, `/\`); i >= 0 {
-		p = p[i+1:]
-	}
-	if p == "" || p == "." || p == ".." || strings.HasSuffix(p, ":") {
-		return ""
-	}
-	return p
-}
+func originalFolderName(p string) string { return pbscommon.OriginalFolderName(p) }
 
 // readArchiveMetaCheap reads only the meta sidecar from a specific archive.
 // A multi-folder job's snapshot has one archive per originally-selected
