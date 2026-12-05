@@ -187,6 +187,12 @@ Chunks sent in the lost session are sent again. The run prints when it starts ag
 | `-backup-id <id>` | computer name | Backup ID. Snapshots with the same ID form one group |
 | `-change-detection-mode <mode>` | `legacy` | `legacy`, `data` or `metadata` ([section 4](#4-incremental-backups-with--change-detection-mode)) |
 | `-exclude <pattern>` | | Leave out files and folders matching the pattern. Repeat for several ([below](#leaving-files-out)) |
+| `-exclude-style <style>` | `default` | `official` reads the `-exclude` patterns as `proxmox-backup-client --exclude` does ([below](#the-official-clients-pattern-rules)) |
+| `-all-file-systems` | off | Linux: also back up the file systems mounted inside the folder ([below](#what-a-linux-backup-walks)) |
+| `-include-dev <path>` | | Linux: also back up the file system `<path>` is on. Repeat for several |
+| `-skip-lost-and-found` | off | Leave out every file or folder named `lost+found` |
+| `-skip-nodump` | off | Linux: leave out files and folders marked no dump (`chattr +d`) |
+| `-dry-run` | off | Say what would be backed up and what would be left out, without connecting or uploading ([below](#trying-it-first-with--dry-run)) |
 | `-novss` | VSS on | Do not snapshot the source first. Needed for file systems without VSS (VeraCrypt volumes) and on Linux unless you run as root with `elastio-snap` or `dattobd` loaded, and on btrfs (Fedora's default), which neither module can snapshot. Without it the run says what is missing, or that the file system has less than the 10% free a snapshot needs. A network path (a share or a drive mapped to one; NFS, SMB/CIFS or FUSE on Linux) is read without a snapshot on its own, with a note, as in the GUI |
 | `-keyfile <file>` | | Encrypt with this PBS key file ([section 7](#7-encryption)) |
 | `-keyfile-passphrase <text>` | asked | Passphrase for a protected key |
@@ -212,7 +218,7 @@ Chunks sent in the lost session are sent again. The run prints when it starts ag
 | `-cancel-below <M>` | `0` (never) | Cancel the backup if, on battery, the charge drops below M% (0 to 99, lower than N of `above:N`); checked every 30 seconds. Nothing from a cancelled run is saved (the snapshot is not finished, and on Linux the backup's snapshots are removed); it ends with exit code 5 |
 | `-mail-...` | | Email report ([section 8](#8-email-reports)) |
 
-Plus the connection flags in [section 2](#2-connecting-to-pbs). JSON names: `backupdir` (one folder), `backupdirs` (a list), `backup-id`, `change-detection-mode`, `exclude` (a list), `usevss`, `keyfile`, `keyfilepassphrase`, `crypt-mode`, `master-pubkey-file`, `no-compress-encrypted`, `no-mtime`, `backupstreamname`, `pxarout`, `progress`, `pbs-username`, `pbs-password`, `upload-limit`, `download-limit`, `disk-read-limit`, `upload-threads`, `chunk-timeout`, `compression`, `read-ahead`, `then`, `then-after`, `shutdown-after`, `smtp`.
+Plus the connection flags in [section 2](#2-connecting-to-pbs). JSON names: `backupdir` (one folder), `backupdirs` (a list), `backup-id`, `change-detection-mode`, `exclude` (a list), `exclude-style`, `all-file-systems`, `include-dev` (a list), `skip-lost-and-found`, `skip-nodump`, `usevss`, `keyfile`, `keyfilepassphrase`, `crypt-mode`, `master-pubkey-file`, `no-compress-encrypted`, `no-mtime`, `backupstreamname`, `pxarout`, `progress`, `pbs-username`, `pbs-password`, `upload-limit`, `download-limit`, `disk-read-limit`, `upload-threads`, `chunk-timeout`, `compression`, `read-ahead`, `then`, `then-after`, `shutdown-after`, `smtp`.
 
 New chunks are sent to PBS up to 8 at a time while the folder is read on, as in the app; they are compressed as they are sent, so this also spreads the compression over several processor cores.
 
@@ -287,6 +293,44 @@ Every file's and folder's modification time is part of the archive, so a time th
 | `!keep.log` | nothing: it brings back `keep.log` where an earlier pattern left it out |
 
 A pattern without `\` or `/` matches a name at any depth. A pattern with one is taken from the folder backed up (each folder, with several `-backupdir`), and `*` does not cross a `\` or `/`; a `**` between separators crosses any number of folders. The patterns are read in order and the last one that matches decides, so a pattern starting with `!` brings back what the ones before it left out. A folder that is left out is not looked into, so to keep only some files, bring the folders back as well: `-exclude '*' -exclude '!**/' -exclude '!*.pst'` backs up every folder and only the `.pst` files in them. Put a pattern with `*` or `!` in quotes on Linux, so the shell does not expand it. The run prints each entry it left out (`Excluded: <path>`) and the count, and the snapshot's status file lists them. A pattern that can never match, such as an unclosed `[`, stops the run before it starts.
+
+`-skip-lost-and-found` leaves out every file or folder named `lost+found`, at any depth, as the official client's option of that name does.
+
+### The official client's pattern rules
+
+With `-exclude-style official` (`"exclude-style": "official"` in the config file) the `-exclude` patterns are read as `proxmox-backup-client --exclude` reads them, so a script can move from one client to the other without its patterns leaving out other files:
+
+| Pattern | Leaves out |
+|---|---|
+| `*.tmp` | every entry whose name ends in `.tmp`, at any depth; `A.TMP` is kept (case sensitive) |
+| `logs/*.log` | `.log` entries in any folder called `logs`, at any depth |
+| `/logs/*.log` | `.log` entries in `logs` at the top of the folder backed up only |
+| `cache/` | every folder called `cache` (a trailing `/` matches folders only) |
+| `!keep.log` | nothing: it brings back `keep.log` where an earlier pattern left it out |
+
+`*` and `?` never cross a `/`, `**` as a whole path part crosses any number of folders, `[a-z]` and `[[:digit:]]` match one character, and `\` takes the next character as it is. The last pattern that matches decides. `.` and `..` parts are taken out, with a note, as the official client does. Without the option the patterns keep this program's own rules above, on every system.
+
+### What a Linux backup walks
+
+On Linux, from version 2.1, a folder backup decides what it enters as the official client does:
+
+- It stays on the file system of the folder backed up. A folder where another file system is mounted (another disk or partition, a tmpfs, a network share, a btrfs subvolume) is kept as an empty folder, and the run lists it as a mount point whose contents were not backed up. `-all-file-systems` enters them all; `-include-dev <path>` also enters the file system that `<path>` is on (the path must exist; repeat the flag for several). The two cannot be used together. A bind mount of a folder of the same file system is entered.
+- Virtual file systems are never entered, also with `-all-file-systems`: proc, sysfs, devpts, cgroup and cgroup2, debugfs, securityfs, selinuxfs, configfs, efivarfs, pstore, mqueue, hugetlbfs, binfmt_misc, fusectl, nfsd, rpc_pipefs and smackfs. Their mount points are kept as empty folders. Backing up one of them itself is refused. So a backup of `/` without a snapshot no longer reads `/proc`, `/sys` or every disk mounted below.
+- A file called `.pxarexclude` in a folder leaves out what its patterns match in that folder and the folders below it. One pattern a line, with the official rules above (whatever `-exclude-style` says); a line starting with `#` is a comment; a pattern starting with `/` is taken from the folder the file is in, so `/build` in `src/.pxarexclude` leaves out `src/build` only; `!` brings back. The `.pxarexclude` file itself is backed up.
+- Files and folders marked no dump (`chattr +d`) are backed up, as the official client does (it has a flag for them that it never acts on). `-skip-nodump` leaves them out.
+- The exclusion patterns of the run (`-exclude` and `-skip-lost-and-found`) are recorded in the archive as the official client records them: a classic archive gets a file `.pxarexclude-cli` at its root (one pattern a line, owner the user who ran the backup, mode 0600), a split archive (`data` and `metadata` modes) gets them in its prelude, which `restore -prelude-target` writes out. A restore by either client puts `.pxarexclude-cli` back as a file, as the official restore does. A `.pxarexclude-cli` at the top of the folder backed up is never backed up.
+
+On Windows and macOS a folder backup walks as before: every folder is entered, `.pxarexclude` files are ordinary files and nothing is recorded. `-skip-lost-and-found` and `-exclude-style official` work there too.
+
+### Trying it first with -dry-run
+
+`-dry-run` walks each folder with all the settings above, as the backup would, and prints what it would back up (files, folders, size), each mount point and system folder it would skip and why, and each entry the exclusion settings leave out. It reads no file contents, does not connect to the server (no server details are needed) and makes no snapshot. The official client's `--dry-run` only names the archives it would upload, after starting a session on the server.
+
+```bash
+salvanza-cli backup-folder -dry-run -backupdir / -novss -skip-lost-and-found -exclude '/var/cache'
+```
+
+`-progress` counts the files beforehand with the same walk, so its total matches what is backed up.
 
 ### What gets skipped
 

@@ -595,6 +595,14 @@ A machine set also has **Folders for Undelete and Roll back**, one per line. Und
 
 **Files to exclude (one per line, optional)**, Directory sets only. See [exclusions](#exclusions).
 
+On Linux a Directory set also has **File systems and special folders**, the choices of the official client (version 2.1 and later):
+
+- **Stay on the file system of each folder**, ticked by default: a folder where another file system is mounted (another disk, a tmpfs, a network share, a btrfs subvolume) is backed up as an empty folder and named in the run's log. Below it, **Also back up the file systems these paths are on** lists paths, one per line, whose file systems are backed up all the same. Untick it to back up every file system mounted inside the set's folders.
+- **Leave out lost+found folders** leaves out every `lost+found`, at any depth.
+- **Leave out files and folders marked no dump (chattr +d)**. Off by default: the official client backs them up.
+
+Whatever is ticked, virtual file systems such as `/proc`, `/sys` and `/dev/pts` are never backed up (their folders are kept empty), and a `.pxarexclude` file in a folder leaves out what its patterns match there and below, as with the official client. The set's exclusion patterns are recorded in each archive as the official client records them (a `.pxarexclude-cli` file at its root, or in the prelude of a split archive), so a restore puts back a `.pxarexclude-cli` file listing them. [CLI.md](CLI.md#what-a-linux-backup-walks) has the details. Sets saved before 2.1 stay on one file system from 2.1 on; untick the first box to keep backing up every file system. A one-off backup stays on each folder's file system.
+
 ### 6.3 When to run tab
 
 (Called **Schedule** before 2.1.) **When to run** lists the set's triggers: everything that makes it run. The set runs whenever any trigger that is ticked fires; its On battery rule and its other options apply to every one. Each row says the kind of trigger and what it does in words, with a tick to turn it off without deleting it, **Edit** and **Delete**.

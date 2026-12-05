@@ -112,6 +112,22 @@ restore was also checked on Windows Server 2022. The official client's
 `salvanza-cli` (the app browses snapshots, `attach-nbd` attaches images and the
 app prints paper keys).
 
+From version 2.1 a folder backup on Linux walks what the official client walks:
+it stays on one file system unless told otherwise (`-all-file-systems`,
+`-include-dev`, and the same in a Backup Set), never enters virtual file
+systems such as `/proc` and `/sys`, follows `.pxarexclude` files, can leave out
+`lost+found` (`-skip-lost-and-found`), and records its exclusion patterns as
+`.pxarexclude-cli` or in the prelude of a split archive. `-exclude-style
+official` reads `-exclude` with the official client's rules. Tested with
+proxmox-backup-client 4.2.8 on a tree with other file systems, virtual file
+systems, a bind mount, `lost+found` and `.pxarexclude` files at several levels:
+both clients' archives hold the same entries, restored by either client, and
+the recorded patterns are byte for byte the same. Two differences are on
+purpose: `-skip-nodump` can leave out files marked `chattr +d`, which the
+official client always backs up, and `-dry-run` walks the folders and needs no
+server, where the official one only names the archives. A Linux Backup Set
+saved before 2.1 stays on one file system from 2.1 on.
+
 ## The restore ISO
 
 The bare-metal restore ISO (built on Clonezilla Live) restores Windows and Linux
