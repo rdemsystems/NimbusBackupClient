@@ -33,9 +33,9 @@ From a folder backup:
 
 * File contents, verified against the snapshot if you tick **Verify after restore**.
 * Modification times of files and folders, and on Windows creation times (backups made by version 1.2 or later).
-* With **Restore permissions/ACLs**: on Windows owner, group, permissions (DACL) and the Hidden, System, Archive and ReadOnly attributes (run as administrator so any recorded owner can be set); on Linux POSIX ACLs and extended attributes, plus owner and mode when restoring as root.
+* With **Restore permissions/ACLs**: on Windows owner, group, permissions (DACL) and the Hidden, System, Archive and ReadOnly attributes (run as administrator so any recorded owner can be set); on Linux POSIX ACLs, extended attributes, file capabilities, file attributes such as immutable (set last) and quota project ids, plus owner and mode when restoring as root.
 * With **Restore alternate data streams and extended attributes** (Windows, on by default): the data attached to files and folders, such as Zone.Identifier, up to 1 MB per stream, and NTFS extended attributes. Folder backups made by version 1.1 or earlier, or by a test build from before 14 October 2026, lack them.
-* Where a file has two names (a hard link), only one is restored.
+* Where a file has two names (a hard link), both come back as links to one file for Linux backups made by version 2.1 or later or by the official client; a name whose file is outside the selection is reported as failed. Other backups store each name as its own file. FIFOs, sockets and device nodes come back on Linux (device nodes only as root).
 
 From a machine backup the files always go to another folder; the GUI manual lists what comes back ([section 9.6](manual/GUI.md#96-files-from-a-machine-backup)).
 

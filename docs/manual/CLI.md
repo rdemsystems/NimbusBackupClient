@@ -216,6 +216,20 @@ The GUI groups folders differently: a Backup Set with several folders makes one 
 
 Besides each file's contents and modification time, the command records on Windows each file's and folder's permissions (owner, group and access list), attributes (read-only, hidden, system...), creation time, alternate data streams (up to 1 MB each) and NTFS extended attributes, and on Linux extended attributes and POSIX ACLs. They are stored with the snapshot, and a restore in the GUI puts them back (permissions only when **Restore permissions/ACLs** is ticked). Backups made by `proxmoxbackup-directory` (the earlier name of `backup-folder`) in version 1.2 or earlier did not record them.
 
+On Linux, from version 2.1, the archive itself also holds what the official `proxmox-backup-client` keeps there, written the same way, so either client restores it:
+
+| What | Kept in the archive (Linux) |
+|---|---|
+| Extended attributes | `user.*`, `trusted.*` (read as root) and `security.NTACL`, in the order the file system lists them |
+| POSIX ACLs | access ACL and, for folders, the default ACL |
+| File capabilities | `security.capability` (for example `cap_net_bind_service+ep`) |
+| File attributes | immutable, append-only, no-dump, no-atime, no-copy-on-write, compression, sync, dir-sync, project inherit (as `chattr` sets them), and on FAT the hidden, system and archive attributes |
+| Quota project id | on ext4, XFS and ZFS, when it is not 0 |
+| Hard links | each further name of a file is a link to its first name, not a second copy |
+| FIFOs, sockets, device nodes | recorded with their type, owner, mode and time (devices with their major and minor numbers) |
+
+Which details are read follows the official client: none on tmpfs and FAT (FAT keeps its attributes), no ACLs or capabilities on FUSE file systems. The SELinux label (`security.selinux`) is not in the archive, as with the official client; it is in the snapshot's details file, which the GUI's restore applies. An attribute that cannot be read (too large, for example) is listed as skipped and the file is still backed up. With `-change-detection-mode metadata` a file whose attributes, ACL, capabilities or file attributes changed is read again, as with a changed time or size.
+
 ### Leaving times out of the archive
 
 Every file's and folder's modification time is part of the archive, so a time that changes changes the archive bytes, and the chunks around that entry are uploaded again even though nothing in them changed. For most data that is the right trade. Some trees, though, keep touching their folders while the files stay the same: a store that files its data under hash-named folders (`aa/bb/<rest of the hash>`) can end up uploading a large part of the archive again on every run for that reason alone.
@@ -242,7 +256,7 @@ A pattern without `\` or `/` matches a name at any depth. A pattern with one is 
 
 These names are always skipped, at any depth: the folders `System Volume Information`, `$RECYCLE.BIN` and `.pbs-rollback` (the Roll back safety folder), and the files `pagefile.sys`, `hiberfil.sys`, `swapfile.sys` and `DumpStack.log.tmp`. A folder called `Recovery` is skipped only at the root of a drive (Windows' own `C:\Recovery`); anywhere else it is backed up.
 
-On Windows, junction points and symbolic links are skipped. On Linux, symbolic links are stored as links; FIFOs, sockets and device nodes are skipped.
+On Windows, junction points and symbolic links are skipped. On Linux, symbolic links are stored as links, and FIFOs, sockets and device nodes are recorded (never opened) as the official client records them; on macOS, the BSDs and Solaris FIFOs, sockets and device nodes are skipped.
 
 ### Unreadable files and disk drop-outs
 
@@ -513,6 +527,7 @@ This client and the official `proxmox-backup-client` read each other's backups. 
 
 * `legacy`, `data` and `metadata` snapshots made by this client (command line and GUI, Windows and Linux) restore byte-identically with the official client, and PBS 4.2's file browser opens them. On Linux, mode, nanosecond modification time and symlink targets come back exactly too.
 * `legacy`, `data` and `metadata` snapshots made by the official client restore byte-identically with this client.
+* On Linux both clients keep extended attributes, POSIX ACLs, file capabilities, file attributes, quota project ids, hard links, FIFOs, sockets and device nodes in the archive in the same records (tested with `proxmox-backup-client` 4.2.8: each client restores the other's backups with the same `getfattr`, `getfacl`, `getcap`, `lsattr` and `stat` as the source). One difference: the official client does not set the no-dump attribute back on restore; this client does. A device node is only created by a restore run as root; without root it is skipped with that reason, where the official client stops.
 * Both use the same split archive format (pxar version 2) and the same key file format.
 * The modes have the same names and meaning as the official `--change-detection-mode`, and the same `PBS_*` environment variables are read.
 
@@ -526,4 +541,4 @@ proxmox-backup-client snapshot files "host/laptop-documents/2026-10-07T20:45:51Z
 proxmox-backup-client restore "host/laptop-documents/2026-10-07T20:45:51Z" <archive> /tmp/restore
 ```
 
-Give the archive name without `.didx`: a snapshot from `salvanza-cli backup-folder` holds `backup.pxar.didx` (legacy) or `backup.mpxar.didx` plus `backup.ppxar.didx` (data, metadata), so restore `backup.pxar` or `backup.mpxar`. The GUI names one archive per folder (for example `f__data.mpxar` for F:\Data), so check `snapshot files` first. Add `--keyfile` for an encrypted snapshot. The restored tree contains one extra file, `.proxmox_backup_client_meta.json`, which this client adds to record the original path. The permissions and other file details this client records in the snapshot's `proxmox-client-acls.json.gz.blob` (NTFS permissions, attributes, creation times, alternate data streams and extended attributes on Windows; extended attributes and POSIX ACLs on Linux) are not applied by the official client; restore with the GUI to get them back. On Linux the official client keeps ACLs inside the archive itself, which this client does not yet write or read; see the [roadmap](../../TODO.md).
+Give the archive name without `.didx`: a snapshot from `salvanza-cli backup-folder` holds `backup.pxar.didx` (legacy) or `backup.mpxar.didx` plus `backup.ppxar.didx` (data, metadata), so restore `backup.pxar` or `backup.mpxar`. The GUI names one archive per folder (for example `f__data.mpxar` for F:\Data), so check `snapshot files` first. Add `--keyfile` for an encrypted snapshot. The restored tree contains one extra file, `.proxmox_backup_client_meta.json`, which this client adds to record the original path. The permissions and other file details this client records in the snapshot's `proxmox-client-acls.json.gz.blob` (NTFS permissions, attributes, creation times, alternate data streams and extended attributes on Windows; extended attributes and POSIX ACLs on Linux) are not applied by the official client; restore with the GUI to get them back. On Linux the archive itself also holds the extended attributes, ACLs and the rest (version 2.1 and later, [section 3](#permissions-attributes-and-dates)), which the official client restores. Version 2.0 and earlier restore a newer Linux backup's files and, from the details file, its extended attributes, ACLs and file capabilities, but not file attributes, FIFOs, sockets, device nodes, or the further names of a file with several names.

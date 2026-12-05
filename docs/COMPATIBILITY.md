@@ -62,7 +62,7 @@ What a folder backup keeps of each file besides its contents:
 
 | | Symbolic links | Permissions and owner | Other |
 |---|---|---|---|
-| Linux | Stored as links | Real permissions, owner, time to the nanosecond | Extended attributes and POSIX ACLs |
+| Linux | Stored as links | Real permissions, owner, time to the nanosecond | In the archive as the official client keeps them: extended attributes, POSIX ACLs, file capabilities, file attributes (chattr), quota project ids, hard links, FIFOs, sockets and device nodes; the SELinux label in the details file |
 | Windows | Skipped, as are junctions | NTFS permissions (owner, group, access list) | Attributes, creation time, alternate data streams, extended attributes |
 | BSD, Solaris, macOS | Skipped | Fixed: 0777, owner 1000, whole seconds | None |
 
@@ -78,8 +78,15 @@ What a folder backup keeps of each file besides its contents:
 Backups made by Salvanza restore byte for byte with proxmox-backup-client
 (tested with 3.4.9 and 4.2.14), and backups made by it restore with Salvanza.
 What Salvanza records beside the archive (Windows permissions and attributes,
-Linux extended attributes and ACLs) is only applied by Salvanza; see the
-[command line manual](manual/CLI.md).
+the Linux SELinux label) is only applied by Salvanza; see the
+[command line manual](manual/CLI.md). On Linux, extended attributes, POSIX
+ACLs, file capabilities, file attributes, quota project ids, hard links,
+FIFOs, sockets and device nodes are in the archive itself from version 2.1
+and carry both ways (tested with 4.2.8). The official client does not put the
+no-dump attribute back; Salvanza does. Salvanza 2.0 and earlier restore a
+2.1 Linux backup's files, and from the details file its extended attributes
+and ACLs, but not its file attributes, special files or further hard link
+names.
 
 ## The restore ISO
 
