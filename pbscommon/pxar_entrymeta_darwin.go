@@ -1,10 +1,8 @@
-//go:build darwin && pxarentrymeta
+//go:build darwin
 
-// MERGE NOTE: this file plugs macOS extended attributes into the pxar record
-// layer of the parity-linux branch (pxar_entrymeta.go: Xattr, EntryMeta and
-// the collectEntryMetaOS / applyXattrsOS hooks). Until that branch is merged
-// it is built only with the tag pxarentrymeta; after the merge, change the
-// line above to "//go:build darwin".
+// This file plugs macOS extended attributes into the pxar record layer
+// (pxar_entrymeta.go: Xattr, EntryMeta and the collectEntryMetaOS /
+// applyXattrsOS hooks), so they go into the archive as XATTR records.
 
 package pbscommon
 
