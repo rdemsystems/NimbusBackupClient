@@ -52,14 +52,14 @@ func restoreMain() {
 	var r restoreOptions
 	fs.Var(&r.patterns, "pattern", "Restore only what matches this path or pattern (gitignore style, as the official client: *.conf anywhere, etc/hosts from the root, var/log/**, cache/ folders only, !x to leave out again); repeat for several")
 	fs.BoolVar(&r.allowExistingDirs, "allow-existing-dirs", false, "Restore into a target folder that already has something in it (folders already there are merged into)")
-	fs.BoolVar(&r.ignoreACLs, "ignore-acls", false, "Do not put back ACLs (POSIX ACLs on Linux, NTFS permissions on Windows)")
-	fs.BoolVar(&r.ignoreXattrs, "ignore-xattrs", false, "Do not put back extended attributes (on Windows: alternate data streams and NTFS extended attributes)")
+	fs.BoolVar(&r.ignoreACLs, "ignore-acls", false, "Do not put back ACLs (POSIX ACLs on Linux, NTFS permissions on Windows, ACLs on macOS)")
+	fs.BoolVar(&r.ignoreXattrs, "ignore-xattrs", false, "Do not put back extended attributes (file capabilities are still put back; on Windows: alternate data streams and NTFS extended attributes)")
 	fs.BoolVar(&r.ignoreOwnership, "ignore-ownership", false, "Do not put back owners and groups (no chown); owners are only put back by root on Linux, macOS and the BSDs")
-	fs.BoolVar(&r.ignorePerms, "ignore-permissions", false, "Do not put back permission bits (no chmod): files get 0644 and folders the mode they are made with; on Windows the file attributes are not put back either")
+	fs.BoolVar(&r.ignorePerms, "ignore-permissions", false, "Do not put back permission bits (no chmod): files get 0644 and folders the mode they are made with; on Windows the file attributes and on macOS the file flags are not put back either")
 	fs.BoolVar(&r.overwrite, "overwrite", false, "Replace whatever is already there (files and links)")
 	fs.BoolVar(&r.overwriteFiles, "overwrite-files", false, "Replace what is already there with the archive's files")
 	fs.BoolVar(&r.overwriteSymlinks, "overwrite-symlinks", false, "Replace what is already there with the archive's symbolic links")
-	fs.BoolVar(&r.overwriteHL, "overwrite-hardlinks", false, "Replace what is already there with the archive's hard links (taken as files until hard links are restored as links)")
+	fs.BoolVar(&r.overwriteHL, "overwrite-hardlinks", false, "Replace what is already there with the archive's hard links")
 	fs.BoolVar(&r.ignoreDeviceErrors, "ignore-extract-device-errors", false, "Carry on when a device node cannot be made (accepted for scripts written for the official client)")
 	fs.BoolVar(&r.ignoreMissingSignature, "ignore-missing-signature", false, "Accepted for scripts written for the official client")
 	fs.StringVar(&r.preludeTarget, "prelude-target", "", "Write the archive's prelude (split archives made with exclude patterns) to this file")
@@ -344,6 +344,14 @@ func extractPxar(o *pbsOpts, rc *pbscommon.PBSClient, m *pbscommon.BackupManifes
 	owner := runtime.GOOS != "windows" && os.Geteuid() == 0 && !r.ignoreOwnership
 	reader.SetRestoreOwnership(owner)
 	reader.SetRestoreTimes(!r.noTimes)
+	// The details the archive records itself (extended attributes, POSIX
+	// ACLs, file capabilities, file attributes such as immutable, quota
+	// project id), as the official client restores them, with its options
+	// to leave the ACLs or the extended attributes out.
+	reader.SetRestoreDetails(pbscommon.EntryMetaOptions{
+		Xattrs: true, Attributes: true,
+		NoACLs: r.ignoreACLs, NoPlainXattrs: r.ignoreXattrs,
+	})
 	if fm := reader.PlaceholderFileMode(nil); fm != 0 {
 		reader.SetFixedPermissions(fm)
 	}
@@ -412,7 +420,15 @@ func extractPxar(o *pbsOpts, rc *pbscommon.PBSClient, m *pbscommon.BackupManifes
 	if !r.noTimes {
 		pbscommon.ApplyDirTimes(files)
 	}
-	pbscommon.FinishDirs(files, owner)
+	// What of the archive's own records could not be applied (no root for
+	// file capabilities, a file system without ACLs): counted and named.
+	var detailNotes []string
+	for _, f := range files {
+		for _, n := range f.MetaNotes {
+			detailNotes = append(detailNotes, f.Path+": "+n)
+		}
+	}
+	detailNotes = append(detailNotes, pbscommon.FinishDirs(files, owner)...)
 	if r.ignorePerms {
 		// No recorded permission bits: what was written gets the mode a new
 		// file or folder gets here (the umask), owners stay as restored.
@@ -435,6 +451,17 @@ func extractPxar(o *pbsOpts, rc *pbscommon.PBSClient, m *pbscommon.BackupManifes
 	})
 	if n := res.Failed + res.StreamsFailed + res.CreatedFailed; n > 0 && len(res.Errors) > 0 {
 		metaNote = fmt.Sprintf("; recorded permissions or attributes not put back on %d (for example %s)", n, res.Errors[0])
+	}
+	// File attributes such as immutable and append-only last: nothing can
+	// change those files and folders afterwards.
+	detailNotes = append(detailNotes, pbscommon.ApplyEntryFlags(files)...)
+	if len(detailNotes) > 0 {
+		metaNote += fmt.Sprintf("; %d details from the archive not applied (for example %s)", len(detailNotes), detailNotes[0])
+		if o.verbose {
+			for _, n := range detailNotes {
+				fmt.Fprintln(os.Stderr, "Not applied: "+n)
+			}
+		}
 	}
 
 	restored, dirs, kept, leftOut, failed := 0, 0, 0, 0, 0

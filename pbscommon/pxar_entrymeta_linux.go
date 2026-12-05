@@ -471,7 +471,7 @@ func linuxApplySecurity(path string, m *EntryMeta, o EntryMetaOptions) []string 
 			}
 		}
 	}
-	if o.Xattrs && !m.ACL.IsEmpty() {
+	if o.acls() && !m.ACL.IsEmpty() {
 		notes = append(notes, applyPosixACL(path, uint32(fi.Mode().Perm()), fi.IsDir(), &m.ACL)...)
 	}
 	if o.Attributes && m.HasProjID {

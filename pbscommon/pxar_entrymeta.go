@@ -434,10 +434,20 @@ func (m *EntryMeta) parseRecord(htype uint64, c []byte) error {
 // EntryMetaOptions says which recorded details a restore applies: Xattrs the
 // extended attributes, POSIX ACLs and file capabilities, Attributes the file
 // attributes (immutable, append-only and the others) and the quota project id.
+// NoACLs and NoPlainXattrs leave out, of what Xattrs applies, the POSIX ACLs
+// or the plain extended attributes, as the official client's restore does
+// with --ignore-acls and --ignore-xattrs (pbs-client restore: the WITH_ACL
+// and WITH_XATTRS feature flags; file capabilities are a flag of their own
+// and stay).
 type EntryMetaOptions struct {
-	Xattrs     bool
-	Attributes bool
+	Xattrs        bool
+	Attributes    bool
+	NoACLs        bool
+	NoPlainXattrs bool
 }
+
+// acls reports whether the POSIX ACLs are applied.
+func (o EntryMetaOptions) acls() bool { return o.Xattrs && !o.NoACLs }
 
 // Platform hooks. Each system's file sets the ones it supports from an init
 // function; a nil hook means the system has no such detail, and a restore then
@@ -500,7 +510,7 @@ func collectEntryMeta(path string, info os.FileInfo, parentDir string) (*EntryMe
 // applyEntryXattrs is the first restore step for an entry's details: its plain
 // extended attributes, while the file is still writable by the restore.
 func applyEntryXattrs(path string, m *EntryMeta, o EntryMetaOptions) []string {
-	if !o.Xattrs || m == nil || len(m.Xattrs) == 0 {
+	if !o.Xattrs || o.NoPlainXattrs || m == nil || len(m.Xattrs) == 0 {
 		return nil
 	}
 	if applyXattrsOS == nil {
@@ -515,7 +525,7 @@ func applyEntrySecurity(path string, m *EntryMeta, o EntryMetaOptions) []string 
 	if m == nil {
 		return nil
 	}
-	want := (o.Xattrs && (m.FCaps != nil || !m.ACL.IsEmpty())) || (o.Attributes && m.HasProjID)
+	want := (o.Xattrs && m.FCaps != nil) || (o.acls() && !m.ACL.IsEmpty()) || (o.Attributes && m.HasProjID)
 	if !want {
 		return nil
 	}
