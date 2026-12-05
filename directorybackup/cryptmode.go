@@ -20,24 +20,18 @@ import (
 // With -master-pubkey-file or -master-pubkey-fd, the key is also stored in the
 // snapshot encrypted with that RSA public key (rsaKey, uploaded as
 // rsa-encrypted.key.blob), so it can be recovered with salvanza-cli key
-// import-with-master-key or the official client.
+// import-with-master-key or the official client. The rules are
+// pbscommon.BackupKeysFor, which the app and the text window use too.
 func cryptModeAndMasterKey(cfg *Config, crypt **pbscommon.CryptConfig) (signKey *pbscommon.CryptConfig, rsaKey []byte, err error) {
 	key := *crypt
-	switch cfg.CryptMode {
-	case "", pbscommon.CryptModeEncrypt:
-		if cfg.CryptMode != "" && key == nil {
-			return nil, nil, errors.New("-crypt-mode encrypt needs a key: give -keyfile or -keyfd")
+	if err := pbscommon.ValidateCryptMode(cfg.CryptMode, key != nil); err != nil {
+		if errors.Is(err, pbscommon.ErrCryptModeNeedsKey) {
+			return nil, nil, fmt.Errorf("-crypt-mode %s needs a key: give -keyfile or -keyfd", cfg.CryptMode)
 		}
-	case pbscommon.CryptModeSignOnly:
-		if key == nil {
-			return nil, nil, errors.New("-crypt-mode sign-only needs a key: give -keyfile or -keyfd")
-		}
-		signKey, *crypt = key, nil
-		fmt.Printf("Signing the backup with key fingerprint %s (sign-only: the data is not encrypted)\n", key.Fingerprint())
-	case pbscommon.CryptModeNone:
-		*crypt, key = nil, nil
-	default:
 		return nil, nil, fmt.Errorf("-crypt-mode is %q: use encrypt, sign-only or none", cfg.CryptMode)
+	}
+	if cfg.CryptMode == pbscommon.CryptModeSignOnly {
+		fmt.Printf("Signing the backup with key fingerprint %s (sign-only: the data is not encrypted)\n", key.Fingerprint())
 	}
 
 	var pemData []byte
@@ -52,25 +46,23 @@ func cryptModeAndMasterKey(cfg *Config, crypt **pbscommon.CryptConfig) (signKey 
 		if pemData, err = pbscommon.ReadFD(*cfg.MasterPubkeyFD); err != nil {
 			return nil, nil, fmt.Errorf("reading the master public key from file descriptor %d: %w", *cfg.MasterPubkeyFD, err)
 		}
-	default:
-		return signKey, nil, nil
-	}
-	if key == nil {
-		return nil, nil, errors.New("a master public key only applies to a backup with a key (-keyfile or -keyfd)")
-	}
-	pub, err := pbscommon.ParseMasterPublicKey(pemData)
-	if err != nil {
-		return nil, nil, fmt.Errorf("the master public key: %w", err)
 	}
 	created := ""
-	if cfg.KeyFile != "" {
+	if len(pemData) > 0 && cfg.KeyFile != "" {
 		if kc, err := pbscommon.LoadKeyConfig(cfg.KeyFile); err == nil {
 			created = kc.Created
 		}
 	}
-	if rsaKey, err = pbscommon.RSAEncryptKey(pub, key, created); err != nil {
-		return nil, nil, fmt.Errorf("encrypting the key with the master public key: %w", err)
+	keys, err := pbscommon.BackupKeysFor(key, cfg.CryptMode, pemData, created)
+	if err != nil {
+		if errors.Is(err, pbscommon.ErrMasterKeyNeedsKey) {
+			return nil, nil, errors.New("a master public key only applies to a backup with a key (-keyfile or -keyfd)")
+		}
+		return nil, nil, err
 	}
-	fmt.Printf("The key is stored in each snapshot encrypted with the master public key (%s)\n", pbscommon.EncryptedKeyBlobName)
-	return signKey, rsaKey, nil
+	*crypt = keys.Crypt
+	if keys.RSAEncryptedKey != nil {
+		fmt.Printf("The key is stored in each snapshot encrypted with the master public key (%s)\n", pbscommon.EncryptedKeyBlobName)
+	}
+	return keys.SignKey, keys.RSAEncryptedKey, nil
 }
