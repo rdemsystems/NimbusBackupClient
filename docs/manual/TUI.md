@@ -132,6 +132,22 @@ A server's backups are encrypted with the key whose file is named in the server'
 | **Import key file** | Reads a key file from anywhere on this computer (a USB stick, a backup copy), checks it, shows its **fingerprint** to compare with your notes or paper copy, and stores a copy in the keys folder. A key without a passphrase must match its own fingerprint; a protected key is checked when you give its passphrase, which also lets it be stored. An existing key file is never overwritten |
 | **Inspect** | Shows the key file's fingerprint, creation date, whether it has a passphrase, and whether other accounts can read it |
 | **Restrict access** | Limits who can read the key file to the service and administrators (or its owner on Linux) |
+| **Key tools** | The list below |
+
+**Backups**, in the same step, says what backups do with the key: *are encrypted with the key*, or *are only signed with it*: the data is then stored unencrypted and only each snapshot is signed with the key (`-crypt-mode sign-only` of salvanza-cli). **Master public key** names a master public key in the keys folder: each backup then also stores a copy of the key, locked with it, which the master key's private half can open if the key is ever lost. Both need a key file; without one they are dropped on saving. The server's details and each Backup Set's details say *signed, not encrypted* for a server that only signs.
+
+**Key tools** (a list; Esc closes it):
+
+| Tool | Does |
+|---|---|
+| Save a copy of the key file | Writes a copy of the key file where you say (a USB stick, say), readable by you only, never over a file, and checks that it reads back as the same key. A passphrase-protected key stays protected |
+| Change the key's passphrase | For a key that has one: the current passphrase, then the new one twice. The key stays the same, so its backups still restore; a passphrase the service remembers for it is replaced. Copies made earlier keep the old passphrase |
+| Create a master key | Makes an RSA 4096 master key pair in a folder you name, the private half protected by a passphrase you type twice, and sets its public half for the server. The pair is made in the window's own process: the private half never goes to the service. Existing files are never overwritten |
+| Use a master public key file | Stores a `master-public.pem` (made here, by the app, salvanza-cli or the official client) in the keys folder and sets it. A private key is refused |
+| Show the master public key | Its size and a short fingerprint |
+| Recover a lost key with the master key | Opens a key copy with `master-private.pem` and its passphrase: from a snapshot on this server (the list holds those with a copy) or a file saved with `salvanza-cli restore <snapshot> rsa-encrypted.key <file>`. The key is stored in the keys folder without a passphrase and put in the **Key file** field |
+
+**Keep the master key's private half and its passphrase away from this computer.** The window never stores them, and without them a lost key cannot be recovered.
 
 **Key passphrase** stores the passphrase of a protected key in the service so scheduled backups can run alone; leave it empty to keep what is stored, or tick **Forget the stored passphrase**. Without a stored passphrase the window asks for it when it needs the key, for a restore. The server's details on the Servers screen, and each Backup Set's details, say whether backups are encrypted, with which key, and warn when the key file can be read by other accounts.
 
