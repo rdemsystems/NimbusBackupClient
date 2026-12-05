@@ -1500,7 +1500,10 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 	// birth time.
 	var combinedACLMeta *CombinedBackupFileMeta
 	restoreCreated := runtime.GOOS == "windows" || runtime.GOOS == "darwin"
-	if opts.RestoreACLs || restoreCreated {
+	// It is fetched for every restore: it also says which files are raw
+	// exports of encrypted (EFS) files, which must never be written out as if
+	// they were the plain content.
+	{
 		aclClient := &pbscommon.PBSClient{
 			BaseURL: opts.BaseURL, CertFingerPrint: opts.CertFingerprint,
 			AuthID: opts.AuthID, Secret: opts.Secret, Ticket: opts.Ticket, CSRFToken: opts.CSRFToken,
@@ -1747,6 +1750,10 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 				// Windows links are made again as the kind they were (file or
 				// folder symbolic link, junction) with their exact names.
 				reader.SetLinkInfo(linkInfoFor(combinedACLMeta.Archives[archiveBaseOf(archiveName)]))
+				// Sparse files are marked sparse as they are written, and a raw
+				// EFS export is recreated as the encrypted file (or saved as
+				// <name>.efs when it cannot be).
+				reader.SetFileMetaInfo(pbscommon.FileMetaInfoFor(combinedACLMeta.Archives[archiveBaseOf(archiveName)]))
 			}
 			if opts.OnFile != nil {
 				reader.SetFileCallback(opts.OnFile)
@@ -1811,11 +1818,19 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 		// manifest filename suffix (".pxar.didx"); the combined blob keys its
 		// Archives map by the bare archive base name (see archiveBaseName /
 		// where combinedACLs.Archives is populated in backup_inline.go).
+		var efsMeta *BackupFileMeta
 		if combinedACLMeta != nil {
 			bareArchive := archiveBaseOf(archiveName)
 			if archiveMeta, ok := combinedACLMeta.Archives[bareArchive]; ok && archiveMeta != nil {
-				aclJobs = append(aclJobs, aclJob{name: archiveName, meta: archiveMeta, files: extractedHere})
+				if opts.RestoreACLs || restoreCreated {
+					aclJobs = append(aclJobs, aclJob{name: archiveName, meta: archiveMeta, files: extractedHere})
+				}
+				efsMeta = archiveMeta
 			}
+		}
+		// What became of encrypted (EFS) files, for the log and the result.
+		for _, l := range pbscommon.SummarizeEFS(extractedHere, efsMeta).Lines {
+			writeBackupLog(l)
 		}
 
 		// v2-H-09's match check (below the loop) must use the SAME rewriter an

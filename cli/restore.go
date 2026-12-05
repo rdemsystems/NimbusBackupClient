@@ -463,6 +463,11 @@ func extractPxar(o *pbsOpts, rc *pbscommon.PBSClient, m *pbscommon.BackupManifes
 		msg += fmt.Sprintf("; %d not restored on this system, for example %s", leftOut, firstLeft)
 	}
 	fmt.Fprintln(os.Stderr, msg+metaNote)
+	// Encrypted (EFS) files: recreated encrypted, or kept as <name>.efs, and
+	// which certificate the restoring account lacks.
+	for _, l := range fin.EFS.Lines {
+		fmt.Fprintln(os.Stderr, l)
+	}
 	if failed > 0 {
 		return fmt.Errorf("%d entries could not be restored, for example %s", failed, firstFail)
 	}

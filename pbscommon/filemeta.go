@@ -42,6 +42,13 @@ type FileMetaEntry struct {
 	// Attrs and Created are then the link's own, not its target's. Windows
 	// only, added 2026-12-05; older readers ignore it.
 	Link *LinkMeta `json:"l,omitempty"`
+	// EFS marks a file encrypted with NTFS EFS whose archive content is the raw
+	// EFS export (OpenEncryptedFileRaw / ReadEncryptedFileRaw), not the plain
+	// content: only a restore on Windows onto NTFS can turn it back into the
+	// encrypted file; elsewhere it is written as "<name>.efs". Windows only,
+	// added 2026-12-05. A file with the encrypted attribute but no EFS mark was
+	// backed up by an older version, as plain content.
+	EFS bool `json:"efs,omitempty"`
 	// MacACL is macOS only, added 2026-12-05 (older readers ignore it): the
 	// extended ACL in the text form of acl_to_text(3), each entry with its
 	// user or group UUID and name.

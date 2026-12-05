@@ -381,6 +381,10 @@ type jobProgress struct {
 	reusedFiles atomic.Uint64
 	reusedBytes atomic.Uint64
 
+	// efsFiles counts the encrypted (EFS) files archived in their encrypted
+	// form across every directory of the job.
+	efsFiles atomic.Uint64
+
 	lastPercentMu sync.Mutex
 	lastPercent   float64
 
@@ -1181,6 +1185,13 @@ func runBackupInlineInternal(opts BackupOptions) (returnErr error) {
 		runLog(opts.Ctx, fmt.Sprintf("Network share: %v", err))
 	}
 
+	// An administrator, or the SYSTEM service, reads files with backup rights
+	// (SeBackupPrivilege), so a file its permissions would keep the account out
+	// of is still backed up with its content, permissions and attributes.
+	if pbscommon.EnableBackupPrivilege() {
+		runLog(opts.Ctx, pbscommon.BackupPrivilegeNote)
+	}
+
 	// Check if all backup directories exist
 	runLog(opts.Ctx, fmt.Sprintf("[DEBUG] Checking %d backup directories exist", len(opts.BackupObjects)))
 	for idx, dir := range opts.BackupObjects {
@@ -1796,6 +1807,14 @@ func runBackupInlineInternal(opts BackupOptions) (returnErr error) {
 	// pipes and system files it leaves out on purpose), so only these get a
 	// warning sign.
 	completionParams["unreadable"] = len(allReadErrors)
+	// Encrypted (EFS) files, backed up encrypted: the app and the text window
+	// show a notice about the certificate (efsFiles in the params and
+	// BackupStatus.EFSFiles).
+	efsCount := jobProg.efsFiles.Load()
+	if efsCount > 0 {
+		completionParams["efsFiles"] = efsCount
+		runLog(opts.Ctx, "Warning: "+pbscommon.EFSBackupWarning(int(efsCount)))
+	}
 	// Same for the change-detection outcome, so the history entry written from
 	// OnComplete can show it (Reports).
 	changeMode := opts.ChangeDetectionMode
@@ -1859,6 +1878,7 @@ func runBackupInlineInternal(opts BackupOptions) (returnErr error) {
 		Message:          completionMsg,
 		MessageKey:       completionKey,
 		MessageParams:    completionParams,
+		EFSFiles:         efsCount,
 	}
 	if pbscommon.SplitArchiveMode(changeMode) {
 		status.ChangeDetection = changeMode
@@ -2621,6 +2641,7 @@ func backupReal(ctx context.Context, client *pbscommon.PBSClient, newchunk, reus
 		return 0, nil, nil, nil, nil, fmt.Errorf("failed to write directory archive: %w", err)
 	}
 	catalog.record(catalogDir, archive)
+	jobProg.efsFiles.Add(uint64(archive.EFSFiles))
 	if archive.Reuse != nil {
 		st := archive.Reuse.Stats
 		if reuseStatsHook != nil {

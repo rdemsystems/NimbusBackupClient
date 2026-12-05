@@ -338,7 +338,18 @@ func (l *limitedReaderAt) ReadAt(p []byte, off int64) (int, error) {
 // WriteFile goes through a handle from here (the read-ahead workers use
 // readFileLimited), so the folder backup's disk reads are counted in one place.
 func (a *PXARArchive) openSource(path string) (io.ReadSeekCloser, error) {
-	f, err := openForRead(OSPath(path))
+	var f io.ReadSeekCloser
+	var err error
+	if BackupPrivilegeActive() {
+		// With the backup privilege on (Windows) the file is opened with backup
+		// semantics, so one the account may not read is still read.
+		var pf *os.File
+		if pf, err = openPlain(OSPath(path)); err == nil {
+			f = pf
+		}
+	} else {
+		f, err = openForRead(OSPath(path))
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -350,10 +361,10 @@ func (a *PXARArchive) openSource(path string) (io.ReadSeekCloser, error) {
 // os.ReadFile itself.
 func readFileLimited(ctx context.Context, path string) ([]byte, error) {
 	path = OSPath(path)
-	if SpeedLimit(LimitDiskRead) <= 0 {
+	if SpeedLimit(LimitDiskRead) <= 0 && !BackupPrivilegeActive() {
 		return os.ReadFile(path)
 	}
-	f, err := os.Open(path)
+	f, err := openPlain(path)
 	if err != nil {
 		return nil, err
 	}

@@ -147,7 +147,7 @@ func alignedBuffer(n int) []byte {
 
 // readStream reads one alternate data stream ("path:name").
 func readStream(streamPath string) ([]byte, error) {
-	f, err := os.Open(streamPath)
+	f, err := openPlain(streamPath)
 	if err != nil {
 		return nil, err
 	}
