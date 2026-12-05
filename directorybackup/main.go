@@ -870,6 +870,13 @@ func backup_real(client *pbscommon.PBSClient, newchunk, reusechunk *atomic.Uint6
 	client.Connect(false, "host")
 	knownChunks := haxmap.New[string, bool]()
 
+	// An elevated run (administrator, or SYSTEM) reads files with backup
+	// rights, so a file its permissions would keep the account out of is still
+	// backed up (Windows only).
+	if pbscommon.EnableBackupPrivilege() {
+		notice("%s", pbscommon.BackupPrivilegeNote)
+	}
+
 	split := pbscommon.SplitArchiveMode(changeDetectionMode)
 	archive := &pbscommon.PXARArchive{}
 	archive.ArchiveName = "backup.pxar.didx"
@@ -1062,6 +1069,9 @@ func backup_real(client *pbscommon.PBSClient, newchunk, reusechunk *atomic.Uint6
 	unreadable := byRealPath(archive.ReadErrors, vssUsed, backupdir, originalPath)
 	for _, line := range pbscommon.SkippedReport(byRealPath(archive.SkippedFiles, vssUsed, backupdir, originalPath), unreadable) {
 		notice("%s", line)
+	}
+	if w := pbscommon.EFSBackupWarning(archive.EFSFiles); w != "" {
+		notice("Warning: %s", w)
 	}
 	if archive.Reuse != nil {
 		st := archive.Reuse.Stats

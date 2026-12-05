@@ -9,6 +9,7 @@ import (
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 	"github.com/salvanza/salvanza_client/gui/api"
+	"pbscommon"
 )
 
 // The palette follows the desktop app's blue.
@@ -1068,6 +1069,12 @@ func (a *App) renderRuns() {
 			fmt.Fprintf(&b, "   %s%s[-]\n", tag(colDim), tview.Escape(detail))
 		case r.Complete && r.Success:
 			fmt.Fprintf(&b, " [white::b]%-16s[-:-:-] %sfinished OK[-]  %s%s[-]\n", name, tag(colOK), tag(colDim), tview.Escape(r.Message))
+			// Encrypted (EFS) files were backed up in their encrypted form: the
+			// notice about the certificate stays with the finished run until it
+			// ages out of the list.
+			if n, _ := r.MessageParams["efsFiles"].(float64); n > 0 {
+				fmt.Fprintf(&b, "   %sNote: %s[-]\n", tag(colWarn), tview.Escape(pbscommon.EFSBackupWarning(int(n))))
+			}
 		default:
 			fmt.Fprintf(&b, " [white::b]%-16s[-:-:-] %sfailed[-]  %s%s[-]\n", name, tag(colErr), tag(colDim), tview.Escape(firstNonEmpty(r.Error, r.Message)))
 		}

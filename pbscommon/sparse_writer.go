@@ -27,7 +27,14 @@ type sparseFile struct {
 // NTFS only leaves holes in a file marked sparse, and a seek past the end
 // would just write the zeros itself.
 func sparseOutput(f *os.File) (io.Writer, func() error) {
-	if runtime.GOOS == "windows" {
+	return sparseOutputFor(f, false)
+}
+
+// sparseOutputFor is sparseOutput with, on Windows, a file already marked
+// sparse (FSCTL_SET_SPARSE): there the zeros are skipped too, and NTFS leaves
+// the holes. A Windows file that is not marked is still written in full.
+func sparseOutputFor(f *os.File, markedSparse bool) (io.Writer, func() error) {
+	if runtime.GOOS == "windows" && !markedSparse {
 		return f, func() error { return nil }
 	}
 	s := &sparseFile{f: f}

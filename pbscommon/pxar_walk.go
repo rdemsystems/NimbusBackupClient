@@ -373,7 +373,7 @@ func (a *PXARArchive) surveyDir(path string, info os.FileInfo, toplevel bool, su
 			return nil
 		}
 	}
-	files, err := os.ReadDir(OSPath(path))
+	files, err := readDirSource(OSPath(path))
 	if err != nil {
 		if toplevel {
 			return fmt.Errorf("cannot read backup root directory: %s: %w", path, err)

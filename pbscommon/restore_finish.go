@@ -97,6 +97,9 @@ func (c RestoreChoices) PrepareReader(reader *PXARReader, meta *BackupMeta, arch
 		reader.SetFixedPermissions(fm)
 	}
 	reader.SetLinkInfo(LinkInfoFor(archMeta))
+	// Sparse files are marked sparse as they are written, and a raw EFS export
+	// is recreated as the encrypted file (or saved as <name>.efs).
+	reader.SetFileMetaInfo(FileMetaInfoFor(archMeta))
 }
 
 // OverwriteRewriter wraps base so that, when only some kinds may replace
@@ -160,6 +163,8 @@ type RestoreFinish struct {
 	Notes []string
 	// Meta: what of the side-car was put back.
 	Meta FileMetaApplyResult
+	// EFS: what became of encrypted (EFS) files; its Lines are for the result.
+	EFS EFSSummary
 }
 
 // MetaNote is a short sentence on what was not put back, or "".
@@ -194,6 +199,7 @@ func (c RestoreChoices) FinishRestore(files []PXARExtractedFile, archMeta *Backu
 	}
 	res, err := ApplyFileMeta(archMeta, files, c.MetaApply())
 	out.Meta = res
+	out.EFS = SummarizeEFS(files, archMeta)
 	if err != nil {
 		return out, err
 	}

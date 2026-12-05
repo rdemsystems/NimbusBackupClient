@@ -168,6 +168,10 @@ type FileMetaApplyResult struct {
 	CreatedApplied, CreatedFailed  int
 	StreamsWritten, StreamsSkipped int
 	StreamsFailed, EAFiles         int
+	// CompressApplied counts the files and folders put back as NTFS
+	// compressed, CompressFailed those it could not (a drive that cannot
+	// compress, such as FAT or ReFS).
+	CompressApplied, CompressFailed int
 	// MacOnly counts the entries with details only a restore on macOS puts
 	// back (a macOS backup restored elsewhere).
 	MacOnly int
@@ -265,6 +269,20 @@ func ApplyFileMetaItems(items []FileMetaItem, opt FileMetaApplyOptions) (FileMet
 				res.CreatedApplied++
 			}
 		}
+		// NTFS compression, as the file or folder had it (a folder's setting
+		// is what files made in it later start with). Before the attributes:
+		// a read-only file could not be compressed after them.
+		if opt.Attrs && it.Entry.Attrs&attrCompressed != 0 && !it.IsLink() && !it.Entry.EFS && it.Entry.Attrs&attrEncrypted == 0 {
+			if changed, err := ApplyCompression(it.Path); err != nil {
+				res.CompressFailed++
+				res.note(it.Path, err)
+				if res.CompressFailed <= fileMetaLogLimit {
+					logf("NTFS compression not set on %s: %v", it.Path, err)
+				}
+			} else if changed {
+				res.CompressApplied++
+			}
+		}
 		if opt.Attrs && it.Entry.Attrs != 0 {
 			if it.IsLink() {
 				ApplyLinkAttributes(it.Path, it.Entry.Attrs)
@@ -298,6 +316,9 @@ func ApplyFileMetaItems(items []FileMetaItem, opt FileMetaApplyOptions) (FileMet
 	}
 	if opt.Created {
 		logf("Creation times: applied %d, failed %d", res.CreatedApplied, res.CreatedFailed)
+	}
+	if res.CompressApplied+res.CompressFailed > 0 {
+		logf("NTFS compression: put back on %d files and folders, %d could not be", res.CompressApplied, res.CompressFailed)
 	}
 	if res.StreamsWritten+res.StreamsSkipped+res.StreamsFailed+res.EAFiles > 0 {
 		logf("Alternate data streams: %d restored, %d recorded by name only (not restored); extended attributes restored on %d files; %d files failed",

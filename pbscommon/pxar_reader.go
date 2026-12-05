@@ -114,6 +114,10 @@ type PXARReader struct {
 	// a link's recorded kind and names by archive path (the metadata record).
 	pendingLinks []pendingLink
 	linkInfo     func(archivePath string) *LinkMeta
+	// fileInfo, when set, gives a file's recorded details (the metadata
+	// record) by archive path: whether its content is a raw EFS export, and
+	// whether it was sparse (see SetFileMetaInfo).
+	fileInfo func(archivePath string) *FileMetaEntry
 	// noPerms caches RecordsNoPermissions for the symlink extractor.
 	noPermsOnce   sync.Once
 	noPerms       bool
@@ -518,7 +522,20 @@ type PXARExtractedFile struct {
 	// with; LinkKind is file, dir or junction for one made on Windows.
 	LinkTarget string
 	LinkKind   string
+	// EFS is set for a file the backup recorded as a raw export of an
+	// NTFS-encrypted (EFS) file: EFSRestored when it was recreated encrypted
+	// for its original user, EFSSaved when it was written as "<name>.efs"
+	// (Path is that name) because it cannot be recreated here. EFSNote says
+	// why, or what the restoring account lacks (the certificate).
+	EFS     string
+	EFSNote string
 }
+
+// Values of PXARExtractedFile.EFS.
+const (
+	EFSRestored = "restored"
+	EFSSaved    = "saved"
+)
 
 // NewPXARReader creates a new PXAR reader from an in-memory byte slice. Kept for
 // callers that already hold the whole archive in RAM (small archives, tests).
@@ -1709,7 +1726,7 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 		notes := pr.beforeContent(out, e)
 		_ = out.Chmod(pr.fileModeFor(e.Mode))
 		copyStart := time.Now()
-		dst, finish := sparseOutput(out)
+		dst, finish, rawEFS := pr.contentOut(out, e, payload)
 		sum, copyErr := pr.copyPayload(dst, payload)
 		if copyErr == nil {
 			copyErr = finish()
@@ -1735,7 +1752,7 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 			return nil
 		}
 		fsStart = time.Now()
-		renErr := replaceFile(tmpPath, osp)
+		pl, renErr := pr.placeFile(rawEFS, tmpPath, osp, fullPath)
 		pr.fsOverheadNanos.Add(int64(time.Since(fsStart)))
 		if renErr != nil {
 			_ = os.Remove(tmpPath)
@@ -1745,6 +1762,7 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 			})
 			return nil
 		}
+		osp = pl.osp
 		if pr.restoreOwner && pr.fixedFileMode == 0 {
 			applyModeOwner(osp, e.Mode, e.UID, e.GID, true)
 		}
@@ -1755,12 +1773,17 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 			_ = os.Chtimes(osp, t, t)
 			pr.fsOverheadNanos.Add(int64(time.Since(fsStart)))
 		}
-		extracted = append(extracted, PXARExtractedFile{
-			Path: fullPath, ArchivePath: e.Path, Size: e.Size,
+		res := PXARExtractedFile{
+			Path: pl.path, ArchivePath: e.Path, Size: e.Size,
 			Mode: os.FileMode(e.Mode & 0777), ModTime: e.ModTime, ModNanos: e.ModNanos, ModTimeSet: e.ModTimeSet,
 			RawMode: e.Mode, UID: e.UID, GID: e.GID, SHA256: sum,
 			Meta: e.Meta, MetaOpts: pr.metaOpts, MetaNotes: notes,
-		})
+			EFS: pl.efs, EFSNote: pl.note,
+		}
+		if pl.efs == EFSSaved {
+			res.ArchivePath = "" // a saved export gets none of the file's recorded details
+		}
+		extracted = append(extracted, res)
 		return nil
 	}
 
@@ -2199,7 +2222,7 @@ func (pr *PXARReader) extractOneFileParallel(e PXARTreeEntry, fullPath string, p
 	_ = out.Chmod(pr.fileModeFor(e.Mode))
 
 	copyStart := time.Now()
-	dst, finish := sparseOutput(out)
+	dst, finish, rawEFS := pr.contentOut(out, e, payload)
 	sum, copyErr := pr.copyPayload(dst, payload)
 	if copyErr == nil {
 		copyErr = finish()
@@ -2226,7 +2249,7 @@ func (pr *PXARReader) extractOneFileParallel(e PXARTreeEntry, fullPath string, p
 	}
 
 	fsStart = time.Now()
-	renErr := replaceFile(tmpPath, osp)
+	pl, renErr := pr.placeFile(rawEFS, tmpPath, osp, fullPath)
 	pr.fsOverheadNanos.Add(int64(time.Since(fsStart)))
 	if renErr != nil {
 		_ = os.Remove(tmpPath)
@@ -2235,6 +2258,7 @@ func (pr *PXARReader) extractOneFileParallel(e PXARTreeEntry, fullPath string, p
 			Skipped: true, SkipReason: fmt.Sprintf("rename: %v", renErr),
 		}
 	}
+	osp = pl.osp
 	if pr.restoreOwner && pr.fixedFileMode == 0 {
 		applyModeOwner(osp, e.Mode, e.UID, e.GID, true)
 	}
@@ -2245,12 +2269,17 @@ func (pr *PXARReader) extractOneFileParallel(e PXARTreeEntry, fullPath string, p
 		_ = os.Chtimes(osp, t, t)
 		pr.fsOverheadNanos.Add(int64(time.Since(fsStart)))
 	}
-	return PXARExtractedFile{
-		Path: fullPath, ArchivePath: e.Path, Size: e.Size,
+	res := PXARExtractedFile{
+		Path: pl.path, ArchivePath: e.Path, Size: e.Size,
 		Mode: os.FileMode(e.Mode & 0777), ModTime: e.ModTime, ModNanos: e.ModNanos, ModTimeSet: e.ModTimeSet,
 		RawMode: e.Mode, UID: e.UID, GID: e.GID, SHA256: sum,
 		Meta: e.Meta, MetaOpts: pr.metaOpts, MetaNotes: notes,
+		EFS: pl.efs, EFSNote: pl.note,
 	}
+	if pl.efs == EFSSaved {
+		res.ArchivePath = "" // a saved export gets none of the file's recorded details
+	}
+	return res
 }
 
 // beforeContent applies, to a new restored file that is still empty and

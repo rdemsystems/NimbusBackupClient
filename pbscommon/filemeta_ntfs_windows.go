@@ -37,6 +37,11 @@ type NTFSMetaCollector struct {
 	streams        int
 	streamsSkipped int
 	eas            int
+
+	// efsPaths are files about to be collected that are archived as raw EFS
+	// exports (NoteEFS); efsFiles counts those collected.
+	efsPaths map[string]bool
+	efsFiles int
 }
 
 // NewNTFSMetaCollector creates a collector rooted at the given filesystem path.
@@ -70,6 +75,10 @@ func (c *NTFSMetaCollector) Collect(absPath string, info os.FileInfo, isDir bool
 		c.incErr()
 		return nil
 	}
+	c.mu.Lock()
+	efs := c.efsPaths[absPath]
+	delete(c.efsPaths, absPath)
+	c.mu.Unlock()
 	rel = filepath.ToSlash(rel)
 	// From here the path is only handed to Windows: OSPath reaches a name
 	// Windows takes for a device (com1, nul.txt).
@@ -126,7 +135,14 @@ func (c *NTFSMetaCollector) Collect(absPath string, info os.FileInfo, isDir bool
 			if windows.GetFileInformationByHandle(h, &bi) == nil {
 				attrs = bi.FileAttributes
 			}
-			streams, eas = streamsAndEAsOf(h, absPath, &budget)
+			if efs {
+				// An encrypted file's streams are inside its raw export,
+				// still encrypted: reading them here would decrypt them
+				// into the metadata record.
+				eas = queryEAs(h)
+			} else {
+				streams, eas = streamsAndEAsOf(h, absPath, &budget)
+			}
 			windows.CloseHandle(h)
 		}
 	}
@@ -134,7 +150,7 @@ func (c *NTFSMetaCollector) Collect(absPath string, info os.FileInfo, isDir bool
 		// A reparse point (the lookups follow it to its target, as they
 		// always did), or a file that would not open this way.
 		sddl, attrs = securityByPath(absPath)
-		if listedAttrs&windows.FILE_ATTRIBUTE_REPARSE_POINT == 0 {
+		if listedAttrs&windows.FILE_ATTRIBUTE_REPARSE_POINT == 0 && !efs {
 			streams, eas, _ = readStreamsAndEAs(absPath, &budget)
 		}
 	}
@@ -181,8 +197,31 @@ func (c *NTFSMetaCollector) Collect(absPath string, info os.FileInfo, isDir bool
 		EAs:     eas,
 		Link:    link,
 		Reparse: reparseTag,
+		EFS:     efs,
 	})
+	if efs {
+		c.efsFiles++
+	}
 	return nil
+}
+
+// NoteEFS says that the file at absPath is archived as its raw EFS export,
+// for the next Collect of that path: the entry is marked EFS, and the file's
+// streams are not read (they are in the export, encrypted).
+func (c *NTFSMetaCollector) NoteEFS(absPath string) {
+	c.mu.Lock()
+	if c.efsPaths == nil {
+		c.efsPaths = map[string]bool{}
+	}
+	c.efsPaths[absPath] = true
+	c.mu.Unlock()
+}
+
+// EFSFiles is how many encrypted (EFS) files were recorded as raw exports.
+func (c *NTFSMetaCollector) EFSFiles() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.efsFiles
 }
 
 // linkSecurity reads the SDDL and attributes of a link itself, through a

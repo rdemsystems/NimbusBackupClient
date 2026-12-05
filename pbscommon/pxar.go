@@ -484,6 +484,10 @@ type PXARArchive struct {
 	// source_wait.go).
 	OnNotice func(msg string)
 
+	// EFSFiles counts the encrypted (EFS) files archived in their encrypted
+	// form (raw exports), Windows only.
+	EFSFiles int
+
 	catalog_pos  uint64
 	SkippedFiles []string // ALL skips (read errors, junctions, system auto-excludes) — for logging/sidecar display
 	// ReadErrors is the OUTCOME-affecting subset of SkippedFiles: genuine read
@@ -1009,6 +1013,9 @@ func (a *PXARArchive) startPrefetch(dirPath string, files []os.DirEntry) *prefet
 		if specialFileKind(info.Mode()) != "" {
 			continue
 		}
+		if isEFSInfo(info) {
+			continue // exported in its encrypted form, never read ahead (decrypted)
+		}
 		if a.reuseCandidate(fullPath, info) {
 			continue // unchanged: will be reused, not read
 		}
@@ -1164,9 +1171,9 @@ func (a *PXARArchive) WriteDir(path string, dirname string, toplevel bool) (Cata
 
 	var files []os.DirEntry
 	if !skipContents {
-		files, err = os.ReadDir(OSPath(path))
+		files, err = readDirSource(OSPath(path))
 		if err != nil {
-			err = a.retrySource(path, err, "reading directory", func() (e error) { files, e = os.ReadDir(OSPath(path)); return })
+			err = a.retrySource(path, err, "reading directory", func() (e error) { files, e = readDirSource(OSPath(path)); return })
 		}
 		if a.walkMustStop(err) {
 			return CatalogDir{}, err
@@ -1652,6 +1659,17 @@ func (a *PXARArchive) WriteFile(path string, basename string, prefetched *prefet
 	// The file's extended attributes, ACL, capabilities, flags and project
 	// id, recorded after its ENTRY.
 	meta := a.entryDetails(path, fileInfo, filepath.Dir(path))
+
+	// A file encrypted with NTFS EFS is archived in its encrypted form (its raw
+	// export), never read through the normal file API, which decrypts it for
+	// its owner (pxar_efs.go). It is never reused from the previous snapshot
+	// either.
+	if isEFSInfo(fileInfo) {
+		if prefetched != nil {
+			<-prefetched.done
+		}
+		return a.writeEFSFile(path, basename, fileInfo, meta)
+	}
 
 	// Metadata change detection: an unchanged file is not read at all.
 	if a.Split && a.Reuse != nil && !a.NoMTime {

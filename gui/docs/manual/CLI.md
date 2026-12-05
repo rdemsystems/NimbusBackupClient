@@ -746,6 +746,12 @@ salvanza-cli restore host/web1 backup.pxar - | ssh other 'cat > web1.pxar'
 
 On Windows a path is given as usual (`C:\Restore`); restoring as administrator lets the recorded owners be put back.
 
+Files NTFS stores in a special way, from a backup made on Windows:
+
+* Encrypted (EFS) files were backed up in their encrypted form (the archive holds their raw export, never the decrypted content). A restore on Windows onto an NTFS drive recreates them encrypted for the user who encrypted them, and reports how many; it also warns, with the certificate's thumbprint, when the account doing the restore does not hold the certificate they need, since they will not open until it is imported. A restore anywhere else (Linux, macOS, a drive that cannot hold encrypted files, or a Windows restore that fails) writes each as `<name>.efs` beside where the file belongs and prints why; it never writes the export under the file's own name. Restore the snapshot on Windows onto NTFS to get the encrypted file. A backup from an older version stored such files as plain content: they restore as plain files and one line suggests encrypting them again.
+* Sparse files are marked sparse before they are written and keep their holes; compressed files and folders are compressed again (both on NTFS; `-ignore-permissions` leaves the compression out with the other file attributes).
+* Export the EFS certificate before you need it (Windows search: Manage file encryption certificates, Back up now). If it is lost but a disk image exists, the restore guide's section "Lost the certificate but have a disk image" shows how to get it back.
+
 A backup made on Linux, macOS, the BSDs or Solaris restored on Windows: its relative symbolic links are made as Windows symbolic links (to a file or a folder, as the target is; a dangling one as a file link), and a link to an absolute Unix path such as `/etc/hosts` is left out with that reason. Windows cannot hold Unix owners and permission bits, and this client does not make Windows permissions up from them; the restore writes them instead to `unix-permissions.salvanza.sh` in the target folder, as a `chown` and a `chmod` line for each file and folder (`chown -h` only for a link). Copy the folder to a Unix system and run `sh unix-permissions.salvanza.sh` there as root to put them back. With `-ignore-ownership` or `-ignore-permissions` it is not written, and a Windows backup never needs it.
 
 ### Restoring as another owner

@@ -1566,6 +1566,15 @@ function App() {
       setBackupStopRequested(false)
       setBackupPause({ paused: false, since: 0 })
       showStatus(data.success ? '✅ ' + localizedMsg : '❌ ' + localizedMsg, data.success ? 'success' : 'error')
+      // Encrypted (EFS) files were backed up in their encrypted form: a notice
+      // to export the certificate, until it is dismissed.
+      const efsN = Number(data.message_params && data.message_params.efsFiles) || 0
+      if (efsN > 0) {
+        setBackupNotice({
+          type: 'info',
+          message: tl('efsBackupNotice', '{n} encrypted (EFS) files were backed up in their encrypted form. They open only with the EFS certificate of the user who encrypted them. Export that certificate (Manage file encryption certificates) if you might restore onto a reinstalled Windows.').replace('{n}', efsN),
+        })
+      }
 
       // Add to job history
       const historyEntry = {

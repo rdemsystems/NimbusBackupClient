@@ -74,6 +74,12 @@ type BackupStatus struct {
 	// read, as far as "full read every N runs" is concerned.
 	ReadEveryFile bool `json:"read_every_file,omitempty"`
 
+	// EFSFiles counts the encrypted (EFS) files this run backed up in their
+	// encrypted form. They open only with the EFS certificate of the user who
+	// encrypted them, so the app and the text window show a dismissable
+	// notice to export it (pbscommon.EFSBackupWarning is the text).
+	EFSFiles uint64 `json:"efs_files,omitempty"`
+
 	// Three buckets of files that did not make it into the backup intact.
 	// ExcludedByPolicy and Corrupted are populated in Group 1; SkippedReadError
 	// comes from the existing PBSClient.SkippedFiles list today.

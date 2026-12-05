@@ -113,7 +113,13 @@ func ApplySidecarSecurity(destPath string, entry FileMetaEntry, sddls []string, 
 			// hidden and system), never its target's.
 			_ = SetLinkAttributes(destPath, entry.Attrs)
 		} else if pathW, err := windows.UTF16PtrFromString(destPath); err == nil {
-			_ = windows.SetFileAttributes(pathW, entry.Attrs)
+			// Compressed, sparse and encrypted describe how NTFS stored the
+			// file and are put back by their own calls, not here.
+			a := entry.Attrs &^ attrStorageBits
+			if a == 0 {
+				a = windows.FILE_ATTRIBUTE_NORMAL
+			}
+			_ = windows.SetFileAttributes(pathW, a)
 		}
 	}
 	if !opt.ACLs || entry.SDDLIdx < 0 || entry.SDDLIdx >= len(sddls) {
