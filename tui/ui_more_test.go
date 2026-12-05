@@ -302,8 +302,8 @@ func TestEncryptedBackupAsksForThePassphrase(t *testing.T) {
 	h.typ('a')
 	h.key(tcell.KeyPgDn, 0)
 	h.waitFor("Restore into")
-	h.key(tcell.KeyTab, 0)
-	h.key(tcell.KeyTab, 0)
+	h.key(tcell.KeyBacktab, 0) // round to the Back button
+	h.key(tcell.KeyBacktab, 0) // the Restore button
 	h.key(tcell.KeyEnter, 0)
 	h.waitFor("Restore finished")
 }
