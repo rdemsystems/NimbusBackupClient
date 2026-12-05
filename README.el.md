@@ -136,6 +136,7 @@
 | Fedora | `sudo dnf install ./salvanza-<version>-*.rpm` |
 | Arch | Το πακέτο που δημιουργείται από το [packaging/arch/PKGBUILD](packaging/arch/PKGBUILD) (`make pkgarch`) |
 | Slackware, Alpine και άλλα Linux χωρίς πακέτο | Το αρχείο της υπηρεσίας, `salvanza-service-<version>-linux-x64.tar.gz`: η υπηρεσία παρασκηνίου και το `salvanza-cli`, χωρίς την εφαρμογή. Αποσυμπιέστε το και εκτελέστε `sh install.sh` ως root ([πώς](docs/manual/GUI.md#linux-without-a-package-slackware-alpine-and-others)) |
+| macOS | Το αρχείο της υπηρεσίας για macOS, `salvanza-service-<version>-macos-arm64.tar.gz` (Apple silicon) ή `-macos-x64.tar.gz` (Intel): η υπηρεσία παρασκηνίου και το `salvanza-cli`, με ρύθμιση από το παράθυρο κειμένου (`sudo salvanza-cli tui`). Αποσυμπιέστε το και εκτελέστε `sudo sh install.sh` ([πώς](docs/manual/CLI.md#macos-the-background-service)) |
 | Μόνο γραμμή εντολών | Τα αρχεία `salvanza-cli` ανά πλατφόρμα |
 | Ένα μηχάνημα για επαναφορά | Το ISO επαναφοράς bare-metal ([εγχειρίδιο επαναφοράς bare-metal](docs/manual/BMR.md#3-get-the-iso-and-make-the-boot-media)), ή δημιουργήστε το μόνοι σας ([παρακάτω](#-bare-metal-restore-iso)) |
 | Windows 7, 8 ή 8.1, Windows 32 bit, ή υπολογιστής μόνο 32 bit | Οι προαιρετικές εκδόσεις, εκτός των κανονικών εκδόσεων ([πώς τις παίρνετε](README.md#optional-builds-for-older-computers), στα αγγλικά) |

@@ -136,6 +136,7 @@ Aceleași manuale sunt integrate în aplicație (**Ajutor**, F1), deci funcțion
 | Fedora | `sudo dnf install ./salvanza-<version>-*.rpm` |
 | Arch | Pachetul construit din [packaging/arch/PKGBUILD](packaging/arch/PKGBUILD) (`make pkgarch`) |
 | Slackware, Alpine și alte Linux fără pachet | Arhiva serviciului, `salvanza-service-<version>-linux-x64.tar.gz`: serviciul de fundal și `salvanza-cli`, fără aplicație. Dezarhivați-o și rulați `sh install.sh` ca root ([cum](docs/manual/GUI.md#linux-without-a-package-slackware-alpine-and-others)) |
+| macOS | Arhiva serviciului pentru macOS, `salvanza-service-<version>-macos-arm64.tar.gz` (Apple silicon) sau `-macos-x64.tar.gz` (Intel): serviciul de fundal și `salvanza-cli`, configurat din fereastra text (`sudo salvanza-cli tui`). Dezarhivați-o și rulați `sudo sh install.sh` ([cum](docs/manual/CLI.md#macos-the-background-service)) |
 | Doar linia de comandă | Arhivele `salvanza-cli` pentru fiecare platformă |
 | O mașină de restaurat | ISO-ul de restaurare bare-metal ([manualul de restaurare bare-metal](docs/manual/BMR.md#3-get-the-iso-and-make-the-boot-media)) sau construiți-l singur ([mai jos](#-bare-metal-restore-iso)) |
 | Windows 7, 8 sau 8.1, Windows pe 32 de biți sau un calculator doar pe 32 de biți | Versiunile opționale, care nu fac parte din versiunile publicate ([cum le obțineți](README.md#optional-builds-for-older-computers), în engleză) |

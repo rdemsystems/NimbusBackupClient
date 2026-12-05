@@ -135,6 +135,7 @@ Salvanza هو الاسم الجديد لـ Proxmox Backup Client، والترق�
 | Fedora | `sudo dnf install ./salvanza-<version>-*.rpm` |
 | Arch | الحزمة المبنية من [packaging/arch/PKGBUILD](packaging/arch/PKGBUILD) (`make pkgarch`) |
 | Slackware وAlpine وأنظمة Linux الأخرى بلا حزمة | أرشيف الخدمة `salvanza-service-<version>-linux-x64.tar.gz`: الخدمة الخلفية و`salvanza-cli`، بدون التطبيق. فُكّ ضغطه وشغّل `sh install.sh` بصلاحيات root ([الطريقة](docs/manual/GUI.md#linux-without-a-package-slackware-alpine-and-others)) |
+| macOS | أرشيف خدمة macOS `salvanza-service-<version>-macos-arm64.tar.gz` (Apple silicon) أو `-macos-x64.tar.gz` (Intel): الخدمة الخلفية و`salvanza-cli`، وتُضبط بالنافذة النصية (`sudo salvanza-cli tui`). فُكّ ضغطه وشغّل `sudo sh install.sh` ([الطريقة](docs/manual/CLI.md#macos-the-background-service)) |
 | سطر الأوامر فقط | أرشيفات `salvanza-cli` الخاصة بكل منصة |
 | جهاز تريد استعادته | قرص ISO للاستعادة على جهاز فارغ ([دليل الاستعادة على جهاز فارغ](docs/manual/BMR.md#3-get-the-iso-and-make-the-boot-media))، أو ابنه بنفسك ([أدناه](#-bare-metal-restore-iso)) |
 | Windows 7 أو 8 أو 8.1، أو Windows بنظام 32 بت، أو حاسوب بنظام 32 بت فقط | الإصدارات الاختيارية، غير المضمنة في الإصدارات المنشورة ([طريقة الحصول عليها](README.md#optional-builds-for-older-computers)، بالإنجليزية) |

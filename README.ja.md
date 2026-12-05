@@ -136,6 +136,7 @@ Salvanza は Proxmox Backup Client の新しい名前で、アップグレード
 | Fedora | `sudo dnf install ./salvanza-<version>-*.rpm` |
 | Arch | [packaging/arch/PKGBUILD](packaging/arch/PKGBUILD) からビルドしたパッケージ（`make pkgarch`） |
 | Slackware、Alpine など、パッケージのない Linux | サービスアーカイブ `salvanza-service-<version>-linux-x64.tar.gz`：バックグラウンドサービスと `salvanza-cli`（アプリは含みません）。展開して root で `sh install.sh` を実行します（[手順](docs/manual/GUI.md#linux-without-a-package-slackware-alpine-and-others)） |
+| macOS | macOS 用サービスアーカイブ `salvanza-service-<version>-macos-arm64.tar.gz`（Apple シリコン）または `-macos-x64.tar.gz`（Intel）：バックグラウンドサービスと `salvanza-cli`。設定はテキストウィンドウ（`sudo salvanza-cli tui`）で行います。展開して `sudo sh install.sh` を実行します（[手順](docs/manual/CLI.md#macos-the-background-service)） |
 | コマンドラインのみ | プラットフォーム別の `salvanza-cli` アーカイブ |
 | 復元するマシン | ベアメタル復元 ISO（[ベアメタル復元マニュアル](docs/manual/BMR.md#3-get-the-iso-and-make-the-boot-media)）、または自分でビルド（[後述](#-bare-metal-restore-iso)） |
 | Windows 7、8、8.1、32 ビット版 Windows、または 32 ビット専用のコンピューター | オプションビルド、リリースには含まれません（[入手方法](README.md#optional-builds-for-older-computers)、英語） |

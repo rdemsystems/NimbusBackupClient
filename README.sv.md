@@ -136,6 +136,7 @@ Samma handböcker finns inbyggda i appen (**Help** (hjälp), F1), så de fungera
 | Fedora | `sudo dnf install ./salvanza-<version>-*.rpm` |
 | Arch | Paketet som byggs från [packaging/arch/PKGBUILD](packaging/arch/PKGBUILD) (`make pkgarch`) |
 | Slackware, Alpine och andra Linux utan paket | Tjänstearkivet `salvanza-service-<version>-linux-x64.tar.gz`: bakgrundstjänsten och `salvanza-cli`, utan appen. Packa upp det och kör `sh install.sh` som root ([så här](docs/manual/GUI.md#linux-without-a-package-slackware-alpine-and-others)) |
+| macOS | Tjänstearkivet för macOS, `salvanza-service-<version>-macos-arm64.tar.gz` (Apple silicon) eller `-macos-x64.tar.gz` (Intel): bakgrundstjänsten och `salvanza-cli`, som ställs in med textfönstret (`sudo salvanza-cli tui`). Packa upp det och kör `sudo sh install.sh` ([så här](docs/manual/CLI.md#macos-the-background-service)) |
 | Bara kommandoraden | `salvanza-cli`-arkiven per plattform |
 | En dator att återställa | ISO:n för bare metal-återställning ([handbok för bare metal-återställning](docs/manual/BMR.md#3-get-the-iso-and-make-the-boot-media)), eller bygg den själv ([nedan](#-bare-metal-restore-iso)) |
 | Windows 7, 8 eller 8.1, 32-bitars Windows eller en dator med enbart 32 bitar | De valfria byggena, som inte ingår i utgåvorna ([hur du får dem](README.md#optional-builds-for-older-computers), på engelska) |

@@ -135,6 +135,7 @@ Salvanza 是 Proxmox Backup Client 的新名称，升级是自动完成的。安
 | Fedora | `sudo dnf install ./salvanza-<version>-*.rpm` |
 | Arch | 由 [packaging/arch/PKGBUILD](packaging/arch/PKGBUILD) 构建的软件包（`make pkgarch`） |
 | Slackware、Alpine 等没有软件包的 Linux | 服务归档 `salvanza-service-<version>-linux-x64.tar.gz`：后台服务和 `salvanza-cli`，不含应用。解压后以 root 运行 `sh install.sh`（[方法](docs/manual/GUI.md#linux-without-a-package-slackware-alpine-and-others)） |
+| macOS | macOS 服务归档 `salvanza-service-<version>-macos-arm64.tar.gz`（Apple 芯片）或 `-macos-x64.tar.gz`（Intel）：后台服务和 `salvanza-cli`，用文本窗口（`sudo salvanza-cli tui`）设置。解压后运行 `sudo sh install.sh`（[方法](docs/manual/CLI.md#macos-the-background-service)） |
 | 只用命令行 | 各平台的 `salvanza-cli` 压缩包 |
 | 需要恢复的机器 | 裸机恢复 ISO（[裸机恢复手册](docs/manual/BMR.md#3-get-the-iso-and-make-the-boot-media)），或自行构建（[见下文](#-bare-metal-restore-iso)） |
 | Windows 7、8 或 8.1、32 位 Windows，或仅支持 32 位的计算机 | 可选版本，不包含在正式版本中（[获取方法](README.md#optional-builds-for-older-computers)，英文） |

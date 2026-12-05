@@ -134,6 +134,7 @@ Gli stessi manuali sono integrati nell'app (**Guida**, F1), quindi funzionano of
 | Fedora | `sudo dnf install ./salvanza-<version>-*.rpm` |
 | Arch | Il pacchetto generato da [packaging/arch/PKGBUILD](packaging/arch/PKGBUILD) (`make pkgarch`) |
 | Slackware, Alpine e altri Linux senza pacchetto | L'archivio del servizio, `salvanza-service-<version>-linux-x64.tar.gz`: il servizio in background e `salvanza-cli`, senza l'app. Estrailo ed esegui `sh install.sh` come root ([come](docs/manual/GUI.md#linux-without-a-package-slackware-alpine-and-others)) |
+| macOS | L'archivio del servizio per macOS, `salvanza-service-<version>-macos-arm64.tar.gz` (Apple silicon) o `-macos-x64.tar.gz` (Intel): il servizio in background e `salvanza-cli`, configurato con la finestra di testo (`sudo salvanza-cli tui`). Estrailo ed esegui `sudo sh install.sh` ([come](docs/manual/CLI.md#macos-the-background-service)) |
 | Solo la riga di comando | Gli archivi `salvanza-cli` per piattaforma |
 | Una macchina da ripristinare | La ISO di ripristino bare-metal ([manuale del ripristino bare-metal](docs/manual/BMR.md#3-get-the-iso-and-make-the-boot-media)), oppure compilala tu stesso ([più avanti](#-bare-metal-restore-iso)) |
 | Windows 7, 8 o 8.1, Windows a 32 bit, o un computer solo a 32 bit | Le build opzionali, non incluse nelle release ([come ottenerle](README.md#optional-builds-for-older-computers), in inglese) |
