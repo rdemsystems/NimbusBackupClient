@@ -38,7 +38,7 @@ func restoreChoicesInto(opts *RestoreOptions, choices *pbscommon.RestoreChoices)
 	c := *choices
 	opts.Choices = &c
 	// RestoreACLs also fetches the side-car: wanted for any detail in it.
-	opts.RestoreACLs = !(c.IgnoreACLs && c.IgnoreXattrs && c.IgnorePermissions)
+	opts.RestoreACLs = !c.IgnoreACLs || !c.IgnoreXattrs || !c.IgnorePermissions
 	opts.SkipStreams = c.IgnoreXattrs
 	opts.KeepNewTimes = c.NoTimes
 	opts.Overwrite = c.Overwrite.Any()
