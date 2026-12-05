@@ -32,6 +32,8 @@ import { historyKey, findHistory } from './historyKey'
 import defaultIcon from './assets/default-icon.svg'
 import Icon, { IconText } from './components/Icon'
 import SizeToggle from './components/SizeToggle'
+import RestoreOptionsPanel, { defaultRestoreOptions, restoreChoices } from './components/RestoreOptionsPanel'
+import RestorePatternPick from './components/RestorePatternPick'
 
 // Translation key for each About page link (aboutLinks in aboutBrand.js).
 const ABOUT_LINK_LABEL = {
@@ -1138,13 +1140,8 @@ function App() {
   const [restoreAllowCrossHost, setRestoreAllowCrossHost] = useState(false)
   // alternate sub-mode toggle: true = abs (keep tree), false = flat. Default flat per spec.
   const [restoreKeepTree, setRestoreKeepTree] = useState(true)
-  const [restoreOptions, setRestoreOptions] = useState({
-    overwrite: false,
-    timestamps: true,
-    verify: false, // re-read restored files and compare with the snapshot
-    acls: false, // opt-in — off by default even though the NTFS sidecar now exists
-    ads: true    // alternate data streams and NTFS extended attributes (Windows), recorded since 1.2
-  })
+  // The options of step 5 (components/RestoreOptionsPanel.jsx).
+  const [restoreOptions, setRestoreOptions] = useState(defaultRestoreOptions)
   // The Restore page's step (1 Source, 2 Snapshot, 3 Files, 4 Destination,
   // 5 Options and restore); which steps are open follows from the choices.
   const [restoreStep, setRestoreStep] = useState(1)
@@ -3904,20 +3901,18 @@ function App() {
     showStatus(`${t('statusRestoring').replace('{time}', selectedSnapshot.time)}`, 'info')
 
     try {
-      await RestoreSnapshot(
-        restorePBSID || '',
-        selectedSnapshot.backup_id || restoreBackupId,
-        selectedSnapshot.id,
-        restoreDestPath,
-        effectiveMode,
-        includes,
-        restoreAllowCrossHost,
-        restoreOptions.acls,
-        restoreOptions.ads,
-        restoreOptions.timestamps,
-        restoreOptions.overwrite,
-        restoreOptions.verify
-      )
+      // Every option salvanza-cli restore has (gui/restore_choices.go).
+      await window.go.main.App.RestoreSnapshotWith({
+        pbs_id: restorePBSID || '',
+        backup_id: selectedSnapshot.backup_id || restoreBackupId,
+        snapshot_id: selectedSnapshot.id,
+        dest_path: restoreDestPath,
+        mode: effectiveMode,
+        include_paths: includes,
+        allow_cross_host: restoreAllowCrossHost,
+        verify: restoreOptions.verify,
+        choices: restoreChoices(restoreOptions, effectiveMode === 'original'),
+      })
       // Completion arrives via the restore:complete event.
     } catch (err) {
       setRestoreLoading(false)
@@ -3970,6 +3965,17 @@ function App() {
 
   const handleSelectNoneEntries = () => {
     setSelectedPaths(new Set())
+  }
+
+  // Tick by pattern (components/RestorePatternPick.jsx): what the patterns
+  // match replaces the ticks. Returns how many paths were ticked.
+  const handleTickByPattern = async (patterns) => {
+    const ctx = snapshotCtxRef.current
+    if (!ctx || !window.go?.main?.App?.SelectSnapshotByPatterns) throw new Error(t('wailsRuntimeUnavailable'))
+    const paths = await window.go.main.App.SelectSnapshotByPatterns(ctx.pbsID, ctx.backupID, ctx.unix, patterns)
+    if (snapshotCtxRef.current?.gen !== ctx.gen) return 0
+    setSelectedPaths(new Set(paths || []))
+    return (paths || []).length
   }
 
   // Compact size for list columns (file list, snapshot list, search hits):
@@ -4349,7 +4355,7 @@ function App() {
     setRestoreMode('alternate_abs')
     setRestoreAllowCrossHost(false)
     setRestoreKeepTree(true)
-    setRestoreOptions({ overwrite: false, timestamps: true, verify: false, acls: false, ads: true })
+    setRestoreOptions(defaultRestoreOptions())
     setShowSearch(false)
     setSearchQuery('')
     setSearchResult(null)
@@ -7225,6 +7231,7 @@ function App() {
               <p style={{fontSize: '13px', color: 'var(--fg-64748b, #64748b)', marginBottom: '8px', marginTop: '6px'}}>
                 {t('treeHint')}
               </p>
+              <RestorePatternPick tl={tl} onApply={handleTickByPattern} disabled={(snapshotChildren.get('') || []).length === 0} />
               <div style={{
                 border: '1px solid var(--bd-cbd5e1, #cbd5e1)',
                 borderRadius: '8px',
@@ -7401,52 +7408,8 @@ function App() {
               {restoreStep === 5 && (<>
               <div className="wiz-panel">
                 <h3>{tl('wizOptions', 'Options')}</h3>
-                <div style={{display: 'flex', flexWrap: 'wrap', gap: '12px', marginBottom: '12px'}}>
-                  <label style={{display: 'flex', alignItems: 'center', gap: '6px', opacity: isInPlace ? 0.5 : 1}}
-                         title={isInPlace ? (t('overwriteForcedInPlace')) : ''}>
-                    <input
-                      type="checkbox"
-                      checked={isInPlace ? true : restoreOptions.overwrite}
-                      disabled={isInPlace}
-                      onChange={(e) => setRestoreOptions(o => ({...o, overwrite: e.target.checked}))}
-                    />
-                    {t('optionOverwrite')}
-                  </label>
-                  <label style={{display: 'flex', alignItems: 'center', gap: '6px'}}>
-                    <input
-                      type="checkbox"
-                      checked={restoreOptions.timestamps}
-                      onChange={(e) => setRestoreOptions(o => ({...o, timestamps: e.target.checked}))}
-                    />
-                    {t('optionTimestamps')}
-                  </label>
-                  <label style={{display: 'flex', alignItems: 'center', gap: '6px'}} title={tl('optionVerifyHint', 'After restoring, re-read every restored file and compare it with the snapshot. Takes extra time; mismatches are reported, nothing is deleted.')}>
-                    <input
-                      type="checkbox"
-                      checked={restoreOptions.verify}
-                      onChange={(e) => setRestoreOptions(o => ({...o, verify: e.target.checked}))}
-                    />
-                    {tl('optionVerify', 'Verify after restore')}
-                  </label>
-                  <label style={{display: 'flex', alignItems: 'center', gap: '6px'}} title={t('optionACLsHint')}>
-                    <input
-                      type="checkbox"
-                      checked={restoreOptions.acls}
-                      onChange={(e) => setRestoreOptions(o => ({...o, acls: e.target.checked}))}
-                    />
-                    {t('optionACLs')}
-                  </label>
-                  {systemInfo.os !== 'linux' && (
-                    <label style={{display: 'flex', alignItems: 'center', gap: '6px'}} title={t('optionStreamsHint')}>
-                      <input
-                        type="checkbox"
-                        checked={restoreOptions.ads}
-                        onChange={(e) => setRestoreOptions(o => ({...o, ads: e.target.checked}))}
-                      />
-                      {t('optionStreams')}
-                    </label>
-                  )}
-                </div>
+                <RestoreOptionsPanel t={t} tl={tl} os={systemInfo.os} canSetOwners={!!systemInfo.can_set_owners}
+                  isInPlace={isInPlace} value={restoreOptions} onChange={setRestoreOptions} />
                 <h3 style={{marginBottom: 0}}>{tl('wizReadyRestore', 'Ready to restore')}</h3>
                 <dl className="wiz-sum-list">
                   {summary.filter(([, v]) => v).map(([k, v]) => (

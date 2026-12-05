@@ -403,6 +403,8 @@ func (a *App) GetSystemInfo() map[string]interface{} {
 		// restore UI to enable/disable the in-place mode when the snapshot
 		// was taken on a different platform.
 		"os": stdruntime.GOOS,
+		// can_set_owners: a restore here can put owners back (root on Unix).
+		"can_set_owners": pbscommon.CanSetOwners(),
 	}
 	// Linux: the block snapshot module machine backups read through
 	// ("elastio-snap" or "dattobd"), shown in the machine backup screen.
@@ -1684,6 +1686,15 @@ func (a *App) GetSnapshotMeta(pbsID, backupID string, snapshotUnix int64) (*Back
 // completion via "restore:complete".
 func (a *App) RestoreSnapshot(pbsID, backupID, snapshotID, destPath, mode string,
 	includePaths []string, allowCrossHost, restoreACLs, restoreADS, restoreTimestamps, overwrite, verifyAfterRestore bool) error {
+	return a.startRestore(pbsID, backupID, snapshotID, destPath, mode, includePaths, allowCrossHost,
+		restoreACLs, restoreADS, restoreTimestamps, overwrite, verifyAfterRestore, nil)
+}
+
+// startRestore is RestoreSnapshot, and RestoreSnapshotWith (restore_choices.go)
+// with the finer options in choices (nil: the switches as they are).
+func (a *App) startRestore(pbsID, backupID, snapshotID, destPath, mode string,
+	includePaths []string, allowCrossHost, restoreACLs, restoreADS, restoreTimestamps, overwrite, verifyAfterRestore bool,
+	choices *pbscommon.RestoreChoices) error {
 	writeDebugLog(fmt.Sprintf("RestoreSnapshot(pbs=%s, backupID=%s, snap=%s, mode=%s, dest=%s, includes=%d, crossHost=%v, acl=%v, ads=%v, ts=%v, overwrite=%v, verify=%v)",
 		pbsID, backupID, snapshotID, mode, destPath, len(includePaths), allowCrossHost, restoreACLs, restoreADS, restoreTimestamps, overwrite, verifyAfterRestore))
 
@@ -1760,6 +1771,7 @@ func (a *App) RestoreSnapshot(pbsID, backupID, snapshotID, destPath, mode string
 		ParallelExtraction: a.config.ParallelRestore,
 		VerifyAfterRestore: verifyAfterRestore,
 	}
+	restoreChoicesInto(&opts, choices)
 	var fileEmitMu sync.Mutex
 	var lastFileEmit time.Time
 	opts.OnFile = func(path string) {
