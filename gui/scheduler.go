@@ -81,6 +81,12 @@ type ScheduledJob struct {
 	// archive, unchanged files reused without reading). Ignored for machine
 	// sets, which back up disk images.
 	ChangeDetectionMode string `json:"changeDetectionMode,omitempty"`
+	// What a folder set's runs walk (Linux): other file systems mounted
+	// inside its folders (allFileSystems, includeDev), lost+found
+	// (skipLostAndFound) and chattr +d (skipNoDump), as the official
+	// client's options of the same names (pbscommon.WalkSettings). Ignored
+	// for machine sets.
+	pbscommon.WalkSettings
 	// FullReadEvery makes every Nth run of a metadata-mode set read every
 	// file (a data-mode run), catching changes that leave size and mtime
 	// untouched and dropping padding from reuse. 0 means never.

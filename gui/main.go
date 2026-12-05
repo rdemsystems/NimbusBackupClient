@@ -725,6 +725,8 @@ func (a *App) startBackupViaService(backupType string, backupDirs []string, driv
 		Comment:      comment,
 		// A Backup Set's change detection for this run (scheduler.go).
 		ChangeDetectionMode: a.runChangeDetectionMode(postActionsKey),
+		// And what it walks (walk_job.go).
+		Walk: walkToAPI(a.runWalk(postActionsKey)),
 	}
 
 	resp, err := a.apiClient.StartBackup(req)
@@ -1029,6 +1031,7 @@ func (a *App) startBackupDirect(backupType string, backupDirs []string, driveLet
 		// comment.
 		PrefetchWorkers:     a.config.EffectivePrefetchWorkers(),
 		ChangeDetectionMode: changeMode,
+		Walk:                a.runWalk(postActionsKey),
 		ScheduledFullRead:   scheduledFullRead,
 		FullReadRequested:   fullReadRequested,
 		Crypt:               pbsCfg.Crypt,

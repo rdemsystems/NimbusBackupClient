@@ -979,6 +979,21 @@ function App() {
   // only ever reused from earlier backups. Existing sets keep their own mode.
   const [changeDetectionMode, setChangeDetectionMode] = useState(NEW_SET_CHANGE_DETECTION)
   const [fullReadEvery, setFullReadEvery] = useState(NEW_SET_FULL_READ_EVERY)
+  // What a Linux folder set's runs walk (ScheduledJob allFileSystems,
+  // includeDev, skipLostAndFound, skipNoDump; pbscommon.WalkSettings): by
+  // default each folder's own file system only, as the official client.
+  const [walkAllFileSystems, setWalkAllFileSystems] = useState(false)
+  const [walkIncludeDev, setWalkIncludeDev] = useState('')
+  const [walkSkipLostFound, setWalkSkipLostFound] = useState(false)
+  const [walkSkipNoDump, setWalkSkipNoDump] = useState(false)
+  // Fill those from a saved set, or clear them for a new one (job null).
+  const applyWalkFromJob = (job) => {
+    const folders = !!job && job.backupType !== 'machine'
+    setWalkAllFileSystems(folders && !!job.allFileSystems)
+    setWalkIncludeDev(folders ? (job.includeDev || []).join('\n') : '')
+    setWalkSkipLostFound(folders && !!job.skipLostAndFound)
+    setWalkSkipNoDump(folders && !!job.skipNoDump)
+  }
   const [vmIdNumber, setVmIdNumber] = useState('')
   const [vmIdStyle, setVmIdStyle] = useState('range') // 'range' = 9000000+N, 'zeros' = 000N
   // Reverse of computeVmBackupId: refill the editor from a saved Backup Set.
@@ -989,6 +1004,7 @@ function App() {
     setMachineSnapshotsOff(job.backupType === 'machine' && !!job.snapshotsOff)
     setLiveReadAccepted(job.backupType === 'machine' && !!job.snapshotsOff && !!job.liveRead)
     setSkipParts(job.backupType === 'machine' ? (job.skipPartitions || []) : [])
+    applyWalkFromJob(job)
     setJobEnabled(job.enabled !== false)
     if (!isVm) { setVmIdNumber(''); setVmIdStyle('range'); return }
     const id = String(job.backupId || '')
@@ -3135,7 +3151,7 @@ function App() {
     setEditingJobId(null)
     setJobName('')
     setMachineAsVM(false); setReadFreeSpace(false); setMachineSnapshotsOff(false); setLiveReadAccepted(false); setSkipParts([]); setJobEnabled(true); setVmIdNumber(''); setImageFolders('')
-    setChangeDetectionMode(NEW_SET_CHANGE_DETECTION); setFullReadEvery(NEW_SET_FULL_READ_EVERY)
+    setChangeDetectionMode(NEW_SET_CHANGE_DETECTION); setFullReadEvery(NEW_SET_FULL_READ_EVERY); applyWalkFromJob(null)
     setComputerEvents(null); presetBattery(null)
     setScheduleMode('scheduled'); setSchedules([]); setServerTrigger(null)
     setBackupDirs('')
@@ -3326,7 +3342,12 @@ function App() {
         shutdownAfter: afterBackup === 'shutdown',
         // Folder sets only: machine sets back up disk images.
         changeDetectionMode: backupType === 'directory' && changeDetectionMode !== 'legacy' ? changeDetectionMode : '',
-        fullReadEvery: backupType === 'directory' && changeDetectionMode === 'metadata' ? fullReadEvery : 0
+        fullReadEvery: backupType === 'directory' && changeDetectionMode === 'metadata' ? fullReadEvery : 0,
+        // What a folder set walks (Linux; see applyWalkFromJob).
+        allFileSystems: backupType === 'directory' && walkAllFileSystems,
+        includeDev: backupType === 'directory' && !walkAllFileSystems ? walkIncludeDev.split('\n').map(l => l.trim()).filter(Boolean) : [],
+        skipLostAndFound: backupType === 'directory' && walkSkipLostFound,
+        skipNoDump: backupType === 'directory' && walkSkipNoDump
       }
 
       // Save or update to backend. An update keeps the set's enabled state and
@@ -3385,7 +3406,7 @@ function App() {
         setEmailOnFailure(false); setEmailOnFailureTo('')
         setRunAppBefore(''); setRunAppAfter('')
         setExitAppAfter(false); setMinimizeAfter(false); presetAfterBackup(null)
-        setChangeDetectionMode(NEW_SET_CHANGE_DETECTION); setFullReadEvery(NEW_SET_FULL_READ_EVERY)
+        setChangeDetectionMode(NEW_SET_CHANGE_DETECTION); setFullReadEvery(NEW_SET_FULL_READ_EVERY); applyWalkFromJob(null)
         setShowBackupForm(false)
       } catch (err) {
         if (!handleJobsLockError(err)) showStatus(`❌ ${jobErrText(err)}`, 'error')
@@ -5543,7 +5564,7 @@ function App() {
                     setEmailOnFailure(false); setEmailOnFailureTo('')
                     setRunAppBefore(''); setRunAppAfter('')
                     setExitAppAfter(false); setMinimizeAfter(false); presetAfterBackup(null)
-                    setChangeDetectionMode(NEW_SET_CHANGE_DETECTION); setFullReadEvery(NEW_SET_FULL_READ_EVERY)
+                    setChangeDetectionMode(NEW_SET_CHANGE_DETECTION); setFullReadEvery(NEW_SET_FULL_READ_EVERY); applyWalkFromJob(null)
                     setBackupFormTab('source'); setShowBackupForm(true)
                   }}
                 >
@@ -6312,6 +6333,33 @@ function App() {
                   />
                 </div>
               )}
+
+          {backupMode === 'scheduled' && backupFormTab === 'exclusions' && backupType === 'directory' && systemInfo.os === 'linux' && (
+            <div className="form-group">
+              <label>{tl('walkLabel', 'File systems and special folders')}</label>
+              <label style={{display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer'}}>
+                <input type="checkbox" checked={!walkAllFileSystems} onChange={(e) => setWalkAllFileSystems(!e.target.checked)} />
+                <span>{tl('walkOneFileSystem', 'Stay on the file system of each folder: another file system mounted inside is kept as an empty folder')}</span>
+              </label>
+              {!walkAllFileSystems && (
+                <div style={{marginTop: '6px', marginLeft: '24px', maxWidth: '520px'}}>
+                  <label htmlFor="walkIncludeDev" style={{fontSize: '12px'}}>{tl('walkIncludeDevLabel', 'Also back up the file systems these paths are on (one per line):')}</label>
+                  <textarea id="walkIncludeDev" rows={2} value={walkIncludeDev} onChange={(e) => setWalkIncludeDev(e.target.value)} placeholder="/home" style={{width: '100%'}} />
+                </div>
+              )}
+              <label style={{display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', marginTop: '6px'}}>
+                <input type="checkbox" checked={walkSkipLostFound} onChange={(e) => setWalkSkipLostFound(e.target.checked)} />
+                <span>{tl('walkSkipLostFound', 'Leave out lost+found folders')}</span>
+              </label>
+              <label style={{display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', marginTop: '6px'}}>
+                <input type="checkbox" checked={walkSkipNoDump} onChange={(e) => setWalkSkipNoDump(e.target.checked)} />
+                <span>{tl('walkSkipNoDump', 'Leave out files and folders marked no dump (chattr +d)')}</span>
+              </label>
+              <div style={{fontSize: '12px', color: 'var(--fg-666666, #666)', marginTop: '6px', maxWidth: '520px'}}>
+                {tl('walkHint', 'As the official Proxmox client: virtual file systems such as /proc and /sys are never backed up, and a .pxarexclude file in a folder leaves out what its patterns match there and below.')}
+              </div>
+            </div>
+          )}
 
           {(backupMode === 'oneshot' || backupFormTab === 'destination') && (
           <>

@@ -1,6 +1,9 @@
 package main
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
 
 // machineSnapshotType maps StartMachineBackup's backupType argument to the PBS
 // snapshot type. Machine backups are "host" snapshots by default: "vm" makes
@@ -40,6 +43,9 @@ func validateScheduledJob(job ScheduledJob) error {
 	}
 	if err := validateAfterBackup(job); err != nil {
 		return err
+	}
+	if p := job.WalkSettings.Problem(); p != "" && job.BackupType != "machine" {
+		return errors.New(p)
 	}
 	if job.BackupType != "machine" || !job.MachineAsVM {
 		return nil

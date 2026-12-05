@@ -92,6 +92,9 @@ type BackupOptions struct {
 	// pbscommon/change_detection.go). metadata behaves like data until reuse
 	// of unchanged files is implemented.
 	ChangeDetectionMode string
+	// Walk is what a folder backup walks (other file systems, lost+found,
+	// chattr +d; pbscommon/pxar_walk.go), a Backup Set's own or none.
+	Walk pbscommon.WalkSettings
 	// ScheduledFullRead marks a run of a metadata-mode Backup Set turned into
 	// a full read by its "full read every N runs" setting, so the card can
 	// say why every file is being read.
@@ -1517,7 +1520,7 @@ func runBackupInlineInternal(opts BackupOptions) (returnErr error) {
 
 			archiveBase := archiveBaseName(dir, usedArchiveNames)
 			dirBytes, aclMeta, dirSkipped, dirExcluded, dirReadErrors, err :=
-				backupDirectory(opts.Ctx, client, &newchunk, &reusechunk, &failedchunk, dir, archiveBase, opts.UseVSS, progress, jobProg, opts.OnStats, opts.ExcludeList, sharedCatalog, opts.PrefetchWorkers, opts.ChangeDetectionMode)
+				backupDirectory(opts.Ctx, client, &newchunk, &reusechunk, &failedchunk, dir, archiveBase, opts.UseVSS, progress, jobProg, opts.OnStats, opts.ExcludeList, sharedCatalog, opts.PrefetchWorkers, opts.ChangeDetectionMode, opts.Walk)
 
 			allSkipped = append(allSkipped, dirSkipped...)
 			allExcluded = append(allExcluded, dirExcluded...)
@@ -2296,7 +2299,7 @@ func (s *sharedCatalogCoordinator) writeCB(client *pbscommon.PBSClient) pbscommo
 // skipped/excluded/read-error path lists for this directory. catalog is the
 // whole job attempt's shared catalog coordinator (see above) — every
 // directory's catalog data goes through the same one.
-func backupDirectory(ctx context.Context, client *pbscommon.PBSClient, newchunk, reusechunk, failedchunk *atomic.Uint64, backupdir string, archiveBase string, usevss bool, progress func(float64, string), jobProg *jobProgress, onStats func(*BackupProgressStats), excludeList []string, catalog *sharedCatalogCoordinator, prefetchWorkers int, changeMode string) (uint64, *BackupFileMeta, []string, []string, []string, error) {
+func backupDirectory(ctx context.Context, client *pbscommon.PBSClient, newchunk, reusechunk, failedchunk *atomic.Uint64, backupdir string, archiveBase string, usevss bool, progress func(float64, string), jobProg *jobProgress, onStats func(*BackupProgressStats), excludeList []string, catalog *sharedCatalogCoordinator, prefetchWorkers int, changeMode string, walk pbscommon.WalkSettings) (uint64, *BackupFileMeta, []string, []string, []string, error) {
 	runLog(ctx, fmt.Sprintf("Starting backup of %s", backupdir))
 	originalPath := backupdir
 
@@ -2337,13 +2340,13 @@ func backupDirectory(ctx context.Context, client *pbscommon.PBSClient, newchunk,
 				break
 			}
 			var e error
-			bytesArchived, aclMeta, skipped, excluded, readErrs, e = backupReal(ctx, client, newchunk, reusechunk, failedchunk, backupdir, originalPath, archiveBase, usevss, progress, jobProg, onStats, excludeList, catalog, prefetchWorkers, changeMode)
+			bytesArchived, aclMeta, skipped, excluded, readErrs, e = backupReal(ctx, client, newchunk, reusechunk, failedchunk, backupdir, originalPath, archiveBase, usevss, progress, jobProg, onStats, excludeList, catalog, prefetchWorkers, changeMode, walk)
 			return e
 		})
 		return bytesArchived, aclMeta, skipped, excluded, readErrs, err
 	}
 
-	return backupReal(ctx, client, newchunk, reusechunk, failedchunk, backupdir, originalPath, archiveBase, usevss, progress, jobProg, onStats, excludeList, catalog, prefetchWorkers, changeMode)
+	return backupReal(ctx, client, newchunk, reusechunk, failedchunk, backupdir, originalPath, archiveBase, usevss, progress, jobProg, onStats, excludeList, catalog, prefetchWorkers, changeMode, walk)
 }
 
 // reuseStatsHook, when set (tests only), receives each archive's metadata
@@ -2368,7 +2371,7 @@ func openableDir(dir string) error {
 	return nil
 }
 
-func backupReal(ctx context.Context, client *pbscommon.PBSClient, newchunk, reusechunk, failedchunk *atomic.Uint64, backupdir string, originalPath string, archiveBase string, vssUsed bool, progress func(float64, string), jobProg *jobProgress, onStats func(*BackupProgressStats), excludeList []string, catalog *sharedCatalogCoordinator, prefetchWorkers int, changeMode string) (returnBytes uint64, returnMeta *BackupFileMeta, returnSkipped, returnExcluded, returnReadErrors []string, returnErr error) {
+func backupReal(ctx context.Context, client *pbscommon.PBSClient, newchunk, reusechunk, failedchunk *atomic.Uint64, backupdir string, originalPath string, archiveBase string, vssUsed bool, progress func(float64, string), jobProg *jobProgress, onStats func(*BackupProgressStats), excludeList []string, catalog *sharedCatalogCoordinator, prefetchWorkers int, changeMode string, walk pbscommon.WalkSettings) (returnBytes uint64, returnMeta *BackupFileMeta, returnSkipped, returnExcluded, returnReadErrors []string, returnErr error) {
 	// Panic recovery - critical to prevent silent crashes during backup
 	defer func() {
 		if r := recover(); r != nil {
@@ -2445,6 +2448,10 @@ func backupReal(ctx context.Context, client *pbscommon.PBSClient, newchunk, reus
 	archive.Ctx = ctx
 	archive.Pause = runPause(ctx)
 	archive.ExcludeRoot = originalPath
+	// Other file systems, lost+found and chattr +d (pbscommon/pxar_walk.go).
+	if err := walk.Apply(archive); err != nil {
+		return 0, nil, nil, nil, nil, err
+	}
 	archive.OnFile = func(p string) {
 		if vssUsed && strings.HasPrefix(p, backupdir) {
 			p = originalPath + p[len(backupdir):]

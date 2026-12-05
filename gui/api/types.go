@@ -29,6 +29,19 @@ type BackupRequest struct {
 	// SkipPartitions are the partitions a machine Backup Set leaves out; an
 	// older service ignores them and backs up the whole disks.
 	SkipPartitions []PartitionSkip `json:"skip_partitions,omitempty"`
+	// Walk is what a folder Backup Set's run walks on Linux; an older
+	// service ignores it and enters every file system mounted inside.
+	Walk *WalkSettings `json:"walk,omitempty"`
+}
+
+// WalkSettings are a folder Backup Set's choices about what it walks, as
+// pbscommon.WalkSettings (the same JSON names).
+type WalkSettings struct {
+	AllFileSystems   bool     `json:"allFileSystems,omitempty"`
+	IncludeDev       []string `json:"includeDev,omitempty"`
+	SkipLostAndFound bool     `json:"skipLostAndFound,omitempty"`
+	SkipNoDump       bool     `json:"skipNoDump,omitempty"`
+	OfficialPatterns bool     `json:"officialPatterns,omitempty"`
 }
 
 // PartitionSkip is a partition a machine Backup Set leaves out: it is not

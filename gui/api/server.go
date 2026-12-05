@@ -80,6 +80,13 @@ type RunLiveReadRegistrar interface {
 	SetRunLiveRead(runKey string, liveRead bool)
 }
 
+// RunWalkRegistrar is optionally implemented by the BackupHandler: it
+// records what a folder Backup Set run the GUI asked for walks
+// (BackupRequest.Walk).
+type RunWalkRegistrar interface {
+	SetRunWalk(runKey string, w WalkSettings)
+}
+
 // RunSkipRegistrar is optionally implemented by the BackupHandler: it records
 // the partitions a machine Backup Set run the GUI asked for leaves out
 // (BackupRequest.SkipPartitions).
@@ -327,6 +334,9 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request, machine bool) 
 		}
 		if k, ok := s.app.(RunSkipRegistrar); ok && machine && runKey != "" && len(req.SkipPartitions) > 0 {
 			k.SetRunSkipPartitions(runKey, req.SkipPartitions)
+		}
+		if w, ok := s.app.(RunWalkRegistrar); ok && !machine && runKey != "" && req.Walk != nil {
+			w.SetRunWalk(runKey, *req.Walk)
 		}
 
 		var err error
