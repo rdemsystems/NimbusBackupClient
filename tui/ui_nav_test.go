@@ -109,7 +109,9 @@ func TestArrowsMoveBetweenScreens(t *testing.T) {
 	h.waitFor("Details") // Backup Sets
 	h.key(tcell.KeyLeft, 0)
 	h.waitFor("Running now")
-	h.key(tcell.KeyLeft, 0) // wraps to the last screen
+	h.key(tcell.KeyLeft, 0) // wraps to the last screen, Manage
+	h.waitFor("Backup groups")
+	h.key(tcell.KeyLeft, 0) // Preferences, before it
 	h.waitFor("Upload limit")
 	// in Preferences the arrows belong to the fields: the screen does not change
 	h.key(tcell.KeyRight, 0)
