@@ -292,10 +292,14 @@ func pickEntries(entries []imagefs.Entry, rel string) []imagefs.Entry {
 // Files go to another folder (abs: dest/<volume>/<path>; flat: below the
 // selection's common folder), or, for a caller that gives each volume a root
 // (ArchiveRoots keyed by volume name, Mode original), under that root.
-// Modification and creation times are restored, on Windows the files'
-// alternate data streams, and on Linux a Linux volume's modes (and owners as
-// root); with RestoreACLs the read-only, hidden, system and archive
-// attributes and the NTFS permissions from $Secure too.
+// Modification times are restored, on Linux a Linux volume's modes (and
+// owners as root), and on Windows what an NTFS volume records, each as its own
+// choice of the folder restore's (imagefs.Restorer): permissions and owners
+// from $Secure, alternate data streams and extended attributes, the file
+// attributes (read-only, hidden, system, archive and the rest Windows lets a
+// program set, NTFS compression, sparse files), creation times, and symbolic
+// links and junctions. An EFS-encrypted file is not written (its content in
+// the image is the encrypted data) and is reported as failed with the reason.
 func restoreImageSnapshot(opts RestoreOptions, mode RestoreMode, progress func(float64, string), stage func(string, string)) error {
 	if mode == RestoreModeOriginal && opts.ArchiveRoots == nil {
 		return fmt.Errorf("files from a disk image are restored to another folder: choose \"alternate location\"")
@@ -500,18 +504,32 @@ func restoreImageSnapshot(opts RestoreOptions, mode RestoreMode, progress func(f
 	})
 	ranges := map[string][][2]int64{}
 	var extracted []pbscommon.PXARExtractedFile
+	// What of an NTFS file's details is put back: each choice on its own, as a
+	// folder restore has them (permissions, owners, streams and extended
+	// attributes, attributes, times).
+	meta := opts.imageMetaChoices()
+	rs := imagefs.NewRestorer(meta, writeBackupLog)
+	var links, linkPicks []job // links made, and links to make
 	for n, p := range picks {
 		if cancelled() {
 			return fmt.Errorf("restore cancelled")
 		}
 		dest := p.dest
+		if p.entry.Symlink {
+			// Made after the folders (making one makes the folder it is in).
+			linkPicks = append(linkPicks, job{pick: p, dest: dest})
+			continue
+		}
 		if p.entry.IsDir {
 			dirs = append(dirs, job{pick: p, dest: dest})
 			continue
 		}
-		if p.entry.Symlink {
-			extracted = append(extracted, restoreImageSymlink(opts, dest, p.entry, p.vol.Display))
-			continue
+		if p.vol.FS == "NTFS" {
+			if why := imagefs.NTFSSkipReason(p.entry); why != "" {
+				extracted = append(extracted, pbscommon.PXARExtractedFile{Path: dest, ArchivePath: p.vol.Display + "/" + p.entry.Path,
+					Size: p.entry.Size, Skipped: true, SkipReason: why})
+				continue
+			}
 		}
 		f, err := opened[p.vol.Display].Open(p.entry)
 		if err != nil {
@@ -545,38 +563,7 @@ func restoreImageSnapshot(opts RestoreOptions, mode RestoreMode, progress func(f
 	}
 	stage("transferring", "")
 
-	// Alternate data streams and extended attributes (NTFS), of folders and
-	// files, unless the restore leaves them out (the same option as a
-	// folder restore's).
 	buf := make([]byte, 1<<20)
-	streams, streamErrs, eaFiles, eaErrs := 0, 0, 0, 0
-	writeStreamsAndEAs := func(vol imagefs.Volume, dest string, e imagefs.Entry) {
-		if opts.SkipStreams {
-			return
-		}
-		if len(e.Streams) > 0 {
-			n, err := restoreImageStreams(vol, dest, e, buf)
-			streams += n
-			if err != nil {
-				streamErrs++
-				if streamErrs <= 20 {
-					writeBackupLog(fmt.Sprintf("Alternate data streams of %s not all restored: %v", dest, err))
-				}
-			}
-		}
-		if e.HasEAs {
-			n, err := restoreImageEAs(vol, dest, e)
-			switch {
-			case err != nil:
-				eaErrs++
-				if eaErrs <= 20 {
-					writeBackupLog(fmt.Sprintf("Extended attributes of %s not restored: %v", dest, err))
-				}
-			case n > 0:
-				eaFiles++
-			}
-		}
-	}
 
 	// A folder that is already there keeps its permissions unless the restore
 	// may overwrite. Looked at before any is created: creating one creates
@@ -593,9 +580,26 @@ func restoreImageSnapshot(opts RestoreOptions, mode RestoreMode, progress func(f
 			continue
 		}
 		applyImageOwnerMode(d.dest, d.entry)
-		writeStreamsAndEAs(opened[d.vol.Display], d.dest, d.entry)
+		rs.Data(opened[d.vol.Display], d.dest, d.entry)
 		extracted = append(extracted, pbscommon.PXARExtractedFile{Path: d.dest, ArchivePath: d.vol.Display + "/" + d.entry.Path,
 			IsDir: true, ModTime: imagefs.UnixSeconds(d.entry.MTime), ModNanos: filetimeNanos(d.entry.MTime), ModTimeSet: d.entry.MTime != 0})
+	}
+
+	// Symbolic links and junctions, now that the folders are made.
+	for _, l := range linkPicks {
+		if cancelled() {
+			return fmt.Errorf("restore cancelled")
+		}
+		if l.entry.ReparseTag != 0 {
+			// Of an NTFS volume, made again as a folder restore makes them.
+			ef := restoreImageNTFSLink(opts, rs, l.dest, l.entry, l.vol.Display)
+			extracted = append(extracted, ef)
+			if !ef.Skipped {
+				links = append(links, l)
+			}
+			continue
+		}
+		extracted = append(extracted, restoreImageSymlink(opts, l.dest, l.entry, l.vol.Display))
 	}
 
 	var written int64
@@ -607,7 +611,7 @@ func restoreImageSnapshot(opts RestoreOptions, mode RestoreMode, progress func(f
 		if opts.OnFile != nil {
 			opts.OnFile(j.vol.Display + "/" + j.entry.Path)
 		}
-		ef := writeImageFile(opts, j.dest, j.f, j.entry, buf, func(n int64) {
+		ef := writeImageFile(opts, rs, opened[j.vol.Display], j.dest, j.f, j.entry, buf, func(n int64) {
 			written += n
 			if time.Since(lastEmit) >= 250*time.Millisecond {
 				lastEmit = time.Now()
@@ -620,7 +624,7 @@ func restoreImageSnapshot(opts RestoreOptions, mode RestoreMode, progress func(f
 					opts.OnStats(&RestoreProgressStats{BytesDone: uint64(written), BytesTotal: uint64(total), CurrentArchive: j.vol.Display})
 				}
 			}
-		}, func(dest string) { writeStreamsAndEAs(opened[j.vol.Display], dest, j.entry) })
+		})
 		ef.ArchivePath = j.vol.Display + "/" + j.entry.Path
 		jobs[i].keep = ef.Skipped
 		extracted = append(extracted, ef)
@@ -629,19 +633,18 @@ func restoreImageSnapshot(opts RestoreOptions, mode RestoreMode, progress func(f
 		opts.OnStats(&RestoreProgressStats{BytesDone: uint64(written), BytesTotal: uint64(total)})
 	}
 
-	// Creation times (and attributes) of the folders; their modification
-	// times are set by finishExtraction, deepest first, after everything.
+	// Creation times of the folders, now that their contents are written;
+	// their modification times are set by finishExtraction, deepest first,
+	// after everything.
 	for _, d := range dirs {
-		if d.entry.Created > 0 {
-			_ = applyCreationTime(d.dest, d.entry.Created)
-		}
+		rs.Created(d.dest, d.entry)
 	}
 
-	if streams > 0 || streamErrs > 0 {
-		writeBackupLog(fmt.Sprintf("Alternate data streams: %d restored, %d files with streams that could not be written", streams, streamErrs))
+	if rs.Streams > 0 || rs.StreamErrs > 0 {
+		writeBackupLog(fmt.Sprintf("Alternate data streams: %d restored on %d files and folders, %d could not be written", rs.Streams, rs.StreamFiles, rs.StreamErrs))
 	}
-	if eaFiles > 0 || eaErrs > 0 {
-		writeBackupLog(fmt.Sprintf("Extended attributes: restored on %d files and folders, %d could not be written", eaFiles, eaErrs))
+	if rs.EAFiles > 0 || rs.EAErrs > 0 {
+		writeBackupLog(fmt.Sprintf("Extended attributes: restored on %d files and folders, %d could not be written", rs.EAFiles, rs.EAErrs))
 	}
 	errorSkipCount, verifyFailures, err := finishExtraction(opts, extracted, extractEnd, progress, stage)
 	if err != nil {
@@ -649,36 +652,47 @@ func restoreImageSnapshot(opts RestoreOptions, mode RestoreMode, progress func(f
 	}
 	// Permissions last, as a folder restore does: a restrictive DACL must not
 	// stop the verify or the folder times.
-	if opts.RestoreACLs {
+	if meta.ACLs || meta.Owners {
 		stage("acls", "")
-		cache := map[uint32]string{}
-		applied, kept, failed := 0, 0, 0
 		apply := func(j job) {
 			if j.keep || cancelled() {
 				return
 			}
-			ok, ownerKept, err := applyImagePermissions(opened[j.vol.Display], j.dest, j.entry, cache)
-			switch {
-			case err != nil:
-				failed++
-				if failed <= 50 {
-					writeBackupLog(fmt.Sprintf("Permissions not restored on %s: %v", j.dest, err))
-				}
-			case ok:
-				applied++
-				if ownerKept {
-					kept++
-				}
-			}
+			_, _, _ = rs.Permissions(opened[j.vol.Display], j.dest, j.entry)
 		}
 		for _, j := range jobs {
+			apply(j)
+		}
+		for _, j := range links {
 			apply(j)
 		}
 		for i := len(dirs) - 1; i >= 0; i-- {
 			apply(dirs[i])
 		}
-		if applied > 0 || failed > 0 {
-			writeBackupLog(fmt.Sprintf("NTFS permissions from the disk image: applied %d (owner kept as the restoring account on %d), failed %d", applied, kept, failed))
+		if rs.ACLApplied > 0 || rs.ACLFailed > 0 {
+			writeBackupLog(fmt.Sprintf("NTFS permissions from the disk image: applied %d (owner kept as the restoring account on %d), failed %d", rs.ACLApplied, rs.ACLOwnerKept, rs.ACLFailed))
+		}
+	}
+	// The attributes last of all: changing a file's permissions sets its
+	// archive attribute again, and a folder marked compressed would compress
+	// what is made in it afterwards. A folder that was already there keeps
+	// its attributes.
+	if meta.Attrs {
+		for _, j := range jobs {
+			if !j.keep {
+				rs.Attributes(j.dest, j.entry)
+			}
+		}
+		for _, j := range links {
+			rs.Attributes(j.dest, j.entry)
+		}
+		for _, d := range dirs {
+			if !d.keep {
+				rs.Attributes(d.dest, d.entry)
+			}
+		}
+		if rs.AttrErrs > 0 {
+			writeBackupLog(fmt.Sprintf("Attributes from the disk image: %d could not be put back", rs.AttrErrs))
 		}
 	}
 	progress(1.0, "Restore completed")
@@ -697,7 +711,7 @@ func restoreImageSnapshot(opts RestoreOptions, mode RestoreMode, progress func(f
 // because writing a stream changes the modification time. A file that
 // exists is left alone unless Overwrite. Errors are reported in the result
 // (Skipped), as the pxar extractor does, so one bad file does not stop the rest.
-func writeImageFile(opts RestoreOptions, dest string, f imagefs.FileReader, e imagefs.Entry, buf []byte, onWrite func(int64), afterData func(dest string)) pbscommon.PXARExtractedFile {
+func writeImageFile(opts RestoreOptions, rs *imagefs.Restorer, vol imagefs.Volume, dest string, f imagefs.FileReader, e imagefs.Entry, buf []byte, onWrite func(int64)) pbscommon.PXARExtractedFile {
 	res := pbscommon.PXARExtractedFile{Path: dest, Size: e.Size, ModTime: imagefs.UnixSeconds(e.MTime), ModNanos: filetimeNanos(e.MTime)}
 	skip := func(expected bool, why string) pbscommon.PXARExtractedFile {
 		res.Skipped, res.Expected, res.SkipReason = true, expected, why
@@ -714,12 +728,17 @@ func writeImageFile(opts RestoreOptions, dest string, f imagefs.FileReader, e im
 		return skip(false, err.Error())
 	}
 	var h hash.Hash
-	var w io.Writer = tmp
+	// An NTFS file's compression and sparseness are put back on the new file
+	// before its content is written (the attributes choice).
+	w, finish := rs.OpenOutput(tmp, e)
 	if opts.VerifyAfterRestore {
 		h = sha256.New()
-		w = io.MultiWriter(tmp, h)
+		w = io.MultiWriter(w, h)
 	}
 	_, cerr := io.CopyBuffer(w, &progressReader{r: io.NewSectionReader(f, 0, f.Size()), onRead: onWrite}, buf)
+	if err := finish(); cerr == nil {
+		cerr = err
+	}
 	if err := tmp.Close(); cerr == nil {
 		cerr = err
 	}
@@ -733,21 +752,18 @@ func writeImageFile(opts RestoreOptions, dest string, f imagefs.FileReader, e im
 		return skip(false, err.Error())
 	}
 	applyImageOwnerMode(dest, e)
-	if afterData != nil {
-		afterData(dest)
-	}
+	// Streams and extended attributes first (writing a stream changes the
+	// modification time), then the times, then the attributes (a read-only
+	// file takes no more writes).
+	rs.Data(vol, dest, e)
 	if !opts.KeepNewTimes {
 		mt := time.Unix(res.ModTime, int64(res.ModNanos))
 		if err := os.Chtimes(dest, mt, mt); err != nil {
 			writeBackupLog(fmt.Sprintf("Time not set on %s: %v", dest, err))
 		}
 	}
-	if e.Created > 0 {
-		_ = applyCreationTime(dest, e.Created)
-	}
-	if opts.RestoreACLs {
-		applyFileAttributes(dest, e.Attrs)
-	}
+	rs.Created(dest, e)
+	// The attributes come last of all (see the end of restoreImageSnapshot).
 	if h != nil {
 		res.SHA256 = h.Sum(nil)
 	}
@@ -780,6 +796,39 @@ func restoreImageSymlink(opts RestoreOptions, dest string, e imagefs.Entry, vol 
 		return res
 	}
 	return res
+}
+
+// restoreImageNTFSLink recreates a symbolic link or junction of an NTFS
+// volume as a folder restore does (imagefs.Restorer.Link). Where links cannot
+// be made (no privilege, a Windows link restored on another system) it is
+// listed as skipped with the reason.
+func restoreImageNTFSLink(opts RestoreOptions, rs *imagefs.Restorer, dest string, e imagefs.Entry, vol string) pbscommon.PXARExtractedFile {
+	res := pbscommon.PXARExtractedFile{Path: dest, ArchivePath: vol + "/" + e.Path, Mode: os.ModeSymlink | 0o777,
+		ModTime: imagefs.UnixSeconds(e.MTime), ModNanos: filetimeNanos(e.MTime), LinkTarget: e.LinkTarget}
+	if reason, expected := rs.Link(dest, e, opts.Overwrite); reason != "" {
+		res.Skipped, res.Expected, res.SkipReason = true, expected, reason
+	}
+	return res
+}
+
+// imageMetaChoices is which details of an NTFS file the restore puts back,
+// each of the folder restore's choices on its own: permissions (ACLs),
+// owners, alternate data streams and extended attributes, attributes
+// (including compression and sparseness) and creation times.
+func (o RestoreOptions) imageMetaChoices() imagefs.MetaChoices {
+	m := o.fileMetaApplyOptions(true)
+	owners := m.ACLs // without the choices the owner goes with the permissions
+	if o.Choices != nil {
+		owners = !o.Choices.IgnoreOwnership
+	}
+	return imagefs.MetaChoices{
+		ACLs:    m.ACLs,
+		Owners:  owners,
+		Streams: m.Streams,
+		EAs:     m.Streams, // streams and extended attributes are one choice
+		Attrs:   m.Attrs,
+		Times:   !m.KeepNewTimes,
+	}
 }
 
 // filetimeNanos is the sub-second part of a FILETIME, in nanoseconds.

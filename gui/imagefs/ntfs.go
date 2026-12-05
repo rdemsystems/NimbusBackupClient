@@ -40,6 +40,15 @@ type Entry struct {
 	SecurityID uint32
 	Streams    []Stream
 	HasEAs     bool
+
+	// NTFS reparse points: ReparseTag is the tag of the file's reparse point
+	// (0 = none). For a symbolic link or a junction Reparse holds the whole
+	// reparse data (tag, length, names), Symlink is set and LinkTarget is the
+	// target as Windows prints it. Any other tag (OneDrive placeholders,
+	// deduplicated or system-compressed files) keeps its data outside the file
+	// itself, which a disk image restore cannot put back (NTFSSkipReason).
+	ReparseTag uint32
+	Reparse    []byte
 }
 
 // Stream is a named data stream of an NTFS file.
@@ -147,6 +156,9 @@ type record struct {
 	hasSize bool
 	streams []Stream
 	hasEAs  bool
+
+	reparseTag uint32
+	reparse    []byte // symbolic links and junctions only
 }
 
 type fileName struct {
@@ -269,6 +281,9 @@ func (v *NTFS) List(cancel func() bool, progress func(done, total int64)) ([]Ent
 		}
 		b.streams = mergeStreams(b.streams, e.streams)
 		b.hasEAs = b.hasEAs || e.hasEAs
+		if b.reparseTag == 0 {
+			b.reparseTag, b.reparse = e.reparseTag, e.reparse
+		}
 	}
 	return buildEntries(files), nil
 }
@@ -317,6 +332,16 @@ func buildEntries(files map[uint64]*record) []Entry {
 				SecurityID: f.secID, Streams: f.streams, HasEAs: f.hasEAs}
 			if !f.isDir {
 				e.Size = f.size
+			}
+			if f.reparseTag != 0 || f.attrs&attrReparsePoint != 0 {
+				e.ReparseTag = f.reparseTag
+				if e.ReparseTag == 0 {
+					e.ReparseTag = reparseTagUnknown
+				}
+				if lk, ok := ParseNTFSLink(f.reparse); ok {
+					e.Reparse, e.Symlink, e.LinkTarget = f.reparse, true, lk.Target()
+					e.Size = 0
+				}
 			}
 			entries = append(entries, e)
 		}
@@ -446,6 +471,13 @@ func parseRecord(b []byte, num uint64) (r record, ok bool) {
 			}
 		case attrEA:
 			r.hasEAs = true
+		case attrReparse: // $REPARSE_POINT: tag, data length, reserved, data
+			if len(content) >= 8 {
+				r.reparseTag = binary.LittleEndian.Uint32(content)
+				if n := 8 + int(binary.LittleEndian.Uint16(content[4:])); n <= len(content) && isLinkTag(r.reparseTag) {
+					r.reparse = append([]byte(nil), content[:n]...)
+				}
+			}
 		}
 		off += length
 	}

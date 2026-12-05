@@ -20,7 +20,8 @@ import (
 // cached by an older version are read again rather than loaded with the new
 // field empty (gob leaves fields it does not find at their zero value).
 // 2: Entry.HasEAs (NTFS extended attributes).
-const imageCacheSchema = 2
+// 3: Entry.ReparseTag and Entry.Reparse (NTFS symbolic links and junctions).
+const imageCacheSchema = 3
 
 type imageVolumesCache struct {
 	Schema int

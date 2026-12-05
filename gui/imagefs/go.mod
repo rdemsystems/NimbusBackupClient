@@ -4,6 +4,7 @@ go 1.25.0
 
 require (
 	github.com/masahiro331/go-xfs-filesystem v0.0.0-20260422061116-d21e5e4481bb
+	golang.org/x/sys v0.44.0
 	www.velocidex.com/golang/go-ntfs v0.2.1
 )
 

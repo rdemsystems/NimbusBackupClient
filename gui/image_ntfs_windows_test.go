@@ -15,25 +15,6 @@ import (
 	"pbscommon"
 )
 
-// Stream names from an image go into a path (dest:name): one that could
-// point elsewhere is refused.
-func TestValidStreamName(t *testing.T) {
-	for name, want := range map[string]bool{
-		"Zone.Identifier":     true,
-		"com.dropbox.attrs":   true,
-		"ünïcode stream":      true,
-		"":                    false,
-		`x\..\..\escaped.txt`: false,
-		"a/b":                 false,
-		"a:$DATA":             false,
-		"nul\x00byte":         false,
-	} {
-		if got := validStreamName(name); got != want {
-			t.Errorf("validStreamName(%q) = %v, want %v", name, got, want)
-		}
-	}
-}
-
 // Files and folders restored from an NTFS volume in a disk image get their
 // extended attributes and alternate data streams back, as a folder restore
 // does, and keep the image's modification time although writing a stream
@@ -77,6 +58,7 @@ func TestImageRestoreExtendedAttributes(t *testing.T) {
 	root := t.TempDir()
 	buf := make([]byte, 1<<20)
 	opts := RestoreOptions{}
+	rs := imagefs.NewRestorer(imagefs.AllMeta(), nil)
 	files, dirs, withStreams := 0, 0, 0
 	for _, e := range entries {
 		if !e.HasEAs && len(e.Streams) == 0 {
@@ -91,23 +73,14 @@ func TestImageRestoreExtendedAttributes(t *testing.T) {
 			if err := os.MkdirAll(dest, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := restoreImageEAs(vol, dest, e); err != nil {
-				t.Fatalf("%s: %v", e.Path, err)
-			}
+			rs.Data(vol, dest, e)
 			dirs++
 		} else {
 			fr, err := vol.Open(e)
 			if err != nil {
 				t.Fatal(err)
 			}
-			res := writeImageFile(opts, dest, fr, e, buf, nil, func(d string) {
-				if _, err := restoreImageStreams(vol, d, e, buf); err != nil {
-					t.Errorf("%s: streams: %v", e.Path, err)
-				}
-				if _, err := restoreImageEAs(vol, d, e); err != nil {
-					t.Errorf("%s: extended attributes: %v", e.Path, err)
-				}
-			})
+			res := writeImageFile(opts, rs, vol, dest, fr, e, buf, nil)
 			if res.Skipped {
 				t.Fatalf("%s: skipped: %s", e.Path, res.SkipReason)
 			}
@@ -144,6 +117,9 @@ func TestImageRestoreExtendedAttributes(t *testing.T) {
 	}
 	if files < 3 || dirs < 1 || withStreams < 1 {
 		t.Fatalf("fixture not covered: %d files, %d folders, %d with streams", files, dirs, withStreams)
+	}
+	if rs.StreamErrs > 0 || rs.EAErrs > 0 {
+		t.Errorf("%d stream and %d extended attribute failures", rs.StreamErrs, rs.EAErrs)
 	}
 	t.Logf("%d files and %d folders restored with their extended attributes (%d with streams)", files, dirs, withStreams)
 }
