@@ -23,6 +23,7 @@ For the command line, `salvanza-cli`, see [CLI.md](CLI.md). For restoring a whol
 15. [Background service, tray and closing the window](#15-background-service-tray-and-closing-the-window)
 16. [Compatibility with the official Proxmox client](#16-compatibility-with-the-official-proxmox-client)
 17. [Troubleshooting](#17-troubleshooting)
+18. [Manage a server](#18-manage-a-server)
 
 ## 1. What the GUI does
 
@@ -364,7 +365,7 @@ On Linux, **Restart as administrator** (`salvanza-gui-root`) runs the GUI as roo
 
 ## 3. The window
 
-The left sidebar has **Backup**, **Restore**, **Undelete** and **Roll back**, a thin divider, then **Reports**, **Message Log** and **View Full Logs**. **Preferences**, **Help** and **About** are at the bottom. The language picker (flag) is at the top right; 19 languages are available. Beside it, a small **A** and a large **A** choose the app's size: **Normal** (the large A, as the app has always looked, and where every user starts) or **Compact** (the small A: smaller text and less space around everything, closer to other desktop programs and handy on a small screen). Each user's choice is kept for them and used from the next start's first moment. Dates and numbers follow the app's language; with the app in English they follow the computer's regional format (Windows' Region settings; on Linux `LC_ALL`, `LC_TIME`, then `LANG`), so a British PC shows 23/10/2026, 14:05. The status bar at the bottom shows the version ("Version v..." for a release, "Development build ..." otherwise) and a **Known Limitations** link.
+The left sidebar has **Backup**, **Restore**, **Undelete**, **Roll back** and **Manage** ([section 18](#18-manage-a-server)), a thin divider, then **Reports**, **Message Log** and **View Full Logs**. **Preferences**, **Help** and **About** are at the bottom. The language picker (flag) is at the top right; 19 languages are available. Beside it, a small **A** and a large **A** choose the app's size: **Normal** (the large A, as the app has always looked, and where every user starts) or **Compact** (the small A: smaller text and less space around everything, closer to other desktop programs and handy on a small screen). Each user's choice is kept for them and used from the next start's first moment. Dates and numbers follow the app's language; with the app in English they follow the computer's regional format (Windows' Region settings; on Linux `LC_ALL`, `LC_TIME`, then `LANG`), so a British PC shows 23/10/2026, 14:05. The status bar at the bottom shows the version ("Version v..." for a release, "Development build ..." otherwise) and a **Known Limitations** link.
 
 The menu bar:
 
@@ -1362,3 +1363,24 @@ Add-MpPreference -ExclusionProcess "C:\Program Files\Salvanza\salvanza-cli.exe"
 ```
 
 or in Windows Security under Virus & threat protection > Manage settings > Exclusions > Add an exclusion > Process. Exclude the programs rather than the folders you back up: a backup with a snapshot reads the files through the Volume Shadow Copy, which a folder exclusion does not cover. Defender still checks the files in its scheduled scans and when other programs open them. Undo it with `Remove-MpPreference -ExclusionProcess` and the same path. Another virus scanner usually has a similar setting.
+
+## 18. Manage a server
+
+**Manage** in the sidebar does for a server what `salvanza-cli snapshot`, `group`, `prune`, `garbage-collect`, `change-owner`, `namespace`, `status` and `task` do ([command-line manual](CLI.md)), with the same calls. Choose the **Server** and the **Namespace** at the top: it opens on the default server and its own namespace, and any other namespace of the datastore can be shown. The line below names the datastore, the login, and the rights the login has in that namespace (Audit, Read, Backup, Prune, Modify, as the Proxmox Backup Server reports them). A button for something the login may not do is greyed out; its tooltip says why (for example "This login has no Modify right here", or "Only the owner of this group may remove its snapshots with this login").
+
+It has four tabs.
+
+**Backups.** The namespace's backup groups on the left, with their number of snapshots, last backup and comment. Choose one to see its snapshots on the right, newest first, with size, comment, a padlock when protected and a key when encrypted. For the group:
+
+* **Prune...** takes keep rules (keep last, hourly, daily, weekly, monthly, yearly). **Preview** asks the server for a dry run and lists every snapshot with keep or remove; **Remove N snapshot(s)** then asks once more, naming them. Protected snapshots are always kept. With no rule at all it refuses, as prune would remove everything.
+* **Move to namespace...** moves the group with its snapshots, merging into a group of the same name there if you tick it.
+* **Change owner...** gives the group to another user or API token, after asking.
+* **Remove group...** removes it with all its snapshots, after a red question that names the number and size of what goes. Protected snapshots stay, and so does the group then.
+
+For each snapshot: **Notes...** edits its notes (the first line is its comment); **Protect** and **Unprotect** guard it against prune and removal; **Remove...** removes it after asking (greyed out while it is protected). The arrow opens its files with sizes and encryption. A blob, such as the manifest `index.json.blob` or the log `client.log.blob`, can be shown (**View**) or saved to a file (**Save...**), decrypted with the server's key when it is encrypted. **Attach a log file...** stores a file with the snapshot as `client.log.blob` (replacing one already there), as `salvanza-cli snapshot upload-log` does, encrypted with the server's key when the snapshot is encrypted.
+
+**Namespaces.** Every namespace of the datastore. **Show backups** opens one on the Backups tab. **New namespace...** creates one inside the one you choose. **Move...** puts a namespace, with everything in it, below another one. **Remove...** removes an empty namespace; for one that holds backups tick **Also remove the backups in it and below it**, and the question names how many groups and snapshots go. Protected snapshots stay, and so do the namespaces that hold them.
+
+**Datastore.** Its size, use and free space, and **Start garbage collection...**, which frees the space of data no snapshot uses any more (after snapshots were removed or pruned). It removes no snapshot. Its log is shown as it runs.
+
+**Tasks.** The login's server tasks on the datastore: the running ones, or with **Also tasks that have ended** the others too. **Log** follows a task's log while it runs; **Stop task** asks the server to stop a running one. Moving a group or a namespace and garbage collection open their task's log by themselves; closing it leaves the task running.
