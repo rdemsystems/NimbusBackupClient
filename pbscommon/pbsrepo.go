@@ -132,7 +132,12 @@ func ParseRepoURL(repoURL string) (authID, host, port, datastore string, err err
 // matching the resolve_repository flow in the Rust proxmox-backup-client.
 func ApplyPBSEnvVars(baseURL, authID, secret, datastore, certFingerprint *string) {
 	repoUsed := false
-	if repo := os.Getenv("PBS_REPOSITORY"); repo != "" {
+	repo := os.Getenv("PBS_REPOSITORY")
+	if repo == "" {
+		// The systemd credential, as the official client (pbsenv_secrets.go).
+		repo, _, _ = Credential(CredRepository)
+	}
+	if repo != "" {
 		a, h, p, d, err := ParseRepoURL(repo)
 		if err != nil {
 			fmt.Printf("Warning: ignoring PBS_REPOSITORY: %v\n", err)
@@ -163,10 +168,18 @@ func ApplyPBSEnvVars(baseURL, authID, secret, datastore, certFingerprint *string
 		}
 	}
 
-	if pw := os.Getenv("PBS_PASSWORD"); pw != "" {
+	// PBS_PASSWORD also as PBS_PASSWORD_FD, _FILE or _CMD, or the
+	// proxmox-backup-client.password credential (pbsenv_secrets.go).
+	if pw, _, err := SecretFromEnv("PBS_PASSWORD", CredPassword); err != nil {
+		fmt.Fprintf(os.Stderr, "Warning: ignoring PBS_PASSWORD: %v\n", err)
+	} else if pw != "" {
 		*secret = pw
 	}
-	if fp := os.Getenv("PBS_FINGERPRINT"); fp != "" {
+	fp := os.Getenv("PBS_FINGERPRINT")
+	if fp == "" {
+		fp, _, _ = Credential(CredFingerprint)
+	}
+	if fp != "" {
 		*certFingerprint = fp
 	}
 }

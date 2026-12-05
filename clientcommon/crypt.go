@@ -2,7 +2,6 @@ package clientcommon
 
 import (
 	"fmt"
-	"os"
 
 	"pbscommon"
 )
@@ -54,9 +53,38 @@ func LoadCryptConfig(keyPath, passphrase string) (*pbscommon.CryptConfig, error)
 	if err != nil {
 		return nil, fmt.Errorf("reading key file %s: %w", keyPath, err)
 	}
+	return UnlockKey(keyCfg, keyPath, passphrase)
+}
 
+// LoadCryptConfigFD is LoadCryptConfig with the key read from an open file
+// descriptor (-keyfd, the official client's --keyfd); fd < 0 means none.
+func LoadCryptConfigFD(fd int, passphrase string) (*pbscommon.CryptConfig, error) {
+	if fd < 0 {
+		return nil, nil
+	}
+	raw, err := pbscommon.ReadFD(fd)
+	if err != nil {
+		return nil, fmt.Errorf("reading the key from file descriptor %d: %w", fd, err)
+	}
+	keyCfg, err := pbscommon.ParseKeyConfig(raw)
+	if err != nil {
+		return nil, fmt.Errorf("the key from file descriptor %d: %w", fd, err)
+	}
+	return UnlockKey(keyCfg, fmt.Sprintf("file descriptor %d", fd), passphrase)
+}
+
+// UnlockKey unwraps a key: no passphrase for a --kdf none key; otherwise
+// passphrase, PBS_ENCRYPTION_PASSWORD (in any of its forms) or a question on
+// the console. source names the key in messages.
+func UnlockKey(keyCfg *pbscommon.KeyConfig, source, passphrase string) (*pbscommon.CryptConfig, error) {
+	var err error
+	keyPath := source
 	if passphrase == "" && keyCfg.KDF != nil {
-		passphrase = os.Getenv("PBS_ENCRYPTION_PASSWORD")
+		// Also PBS_ENCRYPTION_PASSWORD_FD, _FILE or _CMD, or the systemd
+		// credential, as the official client.
+		if passphrase, _, err = pbscommon.EncryptionPassword(); err != nil {
+			return nil, err
+		}
 	}
 	if passphrase == "" && keyCfg.KDF != nil {
 		passphrase, err = PromptPassword(fmt.Sprintf("Passphrase for %s: ", keyPath))

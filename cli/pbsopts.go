@@ -39,6 +39,7 @@ type pbsOpts struct {
 	namespace   string
 
 	keyFile       string
+	keyFD         int
 	keyPassphrase string
 	cryptMode     string
 	outputFormat  string
@@ -75,7 +76,8 @@ func (o *pbsOpts) register(fs *flag.FlagSet, withKey, withOutput bool) {
 	fs.BoolVar(&o.verbose, "verbose", false, "Show the protocol's progress lines on standard error")
 	if withKey {
 		fs.StringVar(&o.keyFile, "keyfile", "", "Encryption key file (as proxmox-backup-client key create writes it), for an encrypted snapshot")
-		fs.StringVar(&o.keyPassphrase, "keyfile-passphrase", "", "Passphrase of a protected -keyfile (PBS_ENCRYPTION_PASSWORD; asked for when left out)")
+		fs.IntVar(&o.keyFD, "keyfd", -1, "Read the encryption key from this open file descriptor instead of a -keyfile")
+		fs.StringVar(&o.keyPassphrase, "keyfile-passphrase", "", "Passphrase of a protected key (better PBS_ENCRYPTION_PASSWORD or its _FD, _FILE and _CMD forms; asked for when left out)")
 		fs.StringVar(&o.cryptMode, "crypt-mode", "", "encrypt, sign-only or none: none ignores the key; encrypt and sign-only need one (default: encrypt when a key is given)")
 	}
 	if withOutput {
@@ -116,7 +118,7 @@ func (o *pbsOpts) resolve() error {
 		o.fingerprint = envFP
 	}
 	if !o.nsGiven {
-		o.namespace = os.Getenv("PBS_NAMESPACE")
+		o.namespace = pbscommon.NamespaceFromEnv()
 	}
 	o.namespace = strings.Trim(o.namespace, "/")
 	if o.username != "" {
@@ -137,6 +139,9 @@ func (o *pbsOpts) resolve() error {
 		case "", pbscommon.CryptModeNone, pbscommon.CryptModeEncrypt, pbscommon.CryptModeSignOnly:
 		default:
 			return fmt.Errorf("-crypt-mode is %q: use encrypt, sign-only or none", o.cryptMode)
+		}
+		if o.keyFile != "" && o.keyFD >= 0 {
+			return errors.New("-keyfile and -keyfd both given: use one")
 		}
 	}
 	var missing []string
@@ -272,6 +277,13 @@ func (o *pbsOpts) keyConfig() (cfg *pbscommon.KeyConfig, source string, err erro
 	case o.keyFile != "":
 		cfg, err = pbscommon.LoadKeyConfig(o.keyFile)
 		return cfg, o.keyFile, err
+	case o.keyFD >= 0:
+		raw, err := pbscommon.ReadFD(o.keyFD)
+		if err != nil {
+			return nil, "", fmt.Errorf("reading the key from file descriptor %d: %w", o.keyFD, err)
+		}
+		cfg, err := pbscommon.ParseKeyConfig(raw)
+		return cfg, fmt.Sprintf("file descriptor %d", o.keyFD), err
 	}
 	return nil, "", nil
 }
@@ -279,7 +291,9 @@ func (o *pbsOpts) keyConfig() (cfg *pbscommon.KeyConfig, source string, err erro
 // encryptionPassword is the passphrase of a protected key: PBS_ENCRYPTION_PASSWORD
 // (and its other forms), or asked for on the terminal.
 func encryptionPassword(source string) (string, error) {
-	if pw := os.Getenv("PBS_ENCRYPTION_PASSWORD"); pw != "" {
+	if pw, ok, err := pbscommon.EncryptionPassword(); err != nil {
+		return "", err
+	} else if ok {
 		return pw, nil
 	}
 	pw, err := promptSecret(fmt.Sprintf("Passphrase for the key %s: ", source))

@@ -448,6 +448,9 @@ func Main() {
 	insecure := cfg.CertFingerprint != ""
 
 	crypt, err := clientcommon.LoadCryptConfig(cfg.KeyFile, cfg.KeyFilePassphrase)
+	if err == nil && cfg.KeyFile == "" && cfg.KeyFD != nil {
+		crypt, err = clientcommon.LoadCryptConfigFD(*cfg.KeyFD, cfg.KeyFilePassphrase)
+	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)

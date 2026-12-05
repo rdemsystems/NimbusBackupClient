@@ -222,6 +222,7 @@ func Main() {
 	// variables before Parse() runs, so an explicit CLI flag still wins over an
 	// env var, which still wins over the built-in default.
 	pbscommon.ApplyPBSEnvVars(baseURLFlag, authIDFlag, secretFlag, datastoreFlag, certFingerprintFlag)
+	*namespaceFlag = pbscommon.NamespaceFromEnv()
 	flag.Parse()
 	if *helpFlag {
 		flag.PrintDefaults()
@@ -230,11 +231,13 @@ func Main() {
 	// The secrets can come from the environment (the official client's names),
 	// so a caller such as the bare-metal restore wizard need not put them on
 	// the command line, where ps shows them to everyone on the system.
+	// PBS_PASSWORD (read above, also in its _FD, _FILE and _CMD forms)
+	// serves a username too.
 	if *usernameFlag != "" && *passwordFlag == "" {
-		*passwordFlag = os.Getenv("PBS_PASSWORD")
+		*passwordFlag = *secretFlag
 	}
 	if *keyFilePassphraseFlag == "" {
-		*keyFilePassphraseFlag = os.Getenv("PBS_ENCRYPTION_PASSWORD")
+		*keyFilePassphraseFlag, _, _ = pbscommon.EncryptionPassword()
 	}
 
 	// An encrypted .fidx only yields plaintext through NewFIDXServer's
