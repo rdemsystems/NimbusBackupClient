@@ -1811,7 +1811,7 @@ type pendingHardlink struct {
 // is not part of the restore (not selected, or not restored) is not made and
 // counts as failed: the official client stops the restore with an error
 // there; this one reports it and goes on with the rest.
-func (pr *PXARReader) makeHardlinks(links []pendingHardlink,extracted []PXARExtractedFile, overwrite bool) []PXARExtractedFile {
+func (pr *PXARReader) makeHardlinks(links []pendingHardlink, extracted []PXARExtractedFile, overwrite bool) []PXARExtractedFile {
 	if len(links) == 0 {
 		return extracted
 	}
