@@ -2822,6 +2822,11 @@ function App() {
               onPassphraseChange={(v) => setServerFormData(f => ({...f, encryption_key_passphrase: v}))}
               clearStored={!!serverFormData.clear_encryption_key_passphrase}
               onClearStoredChange={(v) => setServerFormData(f => ({...f, clear_encryption_key_passphrase: v}))}
+              cryptMode={serverFormData.crypt_mode || ''}
+              onCryptModeChange={(v) => setServerFormData(f => ({...f, crypt_mode: v}))}
+              masterPubkeyFile={serverFormData.master_pubkey_file || ''}
+              onMasterPubkeyFileChange={(v) => setServerFormData(f => ({...f, master_pubkey_file: v}))}
+              serverId={editingServer ? serverFormData.id : ''}
             />
             {/* Compress encrypted backups (gui/compress_encrypted.go): only
                 means anything with a key. Unset is on; once touched the form

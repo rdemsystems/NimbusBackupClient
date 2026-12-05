@@ -81,6 +81,10 @@ type Config struct {
 	// had when this version first read them has been given its start value
 	// (decideCompressEncrypted), so that is done once.
 	CompressEncryptedDecided bool `json:"compress_encrypted_decided,omitempty"`
+	// CryptMode and MasterPubkeyFile: see the same fields on PBSServer
+	// (master_key.go). Here for the Config one operation runs on.
+	CryptMode        string `json:"crypt_mode,omitempty"`
+	MasterPubkeyFile string `json:"master_pubkey_file,omitempty"`
 	// Crypt is EncryptionKeyFile after it has been read and unlocked, held
 	// runtime-only so the unlocked key never lands in config.json.
 	Crypt *pbscommon.CryptConfig `json:"-"`
@@ -684,6 +688,8 @@ func (c *Config) EffectivePBS() *Config {
 	cp.EncryptionKeyFile = pbs.EncryptionKeyFile
 	cp.EncryptionKeyPassphrase = pbs.EncryptionKeyPassphrase
 	cp.CompressEncrypted = pbs.CompressEncrypted
+	cp.CryptMode = pbs.CryptMode
+	cp.MasterPubkeyFile = pbs.MasterPubkeyFile
 	cp.Datastore = pbs.Datastore
 	cp.Namespace = pbs.Namespace
 	return &cp
