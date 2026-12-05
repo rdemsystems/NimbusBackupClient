@@ -2,8 +2,10 @@ package pbscommon
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"net/http"
 	"net/url"
@@ -90,6 +92,46 @@ func (pbs *PBSClient) APIRequestBody(method, path string, params url.Values, con
 		return json.RawMessage("null"), nil
 	}
 	return r.Data, nil
+}
+
+// APIDownload is a GET of the REST API that answers with a file rather than
+// JSON (admin/datastore/{store}/download): its bytes as they are.
+func (pbs *PBSClient) APIDownload(path string, params url.Values) ([]byte, error) {
+	client := &http.Client{
+		Timeout:   10 * time.Minute,
+		Transport: &http.Transport{TLSClientConfig: pbs.buildTLSConfig()},
+	}
+	full := strings.TrimRight(pbs.BaseURL, "/") + "/api2/json/" + strings.TrimLeft(path, "/")
+	if q := params.Encode(); q != "" {
+		full += "?" + q
+	}
+	resp, err := pbs.doREST(client, func() (*http.Request, error) {
+		return http.NewRequest(http.MethodGet, full, nil)
+	})
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, MaxBlobSize+EncryptedDataBlobHeaderSize))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, apiError(resp.StatusCode, raw)
+	}
+	return raw, nil
+}
+
+// EncodeBlob frames data as a PBS DataBlob for an upload outside a backup
+// session (a client log): encrypted with crypt when given, plain otherwise.
+func EncodeBlob(data []byte, crypt *CryptConfig) ([]byte, error) {
+	if crypt != nil {
+		return crypt.EncodeEncrypted(data)
+	}
+	out := make([]byte, 0, DataBlobHeaderSize+len(data))
+	out = append(out, blobUncompressedMagic...)
+	out = binary.LittleEndian.AppendUint32(out, crc32.ChecksumIEEE(data))
+	return append(out, data...), nil
 }
 
 // APIError is PBS refusing a REST call: the HTTP status and PBS's message.

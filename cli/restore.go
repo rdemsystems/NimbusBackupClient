@@ -114,6 +114,12 @@ func runRestore(o *pbsOpts, r restoreOptions, snapArg, archiveArg, target string
 	}
 	name, payloadName, err := serverArchiveName(archiveArg, &m)
 	if err != nil {
+		// A blob that is in the snapshot but not in its manifest: the
+		// client log upload-log attaches (client.log.blob), which the
+		// official client cannot restore. It comes through the REST API.
+		if data, ok := blobOutsideManifest(o, c, ref, archiveArg, crypt); ok {
+			return writeData(target, data, toStdout)
+		}
 		return err
 	}
 	if crypt != nil {
@@ -156,6 +162,29 @@ func runRestore(o *pbsOpts, r restoreOptions, snapArg, archiveArg, target string
 		return err
 	}
 	return extractPxar(o, rc, &m, r, name, payloadName, target)
+}
+
+// blobOutsideManifest fetches a blob of the snapshot that its manifest does
+// not list (client.log.blob), decrypted with crypt when it is encrypted.
+func blobOutsideManifest(o *pbsOpts, c *pbscommon.PBSClient, ref snapshotRef, arg string, crypt *pbscommon.CryptConfig) ([]byte, bool) {
+	name := arg
+	if !strings.HasSuffix(name, ".blob") {
+		if strings.Contains(name, ".didx") || strings.Contains(name, ".fidx") {
+			return nil, false
+		}
+		name += ".blob"
+	}
+	p := snapshotParams(o, ref)
+	p.Set("file-name", name)
+	raw, err := c.APIDownload(datastorePath(o, "download"), p)
+	if err != nil {
+		return nil, false
+	}
+	data, err := pbscommon.DecodeEncryptedBlob(raw, crypt, nil)
+	if err != nil {
+		return nil, false
+	}
+	return data, true
 }
 
 // checkManifestKey refuses a key that is not the one the snapshot was
