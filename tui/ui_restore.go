@@ -95,7 +95,6 @@ func (a *App) buildRestore() tview.Primitive {
 	r.dest = tview.NewInputField().SetLabel("Restore into ").SetFieldWidth(60)
 	r.overwrite = tview.NewCheckbox().SetLabel("Overwrite files that exist ")
 	r.destForm = styleForm(tview.NewForm()).AddFormItem(r.dest).AddFormItem(r.overwrite)
-	r.addOwnerFields() // ui_restore_owner.go
 	r.destForm.AddButton("Restore", r.start).AddButton("Back", func() { r.show(2) })
 	r.destForm.SetTitle(" Where to put the files ")
 	r.destForm.SetInputCapture(func(ev *tcell.EventKey) *tcell.EventKey {
@@ -120,6 +119,7 @@ func (a *App) buildRestore() tview.Primitive {
 	r.pages.AddPage("2", step3, true, false)
 	r.pages.AddPage("3", r.destForm, true, false)
 	r.pages.AddPage("4", r.progress, true, false)
+	r.addOwnerFields() // the Owners button and form, ui_restore_owner.go
 	r.root = tview.NewFlex().SetDirection(tview.FlexRow).AddItem(r.steps, 1, 0, false).AddItem(r.pages, 0, 1, true)
 
 	// Esc: one step back (the screen's own keys come first)
