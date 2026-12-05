@@ -52,9 +52,10 @@ Where to get it:
 |---|---|
 | The Windows installer (MSI) | Installed with the app and the service, as `C:\Program Files\Salvanza\salvanza-cli.exe`. The installer adds that folder to the system `PATH`, so `salvanza-cli` runs from any new terminal. Every brand's installer installs the same `salvanza-cli` |
 | The Linux packages (`.deb`, `.rpm`, Arch; package `salvanza`) | `/usr/bin/salvanza-cli`, next to the app |
-| Neither | The per-platform `salvanza-cli` archives on the [releases page](https://github.com/salvanza/salvanza_client/releases): Windows, Linux, macOS, FreeBSD, OpenBSD, NetBSD and Solaris. It is a static build and needs no installation. On macOS, the BSDs and Solaris it is the whole client: there is no app and no background service, and the system's own scheduler runs it ([section 10](#macos-launchd)) |
+| The macOS service archive (`salvanza-service-<version>-macos-arm64.tar.gz` or `-macos-x64.tar.gz`) | `/usr/local/bin/salvanza-cli`, next to the background service ([section 10](#macos-the-background-service)) |
+| Neither | The per-platform `salvanza-cli` archives on the [releases page](https://github.com/salvanza/salvanza_client/releases): Windows, Linux, macOS, FreeBSD, OpenBSD, NetBSD and Solaris. It is a static build and needs no installation. On the BSDs and Solaris it is the whole client: there is no app and no background service, and the system's own scheduler runs it ([section 10](#freebsd-openbsd-netbsd-and-solaris-cron)). On macOS there is no app either, but there is the background service, set up with the text window ([section 10](#macos-the-background-service)); a launchd job running `salvanza-cli` also works ([section 10](#macos-launchd)) |
 
-These tools only back up: none of them restores a folder backup. Restore one with the GUI, or with the official `proxmox-backup-client` ([section 11](#11-compatibility-with-the-official-proxmox-client)). Two of the GUI's restores, Undelete and Roll back, can also be run from the command line, for a Backup Set defined in the GUI, by the GUI's own programs (on Windows its service program, `salvanza-svc.exe`), which come with the GUI's installer or Linux package: see [GUI.md, Undelete and Roll back from the command line](GUI.md#undelete-and-roll-back-from-the-command-line). The service program's other options (install, start, stop) are in [GUI.md](GUI.md#the-service-program-from-the-command-line) too.
+These tools only back up: none of them restores a folder backup. Restore one with the GUI, with the text window (`salvanza-cli tui`, [TUI.md](TUI.md#5-restore); the way to restore on macOS), or with the official `proxmox-backup-client` ([section 11](#11-compatibility-with-the-official-proxmox-client)). Two of the GUI's restores, Undelete and Roll back, can also be run from the command line, for a Backup Set defined in the GUI, by the GUI's own programs (on Windows its service program, `salvanza-svc.exe`), which come with the GUI's installer or Linux package: see [GUI.md, Undelete and Roll back from the command line](GUI.md#undelete-and-roll-back-from-the-command-line). The service program's other options (install, start, stop) are in [GUI.md](GUI.md#the-service-program-from-the-command-line) too.
 
 Run the backup commands as administrator (Windows) for VSS, or as root (Linux) for snapshots and disk access. `backup-folder` and `backup-disk` also print their version with `-version`.
 
@@ -447,9 +448,55 @@ A task made for an earlier version that runs `proxmoxbackup-directory.exe` from 
 
 `/etc/pbs/home.json` sets `"change-detection-mode": "metadata"`; the Sunday line overrides it with a flag. `/usr/bin` is where the `.deb`, `.rpm` and Arch packages put `salvanza-cli`; use your own path for the archive download. A cron line that runs `/usr/bin/proxmoxbackup-directory` keeps working through the package's link. A systemd timer works equally well.
 
+### macOS: the background service
+
+On macOS the background service runs Backup Sets on their timetables, as it does on Windows and Linux, and the text window (`salvanza-cli tui`, [TUI.md](TUI.md)) sets it up: servers, Backup Sets, restores, Undelete and Roll back. There is no desktop app for macOS. The service is a launchd daemon run as root, `net.salvanza.service`, which starts with the Mac.
+
+1. Download `salvanza-service-<version>-macos-arm64.tar.gz` (Apple silicon) or `-macos-x64.tar.gz` (Intel) from the [releases page](https://github.com/salvanza/salvanza_client/releases), check it against `SHA256SUMS.txt` (`shasum -a 256 <file>`), then unpack it and install it, in Terminal:
+   ```sh
+   tar xzf salvanza-service-<version>-macos-arm64.tar.gz
+   cd salvanza-service-<version>-macos-arm64
+   sudo sh install.sh
+   ```
+   `install.sh` puts the service program in `/usr/local/libexec/salvanza/salvanza-svc` and `salvanza-cli` in `/usr/local/bin`, removes the quarantine mark a web browser puts on a download (the programs are not signed by a developer Apple knows), has the service write its launchd job, `/Library/LaunchDaemons/net.salvanza.service.plist`, and loads it. Run it again to update: it stops the service, replaces the programs and starts it again.
+2. Set the service up as an administrator of the Mac, with `sudo` (the service's token is root's alone, as on Linux):
+   ```sh
+   sudo salvanza-cli tui
+   ```
+   Add the Proxmox Backup Server (screen 5), then the Backup Sets (screen 2). From then on the service runs them on their timetables, whether anyone is signed in or not.
+
+| What | Where |
+|---|---|
+| Settings, Backup Sets, encryption keys | `/Library/Application Support/Salvanza` (root's alone) |
+| Logs (the service's, and each run's) | `/Library/Logs/Salvanza`; the text window's screen 8 shows them. `net.salvanza.service.err.log` there is launchd's file of the service's standard error: a few lines when it starts, one per run, and what goes wrong before its own logs are open |
+| The job | `/Library/LaunchDaemons/net.salvanza.service.plist`: started at boot, started again a minute after it stops with an error, given 90 seconds to finish when it is stopped |
+
+Stop it, and start it again (a running backup is given 90 seconds to stop):
+
+```sh
+sudo /usr/local/libexec/salvanza/salvanza-svc -service stop
+sudo /usr/local/libexec/salvanza/salvanza-svc -service start
+sudo launchctl print system/net.salvanza.service    # state = running, and its pid
+```
+
+These unload and load the job, and the stop waits until the service has ended. `sudo launchctl bootout system/net.salvanza.service` stops it too, but returns before the service has ended, so a `launchctl bootstrap` straight after it can fail with "Input/output error": wait until `launchctl print` no longer finds the job. A stopped service starts again when the Mac starts.
+
+`sudo sh install.sh remove` stops the service, removes the job and both programs, and keeps the settings, Backup Sets and keys (delete `/Library/Application Support/Salvanza` and `/Library/Logs/Salvanza` yourself to remove those). The service program also has the usual `-service install`, `uninstall`, `start` and `stop` ([GUI.md](GUI.md#the-service-program-from-the-command-line)), and `-list-sets`, `-undelete` and `-rollback` (`sudo /usr/local/libexec/salvanza/salvanza-svc -list-sets`).
+
+Sleep and waking:
+
+* While a backup runs the Mac does not go to sleep: the service holds a power assertion through `caffeinate` (idle sleep, disk sleep, and system sleep while on mains power). On battery, closing a laptop's lid still puts it to sleep, and the backup carries on when it wakes.
+* A Backup Set whose schedule wakes the computer has macOS wake a sleeping Mac two minutes before the run (`pmset schedule wake`, shown by `pmset -g sched` as `by 'Salvanza'`). The service cancels its own wake events when they are no longer wanted and never touches other programs'. A Mac that is shut down is not started, and a laptop with its lid closed and no external display may only wake briefly and sleep again, above all on battery: for backups at night, leave it on mains power, lid open or with a display attached.
+* "When someone signs in" takes the person at the screen (the owner of the console); "idle" takes the time since the last keyboard, mouse or trackpad use. Signing in over SSH counts as neither.
+* What the computer does after a backup: Sleep puts the Mac to sleep (`pmset sleepnow`), and a wake set for the next run still wakes it; Shut down turns it off (`shutdown -h now`). macOS has no separate Hibernate: a sleeping Mac writes its memory to disk when its own `hibernatemode` setting says so, and the text window says Hibernate is not available.
+
+Full Disk Access: macOS keeps some folders (Mail, Messages, Safari, other users' Desktop and Documents) closed even to root unless the program has Full Disk Access. If a run reports files it could not read there, add `/usr/local/libexec/salvanza/salvanza-svc` in System Settings > Privacy & Security > Full Disk Access (press Cmd+Shift+G in the file dialog to type the path), then stop and start the service.
+
+Restores on the Mac are made with the text window's Restore screen, which restores as root, so owners and permissions come back, and with Undelete and Roll back, which run in the service program and so also put back what a macOS backup records beside the files. macOS keeps no snapshot of the files during a backup, so a file being written during the run is read as it is.
+
 ### macOS: launchd
 
-macOS has no Salvanza app or background service, so a backup on a timetable is a launchd job that runs `salvanza-cli` as root.
+Without the background service, a backup on a timetable is a launchd job that runs `salvanza-cli` as root.
 
 1. Download `salvanza-cli-<version>-macos-arm64.tar.gz` (Apple silicon) or `-macos-x64.tar.gz` (Intel) from the [releases page](https://github.com/salvanza/salvanza_client/releases), check it against `SHA256SUMS.txt` (`shasum -a 256 <file>`), then unpack it into a folder of its own, because the archive has the program and the manuals at its top level, and install the program:
    ```sh
