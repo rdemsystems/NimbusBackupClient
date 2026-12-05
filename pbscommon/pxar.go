@@ -594,6 +594,11 @@ type PXARArchive struct {
 	Reuse         *PayloadReuse
 	payloadBuffer bytes.Buffer
 	payloadPos    uint64
+
+	// hardlinks holds, on Linux, the first archived name of each file with
+	// more than one name, so that its other names become HARDLINK records
+	// (pxar_write_links.go), as the official client writes them.
+	hardlinks map[devIno]hardlinkTarget
 }
 
 // PayloadPos returns how many bytes have been written to the payload stream.
@@ -854,7 +859,8 @@ type CatalogFile struct {
 	MTime uint64
 	Size  uint64
 	// Kind is the catalog entry type byte; zero means a regular file ('f').
-	// 'l' is a symbolic link, which the catalog records by name only.
+	// 'l' (symbolic link), 'h' (hard link), 'b', 'c' (devices), 'p' (FIFO)
+	// and 's' (socket) are recorded by name only.
 	Kind byte
 }
 
@@ -991,6 +997,9 @@ func (a *PXARArchive) startPrefetch(dirPath string, files []os.DirEntry) *prefet
 		}
 		if a.reuseCandidate(fullPath, info) {
 			continue // unchanged: will be reused, not read
+		}
+		if _, multi := hardlinkKey(info); multi {
+			continue // may be another name of a file already archived (a HARDLINK, not read)
 		}
 		entries[fullPath] = &prefetchEntry{path: fullPath, done: make(chan struct{})}
 		paths = append(paths, fullPath)
@@ -1335,8 +1344,10 @@ func (a *PXARArchive) WriteDir(path string, dirname string, toplevel bool) (Cata
 	}
 
 	for _, f := range catalog_files {
-		if f.Kind == 'l' {
-			tabledata = append(tabledata, 'l')
+		if f.Kind != 0 && f.Kind != 'f' {
+			// Symbolic link, hard link, device, FIFO or socket: recorded by
+			// name only (pbs-datastore catalog.rs).
+			tabledata = append(tabledata, f.Kind)
 			tabledata = append_u64_7bit(tabledata, uint64(len(f.Name)))
 			tabledata = append(tabledata, []byte(f.Name)...)
 			continue
@@ -1509,7 +1520,7 @@ func linkKind(fi os.FileInfo) string {
 
 // On pxar first item and consquently entry point must always be WriteDir , because toplevel is always a directory
 // So backing up single file is not possible
-func (a *PXARArchive) WriteFile(path string, basename string, prefetched *prefetchEntry) (CatalogFile, error) {
+func (a *PXARArchive) WriteFile(path string, basename string, prefetched *prefetchEntry) (cf CatalogFile, err error) {
 	if a.OnFile != nil {
 		a.OnFile(path)
 	}
@@ -1555,6 +1566,24 @@ func (a *PXARArchive) WriteFile(path string, basename string, prefetched *prefet
 		a.SkippedFiles = append(a.SkippedFiles,
 			fmt.Sprintf("%s (skipped, holds no file data): %s", kind, path))
 		return CatalogFile{}, nil
+	}
+
+	// A further name of a file already in the archive is a HARDLINK record;
+	// the first name archived is remembered for the others (create.rs keys
+	// them by device and inode, for files with more than one link).
+	if key, multi := hardlinkKey(fileInfo); multi {
+		if t, seen := a.hardlinks[key]; seen {
+			return a.writeHardlink(basename, t)
+		}
+		start := a.pos + uint64(a.buffer.Len())
+		defer func() {
+			if err == nil && cf.Name != "" && cf.Kind == 0 && a.pos > start {
+				if a.hardlinks == nil {
+					a.hardlinks = make(map[devIno]hardlinkTarget)
+				}
+				a.hardlinks[key] = hardlinkTarget{path: a.archivePath(path), offset: start}
+			}
+		}()
 	}
 
 	// The file's extended attributes, ACL, capabilities, flags and project

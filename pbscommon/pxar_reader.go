@@ -355,6 +355,11 @@ type PXARTreeEntry struct {
 	// Meta is the entry's flags and metadata records (extended attributes,
 	// POSIX ACL, file capabilities, quota project id); nil when it has none.
 	Meta *EntryMeta
+	// IsHardlink marks a further name of a file recorded earlier in the
+	// archive (a HARDLINK record); HardlinkTarget is that file's archive
+	// path. Such an entry has no ENTRY, metadata or payload of its own.
+	IsHardlink     bool
+	HardlinkTarget string
 }
 
 // PXARExtractedFile represents an extracted file (or directory) with metadata.
@@ -417,6 +422,9 @@ type PXARExtractedFile struct {
 	Meta      *EntryMeta
 	MetaOpts  EntryMetaOptions
 	MetaNotes []string
+	// HardlinkTo is, for a hard link the restore made, the restored path of
+	// the file it is another name of.
+	HardlinkTo string
 }
 
 // NewPXARReader creates a new PXAR reader from an in-memory byte slice. Kept for
@@ -864,6 +872,32 @@ walkLoop:
 					return fmt.Errorf("%s: %w", joinArchivePath(currentPath, pendingName), err)
 				}
 			}
+
+		case PXAR_HARDLINK:
+			// FILENAME then HARDLINK, no ENTRY: the distance back to the
+			// first name's FILENAME and that name's archive path (pxar
+			// src/decoder/mod.rs, read_hardlink).
+			if contentSize <= 8 || contentSize > 8+4096+1 {
+				return fmt.Errorf("pxar hard link record of %d bytes at offset %d", contentSize, pr.offset)
+			}
+			pr.skip(16)
+			data, err := pr.read(contentSize)
+			if err != nil {
+				return fmt.Errorf("read hard link: %w", err)
+			}
+			weight := pr.offset - lastEmit
+			lastEmit = pr.offset
+			if err := cb(PXARTreeEntry{
+				Path:           joinArchivePath(currentPath, pendingName),
+				IsHardlink:     true,
+				HardlinkTarget: string(bytes.TrimRight(data[8:], "\x00")),
+				Weight:         weight,
+			}, nil); err != nil {
+				return err
+			}
+			pendingName = ""
+			hasPendingFile = false
+			pendingMeta = nil
 
 		case PXAR_GOODBYE:
 			if err := flushDir(); err != nil {
@@ -1326,7 +1360,7 @@ func (pr *PXARReader) ReadVirtualFile(name string) ([]byte, error) {
 	var found []byte
 	stopErr := errors.New("pxar: virtual file found")
 	err := pr.walk(func(e PXARTreeEntry, payload *io.SectionReader) error {
-		if e.IsDir || e.IsSymlink {
+		if e.IsDir || e.IsSymlink || payload == nil {
 			return nil
 		}
 		// Root-level files have no slash in their archive path.
@@ -1408,6 +1442,7 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 	}
 	includes := NormalizeIncludes(includePaths)
 	extracted := make([]PXARExtractedFile, 0, 64)
+	var links []pendingLink // hard links, made once every file is written
 
 	extractEntry := func(e PXARTreeEntry, payload *io.SectionReader) error {
 		if !pathMatches(e.Path, includes) {
@@ -1438,6 +1473,10 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 				Path: fullPath, IsDir: e.IsDir,
 				Skipped: true, SkipReason: "refused: path runs through a symlink restored from the archive",
 			})
+			return nil
+		}
+		if e.IsHardlink {
+			links = append(links, pendingLink{e: e, fullPath: fullPath})
 			return nil
 		}
 		if e.IsSymlink {
@@ -1601,12 +1640,77 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 	top := pr.noteTopFolder(rewriter, includes, overwrite)
 	err := pr.walkIncludes(cb, includes, func() {
 		extracted = extracted[:0]
+		links = nil
 		pr.doneBytes.Store(0)
 	})
 	if err == nil {
+		extracted = pr.makeHardlinks(links, extracted, overwrite)
 		extracted = top.append(pr, extracted)
 	}
 	return extracted, err
+}
+
+// pendingLink is a hard link found by the walk, made after the files.
+type pendingLink struct {
+	e        PXARTreeEntry
+	fullPath string
+}
+
+// makeHardlinks makes the restore's hard links once every file is written,
+// each to the restored file it is another name of (official: extract.rs
+// extract_hardlink, linkat to the target's restored path). A link whose file
+// is not part of the restore (not selected, or not restored) is not made and
+// counts as failed: the official client stops the restore with an error
+// there; this one reports it and goes on with the rest.
+func (pr *PXARReader) makeHardlinks(links []pendingLink, extracted []PXARExtractedFile, overwrite bool) []PXARExtractedFile {
+	if len(links) == 0 {
+		return extracted
+	}
+	written := make(map[string]PXARExtractedFile)
+	for _, f := range extracted {
+		if !f.Skipped && !f.IsDir && f.ArchivePath != "" && f.Mode&os.ModeSymlink == 0 && f.HardlinkTo == "" && f.RawMode&uint32(IFMT) != uint32(IFIFO) {
+			written[f.ArchivePath] = f
+		}
+	}
+	for _, l := range links {
+		fail := func(reason string, expected bool) {
+			extracted = append(extracted, PXARExtractedFile{Path: l.fullPath, Skipped: true, Expected: expected, SkipReason: reason})
+		}
+		osp := OSPath(l.fullPath)
+		if fi, err := os.Lstat(osp); err == nil {
+			if !overwrite {
+				fail("already exists", true)
+				continue
+			}
+			if fi.IsDir() {
+				fail("a directory already exists at the hard link's path", false)
+				continue
+			}
+			if err := os.Remove(osp); err != nil {
+				fail(fmt.Sprintf("remove existing: %v", err), false)
+				continue
+			}
+		}
+		t, ok := written[l.e.HardlinkTarget]
+		if !ok || isUnsafeArchivePath(l.e.HardlinkTarget) {
+			fail(fmt.Sprintf("hard link not made: the file it is another name of, %s, is not part of this restore", l.e.HardlinkTarget), false)
+			continue
+		}
+		if err := pr.writableDir(filepath.Dir(osp)); err != nil {
+			fail(fmt.Sprintf("mkdir parent: %v", err), false)
+			continue
+		}
+		if err := os.Link(OSPath(t.Path), osp); err != nil {
+			fail(fmt.Sprintf("hard link: %v", err), false)
+			continue
+		}
+		extracted = append(extracted, PXARExtractedFile{
+			Path: l.fullPath, ArchivePath: l.e.Path, Size: t.Size, Mode: t.Mode, RawMode: t.RawMode,
+			UID: t.UID, GID: t.GID, ModTime: t.ModTime, ModNanos: t.ModNanos, ModTimeSet: t.ModTimeSet,
+			HardlinkTo: t.Path,
+		})
+	}
+	return extracted
 }
 
 // ArchiveTopPath is the ArchivePath of the archive's own top folder, the name
@@ -1779,6 +1883,7 @@ func (pr *PXARReader) extractWithRewriterParallel(rewriter PathRewriter, include
 	startPool()
 
 	var queued bool
+	var links []pendingLink // hard links, made once every file is written (all workers done)
 	extractEntry := func(e PXARTreeEntry, payload *io.SectionReader) error {
 		if !pathMatches(e.Path, includes) {
 			return nil
@@ -1799,6 +1904,10 @@ func (pr *PXARReader) extractWithRewriterParallel(rewriter PathRewriter, include
 				Path: fullPath, IsDir: e.IsDir,
 				Skipped: true, SkipReason: "refused: path runs through a symlink restored from the archive",
 			})
+			return nil
+		}
+		if e.IsHardlink {
+			links = append(links, pendingLink{e: e, fullPath: fullPath})
 			return nil
 		}
 		if e.IsSymlink {
@@ -1875,6 +1984,7 @@ func (pr *PXARReader) extractWithRewriterParallel(rewriter PathRewriter, include
 		mu.Lock()
 		extracted = extracted[:0]
 		mu.Unlock()
+		links = nil
 		pr.doneBytes.Store(0)
 		startPool()
 	})
@@ -1882,6 +1992,7 @@ func (pr *PXARReader) extractWithRewriterParallel(rewriter PathRewriter, include
 	stopPool()
 
 	if walkErr == nil {
+		extracted = pr.makeHardlinks(links, extracted, overwrite)
 		extracted = top.append(pr, extracted)
 	}
 	return extracted, walkErr
