@@ -592,6 +592,29 @@ var apiCalls = map[string]func(a *App, args []json.RawMessage) (interface{}, err
 		}
 		return encryptionKeyFileData(p)
 	},
+	// A new passphrase for a key in the service's folder (master_key.go); a
+	// passphrase the service remembers for it is replaced too.
+	"ChangeEncryptionKeyPassphrase": func(a *App, args []json.RawMessage) (interface{}, error) {
+		p, err := serviceKeyArg(args)
+		if err != nil {
+			return nil, err
+		}
+		var oldPass, newPass string
+		if err := arg(args, 1, &oldPass); err != nil {
+			return nil, err
+		}
+		if err := arg(args, 2, &newPass); err != nil {
+			return nil, err
+		}
+		return a.changeKeyPassphrase(p, oldPass, newPass)
+	},
+	"InspectMasterPublicKey": func(a *App, args []json.RawMessage) (interface{}, error) {
+		p, err := serviceKeyArg(args)
+		if err != nil {
+			return nil, err
+		}
+		return inspectMasterPublicKey(p), nil
+	},
 	"StoreImportedKey": func(a *App, args []json.RawMessage) (interface{}, error) {
 		var out string
 		if err := arg(args, 0, &out); err != nil {

@@ -92,6 +92,10 @@ type Config struct {
 	// an app that may not read the file (serviceAccess); unlockCrypt uses
 	// them instead of reading EncryptionKeyFile.
 	keyFileData []byte
+	// signKey and rsaEncryptedKey are a backup's sign-only key and key copy
+	// for the master key, set by applyKeyOptions (backup_keys.go).
+	signKey         *pbscommon.CryptConfig
+	rsaEncryptedKey []byte
 
 	// ==================== BACKUP SETTINGS ====================
 	BackupDir      string   `json:"backupdir,omitempty"`
