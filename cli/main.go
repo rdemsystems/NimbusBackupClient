@@ -46,6 +46,10 @@ func commands() []command {
 		{"install-snapshot-module", "build and load elastio-snap for disk snapshots (Linux, root)", installSnapshotModule, nil},
 		{"tui", "text window for Backup Sets, running backups and history (administrator or root)", runTUI, nil},
 		{"server-details", "save or read the recovery ISO's server details file (USB stick)", serverDetailsMain, nil},
+		{"restore", "restore an archive of a snapshot to a folder, a file or standard output", restoreMain, nil},
+		{"list", "list the backup groups", listGroupsMain, nil},
+		{"snapshot", "list snapshots and their files", snapshotMain, nil},
+		{"catalog", "print the catalog of a snapshot (catalog dump)", catalogMain, nil},
 	}
 }
 
