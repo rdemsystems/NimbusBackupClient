@@ -1709,7 +1709,11 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 		notes := pr.beforeContent(out, e)
 		_ = out.Chmod(pr.fileModeFor(e.Mode))
 		copyStart := time.Now()
-		sum, copyErr := pr.copyPayload(out, payload)
+		dst, finish := sparseOutput(out)
+		sum, copyErr := pr.copyPayload(dst, payload)
+		if copyErr == nil {
+			copyErr = finish()
+		}
 		pr.copyNanos.Add(int64(time.Since(copyStart)))
 		fsStart = time.Now()
 		closeErr := out.Close()
@@ -2195,7 +2199,11 @@ func (pr *PXARReader) extractOneFileParallel(e PXARTreeEntry, fullPath string, p
 	_ = out.Chmod(pr.fileModeFor(e.Mode))
 
 	copyStart := time.Now()
-	sum, copyErr := pr.copyPayload(out, payload)
+	dst, finish := sparseOutput(out)
+	sum, copyErr := pr.copyPayload(dst, payload)
+	if copyErr == nil {
+		copyErr = finish()
+	}
 	pr.copyNanos.Add(int64(time.Since(copyStart)))
 
 	fsStart = time.Now()

@@ -11,6 +11,23 @@ import (
 // the GUI reads it to offer "restore to original path".
 const BackupMetaFilename = ".proxmox_backup_client_meta.json"
 
+// SkipBackupMeta wraps a restore's path rewriter so the BackupMetaFilename at
+// an archive's root is not written out. It is this program's own record of
+// where the folder came from, read straight from the backup when needed, not
+// one of the user's files; restored, it would also end up in the folder's
+// next backup as a stray copy.
+func SkipBackupMeta(rw PathRewriter) PathRewriter {
+	if rw == nil {
+		return nil
+	}
+	return func(p string) string {
+		if p == BackupMetaFilename {
+			return ""
+		}
+		return rw(p)
+	}
+}
+
 // BackupStatusFilename is the PBS blob name for the per-snapshot status sidecar.
 // PBS requires a bare basename ending in ".blob"; the payload is plain JSON.
 const BackupStatusFilename = "proxmox-client-status.json.blob"

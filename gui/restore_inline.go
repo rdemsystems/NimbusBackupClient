@@ -1767,6 +1767,8 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 					opts.OnStats(statsNow())
 				}
 			})
+			// The backup's own details file is not one of the user's files.
+			archiveRewriter = pbscommon.SkipBackupMeta(archiveRewriter)
 			// Only some kinds may replace what is there (the Restore page's
 			// finer overwrite choice): the others are left out where
 			// something already exists.
