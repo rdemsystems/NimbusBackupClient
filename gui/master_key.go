@@ -157,19 +157,19 @@ func (a *App) storeMasterPublicKey(data []byte) (string, error) {
 		return "", fmt.Errorf("creating the folder %s: %w", dir, err)
 	}
 	path := filepath.Join(dir, name)
-	if have, err := os.ReadFile(path); err == nil { // #nosec G304 -- a name made above, in the keys folder
+	if have, err := os.ReadFile(path); err == nil { // #nosec G304 G703 -- name is "master-public-" and hex digits, in the keys folder
 		if bytes.Equal(bytes.TrimSpace(have), bytes.TrimSpace(data)) {
 			return path, nil
 		}
 		return "", fmt.Errorf("%s already exists with other contents: it is not overwritten", path)
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644) // #nosec G302 G304 -- a public key, in the keys folder
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644) // #nosec G302 G304 G703 -- a public key, named from its hex fingerprint, in the keys folder
 	if err != nil {
 		return "", fmt.Errorf("creating %s: %w", path, err)
 	}
 	if _, err := f.Write(data); err != nil {
 		_ = f.Close()
-		_ = os.Remove(path)
+		_ = os.Remove(path) // #nosec G703 -- the file just made above, in the keys folder
 		return "", fmt.Errorf("writing %s: %w", path, err)
 	}
 	if err := f.Close(); err != nil {
