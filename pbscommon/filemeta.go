@@ -42,6 +42,24 @@ type FileMetaEntry struct {
 	// Attrs and Created are then the link's own, not its target's. Windows
 	// only, added 2026-12-05; older readers ignore it.
 	Link *LinkMeta `json:"l,omitempty"`
+	// MacACL is macOS only, added 2026-12-05 (older readers ignore it): the
+	// extended ACL in the text form of acl_to_text(3), each entry with its
+	// user or group UUID and name.
+	MacACL string `json:"ma,omitempty"`
+	// macOS, added 2026-12-05; older readers ignore them. On macOS Created
+	// holds the birth time (still a FILETIME, so a restore on Windows puts it
+	// back as the creation time) and CreatedNs its nanoseconds below
+	// Created's 100 ns unit. Flags are the BSD file flags (chflags(2)), all
+	// of them; a restore puts back only those an owner, or root, may set
+	// (MacRestorableFlags).
+	CreatedNs uint32 `json:"cn,omitempty"`
+	Flags     uint32 `json:"fl,omitempty"`
+	// MacXattrs are macOS extended attributes kept here rather than in the
+	// archive: those too large for a pxar record (a big resource fork), name
+	// -> value. MacXattrsLeft names attributes too large for the side-car as
+	// well (see filemeta_mac_xattr_darwin.go). macOS only, added 2026-12-05.
+	MacXattrs     map[string][]byte `json:"mx,omitempty"`
+	MacXattrsLeft []string          `json:"mxl,omitempty"`
 }
 
 // Kinds of Windows link (LinkMeta.Kind).

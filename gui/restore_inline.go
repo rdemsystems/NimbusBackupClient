@@ -1489,9 +1489,10 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 	// fails the restore.
 	// The same blob carries each file's creation time, which a restore on
 	// Windows always puts back (like the modification time), so it is fetched
-	// there whether or not ACLs were asked for.
+	// there whether or not ACLs were asked for; macOS does the same with the
+	// birth time.
 	var combinedACLMeta *CombinedBackupFileMeta
-	restoreCreated := runtime.GOOS == "windows"
+	restoreCreated := runtime.GOOS == "windows" || runtime.GOOS == "darwin"
 	if opts.RestoreACLs || restoreCreated {
 		aclClient := &pbscommon.PBSClient{
 			BaseURL: opts.BaseURL, CertFingerPrint: opts.CertFingerprint,
@@ -1888,7 +1889,7 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 				// Creation time next: the ACL applied after may take away the
 				// right to change it.
 				if restoreCreated && it.entry.Created > 0 {
-					if cerr := applyCreationTime(it.path, it.entry.Created); cerr != nil {
+					if cerr := applyEntryCreationTime(it.path, it.entry); cerr != nil {
 						cFailed++
 						if cFailed <= 50 {
 							writeBackupLog(fmt.Sprintf("Creation time not set on %s: %v", it.path, cerr))
@@ -1932,6 +1933,21 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 			if sWritten+sSkipped+sFailed+eaFiles > 0 {
 				writeBackupLog(fmt.Sprintf("Alternate data streams: %d restored, %d recorded by name only (not restored); extended attributes restored on %d files; %d files failed",
 					sWritten, sSkipped, eaFiles, sFailed))
+			}
+			if opts.RestoreACLs && runtime.GOOS != "darwin" {
+				// What a macOS backup recorded that only macOS can put back.
+				macOnly := 0
+				for _, it := range items {
+					if d := pbscommon.MacOnlyDetails(it.entry); d != "" {
+						macOnly++
+						if macOnly <= 50 {
+							writeBackupLog(fmt.Sprintf("Not restored on %s, macOS only: %s of %s", runtime.GOOS, d, it.path))
+						}
+					}
+				}
+				if macOnly > 0 {
+					writeBackupLog(fmt.Sprintf("macOS details (ACLs, file flags, extended attributes kept in the metadata) left out on %d files: only a restore on macOS puts them back", macOnly))
+				}
 			}
 			if opts.RestoreACLs {
 				writeBackupLog(fmt.Sprintf("NTFS ACLs/attributes: applied %d (owner kept as the restoring account on %d), failed %d", applied, ownerKept, failed))
