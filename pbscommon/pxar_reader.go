@@ -195,10 +195,22 @@ func (pr *PXARReader) fileModeFor(mode uint32) os.FileMode {
 // them made every file writable by everyone and, as root, gave it to
 // whoever is uid 1000 on the computer. The archive's top folder says which:
 // no real folder is 0777, owned by 1000:1000 and timed to the exact second
-// by a client that records nanoseconds.
+// by a client that records nanoseconds. A Windows client now records the full
+// time (100 ns steps on NTFS, 10 ms on FAT), so a time in whole multiples of
+// 100 ns counts as well; a Linux folder that is 0777, owned by 1000:1000 and
+// timed to such a time is the one doubtful case, and the backup's own meta
+// file settles it where the caller has it (PlaceholderFileMode).
 func (pr *PXARReader) RecordsNoPermissions() bool {
+	return pr.rootIsPlaceholder(false)
+}
+
+// rootIsPlaceholder reports whether the top folder has the placeholder mode and
+// owner. anyTime accepts any recorded time (the archive is known to come from
+// Windows); otherwise the time must be whole seconds or a multiple of 100 ns.
+func (pr *PXARReader) rootIsPlaceholder(anyTime bool) bool {
 	root, ok := pr.rootEntry()
-	return ok && root.Mode&0o7777 == 0o777 && root.UID == 1000 && root.GID == 1000 && root.ModNanos == 0
+	return ok && root.Mode&0o7777 == 0o777 && root.UID == 1000 && root.GID == 1000 &&
+		(anyTime || pr.madeOnWindows || root.ModNanos%100 == 0)
 }
 
 // PlaceholderFileMode is the mode files get when a Unix restore reads an
@@ -210,10 +222,14 @@ func (pr *PXARReader) RecordsNoPermissions() bool {
 // modes apply, and always on Windows, where they are not used. Pass it to
 // SetFixedPermissions.
 func (pr *PXARReader) PlaceholderFileMode(meta *BackupMeta) os.FileMode {
-	if runtime.GOOS == "windows" || !pr.RecordsNoPermissions() {
+	if runtime.GOOS == "windows" {
 		return 0
 	}
-	if meta != nil && meta.OS == "windows" {
+	fromWindows := meta != nil && meta.OS == "windows"
+	if !pr.rootIsPlaceholder(fromWindows) {
+		return 0
+	}
+	if fromWindows {
 		return 0o644
 	}
 	return 0o755
@@ -413,8 +429,9 @@ type PXARTreeEntry struct {
 	Size    uint64
 	Mode    uint32
 	ModTime int64
-	// ModNanos is the sub-second part of ModTime (zero for archives written
-	// on Windows). UID and GID are the recorded owner.
+	// ModNanos is the sub-second part of ModTime (zero for classic archives
+	// written on Windows before they recorded it). UID and GID are the
+	// recorded owner.
 	ModNanos uint32
 	// ModTimeSet: ModTime came from the archive entry (so 0 is a real
 	// 1970-01-01 mtime, not "unknown").

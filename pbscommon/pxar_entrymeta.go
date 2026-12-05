@@ -479,6 +479,11 @@ var (
 	// everything else in the restore, because immutable and append-only stop
 	// any later change.
 	applyFlagsOS func(path string, flags uint64) error
+
+	// applyFlagsSupported is the flags applyFlagsOS can put back; the rest are
+	// reported once for the whole restore instead of once per entry. Linux
+	// puts back every flag, Windows only hidden, system and archive.
+	applyFlagsSupported = ^uint64(0)
 )
 
 // entryMetaUnsupported is the note for a restore on a system without the hook

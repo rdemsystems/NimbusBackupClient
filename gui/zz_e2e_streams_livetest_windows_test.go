@@ -152,9 +152,8 @@ func TestE2EStreamsAndEAs(t *testing.T) {
 					bad++
 				}
 			}
-			// Whole seconds: the classic format writes no sub-second mtime on
-			// Windows (by design, see entryMetaFor). A stream write changing
-			// the time would show as today's date.
+			// Compared in whole seconds (the test sets whole-second times). A
+			// stream write changing the time would show as today's date.
 			if !info.IsDir() && info.ModTime().Unix() != w.mtime.Unix() {
 				t.Errorf("%s: %s mtime %v; want %v", label, rel, info.ModTime(), w.mtime)
 				bad++

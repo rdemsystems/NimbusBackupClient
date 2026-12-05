@@ -49,6 +49,17 @@ func TestRecordsNoPermissions(t *testing.T) {
 	if NewPXARReader(placeholderArchive(t, 123)).RecordsNoPermissions() {
 		t.Error("a top folder with a sub-second time was taken for a placeholder")
 	}
+	// A Windows client now records the file system's time: 100 ns steps.
+	if !NewPXARReader(placeholderArchive(t, 123456700)).RecordsNoPermissions() {
+		t.Error("an archive with a Windows 100 ns time was not recognised")
+	}
+	// The backup's own meta file settles the doubtful case.
+	if fm := NewPXARReader(placeholderArchive(t, 123456789)).PlaceholderFileMode(&BackupMeta{OS: "windows"}); fm != 0o644 {
+		t.Errorf("archive known to be from Windows: placeholder mode %o, want 644", fm)
+	}
+	if fm := NewPXARReader(placeholderArchive(t, 123456789)).PlaceholderFileMode(nil); fm != 0 {
+		t.Errorf("archive with a real time and no meta: placeholder mode %o, want none", fm)
+	}
 	if NewPXARReader(standardPXAR(t)).RecordsNoPermissions() {
 		t.Error("an archive with real modes (0755, root) was taken for a placeholder")
 	}

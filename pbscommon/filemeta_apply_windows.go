@@ -92,6 +92,19 @@ func ApplyFileAttributes(path string, attrs uint32) {
 	}
 }
 
+// reapplyFileAttributes sets the attributes again when they no longer are what
+// was put back (a change of permissions marks the file as changed: archive).
+func reapplyFileAttributes(p *uint16, want uint32) {
+	cur, err := windows.GetFileAttributes(p)
+	if err != nil {
+		return
+	}
+	if settableAttrs(cur) == settableAttrs(want) {
+		return
+	}
+	_ = windows.SetFileAttributes(p, want)
+}
+
 // ApplyLinkAttributes sets the attributes of a link itself, not its target.
 func ApplyLinkAttributes(path string, attrs uint32) {
 	_ = SetLinkAttributes(path, attrs)
@@ -122,6 +135,9 @@ func ApplySidecarSecurity(destPath string, entry FileMetaEntry, sddls []string, 
 				a = windows.FILE_ATTRIBUTE_NORMAL
 			}
 			_ = windows.SetFileAttributes(pathW, a)
+			// Changing the permissions below sets the archive attribute again;
+			// the recorded attributes are put back once more after it.
+			defer reapplyFileAttributes(pathW, a)
 		}
 	}
 	if !opt.ACLs || entry.SDDLIdx < 0 || entry.SDDLIdx >= len(sddls) {

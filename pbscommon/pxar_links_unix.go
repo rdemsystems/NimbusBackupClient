@@ -19,7 +19,7 @@ type devIno struct{ dev, ino uint64 }
 
 // hardlinkKey returns the file's device and inode when it has more than one
 // name.
-func hardlinkKey(info os.FileInfo) (devIno, bool) {
+func hardlinkKey(path string, info os.FileInfo) (devIno, bool) {
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || st.Nlink <= 1 {
 		return devIno{}, false

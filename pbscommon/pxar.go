@@ -599,7 +599,7 @@ type PXARArchive struct {
 	payloadBuffer bytes.Buffer
 	payloadPos    uint64
 
-	// hardlinks holds, on Linux, the first archived name of each file with
+	// hardlinks holds, on Linux and Windows, the first archived name of each file with
 	// more than one name, so that its other names become HARDLINK records
 	// (pxar_write_links.go), as the official client writes them.
 	hardlinks map[devIno]hardlinkTarget
@@ -772,16 +772,12 @@ func (a *PXARArchive) tryReuseFile(path, basename string, fileInfo os.FileInfo, 
 	}, true, nil
 }
 
-// entryMetaFor is entryMeta plus the real sub-second mtime for split
-// archives (entryMeta reports 0 on Windows to keep classic archives stable).
-// With NoMTime the time is 0.
+// entryMetaFor is entryMeta (with the full sub-second mtime on every system,
+// Windows included). With NoMTime the time is 0.
 func (a *PXARArchive) entryMetaFor(info os.FileInfo, kind uint64) (mode uint64, uid, gid uint32, secs uint64, nanos uint32) {
 	mode, uid, gid, secs, nanos = entryMeta(info, kind)
 	if a.NoMTime {
 		return mode, uid, gid, 0, 0
-	}
-	if a.Split && nanos == 0 {
-		nanos = uint32(info.ModTime().Nanosecond())
 	}
 	return
 }
@@ -1019,7 +1015,7 @@ func (a *PXARArchive) startPrefetch(dirPath string, files []os.DirEntry) *prefet
 		if a.reuseCandidate(fullPath, info) {
 			continue // unchanged: will be reused, not read
 		}
-		if _, multi := hardlinkKey(info); multi {
+		if _, multi := hardlinkKey(fullPath, info); multi {
 			continue // may be another name of a file already archived (a HARDLINK, not read)
 		}
 		entries[fullPath] = &prefetchEntry{path: fullPath, done: make(chan struct{})}
@@ -1641,7 +1637,7 @@ func (a *PXARArchive) WriteFile(path string, basename string, prefetched *prefet
 	// A further name of a file already in the archive is a HARDLINK record;
 	// the first name archived is remembered for the others (create.rs keys
 	// them by device and inode, for files with more than one link).
-	if key, multi := hardlinkKey(fileInfo); multi {
+	if key, multi := hardlinkKey(path, fileInfo); multi {
 		if t, seen := a.hardlinks[key]; seen {
 			return a.writeHardlink(basename, t)
 		}

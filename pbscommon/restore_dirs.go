@@ -3,6 +3,7 @@ package pbscommon
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"sort"
 	"time"
 )
@@ -105,14 +106,30 @@ func ApplyEntryFlags(extracted []PXARExtractedFile) []string {
 	}
 	sort.SliceStable(list, func(i, j int) bool { return len(list[i].Path) > len(list[j].Path) })
 	var notes []string
+	supported := uint64(0)
+	if applyFlagsOS != nil {
+		supported = applyFlagsSupported
+	}
+	// What this system cannot put back at all (Linux attributes such as
+	// immutable on Windows) is one note for the whole restore, not one per
+	// file.
+	var lacking, lackingFlags uint64
 	for _, f := range list {
-		if applyFlagsOS == nil {
-			notes = append(notes, f.Path+": "+entryMetaUnsupported("File attributes ("+FlagNames(f.Meta.Flags)+")"))
+		if left := f.Meta.Flags &^ supported; left != 0 {
+			lacking++
+			lackingFlags |= left
+		}
+		flags := f.Meta.Flags & supported
+		if flags == 0 {
 			continue
 		}
-		if err := applyFlagsOS(OSPath(f.Path), f.Meta.Flags); err != nil {
-			notes = append(notes, fmt.Sprintf("%s: file attributes (%s) not restored: %v", f.Path, FlagNames(f.Meta.Flags), err))
+		if err := applyFlagsOS(OSPath(f.Path), flags); err != nil {
+			notes = append(notes, fmt.Sprintf("%s: file attributes (%s) not restored: %v", f.Path, FlagNames(flags), err))
 		}
+	}
+	if lacking > 0 {
+		notes = append(notes, fmt.Sprintf("File attributes (%s) of %d files and folders cannot be restored on %s",
+			FlagNames(lackingFlags), lacking, runtime.GOOS))
 	}
 	return notes
 }

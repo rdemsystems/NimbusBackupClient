@@ -282,6 +282,16 @@ On FreeBSD, NetBSD, Solaris and illumos, from version 2.1, the archive holds ext
 
 Hard links, FIFOs, sockets and device nodes are recorded on these systems and on macOS as on Linux. A restore on the same kind of system puts everything back. On another system a `user.*` attribute becomes that system's own (on Linux and macOS `user.<name>`, on the BSDs the user namespace, on Solaris a named attribute) and the POSIX ACLs are set where the file system has them; NFSv4 ACLs and the BSD system namespace are left out there, with a note in the log. A named attribute restored on Solaris is readable by the file's owner only, since the archive does not record an attribute's own permissions.
 
+On Windows, three more things are in the archive itself, in the records the official client writes, so the official client and Linux see them:
+
+| What | Kept in the archive (Windows) |
+|---|---|
+| Hard links | a file with several names is archived once; each further name is a link to the first (the volume and file index tell the names apart), as on Linux. A restore on Windows makes them with CreateHardLink, a restore on Linux or macOS with `link`. A name selected for restore whose first name lies outside the selection is not made and counts as failed, with the first name's path in the log: select that file too. The file's permissions, attributes, streams and other details are recorded once and apply to every name |
+| Modification time | the full time the file system keeps, 100 ns on NTFS (earlier versions recorded whole seconds in the classic format) |
+| Attributes | hidden, system and archive, as the FAT attributes of the entry flags; the full attribute mask stays in the details file |
+
+A restore on Windows of a backup made on Linux or by the official client puts back the hidden, system and archive attributes of its entries (exactly as recorded, as the official client sets FAT attributes) and makes a file read-only when its mode has no write bits. The Linux file attributes (immutable, append-only and the others) cannot be held on Windows: the restore says once how many files and folders had them, not once for each. The first backup in metadata mode after the update reads every file again, since the entry flags are new; the ones after it reuse unchanged files as before.
+
 ### Leaving times out of the archive
 
 Every file's and folder's modification time is part of the archive, so a time that changes changes the archive bytes, and the chunks around that entry are uploaded again even though nothing in them changed. For most data that is the right trade. Some trees, though, keep touching their folders while the files stay the same: a store that files its data under hash-named folders (`aa/bb/<rest of the hash>`) can end up uploading a large part of the archive again on every run for that reason alone.
