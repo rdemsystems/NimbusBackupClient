@@ -148,10 +148,11 @@ func (a *App) storeMasterPublicKey(data []byte) (string, error) {
 		}
 		return p, err
 	}
-	dir, err := keysFolder()
+	cfgDir, err := getConfigDir()
 	if err != nil {
 		return "", err
 	}
+	dir := filepath.Join(cfgDir, "keys")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", fmt.Errorf("creating the folder %s: %w", dir, err)
 	}
@@ -380,7 +381,14 @@ func (a *App) RecoverKeyWithMasterKey(req RecoverKeyRequest) (ImportedKeyResult,
 	if err != nil {
 		return ImportedKeyResult{}, err
 	}
-	res, err := a.SaveImportedKey(string(text), "")
+	// Stored as an imported key (key_store.go): by the service when it holds
+	// the settings, never over a file, and found again if already there.
+	var res ImportedKeyResult
+	if a.delegated() {
+		err = a.apiClient.Call("StoreImportedKey", &res, string(text))
+	} else {
+		res, err = a.storeKeyFromApp(string(text))
+	}
 	if err != nil {
 		return ImportedKeyResult{}, err
 	}
