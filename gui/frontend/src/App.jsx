@@ -986,6 +986,12 @@ function App() {
   const [walkIncludeDev, setWalkIncludeDev] = useState('')
   const [walkSkipLostFound, setWalkSkipLostFound] = useState(false)
   const [walkSkipNoDump, setWalkSkipNoDump] = useState(false)
+  // The exclusions read with the official client's rules (officialPatterns).
+  const [walkOfficialPatterns, setWalkOfficialPatterns] = useState(false)
+  // A Linux set saved before 2.1 that keeps every file system (walkKeptAll).
+  const [walkKeptAll, setWalkKeptAll] = useState(false)
+  // The Exclusions tab's dry run: null, 'running', or the result (or an error).
+  const [dryRunResult, setDryRunResult] = useState(null)
   // Fill those from a saved set, or clear them for a new one (job null).
   const applyWalkFromJob = (job) => {
     const folders = !!job && job.backupType !== 'machine'
@@ -993,7 +999,20 @@ function App() {
     setWalkIncludeDev(folders ? (job.includeDev || []).join('\n') : '')
     setWalkSkipLostFound(folders && !!job.skipLostAndFound)
     setWalkSkipNoDump(folders && !!job.skipNoDump)
+    setWalkOfficialPatterns(folders && !!job.officialPatterns)
+    setWalkKeptAll(folders && !!job.walkKeptAll)
+    setDryRunResult(null)
   }
+  // The walk settings as a set stores them (ScheduledJob, walk_job.go).
+  const walkFields = (folders) => ({
+    walkChosen: folders,
+    walkKeptAll: folders && walkKeptAll && walkAllFileSystems,
+    allFileSystems: folders && walkAllFileSystems,
+    includeDev: folders && !walkAllFileSystems ? walkIncludeDev.split('\n').map(l => l.trim()).filter(Boolean) : [],
+    skipLostAndFound: folders && walkSkipLostFound,
+    skipNoDump: folders && walkSkipNoDump,
+    officialPatterns: folders && walkOfficialPatterns,
+  })
   const [vmIdNumber, setVmIdNumber] = useState('')
   const [vmIdStyle, setVmIdStyle] = useState('range') // 'range' = 9000000+N, 'zeros' = 000N
   // Reverse of computeVmBackupId: refill the editor from a saved Backup Set.
@@ -3343,11 +3362,8 @@ function App() {
         // Folder sets only: machine sets back up disk images.
         changeDetectionMode: backupType === 'directory' && changeDetectionMode !== 'legacy' ? changeDetectionMode : '',
         fullReadEvery: backupType === 'directory' && changeDetectionMode === 'metadata' ? fullReadEvery : 0,
-        // What a folder set walks (Linux; see applyWalkFromJob).
-        allFileSystems: backupType === 'directory' && walkAllFileSystems,
-        includeDev: backupType === 'directory' && !walkAllFileSystems ? walkIncludeDev.split('\n').map(l => l.trim()).filter(Boolean) : [],
-        skipLostAndFound: backupType === 'directory' && walkSkipLostFound,
-        skipNoDump: backupType === 'directory' && walkSkipNoDump
+        // What a folder set walks (see applyWalkFromJob).
+        ...walkFields(backupType === 'directory')
       }
 
       // Save or update to backend. An update keeps the set's enabled state and
@@ -6334,29 +6350,70 @@ function App() {
                 </div>
               )}
 
-          {backupMode === 'scheduled' && backupFormTab === 'exclusions' && backupType === 'directory' && systemInfo.os === 'linux' && (
+          {backupMode === 'scheduled' && backupFormTab === 'exclusions' && backupType === 'directory' && (
             <div className="form-group">
-              <label>{tl('walkLabel', 'File systems and special folders')}</label>
               <label style={{display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer'}}>
-                <input type="checkbox" checked={!walkAllFileSystems} onChange={(e) => setWalkAllFileSystems(!e.target.checked)} />
-                <span>{tl('walkOneFileSystem', 'Stay on the file system of each folder: another file system mounted inside is kept as an empty folder')}</span>
+                <input type="checkbox" checked={walkOfficialPatterns} onChange={(e) => setWalkOfficialPatterns(e.target.checked)} />
+                <span>{tl('walkOfficialPatterns', 'Read the patterns as the official Proxmox client does (case sensitive; a pattern with a / matches at any depth unless it starts with /)')}</span>
               </label>
-              {!walkAllFileSystems && (
-                <div style={{marginTop: '6px', marginLeft: '24px', maxWidth: '520px'}}>
-                  <label htmlFor="walkIncludeDev" style={{fontSize: '12px'}}>{tl('walkIncludeDevLabel', 'Also back up the file systems these paths are on (one per line):')}</label>
-                  <textarea id="walkIncludeDev" rows={2} value={walkIncludeDev} onChange={(e) => setWalkIncludeDev(e.target.value)} placeholder="/home" style={{width: '100%'}} />
-                </div>
-              )}
               <label style={{display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', marginTop: '6px'}}>
                 <input type="checkbox" checked={walkSkipLostFound} onChange={(e) => setWalkSkipLostFound(e.target.checked)} />
                 <span>{tl('walkSkipLostFound', 'Leave out lost+found folders')}</span>
               </label>
-              <label style={{display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', marginTop: '6px'}}>
-                <input type="checkbox" checked={walkSkipNoDump} onChange={(e) => setWalkSkipNoDump(e.target.checked)} />
-                <span>{tl('walkSkipNoDump', 'Leave out files and folders marked no dump (chattr +d)')}</span>
-              </label>
-              <div style={{fontSize: '12px', color: 'var(--fg-666666, #666)', marginTop: '6px', maxWidth: '520px'}}>
-                {tl('walkHint', 'As the official Proxmox client: virtual file systems such as /proc and /sys are never backed up, and a .pxarexclude file in a folder leaves out what its patterns match there and below.')}
+              {systemInfo.os === 'linux' && (
+                <>
+                  <label style={{marginTop: '12px'}}>{tl('walkLabel', 'File systems and special folders')}</label>
+                  <label style={{display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer'}}>
+                    <input type="checkbox" checked={!walkAllFileSystems} onChange={(e) => setWalkAllFileSystems(!e.target.checked)} />
+                    <span>{tl('walkOneFileSystem', 'Stay on the file system of each folder: another file system mounted inside is kept as an empty folder')}</span>
+                  </label>
+                  {walkKeptAll && walkAllFileSystems && (
+                    <div style={{fontSize: '12px', color: 'var(--fg-9a5b00, #9a5b00)', marginTop: '6px', marginLeft: '24px', maxWidth: '520px'}}>
+                      {tl('walkKeptAllNote', 'This set was saved before version 2.1, when every file system was backed up, so it still backs them all up. Tick the box to stay on one file system, as new sets do.')}
+                    </div>
+                  )}
+                  {!walkAllFileSystems && (
+                    <div style={{marginTop: '6px', marginLeft: '24px', maxWidth: '520px'}}>
+                      <label htmlFor="walkIncludeDev" style={{fontSize: '12px'}}>{tl('walkIncludeDevLabel', 'Also back up the file systems these paths are on (one per line):')}</label>
+                      <textarea id="walkIncludeDev" rows={2} value={walkIncludeDev} onChange={(e) => setWalkIncludeDev(e.target.value)} placeholder="/home" style={{width: '100%'}} />
+                    </div>
+                  )}
+                  <label style={{display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', marginTop: '6px'}}>
+                    <input type="checkbox" checked={walkSkipNoDump} onChange={(e) => setWalkSkipNoDump(e.target.checked)} />
+                    <span>{tl('walkSkipNoDump', 'Leave out files and folders marked no dump (chattr +d)')}</span>
+                  </label>
+                  <div style={{fontSize: '12px', color: 'var(--fg-666666, #666)', marginTop: '6px', maxWidth: '520px'}}>
+                    {tl('walkHint', 'As the official Proxmox client: virtual file systems such as /proc and /sys are never backed up, and a .pxarexclude file in a folder leaves out what its patterns match there and below.')}
+                  </div>
+                </>
+              )}
+              <div style={{marginTop: '12px'}}>
+                <button type="button" className="btn btn-secondary" disabled={dryRunResult === 'running'} onClick={async () => {
+                  const fn = window.go && window.go.main && window.go.main.App && window.go.main.App.DryRunBackupSet
+                  if (!fn) return
+                  setDryRunResult('running')
+                  try {
+                    const res = await fn({
+                      id: editingJobId || 'dry-run', name: jobName, backupType: 'directory',
+                      backupDirs: backupDirs.split('\n').map(d => d.trim()).filter(Boolean),
+                      excludeList: getEffectiveExcludeList(), ...walkFields(true),
+                    })
+                    setDryRunResult({ folders: res || [] })
+                  } catch (err) {
+                    setDryRunResult({ error: String(err) })
+                  }
+                }}>{dryRunResult === 'running' ? tl('dryRunRunning', 'Walking the folders...') : tl('dryRunButton', 'Dry run: show what would be backed up')}</button>
+                {dryRunResult && dryRunResult !== 'running' && (
+                  <div className="info-box" style={{marginTop: '8px', fontSize: '12px', maxHeight: '260px', overflowY: 'auto', whiteSpace: 'pre-wrap'}}>
+                    {dryRunResult.error ? dryRunResult.error : dryRunResult.folders.map(f => [
+                      f.error ? `${f.folder}: ${f.error}` : tl('dryRunFolder', '{folder}: {files} files, {folders} folders, {size}')
+                        .replace('{folder}', f.folder).replace('{files}', f.files).replace('{folders}', f.folders).replace('{size}', formatBytesDual(f.bytes)),
+                      ...(f.skipped || []).map(s => '  ' + tl('dryRunSkipped', 'Not backed up: ') + s),
+                      ...(f.excluded || []).map(s => '  ' + tl('dryRunExcluded', 'Left out: ') + s),
+                      ...(f.more ? ['  ' + tl('dryRunMore', 'and {n} more').replace('{n}', f.more)] : []),
+                    ].join('\n')).join('\n\n') + '\n\n' + tl('dryRunNothingSent', 'Dry run: no file contents were read and nothing was uploaded.')}
+                  </div>
+                )}
               </div>
             </div>
           )}

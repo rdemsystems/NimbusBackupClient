@@ -531,6 +531,15 @@ var apiCalls = map[string]func(a *App, args []json.RawMessage) (interface{}, err
 	// The alert under a set's Wake option (wake_plan.go): what the power plan
 	// allows, for the TUI, which cannot read it itself, and turning wake
 	// timers on at the user's request, which needs the service's rights.
+	// A folder set's dry run (walk_job.go), walked by the service, which
+	// reads what the set's runs read.
+	"DryRunBackupSet": func(a *App, args []json.RawMessage) (interface{}, error) {
+		var j ScheduledJob
+		if err := arg(args, 0, &j); err != nil {
+			return nil, err
+		}
+		return a.DryRunBackupSet(j)
+	},
 	"GetWakeTimerInfo": func(a *App, args []json.RawMessage) (interface{}, error) {
 		return wakeTimerInfoNow(), nil
 	},

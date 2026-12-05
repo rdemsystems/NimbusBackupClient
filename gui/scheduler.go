@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -87,6 +88,13 @@ type ScheduledJob struct {
 	// client's options of the same names (pbscommon.WalkSettings). Ignored
 	// for machine sets.
 	pbscommon.WalkSettings
+	// WalkChosen marks a folder set whose walk settings were chosen (saved
+	// by the 2.1 editor) or written by the upgrade (upgradeWalkSettings). A
+	// Linux folder set without it was saved before 2.1, when every file
+	// system was backed up, and keeps doing so. WalkKeptAll says the upgrade
+	// set AllFileSystems for that reason, so the editor can say why.
+	WalkChosen  bool `json:"walkChosen,omitempty"`
+	WalkKeptAll bool `json:"walkKeptAll,omitempty"`
 	// FullReadEvery makes every Nth run of a metadata-mode set read every
 	// file (a data-mode run), catching changes that leave size and mtime
 	// untouched and dropping padding from reuse. 0 means never.
@@ -457,6 +465,7 @@ func (a *App) GetScheduledJobs() ([]ScheduledJob, error) {
 	for i := range jobs {
 		normalizeJobSchedules(&jobs[i])
 		migrateUpstreamDiskPins(&jobs[i], pins)
+		upgradeJobWalk(&jobs[i], runtime.GOOS)
 	}
 
 	return jobs, nil
@@ -951,6 +960,9 @@ func (a *App) StartScheduler() {
 		return
 	}
 	writeDebugLog("Starting background job scheduler")
+	// Linux folder sets saved before 2.1 get their walk settings written out
+	// once: they keep backing up every file system (walk_job.go).
+	a.upgradeWalkSettings()
 	if a.stopScheduler == nil {
 		a.stopScheduler = make(chan struct{})
 	}

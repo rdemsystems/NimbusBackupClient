@@ -127,7 +127,7 @@ func (a *PXARArchive) beginWalk(root string, info os.FileInfo) error {
 	var lines []byte
 	if a.OfficialPatterns {
 		for _, raw := range a.ExcludeList {
-			p, sanitized, err := parseOfficialExclude(raw)
+			p, sanitized, err := parseOfficialExclude(officialFromFullPath(raw, a.logicalRoot()))
 			if err != nil {
 				return fmt.Errorf("invalid exclude pattern %q: %w", raw, err)
 			}
@@ -154,6 +154,39 @@ func (a *PXARArchive) beginWalk(root string, info os.FileInfo) error {
 		}
 	}
 	return nil
+}
+
+// officialFromFullPath turns a pattern that is the full path of something
+// inside the folder backed up (root, as named) into the official form of the
+// same place, "/" and the path from the folder: the app's folder tree leaves
+// out a subfolder that way, and the official rules would otherwise look for
+// the full path inside the archive and match nothing. Any other pattern is
+// returned as it is, so "/logs" stays a pattern from the top. This is the one
+// place the official style reads a pattern differently from the official
+// client, which has no folder tree.
+func officialFromFullPath(raw, root string) string {
+	if root == "" {
+		return raw
+	}
+	r := strings.TrimSuffix(filepath.ToSlash(filepath.Clean(root)), "/")
+	if r == "" || r == "." {
+		return raw // the folder backed up is "/": a full path already is one from the top
+	}
+	p := filepath.ToSlash(raw)
+	trailing := strings.HasSuffix(p, "/")
+	pc := strings.TrimSuffix(p, "/")
+	under := strings.HasPrefix(pc, r+"/")
+	if !walkRulesOS && !under && len(pc) > len(r) && pc[len(r)] == '/' {
+		under = strings.EqualFold(pc[:len(r)], r) // Windows and macOS names ignore case
+	}
+	if !under {
+		return raw
+	}
+	out := pc[len(r):]
+	if trailing {
+		out += "/"
+	}
+	return out
 }
 
 // enterDir is called for each folder below the top before it is read. skip

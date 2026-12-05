@@ -59,11 +59,17 @@ type editor struct {
 	batteryStart, batteryBelow *tview.InputField
 	batteryCancel              *tview.Checkbox
 	// step 3
-	detect   *tview.DropDown
-	vss      *tview.Checkbox
-	exclude  *tview.TextArea
-	mailFail *tview.Checkbox
-	mailTo   *tview.InputField
+	detect  *tview.DropDown
+	vss     *tview.Checkbox
+	exclude *tview.TextArea
+	// what a folder set walks (the app's Exclusions tab): the official
+	// pattern rules, lost+found, and on Linux one file system with extra
+	// ones, and chattr +d
+	officialPat, skipLost *tview.Checkbox
+	oneFS, skipNoDump     *tview.Checkbox
+	includeDev            *tview.TextArea
+	mailFail              *tview.Checkbox
+	mailTo                *tview.InputField
 	// what the computer does after the backup (the app's Before and after tab): stays
 	// as it is, sleeps, hibernates or shuts down, after a wait, and maybe only
 	// after a run it was woken for
@@ -205,6 +211,9 @@ func (a *App) newSetDoc(machine bool) map[string]interface{} {
 		// A new set on a laptop's battery waits to be plugged in, and a
 		// running backup is cancelled below 10%, as in the app.
 		"onBattery": "plugged", "batteryStartPercent": 30.0, "batteryCancel": true, "batteryCancelBelow": 10.0,
+		// A new folder set stays on each folder's file system (Linux), as the
+		// official client and the app's new sets do.
+		"walkChosen": true,
 	}
 	if machine {
 		host, _ := os.Hostname()
@@ -383,6 +392,7 @@ func (e *editor) build() {
 	f3 := styleForm(tview.NewForm())
 	if e.set.Type != "machine" {
 		f3.AddFormItem(e.detect).AddFormItem(e.exclude)
+		e.buildWalk(f3)
 	} else {
 		e.freeSpace = tview.NewCheckbox().SetLabel("Read free space too (a forensic copy) ").SetChecked(boolean(e.orig, "readFreeSpace"))
 		vmNum, vmSty := "", 0
@@ -693,6 +703,7 @@ func (e *editor) document() (map[string]interface{}, error) {
 		_, det := e.detect.GetCurrentOption()
 		doc["changeDetectionMode"] = det
 		doc["excludeList"] = splitLines(e.exclude.GetText())
+		e.applyWalk(doc)
 	} else {
 		if len(e.sel.paths) == 0 {
 			return nil, fmt.Errorf("choose at least one disk (Choose disks on the General page)")

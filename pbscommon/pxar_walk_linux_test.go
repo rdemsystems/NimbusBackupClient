@@ -108,6 +108,33 @@ func TestWalkRecordsExcludePatterns(t *testing.T) {
 	}
 }
 
+// With the official rules a full path inside the folder backed up (the app's
+// folder tree writes those) becomes the same place from the top; any other
+// pattern is kept as written.
+func TestOfficialFromFullPath(t *testing.T) {
+	cases := []struct{ raw, root, want string }{
+		{"/home/a/docs/sub", "/home/a/docs", "/sub"},
+		{"/home/a/docs/sub/", "/home/a/docs/", "/sub/"},
+		{"/logs", "/home/a/docs", "/logs"},
+		{"*.tmp", "/home/a/docs", "*.tmp"},
+		{"/home/a/docs", "/home/a/docs", "/home/a/docs"},
+		{"/home/a/docsx/y", "/home/a/docs", "/home/a/docsx/y"},
+		{"/var/cache", "/", "/var/cache"},
+		{"/home/A/docs/sub", "/home/a/docs", "/home/A/docs/sub"},
+	}
+	for _, c := range cases {
+		if got := officialFromFullPath(c.raw, c.root); got != c.want {
+			t.Errorf("officialFromFullPath(%q, %q) = %q, want %q", c.raw, c.root, got, c.want)
+		}
+	}
+	root := t.TempDir()
+	writeWalkTree(t, root, map[string]string{"keep/a": "a", "sub/b": "b", "x/sub/c": "c"})
+	got, _ := archiveListing(t, &PXARArchive{ExcludeList: []string{filepath.Join(root, "sub")}, ExcludeRoot: root, OfficialPatterns: true}, root)
+	if contains(got, "sub") || !contains(got, "x/sub/c") || !contains(got, "keep/a") {
+		t.Errorf("listing %v", got)
+	}
+}
+
 // chattr +d: kept by default (the official client never acts on its
 // EXCLUDE_NODUMP flag), left out with SkipNoDump.
 func TestWalkNoDump(t *testing.T) {

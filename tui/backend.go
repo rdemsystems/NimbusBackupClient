@@ -30,6 +30,10 @@ type Backend interface {
 	// SaveSet stores a Backup Set document (the service's own checks apply):
 	// a new set when isNew, otherwise a change of the set with that id.
 	SaveSet(doc map[string]interface{}, isNew bool) error
+	// DryRunSet has the service walk a folder set's folders as its runs
+	// would (doc as the editor has it, saved or not) and say what they would
+	// back up (backend_walk.go).
+	DryRunSet(doc map[string]interface{}) ([]DryRunFolder, error)
 	DeleteSet(id string) error
 	History() ([]HistoryEntry, error)
 	Messages() ([]MessageEntry, error)
