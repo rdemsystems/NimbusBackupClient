@@ -134,6 +134,15 @@ type PBSServer struct {
 	// answered the question the app then asks once (turn it on, or keep it
 	// off) or has changed the switch.
 	CompressEncryptedAsk bool `json:"compress_encrypted_ask,omitempty"`
+	// CryptMode is what backups to this server do with the key: "" or
+	// "encrypt" encrypts the data, "sign-only" leaves it unencrypted and only
+	// signs each snapshot with the key (salvanza-cli -crypt-mode).
+	CryptMode string `json:"crypt_mode,omitempty"`
+	// MasterPubkeyFile is a master public key (PEM, in the keys folder): each
+	// backup to this server then also stores the key, encrypted with it, so a
+	// lost key can be recovered with the master private key
+	// (salvanza-cli -master-pubkey-file). Not secret.
+	MasterPubkeyFile string `json:"master_pubkey_file,omitempty"`
 }
 
 // sanitized returns a copy with the secret and password stripped (SecretSet /
@@ -208,8 +217,7 @@ func (pbs *PBSServer) Validate() error {
 	if err := (&Config{EncryptionKeyFile: pbs.EncryptionKeyFile, EncryptionKeyPassphrase: pbs.EncryptionKeyPassphrase}).validateEncryptionKeyFile(); err != nil {
 		return err
 	}
-
-	return nil
+	return validateKeyOptions(pbs.EncryptionKeyFile, pbs.CryptMode, pbs.MasterPubkeyFile)
 }
 
 // ToConfig converts a PBSServer to the legacy Config format (for backward compatibility)
@@ -224,6 +232,8 @@ func (pbs *PBSServer) ToConfig() *Config {
 		EncryptionKeyFile:       pbs.EncryptionKeyFile,
 		EncryptionKeyPassphrase: pbs.EncryptionKeyPassphrase,
 		CompressEncrypted:       pbs.CompressEncrypted,
+		CryptMode:               pbs.CryptMode,
+		MasterPubkeyFile:        pbs.MasterPubkeyFile,
 		Datastore:               pbs.Datastore,
 		Namespace:               pbs.Namespace,
 	}

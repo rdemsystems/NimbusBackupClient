@@ -120,6 +120,9 @@ func (a *App) StartBackup(backupType string, backupDirs, driveLetters, excludeLi
 	if err := pbsCfg.loadCryptConfig(); err != nil {
 		return err
 	}
+	if err := pbsCfg.applyKeyOptions(); err != nil {
+		return err
+	}
 
 	// Prepare backup options. Kind/BackupType mirror the direct-mode mapping
 	// in main.go's startBackupDirect exactly (RunBackupInline branches on
@@ -159,6 +162,8 @@ func (a *App) StartBackup(backupType string, backupDirs, driveLetters, excludeLi
 		Namespace:       pbsCfg.Namespace,
 		CertFingerprint: pbsCfg.CertFingerprint,
 		Crypt:           pbsCfg.Crypt,
+		SignKey:         pbsCfg.signKey,
+		RSAEncryptedKey: pbsCfg.rsaEncryptedKey,
 		BackupObjects:   allDirs,
 		BackupID:        backupID,
 		Comment:         comment,
@@ -294,6 +299,9 @@ func (a *App) StartMachineBackup(backupType string, backupDevices []string, back
 	if err := pbsCfg.loadCryptConfig(); err != nil {
 		return err
 	}
+	if err := pbsCfg.applyKeyOptions(); err != nil {
+		return err
+	}
 
 	// Resolve the PBS comment — see main.go's startMachineBackupDirect for
 	// the full reasoning.
@@ -324,6 +332,9 @@ func (a *App) StartMachineBackup(backupType string, backupDevices []string, back
 		DisableSplit:   pbsCfg.DisableSplit,
 		SplitSizeBytes: pbsCfg.SplitSizeBytes(),
 		Crypt:          pbsCfg.Crypt,
+		SignKey:        pbsCfg.signKey,
+		// The key copy for a master key (applyKeyOptions).
+		RSAEncryptedKey: pbsCfg.rsaEncryptedKey,
 		// A machine set's forensic copy, from the scheduler's job copy or
 		// the GUI's request (RegisterRunOptions).
 		ReadFreeSpace:  a.runReadFreeSpace(postActionsKey),

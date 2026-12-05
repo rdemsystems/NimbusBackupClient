@@ -113,6 +113,11 @@ type BackupOptions struct {
 	// Crypt encrypts every chunk and signs the manifest. Nil means a plain
 	// snapshot. Populated from Config.Crypt (Config.EncryptionKeyFile).
 	Crypt *pbscommon.CryptConfig
+	// SignKey (with Crypt nil) makes a sign-only snapshot, and
+	// RSAEncryptedKey is the key copy for a master key: the server's key
+	// settings (backup_keys.go applyKeyOptions).
+	SignKey         *pbscommon.CryptConfig
+	RSAEncryptedKey []byte
 	// ReadFreeSpace (machine backups): read free space too, a forensic copy.
 	ReadFreeSpace bool
 	// LiveRead (Linux machine backups): read mounted disks without a
@@ -1239,11 +1244,14 @@ func runBackupInlineInternal(opts BackupOptions) (returnErr error) {
 		Insecure:         opts.CertFingerprint != "",
 		CompressionLevel: compressionLevel,
 		Crypt:            opts.Crypt,
+		SignKey:          opts.SignKey,
+		RSAEncryptedKey:  opts.RSAEncryptedKey,
 		Manifest: pbscommon.BackupManifest{
 			BackupID: opts.BackupID,
 			Comment:  opts.Comment,
 		},
 	}
+	logKeyOptions(opts)
 
 	runLog(opts.Ctx, "[DEBUG] PBS client created, starting single-session multi-archive backup")
 
@@ -1919,6 +1927,8 @@ func runMachineBackupInline(opts BackupOptions) error {
 		BackupDevices:    opts.BackupObjects,
 		Comment:          opts.Comment,
 		Crypt:            opts.Crypt,
+		SignKey:          opts.SignKey,
+		RSAEncryptedKey:  opts.RSAEncryptedKey,
 		CompressionLevel: opts.Compression,
 		ReadFreeSpace:    opts.ReadFreeSpace,
 		LiveRead:         opts.LiveRead,

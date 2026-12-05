@@ -59,6 +59,11 @@ type Config struct {
 	// passphrase prompt stays with whoever owns the console. It is never
 	// serialized: a -config file carries KeyFile, not the unlocked key.
 	Crypt *pbscommon.CryptConfig `json:"-"`
+	// SignKey (with Crypt nil) signs the snapshot only (crypt mode
+	// sign-only); RSAEncryptedKey is the key copy for a master key
+	// (pbscommon.BackupKeysFor). Neither is serialized.
+	SignKey         *pbscommon.CryptConfig `json:"-"`
+	RSAEncryptedKey []byte                 `json:"-"`
 
 	// RenewTicket gets a fresh ticket for a username/password login whose
 	// ticket PBS refuses after a long backup (pbscommon.PBSClient.RenewTicket).

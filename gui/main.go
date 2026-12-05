@@ -956,6 +956,9 @@ func (a *App) startBackupDirect(backupType string, backupDirs []string, driveLet
 	if err := cryptUnlock(); err != nil {
 		return err
 	}
+	if err := pbsCfg.applyKeyOptions(); err != nil {
+		return err
+	}
 
 	// Validate backup parameters and build target list
 	// A Backup Set's change detection for this run (scheduler.go); a one-off
@@ -1037,6 +1040,8 @@ func (a *App) startBackupDirect(backupType string, backupDirs []string, driveLet
 		ScheduledFullRead:   scheduledFullRead,
 		FullReadRequested:   fullReadRequested,
 		Crypt:               pbsCfg.Crypt,
+		SignKey:             pbsCfg.signKey,
+		RSAEncryptedKey:     pbsCfg.rsaEncryptedKey,
 		OnSnapshot:          func(n snapshotNoter) { a.setRunNoter(postActionsKey, n) },
 		OnProgress: func(percent float64, message string) {
 			writeDebugLog(fmt.Sprintf("Progress: %.1f%% - %s", percent*100, message))
@@ -1360,6 +1365,9 @@ func (a *App) startMachineBackupDirect(backupType string, backupDevices []string
 	if err := cryptUnlock(); err != nil {
 		return err
 	}
+	if err := pbsCfg.applyKeyOptions(); err != nil {
+		return err
+	}
 
 	// The run and its events: see startBackupDirect.
 	run := newBackupRun(comment, "machine", backupID)
@@ -1399,8 +1407,13 @@ func (a *App) startMachineBackupDirect(backupType string, backupDevices []string
 		DisableSplit:   a.config.DisableSplit,
 		SplitSizeBytes: a.config.SplitSizeBytes(),
 		Crypt:          pbsCfg.Crypt,
+		SignKey:        pbsCfg.signKey,
 		ReadFreeSpace:  a.runReadFreeSpace(postActionsKey),
 		LiveRead:       liveRead,
+
+		// The key copy for a master key (applyKeyOptions).
+		RSAEncryptedKey: pbsCfg.rsaEncryptedKey,
+
 		SkipPartitions: skipParts,
 		OnSnapshot:     func(n snapshotNoter) { a.setRunNoter(postActionsKey, n) },
 		OnProgress: func(percent float64, message string) {

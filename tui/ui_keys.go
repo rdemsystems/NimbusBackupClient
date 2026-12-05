@@ -16,7 +16,8 @@ import (
 // Encryption keys in the window. The key file stays in the service's keys
 // folder and its contents are never shown: only fingerprints and where it is.
 // Printing a paper key and reading one back (QR code, typed text) are left to
-// the desktop app on purpose.
+// the desktop app on purpose. The key tools (a copy of the key file, a new
+// passphrase, the master key) are in ui_keytools.go.
 
 // loadKeyInfo asks the service about a key file and redraws the server's
 // details with the answer.
@@ -50,6 +51,9 @@ func (a *App) setEncryption(s Set) string {
 	defer a.mu.Unlock()
 	for _, sv := range a.servers {
 		if (s.ServerID != "" && sv.ID == s.ServerID) || (s.ServerID == "" && sv.Default) {
+			if sv.KeyFile != "" && str(sv.Raw, "crypt_mode") == "sign-only" {
+				return tag(colWarn) + "signed, not encrypted, with the key of " + tview.Escape(sv.Name)
+			}
 			if sv.KeyFile != "" || sv.Encrypted {
 				return tag(colOK) + "encrypted, with the key of " + tview.Escape(sv.Name)
 			}

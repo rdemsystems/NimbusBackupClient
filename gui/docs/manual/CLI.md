@@ -820,4 +820,4 @@ salvanza-cli key import-with-master-key /root/recovered.key -master-keyfile mast
 
 The copy restores without the key. The recovered key restores every snapshot made with it. A master private key made with OpenSSL (`openssl genpkey -algorithm RSA ... -aes-256-cbc`) is read too.
 
-The app's Encryption tab makes keys without a passphrase and prints paper keys ([GUI.md](GUI.md#encryption-tab)); the command line has no `key paperkey`.
+The app's Encryption tab and the text-mode window's Key tools do the same with the master key (create a pair, use a public key, recover a key from a snapshot's copy), sign-only backups and a new passphrase for a key that has one, through the same code ([GUI.md](GUI.md#encryption-tab), [TUI.md](TUI.md)). They make keys without a passphrase. The app also prints paper keys; the command line has no `key paperkey`.

@@ -587,7 +587,9 @@ func Backup(cfg *Config, progressCallback ProgressCallback) (*BackupResult, erro
 		CompressionLevel: pbscommon.ParseCompressionLevel(cfg.CompressionLevel),
 		// Nil for a plain snapshot, in which case pbscommon keeps the
 		// pre-encryption sha256 + magic/CRC32 framing.
-		Crypt: cfg.Crypt,
+		Crypt:           cfg.Crypt,
+		SignKey:         cfg.SignKey,
+		RSAEncryptedKey: cfg.RSAEncryptedKey,
 		Manifest: pbscommon.BackupManifest{
 			BackupID: cfg.BackupID,
 			Comment:  cfg.Comment,

@@ -484,6 +484,27 @@ A key generated or imported by the GUI is written with a protected ACL (you, SYS
 
 **Verify** checks a typed passphrase against the key.
 
+**Change the passphrase...** gives such a key a new passphrase, as `salvanza-cli key change-passphrase`. The key itself stays the same, so every backup made with it still restores. Where this computer remembers the old passphrase, it remembers the new one instead. Copies of the key file and paper keys made earlier keep the old passphrase: make new ones. A key without a passphrase cannot be given one here.
+
+**What backups do with the key.** Shown once the server has a key:
+
+| Choice | What it does |
+|---|---|
+| Encrypt the backups (recommended) | Every chunk is encrypted and the snapshot is signed, as above |
+| Only sign the backups | The data is stored unencrypted and only the snapshot is signed with the key, as `-crypt-mode sign-only` and the official client's `--crypt-mode sign-only`. A restore checks the signature with the key. Anyone who can read the datastore can read these backups |
+
+**Master key.** With a master public key, each backup to the server also stores a copy of the encryption key, locked with it (`rsa-encrypted.key.blob`, as `-master-pubkey-file` and the official client's `--master-pubkey-file`). If the key is ever lost, the master key's private half opens that copy. Shown once the server has a key:
+
+| Button | What it does |
+|---|---|
+| Create master key... | Makes an RSA 4096 master key pair in a folder you choose: `master-public.pem` and `master-private.pem`, the private half protected by a passphrase you type twice (at least 5 characters). Existing files are never overwritten. The public half is copied into the keys folder and set for the server |
+| Use a master public key file... | Copies a `master-public.pem` made by the app, `salvanza-cli key create-master-key` or `proxmox-backup-client key create-master-key` into the keys folder and sets it for the server. A private key is refused |
+| Stop storing key copies | Takes the master public key off the server. Copies already in snapshots stay there |
+
+The tab shows the master public key's size and a short fingerprint. **Keep the private half and its passphrase away from this computer** (a USB stick in a drawer, a password manager): the app never stores them, and nobody can recover them for you. Without them a lost key cannot be recovered.
+
+**Recover a lost key with the master key...** opens a key copy with the master private key: choose `master-private.pem`, type its passphrase, and pick where the copy is: a snapshot on this server (the list shows the snapshots that hold one; save a new server first), or a file saved with `salvanza-cli restore <snapshot> rsa-encrypted.key <file>`. The recovered key is checked, shown with its fingerprint, and saved in the keys folder without a passphrase, like an imported key; **Use this key for the server** puts it in the field. Compare the fingerprint with your notes, save the server, and keep a copy.
+
 ### Server list
 
 Each server shows its URL, datastore and namespace, and a status dot (Online, Offline, Testing..., Not tested). The buttons are **Test**, **Edit** and **Delete**. Click **☆ Default** to make a server the default. The default (⭐ DEFAULT) is preselected for new backups and for Restore.

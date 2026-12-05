@@ -3,6 +3,9 @@ import { useTranslation } from '../i18n/i18nContext'
 import { askConfirm, showNotice } from './ConfirmDialog'
 import PaperKeyDialog from './PaperKeyDialog'
 import KeyImportDialog from './KeyImportDialog'
+import MasterKeyDialog, { warnBox } from './MasterKeyDialog'
+import ChangePassphraseDialog from './ChangePassphraseDialog'
+import RadioGroup from './RadioGroup'
 import Icon from './Icon'
 
 // Wails bindings are resolved by App.jsx on window.go; this component receives
@@ -32,6 +35,13 @@ export default function EncryptionKeyField({
   onPassphraseChange,
   clearStored = false,
   onClearStoredChange,
+  // The server's crypt mode ('' or 'encrypt', 'sign-only') and master public
+  // key file (gui/master_key.go); serverId lists its snapshots for a recovery.
+  cryptMode = '',
+  onCryptModeChange,
+  masterPubkeyFile = '',
+  onMasterPubkeyFileChange,
+  serverId = '',
   className = '',
 }) {
   const { t } = useTranslation()
@@ -52,6 +62,46 @@ export default function EncryptionKeyField({
   const paper = useCallback(resolve('EncryptionPaperKey'), [])
   const pathExample = useCallback(resolve('EncryptionKeyPathExample'), [])
   const [paperKey, setPaperKey] = useState(null)
+  const [masterDialog, setMasterDialog] = useState(null) // 'create' | 'recover'
+  const [changingPass, setChangingPass] = useState(false)
+  const [masterInfo, setMasterInfo] = useState(null)
+  const inspectMaster = useCallback(resolve('InspectMasterPublicKey'), [])
+  const importMaster = useCallback(resolve('ImportMasterPublicKey'), [])
+  const openMasterFile = useCallback(resolve('OpenMasterKeyFileDialog'), [])
+
+  useEffect(() => {
+    if (!inspectMaster || !masterPubkeyFile) { setMasterInfo(null); return undefined }
+    let live = true
+    Promise.resolve().then(() => inspectMaster(masterPubkeyFile))
+      .then((r) => { if (live) setMasterInfo(r || null) })
+      .catch(() => { if (live) setMasterInfo(null) })
+    return () => { live = false }
+  }, [masterPubkeyFile, inspectMaster])
+
+  const handleMasterImport = async () => {
+    if (!importMaster || !openMasterFile) return
+    setBusy(true)
+    try {
+      const p = await openMasterFile('public')
+      if (!p) return
+      const r = await importMaster(p)
+      if (r && r.path && onMasterPubkeyFileChange) {
+        onMasterPubkeyFileChange(r.path)
+        setMasterInfo(r)
+      }
+    } catch (err) {
+      await showNotice({ title: tl('masterKeyImportTitle', 'Master public key'), icon: 'cross', message: String(err) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleRecovered = (recovered) => {
+    setMasterDialog(null)
+    if (!recovered || !recovered.path) return
+    onChange(recovered.path)
+    setInfo(recovered)
+  }
   // The example in the empty field: this computer's own keys folder (the
   // translated example is a Windows path).
   const [example, setExample] = useState('')
@@ -223,7 +273,12 @@ export default function EncryptionKeyField({
           type="button"
           className="btn btn-secondary"
           style={{ whiteSpace: 'nowrap', padding: '8px 12px' }}
-          onClick={() => onChange('')}
+          onClick={() => {
+            // Without a key there is nothing to sign with or copy for a master key.
+            onChange('')
+            if (onCryptModeChange && cryptMode) onCryptModeChange('')
+            if (onMasterPubkeyFileChange && masterPubkeyFile) onMasterPubkeyFileChange('')
+          }}
           disabled={busy || !(value || '')}
         >
           {t('encryptionKeyClear')}
@@ -241,6 +296,12 @@ export default function EncryptionKeyField({
         {reason && (
           <div style={{ color: 'var(--fg-c62828, #c62828)', wordBreak: 'break-word' }}>{reason}</div>
         )}
+        <div style={{ marginTop: '4px' }}>
+          <button type="button" className="btn btn-secondary" style={{ margin: 0, padding: '4px 10px', fontSize: '12px' }}
+            onClick={() => setMasterDialog('recover')} disabled={busy}>
+            <Icon name="key" /> {tl('masterKeyRecoverOpen', 'Recover a lost key with the master key...')}
+          </button>
+        </div>
         {info && info.open_to_others && (
           <div style={{ color: 'var(--fg-c62828, #c62828)', marginTop: '4px', display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
             <span><Icon name="warning" /> {t('encryptionKeyOpenToOthers')}</span>
@@ -265,13 +326,76 @@ export default function EncryptionKeyField({
           </div>
         </div>
       )}
+      {haveKey && onCryptModeChange && (
+        <div style={{ marginTop: '14px', fontSize: '13px' }}>
+          <div id="crypt-mode-label" style={{ fontWeight: 600, marginBottom: '6px' }}>{tl('cryptModeTitle', 'What backups do with the key')}</div>
+          <RadioGroup name="crypt-mode" labelId="crypt-mode-label" vertical value={cryptMode === 'sign-only' ? 'sign-only' : 'encrypt'}
+            onChange={(v) => onCryptModeChange(v === 'encrypt' ? '' : v)} disabled={busy}
+            options={[
+              { value: 'encrypt', label: tl('cryptModeEncrypt', 'Encrypt the backups (recommended)') },
+              { value: 'sign-only', label: tl('cryptModeSignOnly', 'Only sign the backups: the data is stored unencrypted, and the key proves each snapshot is the one this computer made') },
+            ]} />
+          {cryptMode === 'sign-only' && (
+            <div style={warnBox}><Icon name="warning" /> {tl('cryptModeSignOnlyNote', 'Anyone who can read the datastore can read these backups. Backups made before this change stay encrypted.')}</div>
+          )}
+        </div>
+      )}
+
+      {haveKey && onMasterPubkeyFileChange && (
+        <div style={{ marginTop: '14px', fontSize: '13px' }}>
+          <div style={{ fontWeight: 600, marginBottom: '4px' }}>{tl('masterKeyTitle', 'Master key')}</div>
+          <div style={{ color: 'var(--fg-666666, #666)', fontSize: '12px', marginBottom: '6px' }}>
+            {tl('masterKeyIntro', 'With a master public key, each backup also stores a copy of the encryption key, locked with it. If the key is ever lost, the master key\'s private half opens that copy. Keep the private half away from this computer.')}
+          </div>
+          {masterPubkeyFile && (
+            <div style={{ wordBreak: 'break-all', marginBottom: '6px' }}>
+              <div>{masterPubkeyFile}</div>
+              {masterInfo && masterInfo.usable && masterInfo.fingerprint && (
+                <div style={{ color: 'var(--fg-1a7f37, #1a7f37)' }}>
+                  {tl('masterKeyOk', 'Master public key, {bits} bits, fingerprint {fp}').replace('{bits}', String(masterInfo.length)).replace('{fp}', masterInfo.fingerprint)}
+                </div>
+              )}
+              {masterInfo && !masterInfo.usable && masterInfo.reason && (
+                <div style={{ color: 'var(--fg-c62828, #c62828)' }}>{masterInfo.reason}</div>
+              )}
+            </div>
+          )}
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <button type="button" className="btn btn-secondary" style={{ margin: 0, padding: '6px 12px' }} onClick={() => setMasterDialog('create')} disabled={busy}>
+              <Icon name="key" /> {tl('masterKeyCreateOpen', 'Create master key...')}
+            </button>
+            <button type="button" className="btn btn-secondary" style={{ margin: 0, padding: '6px 12px' }} onClick={handleMasterImport} disabled={!importMaster || busy}>
+              <Icon name="file" /> {tl('masterKeyImportOpen', 'Use a master public key file...')}
+            </button>
+            {masterPubkeyFile && (
+              <button type="button" className="btn btn-secondary" style={{ margin: 0, padding: '6px 12px' }} onClick={() => onMasterPubkeyFileChange('')} disabled={busy}>
+                {tl('masterKeyRemove', 'Stop storing key copies')}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {paperKey && <PaperKeyDialog paperKey={paperKey} onClose={() => setPaperKey(null)} />}
       {importing && <KeyImportDialog onClose={() => setImporting(false)} onImported={handleImported} />}
+      {masterDialog && (
+        <MasterKeyDialog mode={masterDialog} serverId={serverId} onClose={() => setMasterDialog(null)}
+          onCreated={(imported) => { if (onMasterPubkeyFileChange && imported.path) { onMasterPubkeyFileChange(imported.path); setMasterInfo(imported) } }}
+          onRecovered={handleRecovered} />
+      )}
+      {changingPass && (
+        <ChangePassphraseDialog path={value || ''} fingerprint={info && info.fingerprint} onClose={() => setChangingPass(false)}
+          onChanged={(r) => { if (r) setInfo(r); if (onPassphraseChange) onPassphraseChange('') }} />
+      )}
 
       {info && info.passphrase_protected && (
         <div style={{ marginTop: '10px', fontSize: '13px' }}>
           <div style={{ fontWeight: 600, marginBottom: '4px' }}>{t('encryptionPassphraseTitle')}</div>
           <div style={{ color: 'var(--fg-666666, #666)', fontSize: '12px', marginBottom: '6px' }}>{t('encryptionPassphraseIntro')}</div>
+          <button type="button" className="btn btn-secondary" style={{ margin: '0 0 8px', padding: '4px 10px', fontSize: '12px' }}
+            onClick={() => setChangingPass(true)} disabled={busy || !info.exists}>
+            <Icon name="lock" /> {tl('passChangeOpen', 'Change the passphrase...')}
+          </button>
           <label style={{ display: 'flex', gap: '6px', alignItems: 'flex-start', marginBottom: '4px', fontWeight: 'normal' }}>
             <input
               type="radio"

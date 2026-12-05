@@ -174,8 +174,9 @@ type serverEditor struct {
 	name, address, fingerprint, datastore, namespace, description *tview.InputField
 	login                                                         *tview.DropDown
 	tokenID, secret, username, password                           *tview.InputField
-	keyFile, keyPass                                              *tview.InputField
+	keyFile, keyPass, masterKey                                   *tview.InputField
 	forgetPass, compress                                          *tview.Checkbox
+	cryptMode                                                     *tview.DropDown
 	serverID                                                      string
 }
 
@@ -205,6 +206,12 @@ func (a *App) openServerEditor(s Server, isNew bool) {
 	e.keyPass = in("Key passphrase ", "", 40).SetMaskCharacter('*')
 	e.forgetPass = tview.NewCheckbox().SetLabel("Forget the stored passphrase ")
 	e.compress = tview.NewCheckbox().SetLabel("Compress encrypted backups ").SetChecked(!compressEncryptedOff(e.orig))
+	labels := make([]string, len(cryptModes))
+	for i, m := range cryptModes {
+		labels[i] = m.label
+	}
+	e.cryptMode = tview.NewDropDown().SetLabel("Backups ").SetOptions(labels, nil).SetCurrentOption(cryptModeOption(str(e.orig, "crypt_mode")))
+	e.masterKey = in("Master public key ", str(e.orig, "master_pubkey_file"), 70)
 	e.serverID = s.ID
 
 	hint := tag(colDim) + "Leave a secret or password empty to keep the one stored."
@@ -215,12 +222,15 @@ func (a *App) openServerEditor(s Server, isNew bool) {
 		AddFormItem(e.username).AddFormItem(e.password)
 	addHint(f2, hint, 1)
 	f2.SetTitle(" Login ")
-	f3 := styleForm(tview.NewForm()).AddFormItem(e.keyFile).AddFormItem(e.keyPass).AddFormItem(e.forgetPass).AddFormItem(e.compress)
+	f3 := styleForm(tview.NewForm()).AddFormItem(e.keyFile).AddFormItem(e.keyPass).AddFormItem(e.forgetPass).AddFormItem(e.compress).
+		AddFormItem(e.cryptMode).AddFormItem(e.masterKey)
 	addHint(f3, tag(colDim)+"Backups to this server are encrypted with the key. Leave the key file empty for none.\n"+
 		"A passphrase is stored so scheduled backups can run alone; leave it empty to keep the stored one.\n"+
-		"Keep a copy of the key file somewhere safe: without it the backups cannot be restored.\n"+
+		"Keep a copy of the key file somewhere safe: without it the backups cannot be restored (Key tools).\n"+
 		"Compressed encrypted backups need version 2.1 or later to restore. Leave it off only while you "+
-		"still restore with version 2.0.0 or earlier, or with a restore ISO made before 2.1.", 6)
+		"still restore with version 2.0.0 or earlier, or with a restore ISO made before 2.1.\n"+
+		"Only signed: the data is stored unencrypted, the key proves each snapshot. With a master public key "+
+		"each backup also stores a copy of the key that the master key's private half can open.", 8)
 	f3.SetTitle(" Encryption ")
 
 	e.title = tview.NewTextView().SetDynamicColors(true)
@@ -241,6 +251,7 @@ func (a *App) openServerEditor(s Server, isNew bool) {
 			f.AddButton("Import key file", e.importKey)
 			f.AddButton("Inspect", e.inspectKey)
 			f.AddButton("Restrict access", e.restrictKey)
+			f.AddButton("Key tools", e.openKeyTools)
 		}
 		f.AddButton("Save", e.save)
 		f.AddButton("Cancel", e.close)
@@ -380,6 +391,16 @@ func (e *serverEditor) document() (map[string]interface{}, error) {
 	// set stays unset (which is on).
 	if str(doc, "encryption_key_file") != "" && e.compress.IsChecked() == compressEncryptedOff(e.orig) {
 		doc["compress_encrypted"] = e.compress.IsChecked()
+	}
+	// Signing and the master key need the key; without one they are dropped.
+	i, _ := e.cryptMode.GetCurrentOption()
+	if i < 0 || i >= len(cryptModes) || str(doc, "encryption_key_file") == "" {
+		i = 0
+	}
+	doc["crypt_mode"] = cryptModes[i].mode
+	doc["master_pubkey_file"] = ""
+	if str(doc, "encryption_key_file") != "" {
+		doc["master_pubkey_file"] = strings.TrimSpace(e.masterKey.GetText())
 	}
 	// what the service sends as markers, never to be sent back
 	delete(doc, "encryption_key_passphrase_set")

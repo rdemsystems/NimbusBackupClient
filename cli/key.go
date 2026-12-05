@@ -177,11 +177,13 @@ func keyChangePassphraseMain(name string, args []string) {
 	if err != nil {
 		fail(name, err)
 	}
-	cfg, err := newKeyConfig(crypt.RawKey(), kdf, hint, old.Created, "PBS_NEW_ENCRYPTION_PASSWORD")
-	if err != nil {
-		fail(name, err)
+	var pass []byte
+	if kdf != "none" {
+		if pass, err = secretOrPrompt("PBS_NEW_ENCRYPTION_PASSWORD", "Encryption Key Password", true); err != nil {
+			fail(name, err)
+		}
 	}
-	if err := cfg.Store(path, true); err != nil {
+	if _, err := pbscommon.RewrapKeyFile(path, old, crypt, kdf, pass, hint); err != nil {
 		fail(name, err)
 	}
 }
@@ -245,11 +247,9 @@ func keyCreateMasterMain(name string, args []string) {
 	info := pbscommon.PublicInfo(&key.PublicKey)
 	fmt.Fprintf(os.Stderr, "Modulus: %s\nExponent: %s\n\n", info.Modulus, info.Exponent)
 	fmt.Fprintln(os.Stderr, "Writing public master key to master-public.pem")
-	if err := os.WriteFile("master-public.pem", pub, 0o644); err != nil {
-		fail(name, err)
-	}
 	fmt.Fprintln(os.Stderr, "Writing private master key to master-private.pem")
-	if err := os.WriteFile("master-private.pem", priv, 0o600); err != nil {
+	// As the official client: files already there are replaced.
+	if err := pbscommon.StoreMasterKeyPair("master-public.pem", "master-private.pem", pub, priv, true); err != nil {
 		fail(name, err)
 	}
 }
@@ -352,15 +352,7 @@ func keyImportWithMasterMain(name string, args []string) {
 	if err != nil {
 		fail(name, err)
 	}
-	priv, err := pbscommon.ParseMasterPrivateKey(privPEM, pass)
-	if err != nil {
-		fail(name, err)
-	}
-	recovered, err := pbscommon.RSADecryptKey(priv, enc)
-	if err != nil {
-		fail(name, err)
-	}
-	crypt, err := unlock(recovered, encFile)
+	recovered, crypt, err := pbscommon.RecoverKeyWithMasterKey(privPEM, pass, enc)
 	if err != nil {
 		fail(name, err)
 	}
