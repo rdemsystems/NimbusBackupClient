@@ -336,8 +336,8 @@ func TestRestoreWizardFromSourceToDone(t *testing.T) {
 	h.waitFor("item(s) ticked")
 	h.key(tcell.KeyPgDn, 0)
 	h.waitFor("Restore into")
-	h.key(tcell.KeyTab, 0) // overwrite
-	h.key(tcell.KeyTab, 0) // the Restore button
+	h.key(tcell.KeyBacktab, 0) // from the first item round to the Back button
+	h.key(tcell.KeyBacktab, 0) // the Restore button
 	h.key(tcell.KeyEnter, 0)
 	h.waitFor("Restore finished")
 	if !strings.Contains(h.screen(), "file(s) restored") {
