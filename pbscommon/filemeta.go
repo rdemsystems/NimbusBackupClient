@@ -189,9 +189,9 @@ type BackupFileMeta struct {
 // single blob for the snapshot, keyed by the bare archive name (without the
 // ".pxar.didx" suffix).
 type CombinedBackupFileMeta struct {
-	Version  int                        `json:"version"`
-	Captured string                     `json:"captured"` // RFC3339 timestamp
-	Host     string                     `json:"host"`
+	Version  int    `json:"version"`
+	Captured string `json:"captured"` // RFC3339 timestamp
+	Host     string `json:"host"`
 	// MachineID is pbscommon.MachineID() of the computer backed up (from
 	// 2.1): the restore's same-system check compares it with its own.
 	MachineID string                     `json:"machine_id,omitempty"`

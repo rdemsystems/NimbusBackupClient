@@ -1432,8 +1432,8 @@ func runBackupInlineInternal(opts BackupOptions) (returnErr error) {
 		successfulDirs = 0
 		usedArchiveNames := make(map[string]int)
 		combinedACLs := &CombinedBackupFileMeta{
-			Version:  FileMetaFormatVers,
-			Captured: time.Now().UTC().Format(time.RFC3339),
+			Version:   FileMetaFormatVers,
+			Captured:  time.Now().UTC().Format(time.RFC3339),
 			Host:      hostname,
 			MachineID: pbscommon.MachineID(),
 			Archives:  make(map[string]*BackupFileMeta),

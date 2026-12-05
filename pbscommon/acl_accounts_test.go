@@ -42,9 +42,9 @@ func TestCheckSIDs(t *testing.T) {
 
 func TestCheckMachine(t *testing.T) {
 	cases := []struct {
-		name                       string
-		bID, bHost, lID, lHost     string
-		different                  bool
+		name                   string
+		bID, bHost, lID, lHost string
+		different              bool
 	}{
 		{"same id", "aa", "pc1", "aa", "pc2", false},
 		{"other id", "aa", "pc1", "bb", "pc1", true},

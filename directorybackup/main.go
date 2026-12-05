@@ -1088,8 +1088,8 @@ func backup_real(client *pbscommon.PBSClient, newchunk, reusechunk *atomic.Uint6
 		fmt.Fprintf(os.Stderr, "warning: failed to finalize file metadata: %v\n", merr)
 	} else if m != nil {
 		combined := &pbscommon.CombinedBackupFileMeta{
-			Version:  pbscommon.FileMetaVersion,
-			Captured: m.Captured,
+			Version:   pbscommon.FileMetaVersion,
+			Captured:  m.Captured,
 			Host:      hostname,
 			MachineID: pbscommon.MachineID(),
 			Archives: map[string]*pbscommon.BackupFileMeta{
