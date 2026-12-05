@@ -11,7 +11,7 @@ export const defaultRestoreOptions = () => ({
   overwrite: false,
   timestamps: true,
   verify: false, // re-read restored files and compare with the snapshot
-  acls: false, // opt-in, as before
+  acls: true, // on, as salvanza-cli, the text window and the official client
   ads: true, // extended attributes; on Windows the alternate data streams and NTFS extended attributes
   owners: true,
   perms: true,
@@ -90,7 +90,7 @@ export default function RestoreOptionsPanel({ t, tl, os, canSetOwners, isInPlace
           {tl('optionVerify', 'Verify after restore')}
         </Check>
         <Check checked={o.acls} onChange={(v) => set({ acls: v })}
-          title={tl('optionACLsOnlyHint', 'Windows: the owner, group and permissions (DACL). Linux: POSIX ACLs, default ACLs included. macOS: the ACL.')}>
+          title={tl('optionACLsOnlyHint', 'Windows: the owner, group and permissions (DACL). Linux: POSIX ACLs, default ACLs included. macOS: the ACL. Restoring onto another computer, the ACLs may name users and groups it does not have: untick to give the files the permissions of the folder they go into.')}>
           {tl('optionACLsOnly', 'Restore ACLs')}
         </Check>
         <Check checked={o.ads} onChange={(v) => set({ ads: v })}
