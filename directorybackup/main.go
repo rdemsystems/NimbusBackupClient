@@ -1094,6 +1094,21 @@ func backup_real(client *pbscommon.PBSClient, newchunk, reusechunk *atomic.Uint6
 		return nil, err
 	}
 
+	// Alternate data streams too large for the details file go into the
+	// snapshot's stream store, without a size limit, while the files can still
+	// be read (inside the volume snapshot).
+	if pend := pbscommon.PendingStreamsOf(metaCollector); len(pend) > 0 {
+		sres, serr := pbscommon.StoreStreams(client, pbscommon.StreamStoreName("backup"), pend)
+		notice("Large alternate data streams: %d stored (%s), %d could not be; %d chunks sent, %d already in PBS",
+			sres.Streams, clientcommon.FormatBytes(sres.Bytes), sres.Failed, sres.New, sres.Reused)
+		if serr != nil {
+			fmt.Fprintf(os.Stderr, "warning: the stream store was not written completely: %v\n", serr)
+		}
+	}
+	for _, line := range pbscommon.CollectorNotes(metaCollector) {
+		notice("%s", line)
+	}
+
 	if m, merr := metaCollector.FinalizeRaw(); merr != nil {
 		fmt.Fprintf(os.Stderr, "warning: failed to finalize file metadata: %v\n", merr)
 	} else if m != nil {
@@ -1107,13 +1122,14 @@ func backup_real(client *pbscommon.PBSClient, newchunk, reusechunk *atomic.Uint6
 			},
 		}
 		entries, _, metaErrs := metaCollector.Stats()
-		blob, dropped, serr := combined.SerializeCapped(pbscommon.MaxFileMetaBlobBytes)
+		spilled, dropped, uerr := pbscommon.UploadFileMetaBlob(client, combined, pbscommon.MaxFileMetaBlobBytes)
+		if spilled > 0 {
+			notice("File metadata too large for one PBS blob: the content of %d small alternate data streams went to %s", spilled, pbscommon.SpillStoreName)
+		}
 		if dropped > 0 {
 			fmt.Fprintf(os.Stderr, "warning: file metadata too large for one PBS blob: the content of %d alternate data streams was left out\n", dropped)
 		}
-		if serr != nil {
-			fmt.Fprintf(os.Stderr, "warning: failed to serialize file metadata: %v\n", serr)
-		} else if uerr := client.UploadBlob(pbscommon.FileMetaBlobName, blob); uerr != nil {
+		if uerr != nil {
 			fmt.Fprintf(os.Stderr, "warning: failed to upload file metadata blob: %v\n", uerr)
 		} else {
 			notice("File metadata: %d entries, %d errors", entries, metaErrs)

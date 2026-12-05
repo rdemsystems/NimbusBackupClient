@@ -37,6 +37,20 @@ func FileMetaInfoFor(meta *BackupFileMeta) func(string) *FileMetaEntry {
 	return func(p string) *FileMetaEntry { return m[p] }
 }
 
+// SetDirInit gives a restore a call to make for each folder right after it is
+// made, before anything is created in it: the case-sensitive flag of a
+// Windows folder (DirInitFor) can be changed only on an empty folder. The call
+// returns a note when it could not do what the backup recorded. Call before
+// Extract*.
+func (pr *PXARReader) SetDirInit(fn func(archivePath, osPath string) string) { pr.dirInit = fn }
+
+func (pr *PXARReader) initDir(archivePath, osp string) string {
+	if pr.dirInit == nil {
+		return ""
+	}
+	return pr.dirInit(archivePath, osp)
+}
+
 func (pr *PXARReader) recordedFile(archivePath string) *FileMetaEntry {
 	if pr.fileInfo == nil {
 		return nil

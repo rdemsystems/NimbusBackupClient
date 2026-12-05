@@ -12,3 +12,21 @@ type FileMetaCollector interface {
 	// name only, and extended attributes (Windows; zero elsewhere).
 	StreamStats() (streams, skipped, eas int)
 }
+
+// PendingStreamsOf returns the alternate data streams c noted that are too
+// large for the details file (Windows; none elsewhere), for StoreStreams.
+func PendingStreamsOf(c FileMetaCollector) []PendingStream {
+	if p, ok := c.(interface{ PendingStreams() []PendingStream }); ok {
+		return p.PendingStreams()
+	}
+	return nil
+}
+
+// CollectorNotes returns the lines c wants in the backup's log once, such as
+// what the account could not capture (none for most collectors).
+func CollectorNotes(c FileMetaCollector) []string {
+	if p, ok := c.(interface{ Notes() []string }); ok {
+		return p.Notes()
+	}
+	return nil
+}

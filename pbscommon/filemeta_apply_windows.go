@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"sync"
-	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -23,30 +22,28 @@ var procAdjustTokenPrivilegesApply = windows.NewLazySystemDLL("advapi32.dll").Ne
 // them disabled even for an administrator; without them SetNamedSecurityInfo
 // refuses an owner other than the restoring account or its groups ("This
 // security ID may not be assigned as the owner of this object").
+//
+// SeSecurityPrivilege is switched on too, for the audit list (SACL): a
+// privilege the token does not hold is simply not enabled.
 var restorePrivileges = sync.OnceFunc(func() {
-	var token windows.Token
-	if windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &token) != nil {
-		return
-	}
-	defer token.Close()
 	for _, name := range []string{"SeRestorePrivilege", "SeTakeOwnershipPrivilege"} {
-		var luid windows.LUID
-		if windows.LookupPrivilegeValue(nil, windows.StringToUTF16Ptr(name), &luid) != nil {
-			continue
-		}
-		tp := windows.Tokenprivileges{PrivilegeCount: 1}
-		tp.Privileges[0] = windows.LUIDAndAttributes{Luid: luid, Attributes: windows.SE_PRIVILEGE_ENABLED}
-		// Called directly: the x/sys wrapper drops ERROR_NOT_ALL_ASSIGNED,
-		// and a privilege the token does not hold is simply not enabled.
-		_, _, _ = procAdjustTokenPrivilegesApply.Call(uintptr(token), 0, uintptr(unsafe.Pointer(&tp)), uintptr(unsafe.Sizeof(tp)), 0, 0)
+		_ = enablePrivilege(name)
 	}
+	EnableSecurityPrivilege()
 })
 
 // ApplyCreationTime sets a restored file's or folder's creation time to the
 // captured FILETIME (0 = not captured, left alone). Only the creation time is
 // written; the modification time the extraction set stays as it is.
 func ApplyCreationTime(destPath string, created int64) error {
-	if created <= 0 {
+	return applyFileTimes(destPath, created, 0)
+}
+
+// applyFileTimes sets a restored file's or folder's creation and last access
+// times to the captured FILETIMEs (0 = not captured, left alone). The
+// modification time the extraction set stays as it is.
+func applyFileTimes(destPath string, created, accessed int64) error {
+	if created <= 0 && accessed <= 0 {
 		return nil
 	}
 	p, err := windows.UTF16PtrFromString(OSPath(destPath))
@@ -62,26 +59,31 @@ func ApplyCreationTime(destPath string, created int64) error {
 		return fmt.Errorf("open for creation time: %w", err)
 	}
 	defer windows.CloseHandle(h)
-	ft := windows.Filetime{LowDateTime: uint32(created), HighDateTime: uint32(created >> 32)}
-	if err := windows.SetFileTime(h, &ft, nil, nil); err != nil {
+	var ct, at *windows.Filetime
+	if created > 0 {
+		ct = &windows.Filetime{LowDateTime: uint32(created), HighDateTime: uint32(created >> 32)}
+	}
+	if accessed > 0 {
+		at = &windows.Filetime{LowDateTime: uint32(accessed), HighDateTime: uint32(accessed >> 32)}
+	}
+	if err := windows.SetFileTime(h, ct, at, nil); err != nil {
 		return fmt.Errorf("SetFileTime: %w", err)
 	}
 	return nil
 }
 
-// applyEntryCreationTime puts back an entry's recorded creation time.
+// applyEntryCreationTime puts back an entry's recorded creation and last
+// access times.
 func applyEntryCreationTime(destPath string, e FileMetaEntry) error {
-	return ApplyCreationTime(destPath, e.Created)
+	return applyFileTimes(destPath, e.Created, e.Accessed)
 }
 
-// restorableAttrs are the file attributes a restore puts back: read-only,
-// hidden, system and archive. The others (compressed, encrypted, sparse,
-// reparse) describe how NTFS stored the file and are not set this way.
-const restorableAttrs = 0x1 | 0x2 | 0x4 | 0x20
-
-// ApplyFileAttributes sets read-only, hidden, system and archive.
+// ApplyFileAttributes sets the attributes a restore puts back (settableAttrs):
+// read-only, hidden, system, archive and the like, and pinned or unpinned for a
+// cloud file. The others (compressed, encrypted, sparse, reparse, recall)
+// describe how NTFS stored the file and are not set this way.
 func ApplyFileAttributes(path string, attrs uint32) {
-	a := attrs & restorableAttrs
+	a := settableAttrs(attrs)
 	if a == 0 {
 		a = 0x80 // FILE_ATTRIBUTE_NORMAL
 	}
@@ -115,7 +117,7 @@ func ApplySidecarSecurity(destPath string, entry FileMetaEntry, sddls []string, 
 		} else if pathW, err := windows.UTF16PtrFromString(destPath); err == nil {
 			// Compressed, sparse and encrypted describe how NTFS stored the
 			// file and are put back by their own calls, not here.
-			a := entry.Attrs &^ attrStorageBits
+			a := settableAttrs(entry.Attrs)
 			if a == 0 {
 				a = windows.FILE_ATTRIBUTE_NORMAL
 			}
@@ -152,6 +154,22 @@ func ApplySidecarSecurity(destPath string, entry FileMetaEntry, sddls []string, 
 	} else if dacl != nil {
 		secInfo |= windows.DACL_SECURITY_INFORMATION
 	}
+	// The audit list (SACL) is put back only with the Security privilege;
+	// without it the count is kept for one line in the result.
+	restorePrivileges()
+	var sacl *windows.ACL
+	saclSet := false
+	if s, _, serr := sd.SACL(); serr == nil && s != nil {
+		if secPrivState.Load() == 1 {
+			sacl, saclSet = s, true
+			secInfo |= windows.SACL_SECURITY_INFORMATION
+			if control, _, cerr := sd.Control(); cerr == nil && control&windows.SE_SACL_PROTECTED != 0 {
+				secInfo |= windows.PROTECTED_SACL_SECURITY_INFORMATION
+			}
+		} else if opt.notes != nil {
+			opt.notes.saclSkipped.Add(1)
+		}
+	}
 	if secInfo == 0 {
 		return nil
 	}
@@ -161,33 +179,52 @@ func ApplySidecarSecurity(destPath string, entry FileMetaEntry, sddls []string, 
 		secInfo |= windows.PROTECTED_DACL_SECURITY_INFORMATION
 	}
 
-	restorePrivileges()
 	set := func(si windows.SECURITY_INFORMATION, o *windows.SID) error {
 		if isLink {
-			return setLinkSecurity(destPath, si, o, group, dacl)
+			return setLinkSecurity(destPath, si, o, group, dacl, sacl)
 		}
-		return windows.SetNamedSecurityInfo(destPath, windows.SE_FILE_OBJECT, si, o, group, dacl, nil)
+		return windows.SetNamedSecurityInfo(destPath, windows.SE_FILE_OBJECT, si, o, group, dacl, sacl)
+	}
+	saclDone := func() {
+		if saclSet && opt.notes != nil {
+			opt.notes.saclApplied.Add(1)
+		}
 	}
 	err = set(secInfo, owner)
+	if err != nil && saclSet {
+		// The audit list could not be set: put the rest back without it.
+		if opt.notes != nil {
+			opt.notes.saclFailed.Add(1)
+			opt.notes.saclErr.CompareAndSwap(nil, err.Error())
+		}
+		saclSet, sacl = false, nil
+		secInfo &^= windows.SACL_SECURITY_INFORMATION | windows.PROTECTED_SACL_SECURITY_INFORMATION
+		err = set(secInfo, owner)
+	}
 	if err != nil && secInfo&windows.OWNER_SECURITY_INFORMATION != 0 &&
 		(errors.Is(err, windows.ERROR_INVALID_OWNER) || errors.Is(err, windows.ERROR_ACCESS_DENIED) || errors.Is(err, windows.ERROR_PRIVILEGE_NOT_HELD)) {
 		// The recorded owner cannot be set here. Put the permissions back
 		// anyway and leave the owner as the restoring account.
 		if err2 := set(secInfo&^windows.OWNER_SECURITY_INFORMATION, nil); err2 == nil {
+			saclDone()
 			return fmt.Errorf("%w (%s): %v", ErrFileMetaOwnerKept, owner.String(), err)
 		}
 	}
 	if err != nil {
 		return fmt.Errorf("SetNamedSecurityInfo: %w", err)
 	}
+	saclDone()
 	return nil
 }
 
 // setLinkSecurity puts a security descriptor on a link itself, through a
 // handle opened on the link: SetNamedSecurityInfo would follow it and change
 // the target's permissions instead.
-func setLinkSecurity(path string, si windows.SECURITY_INFORMATION, owner, group *windows.SID, dacl *windows.ACL) error {
+func setLinkSecurity(path string, si windows.SECURITY_INFORMATION, owner, group *windows.SID, dacl, sacl *windows.ACL) error {
 	access := uint32(windows.READ_CONTROL | windows.WRITE_DAC)
+	if si&windows.SACL_SECURITY_INFORMATION != 0 {
+		access |= windows.ACCESS_SYSTEM_SECURITY
+	}
 	if si&(windows.OWNER_SECURITY_INFORMATION|windows.GROUP_SECURITY_INFORMATION) != 0 {
 		access |= windows.WRITE_OWNER
 	}
@@ -196,5 +233,5 @@ func setLinkSecurity(path string, si windows.SECURITY_INFORMATION, owner, group 
 		return err
 	}
 	defer windows.CloseHandle(h)
-	return windows.SetSecurityInfo(h, windows.SE_FILE_OBJECT, si, owner, group, dacl, nil)
+	return windows.SetSecurityInfo(h, windows.SE_FILE_OBJECT, si, owner, group, dacl, sacl)
 }

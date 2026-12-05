@@ -53,6 +53,9 @@ func downloadCombinedBackupFileMeta(client *pbscommon.PBSClient) (*CombinedBacku
 	if err := json.Unmarshal(payload, &meta); err != nil {
 		return nil, err
 	}
+	// Streams too large for the blob are in stream stores of the snapshot, read
+	// through this session: keep it open while the restore runs.
+	pbscommon.AttachStreamStores(client, &meta)
 	return &meta, nil
 }
 

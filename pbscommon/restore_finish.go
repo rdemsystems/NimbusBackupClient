@@ -100,6 +100,10 @@ func (c RestoreChoices) PrepareReader(reader *PXARReader, meta *BackupMeta, arch
 	// Sparse files are marked sparse as they are written, and a raw EFS export
 	// is recreated as the encrypted file (or saved as <name>.efs).
 	reader.SetFileMetaInfo(FileMetaInfoFor(archMeta))
+	// A case-sensitive Windows folder is made so before anything goes in it.
+	if !c.IgnorePermissions {
+		reader.SetDirInit(DirInitFor(archMeta))
+	}
 }
 
 // OverwriteRewriter wraps base so that, when only some kinds may replace

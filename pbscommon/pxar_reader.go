@@ -118,6 +118,9 @@ type PXARReader struct {
 	// record) by archive path: whether its content is a raw EFS export, and
 	// whether it was sparse (see SetFileMetaInfo).
 	fileInfo func(archivePath string) *FileMetaEntry
+	// dirInit, when set, is called for each folder right after it is made and
+	// before anything is created in it (see SetDirInit).
+	dirInit func(archivePath, osPath string) string
 	// noPerms caches RecordsNoPermissions for the symlink extractor.
 	noPermsOnce   sync.Once
 	noPerms       bool
@@ -515,6 +518,9 @@ type PXARExtractedFile struct {
 	Meta      *EntryMeta
 	MetaOpts  EntryMetaOptions
 	MetaNotes []string
+	// DirNote says why a folder's recorded flag (case sensitive, Windows) could
+	// not be put back, "" when it was or there was none.
+	DirNote string
 	// HardlinkTo is, for a hard link the restore made, the restored path of
 	// the file it is another name of.
 	HardlinkTo string
@@ -1675,7 +1681,7 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 				Path: fullPath, ArchivePath: e.Path, IsDir: true,
 				Mode: os.FileMode(e.Mode & 0777), ModTime: e.ModTime, ModNanos: e.ModNanos, ModTimeSet: e.ModTimeSet,
 				RawMode: e.Mode, UID: e.UID, GID: e.GID, KeepOwnTime: keepTime, Existed: existed, FixedPerms: pr.fixedFileMode != 0,
-				Meta: e.Meta, MetaOpts: pr.metaOpts,
+				Meta: e.Meta, MetaOpts: pr.metaOpts, DirNote: pr.initDir(e.Path, osp),
 			})
 			return nil
 		}
@@ -2125,7 +2131,7 @@ func (pr *PXARReader) extractWithRewriterParallel(rewriter PathRewriter, include
 				Path: fullPath, ArchivePath: e.Path, IsDir: true,
 				Mode: os.FileMode(e.Mode & 0777), ModTime: e.ModTime, ModNanos: e.ModNanos, ModTimeSet: e.ModTimeSet,
 				RawMode: e.Mode, UID: e.UID, GID: e.GID, KeepOwnTime: keepTime, Existed: existed, FixedPerms: pr.fixedFileMode != 0,
-				Meta: e.Meta, MetaOpts: pr.metaOpts,
+				Meta: e.Meta, MetaOpts: pr.metaOpts, DirNote: pr.initDir(e.Path, osp),
 			})
 			return nil
 		}

@@ -3,6 +3,7 @@
 package pbscommon
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -32,6 +33,12 @@ const eaBufferSize = 72 * 1024
 // are read too. Errors opening the file are returned; a stream that cannot be
 // read is recorded as skipped.
 func readStreamsAndEAs(path string, budget *int64) ([]StreamEntry, []EAEntry, error) {
+	return readStreamsAndEAsP(path, budget, nil)
+}
+
+// readStreamsAndEAsP is readStreamsAndEAs with the streams too large for the
+// details file noted in pend (see streamsAndEAsOf).
+func readStreamsAndEAsP(path string, budget *int64, pend *[]PendingStream) ([]StreamEntry, []EAEntry, error) {
 	p, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return nil, nil, err
@@ -43,34 +50,47 @@ func readStreamsAndEAs(path string, budget *int64) ([]StreamEntry, []EAEntry, er
 		return nil, nil, err
 	}
 	defer windows.CloseHandle(h)
-	streams, eas := streamsAndEAsOf(h, path, budget)
+	streams, eas := streamsAndEAsOf(h, path, budget, pend)
 	return streams, eas, nil
 }
 
 // openMetaHandle opens path for its security descriptor, attributes, stream
 // list and extended attributes, without access to its data (so files open in
-// other programs open too). The caller closes the handle.
-func openMetaHandle(path string) (windows.Handle, error) {
+// other programs open too). With sacl the handle can also read the audit list
+// (needs SeSecurityPrivilege switched on). The caller closes the handle.
+func openMetaHandle(path string, sacl bool) (windows.Handle, error) {
 	p, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return 0, err
 	}
-	return windows.CreateFile(p, windows.READ_CONTROL|windows.FILE_READ_EA|windows.FILE_READ_ATTRIBUTES|windows.SYNCHRONIZE,
+	access := uint32(windows.READ_CONTROL | windows.FILE_READ_EA | windows.FILE_READ_ATTRIBUTES | windows.SYNCHRONIZE)
+	if sacl {
+		access |= windows.ACCESS_SYSTEM_SECURITY
+	}
+	return windows.CreateFile(p, access,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING,
 		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 }
 
 // streamsAndEAsOf lists the streams (reading their content from path as far
 // as budget allows) and extended attributes of an open file.
-func streamsAndEAsOf(h windows.Handle, path string, budget *int64) ([]StreamEntry, []EAEntry) {
+//
+// A stream that is too large for the details file (over MaxStreamBytes, or past
+// budget) is noted in pend, for the backup to store (StoreStreams); with pend
+// nil it is recorded by name only, as before the stream store existed.
+func streamsAndEAsOf(h windows.Handle, path string, budget *int64, pend *[]PendingStream) ([]StreamEntry, []EAEntry) {
 	var streams []StreamEntry
 	for _, s := range streamNames(h) {
 		e := StreamEntry{Name: s.name, Size: s.size}
 		switch {
-		case s.size > MaxStreamBytes:
-			e.Skipped = fmt.Sprintf("larger than %d MiB", MaxStreamBytes>>20)
-		case s.size > *budget:
-			e.Skipped = "too much stream data in this backup"
+		case s.size > MaxStreamBytes || s.size > *budget:
+			if pend != nil {
+				e.pending = true
+			} else if s.size > MaxStreamBytes {
+				e.Skipped = fmt.Sprintf("larger than %d MiB", MaxStreamBytes>>20)
+			} else {
+				e.Skipped = "too much stream data in this backup"
+			}
 		default:
 			data, rerr := readStream(path + ":" + s.name)
 			if rerr != nil {
@@ -82,8 +102,20 @@ func streamsAndEAsOf(h windows.Handle, path string, budget *int64) ([]StreamEntr
 		}
 		streams = append(streams, e)
 	}
+	if pend != nil {
+		// The slice is final now, so the pointers stay valid.
+		for i := range streams {
+			if streams[i].pending {
+				*pend = append(*pend, PendingStream{Entry: &streams[i], Path: path + ":" + streams[i].Name})
+			}
+		}
+	}
 	return streams, queryEAs(h)
 }
+
+// openStreamSource opens a stream ("file:name") to be stored, with backup
+// rights when they are on.
+func openStreamSource(path string) (io.ReadCloser, error) { return openPlain(path) }
 
 // ReadStreamsAndEAs lists a file's alternate data streams (with content, up
 // to MaxStreamBytes each) and extended attributes, as a backup records them.
@@ -195,18 +227,40 @@ func queryEAs(h windows.Handle) []EAEntry {
 // without content (Skipped set) are not written and are counted in skipped. Writing a
 // stream changes the file's modification time; the caller sets it again.
 func WriteStreamsAndEAs(path string, streams []StreamEntry, eas []EAEntry) (written, skipped int, err error) {
+	return WriteStreamsAndEAsFrom(path, streams, eas, nil)
+}
+
+// WriteStreamsAndEAsFrom is WriteStreamsAndEAs for streams that may be held in
+// a stream store: open gives the store by name.
+func WriteStreamsAndEAsFrom(path string, streams []StreamEntry, eas []EAEntry, open func(string) (io.ReaderAt, error)) (written, skipped int, err error) {
 	path = OSPath(path) // a name Windows takes for a device (com1, nul.txt)
 	for _, s := range streams {
 		if s.Skipped != "" {
 			skipped++
 			continue
 		}
+		var src io.Reader = bytes.NewReader(s.Data)
+		if s.Ref != "" {
+			if open == nil {
+				err = errors.Join(err, fmt.Errorf("stream %s: its content is in the stream store %s, which is not available", s.Name, s.Ref))
+				continue
+			}
+			ra, oerr := open(s.Ref)
+			if oerr != nil {
+				err = errors.Join(err, fmt.Errorf("stream %s: %w", s.Name, oerr))
+				continue
+			}
+			src = io.NewSectionReader(ra, s.Off, s.Size)
+		}
 		f, oerr := os.OpenFile(path+":"+s.Name, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 		if oerr != nil {
 			err = errors.Join(err, fmt.Errorf("stream %s: %w", s.Name, oerr))
 			continue
 		}
-		_, werr := f.Write(s.Data)
+		n, werr := io.Copy(f, src)
+		if werr == nil && s.Ref != "" && n != s.Size {
+			werr = fmt.Errorf("the stream store gave %d of %d bytes", n, s.Size)
+		}
 		if cerr := f.Close(); werr == nil {
 			werr = cerr
 		}

@@ -1515,7 +1515,9 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 		if m, aerr := downloadCombinedBackupFileMeta(aclClient); aerr == nil {
 			combinedACLMeta = m
 		}
-		aclClient.Close()
+		// Open until the restore ends: alternate data streams too large for the
+		// details file are read from the snapshot through it.
+		defer aclClient.Close()
 	}
 
 	progress(0.05, "Downloading backup archive...")
@@ -1754,6 +1756,10 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 				// EFS export is recreated as the encrypted file (or saved as
 				// <name>.efs when it cannot be).
 				reader.SetFileMetaInfo(pbscommon.FileMetaInfoFor(combinedACLMeta.Archives[archiveBaseOf(archiveName)]))
+				// A case-sensitive folder is made so before anything goes in it.
+				if opts.fileMetaApplyOptions(false).Attrs {
+					reader.SetDirInit(pbscommon.DirInitFor(combinedACLMeta.Archives[archiveBaseOf(archiveName)]))
+				}
 			}
 			if opts.OnFile != nil {
 				reader.SetFileCallback(opts.OnFile)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"io"
 )
 
 const (
@@ -49,6 +50,20 @@ type FileMetaEntry struct {
 	// added 2026-12-05. A file with the encrypted attribute but no EFS mark was
 	// backed up by an older version, as plain content.
 	EFS bool `json:"efs,omitempty"`
+	// More Windows details, added 2026-12-05; older readers ignore them.
+	// Accessed is the last access time as a FILETIME (0 when not captured).
+	// ShortName is the file's or folder's 8.3 name when it has one. CaseSensitive
+	// marks a folder that is case sensitive (fsutil file setCaseSensitiveInfo).
+	// ObjectID is the NTFS object ID (FSCTL_GET_OBJECT_ID), when the file has
+	// one: 16 bytes, or 64 with the extended information (birth volume and
+	// object ID, domain ID) when it has any. The recall bits of Attrs and Reparse (for a reparse point
+	// that is not a link: OneDrive and other cloud placeholders, deduplicated
+	// files) record how the file was stored; the pinned and unpinned bits are
+	// put back on restore.
+	Accessed      int64  `json:"at,omitempty"`
+	ShortName     string `json:"sn,omitempty"`
+	CaseSensitive bool   `json:"cs,omitempty"`
+	ObjectID      []byte `json:"oid,omitempty"`
 	// MacACL is macOS only, added 2026-12-05 (older readers ignore it): the
 	// extended ACL in the text form of acl_to_text(3), each entry with its
 	// user or group UUID and name.
@@ -119,16 +134,21 @@ type LinkMeta struct {
 	Print    string `json:"pr,omitempty"`
 }
 
-// StreamEntry is one alternate data stream. Skipped is empty when its
-// content is in Data (an empty stream has no Data); otherwise it says why the
-// content was not recorded (larger than
-// MaxStreamBytes, over the backup's MaxStreamBytesTotal, unreadable, or
-// dropped to keep the metadata blob under PBS's blob limit).
+// StreamEntry is one alternate data stream. Its content is in Data (a small
+// stream), or in the snapshot's stream store (Ref names the store archive, Off
+// is where the content starts in it and Size how long it is: larger streams,
+// without any size limit), or it is empty. Skipped is set when the content
+// could not be recorded (unreadable, or not stored).
 type StreamEntry struct {
 	Name    string `json:"n"`
 	Size    int64  `json:"z"`
 	Data    []byte `json:"d,omitempty"`
 	Skipped string `json:"k,omitempty"`
+	Ref     string `json:"r,omitempty"`
+	Off     int64  `json:"o,omitempty"`
+
+	// pending marks a stream a backup is going to store (StoreStreams).
+	pending bool
 }
 
 // EAEntry is one NTFS extended attribute (FILE_FULL_EA_INFORMATION).
@@ -139,11 +159,13 @@ type EAEntry struct {
 }
 
 const (
-	// MaxStreamBytes is the largest alternate data stream recorded with its
-	// content. Nearly all are a few hundred bytes (Zone.Identifier).
+	// MaxStreamBytes is the largest alternate data stream kept inside the
+	// metadata blob. Nearly all are a few hundred bytes (Zone.Identifier).
+	// Larger ones go to the snapshot's stream store (streamstore.go).
 	MaxStreamBytes = 1 << 20
-	// MaxStreamBytesTotal bounds the stream content one archive records, so
-	// the metadata blob stays well inside PBS's blob size limit.
+	// MaxStreamBytesTotal bounds the stream content one archive keeps inside
+	// the metadata blob, so it stays well inside PBS's blob size limit; the
+	// rest goes to the stream store.
 	MaxStreamBytesTotal = 8 << 20
 	// MaxFileMetaBlobBytes is the size the serialized metadata blob must stay
 	// under (PBS refuses blobs over 16 MiB).
@@ -190,6 +212,10 @@ type BackupFileMeta struct {
 	Errors    int             `json:"errors"`    // count of files that failed lookup
 	SDDLs     []string        `json:"sddl"`      // dedup dictionary
 	Entries   []FileMetaEntry `json:"entries"`
+
+	// OpenStore opens a stream store of the snapshot by archive name (set by
+	// DownloadFileMeta when a stream refers to one); never serialized.
+	OpenStore func(name string) (io.ReaderAt, error) `json:"-"`
 }
 
 // CombinedBackupFileMeta aggregates one BackupFileMeta per archive into a

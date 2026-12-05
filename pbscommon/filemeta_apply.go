@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"sync/atomic"
 	"time"
 )
 
@@ -43,6 +44,7 @@ func (pbs *PBSClient) DownloadFileMeta() (*CombinedBackupFileMeta, error) {
 	if err := json.Unmarshal(payload, &meta); err != nil {
 		return nil, err
 	}
+	AttachStreamStores(pbs, &meta)
 	return &meta, nil
 }
 
@@ -73,6 +75,9 @@ type FileMetaItem struct {
 	Entry FileMetaEntry
 	SDDLs []string
 	File  PXARExtractedFile
+	// OpenStore opens the snapshot's stream stores (alternate data streams too
+	// large for the details file); nil when the archive has none.
+	OpenStore func(name string) (io.ReaderAt, error)
 }
 
 // IsLink reports whether the item is a link the restore made: its own
@@ -119,7 +124,7 @@ func FileMetaItems(meta *BackupFileMeta, files []PXARExtractedFile) []FileMetaIt
 			}
 			entry.Xattrs = kept
 		}
-		it := FileMetaItem{Path: f.Path, Entry: entry, SDDLs: meta.SDDLs, File: f}
+		it := FileMetaItem{Path: f.Path, Entry: entry, SDDLs: meta.SDDLs, File: f, OpenStore: meta.OpenStore}
 		if f.ArchivePath == ArchiveTopPath {
 			top = append(top, it)
 		} else {
@@ -147,6 +152,10 @@ type FileMetaApplyOptions struct {
 	// KeepNewTimes leaves the modification time a stream write changed as it
 	// is (the restore was asked not to put times back).
 	KeepNewTimes bool
+
+	// notes collects, across one apply, what is reported once rather than per
+	// file (set by ApplyFileMetaItems).
+	notes *applyNotes
 
 	// Ctx, when set, stops the apply between files once it is done.
 	Ctx context.Context
@@ -176,6 +185,22 @@ type FileMetaApplyResult struct {
 	// back (a macOS backup restored elsewhere).
 	MacOnly int
 	Errors  []string
+
+	// Windows details put back (and those that could not be), each with the
+	// first failure, which the summary lines quote.
+	ShortNames, ShortNamesFailed         int
+	ObjectIDs, ObjectIDsFailed           int
+	EncryptedDirs, EncryptedDirsFailed   int
+	DirNotes                             int
+	ShortNameErr, ObjectIDErr, SACLErr   string
+	EncryptedDirErr                      string
+	SACLApplied, SACLSkipped, SACLFailed int
+}
+
+// applyNotes are the counts one apply keeps for its once-only lines.
+type applyNotes struct {
+	saclApplied, saclSkipped, saclFailed atomic.Int64
+	saclErr                              atomic.Value // string: the first failure
 }
 
 func (r *FileMetaApplyResult) fail(path string, err error) {
@@ -215,6 +240,7 @@ func ApplyFileMetaItems(items []FileMetaItem, opt FileMetaApplyOptions) (FileMet
 	if len(items) == 0 {
 		return res, nil
 	}
+	opt.notes = &applyNotes{}
 	logf := func(format string, a ...any) {
 		if opt.Log != nil {
 			opt.Log(fmt.Sprintf(format, a...))
@@ -239,7 +265,7 @@ func ApplyFileMetaItems(items []FileMetaItem, opt FileMetaApplyOptions) (FileMet
 		// Writing a stream changes the modification time, so it is set
 		// again from the backup.
 		if opt.Streams && (len(it.Entry.Streams) > 0 || len(it.Entry.EAs) > 0) {
-			w, sk, err := WriteStreamsAndEAs(it.Path, it.Entry.Streams, it.Entry.EAs)
+			w, sk, err := WriteStreamsAndEAsFrom(it.Path, it.Entry.Streams, it.Entry.EAs, it.OpenStore)
 			res.StreamsWritten += w
 			res.StreamsSkipped += sk
 			if err != nil {
@@ -256,9 +282,18 @@ func ApplyFileMetaItems(items []FileMetaItem, opt FileMetaApplyOptions) (FileMet
 				_ = os.Chtimes(OSPath(it.Path), mt, mt)
 			}
 		}
-		// Creation time next: the ACL applied after may take away the
-		// right to change it.
-		if opt.Created && it.Entry.Created > 0 {
+		if it.File.DirNote != "" {
+			res.DirNotes++
+			if res.DirNotes <= fileMetaLogLimit {
+				logf("Folder flag not put back on %s: %s", it.Path, it.File.DirNote)
+			}
+		}
+		// The short name, object ID and encrypted flag of a folder: the file
+		// is in place, and nothing has yet made it read-only.
+		applyDetails(it, opt, &res)
+		// Creation and last access time next: the ACL applied after may take
+		// away the right to change them.
+		if opt.Created && (it.Entry.Created > 0 || it.Entry.Accessed > 0) {
 			if err := applyEntryCreationTime(it.Path, it.Entry); err != nil {
 				res.CreatedFailed++
 				res.note(it.Path, err)
@@ -315,7 +350,13 @@ func ApplyFileMetaItems(items []FileMetaItem, opt FileMetaApplyOptions) (FileMet
 		}
 	}
 	if opt.Created {
-		logf("Creation times: applied %d, failed %d", res.CreatedApplied, res.CreatedFailed)
+		logf("Creation and last access times: applied %d, failed %d", res.CreatedApplied, res.CreatedFailed)
+	}
+	res.SACLApplied, res.SACLSkipped, res.SACLFailed = int(opt.notes.saclApplied.Load()), int(opt.notes.saclSkipped.Load()), int(opt.notes.saclFailed.Load())
+	res.SACLApplied, res.SACLSkipped, res.SACLFailed = int(opt.notes.saclApplied.Load()), int(opt.notes.saclSkipped.Load()), int(opt.notes.saclFailed.Load())
+	res.SACLErr, _ = opt.notes.saclErr.Load().(string)
+	for _, l := range res.DetailLines() {
+		logf("%s", l)
 	}
 	if res.CompressApplied+res.CompressFailed > 0 {
 		logf("NTFS compression: put back on %d files and folders, %d could not be", res.CompressApplied, res.CompressFailed)
@@ -342,6 +383,47 @@ func ApplyFileMetaItems(items []FileMetaItem, opt FileMetaApplyOptions) (FileMet
 		logf("NTFS ACLs/attributes: applied %d (owner kept as the restoring account on %d), failed %d", res.Applied, res.OwnerKept, res.Failed)
 	}
 	return res, nil
+}
+
+// DetailLines are the once-only lines on the Windows details a restore put
+// back or could not: audit lists, short names, object IDs, encrypted folders
+// and folder flags. Empty when the backup recorded none of them.
+func (r FileMetaApplyResult) DetailLines() []string {
+	var out []string
+	if r.SACLApplied > 0 {
+		out = append(out, fmt.Sprintf("Audit lists (SACL) put back on %d files and folders", r.SACLApplied))
+	}
+	if r.SACLSkipped > 0 {
+		out = append(out, fmt.Sprintf("Audit lists (SACL) recorded for %d files and folders were not put back: this account does not hold the Security privilege (restore as an administrator or the SYSTEM account)", r.SACLSkipped))
+	}
+	if r.SACLFailed > 0 {
+		out = append(out, fmt.Sprintf("Audit lists (SACL) could not be put back on %d files and folders (for example %s)", r.SACLFailed, r.SACLErr))
+	}
+	if r.ShortNames+r.ShortNamesFailed > 0 {
+		s := fmt.Sprintf("Short (8.3) names: put back on %d", r.ShortNames)
+		if r.ShortNamesFailed > 0 {
+			s += fmt.Sprintf(", not on %d (%s; a volume with 8.3 names switched off, or a restore without the Restore privilege, cannot hold them)", r.ShortNamesFailed, r.ShortNameErr)
+		}
+		out = append(out, s)
+	}
+	if r.ObjectIDs+r.ObjectIDsFailed > 0 {
+		s := fmt.Sprintf("Object IDs: put back on %d", r.ObjectIDs)
+		if r.ObjectIDsFailed > 0 {
+			s += fmt.Sprintf(", not on %d (an ID already in use on this volume, or no Restore privilege: %s)", r.ObjectIDsFailed, r.ObjectIDErr)
+		}
+		out = append(out, s)
+	}
+	if r.EncryptedDirs+r.EncryptedDirsFailed > 0 {
+		s := fmt.Sprintf("Encrypted folders: marked encrypted again on %d", r.EncryptedDirs)
+		if r.EncryptedDirsFailed > 0 {
+			s += fmt.Sprintf(", not on %d (%s)", r.EncryptedDirsFailed, r.EncryptedDirErr)
+		}
+		out = append(out, s)
+	}
+	if r.DirNotes > fileMetaLogLimit {
+		out = append(out, fmt.Sprintf("Folder flags (case sensitive): %d folders in all could not be put back", r.DirNotes))
+	}
+	return out
 }
 
 // IsPOSIXACLXattr reports whether an extended attribute's name is one of

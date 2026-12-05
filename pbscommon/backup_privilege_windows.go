@@ -49,6 +49,32 @@ func EnableBackupPrivilege() bool {
 // process (EnableBackupPrivilege was called and the token holds it).
 func BackupPrivilegeActive() bool { return backupPrivState.Load() == 1 }
 
+var secPrivState atomic.Int32 // 0 not tried, 1 enabled, 2 not available
+var secPrivMu sync.Mutex
+
+// EnableSecurityPrivilege switches SeSecurityPrivilege on for this process
+// (once) and reports whether it is on. With it, a backup reads the audit list
+// (SACL) of files, and a restore puts it back.
+func EnableSecurityPrivilege() bool {
+	switch secPrivState.Load() {
+	case 1:
+		return true
+	case 2:
+		return false
+	}
+	secPrivMu.Lock()
+	defer secPrivMu.Unlock()
+	if secPrivState.Load() != 0 {
+		return secPrivState.Load() == 1
+	}
+	if enablePrivilege("SeSecurityPrivilege") {
+		secPrivState.Store(1)
+		return true
+	}
+	secPrivState.Store(2)
+	return false
+}
+
 // enablePrivilege enables one named privilege on the process token. It reports
 // true only when the token holds the privilege and it is now enabled.
 func enablePrivilege(name string) bool {

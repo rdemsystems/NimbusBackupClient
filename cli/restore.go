@@ -439,6 +439,9 @@ func extractPxar(o *pbsOpts, rc *pbscommon.PBSClient, m *pbscommon.BackupManifes
 			fmt.Fprintf(os.Stderr, "Unix owners and permissions, which Windows cannot hold, are kept in %s (run it as root on a Unix copy of the folder)\n", p)
 		}
 	}
+	for _, l := range fin.Meta.DetailLines() {
+		fmt.Fprintln(os.Stderr, l)
+	}
 	if o.verbose {
 		for _, n := range fin.Notes {
 			fmt.Fprintln(os.Stderr, "Not applied: "+n)

@@ -1665,14 +1665,15 @@ func runBackupInlineInternal(opts BackupOptions) (returnErr error) {
 		}
 
 		if len(combinedACLs.Archives) > 0 {
-			aclBytes, dropped, aclErr := combinedACLs.SerializeCapped(pbscommon.MaxFileMetaBlobBytes)
+			spilled, dropped, aclErr := pbscommon.UploadFileMetaBlob(client, combinedACLs, pbscommon.MaxFileMetaBlobBytes)
+			if spilled > 0 {
+				runLog(opts.Ctx, fmt.Sprintf("File metadata too large for one PBS blob: the content of %d small alternate data streams went to %s", spilled, pbscommon.SpillStoreName))
+			}
 			if dropped > 0 {
 				runLog(opts.Ctx, fmt.Sprintf("WARNING: file metadata too large for one PBS blob: the content of %d alternate data streams was left out (permissions and attributes kept)", dropped))
 			}
 			if aclErr != nil {
-				runLog(opts.Ctx, fmt.Sprintf("WARNING: failed to serialize combined NTFS metadata: %v", aclErr))
-			} else if upErr := client.UploadBlob(BackupAclsFilename, aclBytes); upErr != nil {
-				runLog(opts.Ctx, fmt.Sprintf("WARNING: failed to upload combined NTFS metadata blob: %v", upErr))
+				runLog(opts.Ctx, fmt.Sprintf("WARNING: failed to upload combined NTFS metadata blob: %v", aclErr))
 			}
 		}
 
@@ -2696,6 +2697,20 @@ func backupReal(ctx context.Context, client *pbscommon.PBSClient, newchunk, reus
 	// aggregates every directory's metadata into one combined blob for the
 	// whole snapshot.
 	var aclMeta *BackupFileMeta
+	// Alternate data streams too large for the details file go into this
+	// archive's stream store, without a size limit, while the volume snapshot
+	// can still be read.
+	if pend := pbscommon.PendingStreamsOf(ntfsCollector); len(pend) > 0 {
+		sres, serr := pbscommon.StoreStreams(client, pbscommon.StreamStoreName(archiveBase), pend)
+		runLog(ctx, fmt.Sprintf("Large alternate data streams: %d stored (%.1f MiB), %d could not be; %d chunks sent, %d already in PBS",
+			sres.Streams, float64(sres.Bytes)/(1<<20), sres.Failed, sres.New, sres.Reused))
+		if serr != nil {
+			runLog(ctx, fmt.Sprintf("WARNING: the stream store was not written completely: %v", serr))
+		}
+	}
+	for _, line := range pbscommon.CollectorNotes(ntfsCollector) {
+		runLog(ctx, line)
+	}
 	if m, aclErr := ntfsCollector.FinalizeRaw(); aclErr != nil {
 		runLog(ctx, fmt.Sprintf("WARNING: failed to finalize NTFS metadata: %v", aclErr))
 	} else if m != nil && len(m.Entries) > 0 {

@@ -42,6 +42,45 @@ type NTFSMetaCollector struct {
 	// exports (NoteEFS); efsFiles counts those collected.
 	efsPaths map[string]bool
 	efsFiles int
+
+	// sacl: SeSecurityPrivilege is on, so the audit list is read too.
+	sacl bool
+	// pending are the streams too large for the details file, which the
+	// backup stores (StoreStreams) while the files can still be read.
+	pending []PendingStream
+	short   shortNameGuard
+}
+
+// probe reads the details beyond the basics from an open handle: object ID,
+// the case-sensitive flag of a folder, the 8.3 name.
+func (c *NTFSMetaCollector) probe(d *detailsProbe, h windows.Handle, absPath, rel string, isDir bool) {
+	if d.objectID == nil {
+		d.objectID = queryObjectID(h)
+	}
+	if isDir && !d.caseSens {
+		d.caseSens = queryCaseSensitive(h)
+	}
+	if d.short == "" && rel != "." && hasShortName(filepath.Base(absPath)) && c.short.worth() {
+		d.short = shortNameOf(absPath)
+		c.short.note(d.short != "")
+	}
+}
+
+// PendingStreams returns the alternate data streams too large for the details
+// file, noted during the walk: StoreStreams reads and stores them.
+func (c *NTFSMetaCollector) PendingStreams() []PendingStream {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.pending
+}
+
+// Notes are the lines a backup adds to its log once, on what it could not
+// capture on this account.
+func (c *NTFSMetaCollector) Notes() []string {
+	if c.sacl {
+		return nil
+	}
+	return []string{"Audit lists (SACL) were not read: this account does not hold the Security privilege (run the backup as an administrator or as the SYSTEM account to keep them)"}
 }
 
 // NewNTFSMetaCollector creates a collector rooted at the given filesystem path.
@@ -56,6 +95,7 @@ func NewNTFSMetaCollector(root, hostname string) *NTFSMetaCollector {
 		root:         absRoot,
 		sddlIdx:      make(map[string]int),
 		streamBudget: MaxStreamBytesTotal,
+		sacl:         EnableSecurityPrivilege(),
 		meta: &BackupFileMeta{
 			Version:  FileMetaVersion,
 			Root:     absRoot,
@@ -101,34 +141,46 @@ func (c *NTFSMetaCollector) Collect(absPath string, info os.FileInfo, isDir bool
 	c.mu.Unlock()
 	start := budget
 
-	// One handle for the security descriptor (owner, group, DACL; the SACL is
-	// left out, reading it needs SE_SECURITY_NAME and audit policy should not
-	// be restored mechanically), attributes, streams and EAs. Opening each
+	// One handle for the security descriptor (owner, group, DACL, and the SACL
+	// when SeSecurityPrivilege is on), attributes, streams and EAs. Opening each
 	// file once more for the streams nearly doubled the cost per file
 	// (190 us against 109 us on C:\Program Files); one handle for all of it
 	// costs 125 us.
+	secInfo := windows.SECURITY_INFORMATION(windows.OWNER_SECURITY_INFORMATION | windows.GROUP_SECURITY_INFORMATION | windows.DACL_SECURITY_INFORMATION)
+	if c.sacl {
+		secInfo |= windows.SACL_SECURITY_INFORMATION
+	}
 	var sddl string
 	var attrs uint32
 	var streams []StreamEntry
 	var eas []EAEntry
 	var link *LinkMeta
 	var reparseTag uint32
+	var pend []PendingStream
+	var det detailsProbe
 	opened := false
-	if listedAttrs&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 && info != nil && isLinkEntry(absPath, info) {
+	isReparse := listedAttrs&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0
+	if isReparse && info != nil && isLinkEntry(absPath, info) {
 		// A symbolic link or junction stored as a link: its own security
 		// descriptor and attributes (Windows' built-in junctions deny
 		// everyone listing them and are hidden and system), never its
 		// target's, and how to make it again.
 		opened = true
-		sddl, attrs = linkSecurity(absPath)
+		sddl, attrs = linkSecurity(absPath, secInfo)
 		if lm, tag, err := ReadWindowsLink(absPath); err == nil {
 			link, reparseTag = lm, tag
 		}
-	} else if listedAttrs&windows.FILE_ATTRIBUTE_REPARSE_POINT == 0 {
-		if h, herr := openMetaHandle(absPath); herr == nil {
+	} else if !isReparse {
+		h, herr := openMetaHandle(absPath, c.sacl)
+		si := secInfo
+		if herr != nil && c.sacl {
+			// Not allowed to read the audit list of this one: keep the rest.
+			h, herr = openMetaHandle(absPath, false)
+			si &^= windows.SACL_SECURITY_INFORMATION
+		}
+		if herr == nil {
 			opened = true
-			if sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT,
-				windows.OWNER_SECURITY_INFORMATION|windows.GROUP_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION); err == nil && sd != nil {
+			if sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, si); err == nil && sd != nil {
 				sddl = sd.String() // empty on an internal conversion failure
 			}
 			var bi windows.ByHandleFileInformation
@@ -141,18 +193,31 @@ func (c *NTFSMetaCollector) Collect(absPath string, info os.FileInfo, isDir bool
 				// into the metadata record.
 				eas = queryEAs(h)
 			} else {
-				streams, eas = streamsAndEAsOf(h, absPath, &budget)
+				streams, eas = streamsAndEAsOf(h, absPath, &budget, &pend)
 			}
+			c.probe(&det, h, absPath, rel, isDir)
 			windows.CloseHandle(h)
 		}
 	}
 	if !opened {
 		// A reparse point (the lookups follow it to its target, as they
 		// always did), or a file that would not open this way.
-		sddl, attrs = securityByPath(absPath)
-		if listedAttrs&windows.FILE_ATTRIBUTE_REPARSE_POINT == 0 && !efs {
-			streams, eas, _ = readStreamsAndEAs(absPath, &budget)
+		sddl, attrs = securityByPath(absPath, secInfo)
+		if !isReparse && !efs {
+			streams, eas, _ = readStreamsAndEAsP(absPath, &budget, &pend)
 		}
+	}
+	if isReparse && link == nil {
+		// A reparse point that is not a link (a OneDrive or other cloud
+		// placeholder, a deduplicated file): its tag, and the object ID and
+		// short name, read without following it. Its content is read through
+		// it by the walk, which brings a placeholder's data down.
+		if h, herr := openMetaHandle(absPath, false); herr == nil {
+			det.tag = queryReparseTag(h)
+			c.probe(&det, h, absPath, rel, isDir)
+			windows.CloseHandle(h)
+		}
+		reparseTag = det.tag
 	}
 	if sddl == "" {
 		c.incErr()
@@ -161,15 +226,17 @@ func (c *NTFSMetaCollector) Collect(absPath string, info os.FileInfo, isDir bool
 
 	// Creation time: already in the directory listing the walk read, so this
 	// costs no extra disk access.
-	var created int64
+	var created, accessed int64
 	if info != nil {
 		if d, ok := info.Sys().(*syscall.Win32FileAttributeData); ok && d != nil {
 			created = int64(d.CreationTime.HighDateTime)<<32 | int64(d.CreationTime.LowDateTime)
+			accessed = int64(d.LastAccessTime.HighDateTime)<<32 | int64(d.LastAccessTime.LowDateTime)
 		}
 	}
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.pending = append(c.pending, pend...)
 	c.streamBudget -= start - budget
 	for _, s := range streams {
 		if s.Skipped == "" {
@@ -198,6 +265,11 @@ func (c *NTFSMetaCollector) Collect(absPath string, info os.FileInfo, isDir bool
 		Link:    link,
 		Reparse: reparseTag,
 		EFS:     efs,
+
+		Accessed:      accessed,
+		ShortName:     det.short,
+		CaseSensitive: det.caseSens,
+		ObjectID:      det.objectID,
 	})
 	if efs {
 		c.efsFiles++
@@ -226,14 +298,17 @@ func (c *NTFSMetaCollector) EFSFiles() int {
 
 // linkSecurity reads the SDDL and attributes of a link itself, through a
 // handle opened on the link, not its target.
-func linkSecurity(absPath string) (sddl string, attrs uint32) {
-	h, err := OpenLinkHandle(absPath, windows.READ_CONTROL|windows.FILE_READ_ATTRIBUTES)
+func linkSecurity(absPath string, secInfo windows.SECURITY_INFORMATION) (sddl string, attrs uint32) {
+	access := uint32(windows.READ_CONTROL | windows.FILE_READ_ATTRIBUTES)
+	if secInfo&windows.SACL_SECURITY_INFORMATION != 0 {
+		access |= windows.ACCESS_SYSTEM_SECURITY
+	}
+	h, err := OpenLinkHandle(absPath, access)
 	if err != nil {
 		return "", 0
 	}
 	defer windows.CloseHandle(h)
-	if sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT,
-		windows.OWNER_SECURITY_INFORMATION|windows.GROUP_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION); err == nil && sd != nil {
+	if sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, secInfo); err == nil && sd != nil {
 		sddl = sd.String()
 	}
 	var bi windows.ByHandleFileInformation
@@ -254,9 +329,12 @@ func (c *NTFSMetaCollector) StreamStats() (streams, skipped, eas int) {
 
 // securityByPath reads a path's SDDL and attributes by name (following a
 // link to its target).
-func securityByPath(absPath string) (sddl string, attrs uint32) {
-	sd, err := windows.GetNamedSecurityInfo(absPath, windows.SE_FILE_OBJECT,
-		windows.OWNER_SECURITY_INFORMATION|windows.GROUP_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+func securityByPath(absPath string, secInfo windows.SECURITY_INFORMATION) (sddl string, attrs uint32) {
+	sd, err := windows.GetNamedSecurityInfo(absPath, windows.SE_FILE_OBJECT, secInfo)
+	if err != nil && secInfo&windows.SACL_SECURITY_INFORMATION != 0 {
+		// The audit list could not be read for this one: keep the rest.
+		sd, err = windows.GetNamedSecurityInfo(absPath, windows.SE_FILE_OBJECT, secInfo&^windows.SACL_SECURITY_INFORMATION)
+	}
 	if err == nil && sd != nil {
 		sddl = sd.String()
 	}
@@ -274,10 +352,25 @@ func (c *NTFSMetaCollector) incErr() {
 	c.mu.Unlock()
 }
 
+// dropUnstored marks the large streams a backup did not store (StoreStreams
+// was not run) as recorded by name only, so a restore never writes them as
+// empty. Called with c.mu held.
+func (c *NTFSMetaCollector) dropUnstored() {
+	for _, p := range c.pending {
+		if p.Entry.pending {
+			p.Entry.pending = false
+			p.Entry.Skipped = "larger than the details file keeps, and this backup did not store it"
+			c.streams--
+			c.streamsSkipped++
+		}
+	}
+}
+
 // Finalize serializes the collected metadata to gzipped JSON. Returns nil if
 // nothing was collected (e.g. empty directory).
 func (c *NTFSMetaCollector) Finalize() ([]byte, error) {
 	c.mu.Lock()
+	c.dropUnstored()
 	// Update finalized counters before releasing the lock on meta
 	c.meta.Collected = len(c.meta.Entries)
 	c.meta.Errors = c.errors
@@ -294,6 +387,7 @@ func (c *NTFSMetaCollector) Finalize() ([]byte, error) {
 func (c *NTFSMetaCollector) FinalizeRaw() (*BackupFileMeta, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.dropUnstored()
 	c.meta.Collected = len(c.meta.Entries)
 	c.meta.Errors = c.errors
 	if len(c.meta.Entries) == 0 {
