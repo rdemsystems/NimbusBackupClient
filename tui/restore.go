@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -239,72 +240,211 @@ func readCatalog(a Access, s SnapshotInfo, passphrase string) ([]CatalogItem, er
 // files were written; when some could not be, the error says how many and
 // gives one of them with its reason.
 func restoreFiles(a Access, s SnapshotInfo, includes []string, dest string, overwrite bool, passphrase string, progress func(file string)) (int, error) {
-	if dest == "" {
-		return 0, fmt.Errorf("choose a folder to restore into")
+	job := RestoreJob{Includes: includes, Dest: dest, Passphrase: passphrase}
+	if overwrite {
+		job.Choices.Overwrite = pbscommon.OverwriteAll()
 	}
-	if err := os.MkdirAll(dest, 0o755); err != nil {
-		return 0, fmt.Errorf("the destination folder: %w", err)
+	res, err := restoreFilesWith(a, s, job, progress)
+	return res.Files, err
+}
+
+// RestoreJob is one restore of the Restore screen with its options: the same
+// choices as salvanza-cli restore and the app (pbscommon.RestoreChoices), and
+// where the files go as in the app.
+type RestoreJob struct {
+	Includes []string // catalog paths, archive name first; none: everything
+	Dest     string   // the folder to restore into (not used in place)
+	// InPlace restores to the folder each archive was backed up from (its
+	// meta file says which), replacing what is there. A snapshot from
+	// another computer is refused unless AllowCrossHost; one from another
+	// system always.
+	InPlace        bool
+	AllowCrossHost bool
+	// Flat puts the ticked items straight into Dest, without the folders
+	// above them.
+	Flat bool
+	// Verify reads every restored file back and compares it with the backup.
+	Verify     bool
+	Choices    pbscommon.RestoreChoices
+	Passphrase string
+}
+
+// RestoreResult is what a restore did.
+type RestoreResult struct {
+	Files, Folders, Kept int
+	// Verified files matched the backup; VerifyFailed did not (path: why).
+	Verified     int
+	VerifyFailed []string
+	// Targets are the folders written into (the original folders in place).
+	Targets []string
+	// Note says what details could not be put back, or "".
+	Note string
+}
+
+// archiveIncludes is the part of the ticked paths in arch, archive-relative;
+// nil with use true is the whole archive, use false nothing of it.
+func archiveIncludes(arch string, includes []string) (mine []string, use bool) {
+	if len(includes) == 0 {
+		return nil, true
+	}
+	prefix := arch + "/"
+	whole := false
+	for _, p := range includes {
+		p = strings.ReplaceAll(p, "\\", "/")
+		switch {
+		case p == arch:
+			whole = true
+		case strings.HasPrefix(p, prefix):
+			mine = append(mine, strings.TrimPrefix(p, prefix))
+		}
+	}
+	if whole {
+		return nil, true
+	}
+	return mine, len(mine) > 0
+}
+
+// flatRewriter writes the ticked items (includes) straight into dest: the
+// folders above their common parent are left out, as the app's restore
+// without "keep the folder tree".
+func flatRewriter(dest string, includes []string) pbscommon.PathRewriter {
+	inc := pbscommon.NormalizeIncludes(includes)
+	prefix := ""
+	if len(inc) == 1 {
+		prefix = parentOf(inc[0])
+	} else if len(inc) > 1 {
+		parts := strings.Split(inc[0], "/")
+		for _, p := range inc[1:] {
+			ps := strings.Split(p, "/")
+			i := 0
+			for i < len(parts) && i < len(ps) && parts[i] == ps[i] {
+				i++
+			}
+			parts = parts[:i]
+		}
+		prefix = strings.Join(parts, "/")
+	}
+	return func(p string) string {
+		if p == "" {
+			return ""
+		}
+		if prefix == "" {
+			return filepath.Join(dest, filepath.FromSlash(p))
+		}
+		rel := strings.TrimPrefix(p, prefix+"/")
+		if p == prefix || rel == p {
+			return "" // a folder above the ticked items
+		}
+		return filepath.Join(dest, filepath.FromSlash(rel))
+	}
+}
+
+// sameHost compares host names without case and domain (WIN-A, win-a.local).
+func sameHost(a, b string) bool {
+	norm := func(s string) string {
+		s = strings.ToLower(s)
+		if i := strings.Index(s, "."); i >= 0 {
+			s = s[:i]
+		}
+		return s
+	}
+	return norm(a) == norm(b)
+}
+
+// inPlaceRoot is the folder an archive goes back to in place, from its meta
+// file, or why it cannot.
+func inPlaceRoot(meta *pbscommon.BackupMeta, allowCrossHost bool) (string, error) {
+	if meta == nil || meta.OriginalPath == "" {
+		return "", fmt.Errorf("this backup does not record where its files came from, so it cannot go back in place: restore it into a folder")
+	}
+	if meta.OS != "" && meta.OS != runtime.GOOS {
+		return "", fmt.Errorf("the backup was made on %s and this computer runs %s: restore it into a folder", meta.OS, runtime.GOOS)
+	}
+	if !allowCrossHost {
+		host, _ := os.Hostname()
+		if meta.Hostname != "" && !sameHost(meta.Hostname, host) {
+			return "", fmt.Errorf("%w: the backup is from %s, this computer is %s", ErrOtherHost, meta.Hostname, host)
+		}
+	}
+	return filepath.Clean(meta.OriginalPath), nil
+}
+
+// ErrOtherHost is an in-place restore of another computer's backup without
+// AllowCrossHost.
+var ErrOtherHost = errors.New("in-place restore of another computer's backup")
+
+// readBackupMeta reads the meta file at the top of an archive, or nil.
+func readBackupMeta(reader *pbscommon.PXARReader) *pbscommon.BackupMeta {
+	raw, err := reader.ReadVirtualFile(pbscommon.BackupMetaFilename)
+	if err != nil {
+		return nil
+	}
+	var m pbscommon.BackupMeta
+	if json.Unmarshal(raw, &m) != nil {
+		return nil
+	}
+	return &m
+}
+
+// restoreFilesWith restores with every option of the Restore screen. The
+// finishing steps (owners, times, the archive's records, the side-car,
+// overwrite by kind) are the shared ones of salvanza-cli and the app
+// (pbscommon/restore_finish.go). A key the snapshot was not made with, or a
+// signed snapshot whose signature does not match, is refused first.
+func restoreFilesWith(a Access, s SnapshotInfo, job RestoreJob, progress func(file string)) (RestoreResult, error) {
+	var res RestoreResult
+	dest := job.Dest
+	if !job.InPlace {
+		if dest == "" {
+			return res, fmt.Errorf("choose a folder to restore into")
+		}
+		if err := os.MkdirAll(dest, 0o755); err != nil {
+			return res, fmt.Errorf("the destination folder: %w", err)
+		}
 	}
 	if len(s.Archives) == 0 {
-		return 0, fmt.Errorf("this snapshot holds no files to restore (a disk image is restored with the bare-metal restore)")
+		return res, fmt.Errorf("this snapshot holds no files to restore (a disk image is restored with the bare-metal restore)")
 	}
-	c, err := a.clientFor(s, passphrase)
+	c, err := a.clientFor(s, job.Passphrase)
 	if err != nil {
-		return 0, err
+		return res, err
 	}
 	c.Connect(true, s.Type)
 	defer c.Close()
+	if err := pbscommon.CheckSnapshotKey(c); err != nil {
+		return res, err
+	}
 	// The details this client records beside the archive (the side-car:
 	// Windows permissions, attributes, creation times, streams and links;
 	// Linux attributes the archive cannot hold, such as the SELinux label;
 	// macOS ACLs, flags and birth times), put back as the app's restore does.
 	// A snapshot without one (the official client's) gives nil.
 	fileMeta, _ := c.DownloadFileMeta()
+	ch := job.Choices
+	if job.InPlace {
+		ch.Overwrite = pbscommon.OverwriteAll() // in place replaces what is there
+	}
 
-	total, failed, firstFail := 0, 0, ""
+	failed, firstFail := 0, ""
+	var notes []string
 	for _, arch := range s.Archives {
-		var mine []string
-		if len(includes) == 0 {
-			mine = nil
-		} else {
-			prefix := arch + "/"
-			for _, p := range includes {
-				p = strings.ReplaceAll(p, "\\", "/")
-				switch {
-				case p == arch:
-					mine = nil
-					mine = append(mine, "") // the whole archive
-				case strings.HasPrefix(p, prefix):
-					mine = append(mine, strings.TrimPrefix(p, prefix))
-				}
-			}
-			if len(mine) == 0 {
-				continue // nothing ticked in this archive
-			}
-			if len(mine) == 1 && mine[0] == "" {
-				mine = nil
-			}
-		}
-		target := dest
-		if len(s.Archives) > 1 {
-			target = filepath.Join(dest, archiveBase(arch))
-			if err := os.MkdirAll(target, 0o755); err != nil {
-				return total, err
-			}
+		mine, use := archiveIncludes(arch, job.Includes)
+		if !use {
+			continue // nothing ticked in this archive
 		}
 		ra, size, err := c.NewDIDXReaderAt(arch, 64, nil)
 		if err != nil {
-			return total, fmt.Errorf("opening %s: %w", arch, err)
+			return res, fmt.Errorf("opening %s: %w", arch, err)
 		}
 		var reader *pbscommon.PXARReader
 		if strings.HasSuffix(arch, splitMeta) {
 			pra, psize, perr := c.NewDIDXReaderAt(strings.TrimSuffix(arch, splitMeta)+splitPayload, 64, nil)
 			if perr != nil {
-				return total, fmt.Errorf("opening the payload of %s: %w", arch, perr)
+				return res, fmt.Errorf("opening the payload of %s: %w", arch, perr)
 			}
 			reader, err = pbscommon.NewSplitPXARReaderAt(ra, size, pra, psize)
 			if err != nil {
-				return total, err
+				return res, err
 			}
 		} else {
 			reader = pbscommon.NewPXARReaderAt(ra, size)
@@ -312,61 +452,98 @@ func restoreFiles(a Access, s SnapshotInfo, includes []string, dest string, over
 		if progress != nil {
 			reader.SetFileCallback(progress)
 		}
-		// Finish as the app's restore does (gui/restore_inline.go): owners and
-		// special bits for a root restore on Unix, placeholder permissions of
-		// a Windows or pre-2.0 archive never applied (the app also knows from
-		// the backup's meta that it is a Windows one and uses 0644; here 0755),
-		// folder times, then folder permissions once the contents are written.
-		owner := runtime.GOOS != "windows" && os.Geteuid() == 0
-		reader.SetRestoreOwnership(owner)
-		// The details the archive records (extended attributes, POSIX ACLs,
-		// file capabilities, file attributes, quota project id), as the
-		// official client restores them by default.
-		reader.SetRestoreDetails(pbscommon.EntryMetaOptions{Xattrs: true, Attributes: true})
-		if fm := reader.PlaceholderFileMode(nil); fm != 0 {
-			reader.SetFixedPermissions(fm)
+
+		// Where this archive's files go.
+		var meta *pbscommon.BackupMeta
+		var base pbscommon.PathRewriter
+		switch {
+		case job.InPlace:
+			meta = readBackupMeta(reader)
+			root, err := inPlaceRoot(meta, job.AllowCrossHost)
+			if err != nil {
+				return res, err
+			}
+			res.Targets = append(res.Targets, root)
+			base = func(p string) string {
+				if p == "" {
+					return root
+				}
+				return filepath.Join(root, filepath.FromSlash(p))
+			}
+		case job.Flat && len(mine) > 0:
+			res.Targets = append(res.Targets, dest)
+			base = flatRewriter(dest, mine)
+		default:
+			target := dest
+			if len(s.Archives) > 1 {
+				target = filepath.Join(dest, archiveBase(arch))
+				if err := os.MkdirAll(target, 0o755); err != nil {
+					return res, err
+				}
+			}
+			res.Targets = append(res.Targets, target)
+			base = func(p string) string { return filepath.Join(target, filepath.FromSlash(p)) }
 		}
+
 		var archMeta *pbscommon.BackupFileMeta
 		if fileMeta != nil {
 			archMeta = fileMeta.Archives[archiveBase(arch)]
 		}
-		// Windows links are made again as the kind they were (file or folder
-		// symbolic link, junction) with their exact names.
-		reader.SetLinkInfo(pbscommon.LinkInfoFor(archMeta))
-		files, err := reader.ExtractFiltered(target, pbscommon.NormalizeIncludes(mine), overwrite)
+		// Owners (root on Unix), times, the archive's own records (extended
+		// attributes, POSIX ACLs, file capabilities, file attributes, quota
+		// project id) with the options to leave some out, placeholder
+		// permissions of a Windows or pre-2.0 archive never applied, and
+		// Windows links made again as the kind they were.
+		ch.PrepareReader(reader, meta, archMeta)
+		reader.SetHashFiles(job.Verify)
+		rewriter, err := ch.OverwriteRewriter(reader, base)
+		if err != nil {
+			return res, fmt.Errorf("listing %s: %w", arch, err)
+		}
+		files, err := reader.ExtractWithRewriter(rewriter, pbscommon.NormalizeIncludes(mine), ch.Overwrite.Any())
 		if err != nil {
 			// Stopped before FinishDirs: a folder the extraction opened to
 			// write into gets its earlier mode back, as in the app.
 			pbscommon.RelockDirs(files)
-			return total, err
+			return res, err
 		}
-		pbscommon.ApplyDirTimes(files)
-		// FinishDirs also closes again a folder the extraction opened
-		// (Unlocked), from its earlier mode, so no RelockDirs here.
-		pbscommon.FinishDirs(files, owner)
-		// The side-car's details, as a restore with permissions in the app.
-		if _, err := pbscommon.ApplyFileMeta(archMeta, files, pbscommon.FileMetaApplyOptions{
-			ACLs: true, Xattrs: true, Attrs: true, Streams: true,
-			Created: runtime.GOOS == "windows" || runtime.GOOS == "darwin",
-		}); err != nil {
-			return total, err
+		// Folder times and modes, the side-car's details, file attributes
+		// such as immutable last (FinishDirs also closes again a folder the
+		// extraction opened, so no RelockDirs here).
+		fin, err := ch.FinishRestore(files, archMeta)
+		if err != nil {
+			return res, err
 		}
-		// Immutable, append-only and the other file attributes last.
-		pbscommon.ApplyEntryFlags(files)
+		if n := fin.MetaNote(); n != "" {
+			notes = append(notes, n)
+		}
 		for _, f := range files {
 			switch {
+			case f.Skipped && f.Expected && f.SkipReason == "already exists":
+				res.Kept++
 			case f.Skipped && !f.Expected:
 				failed++
 				if firstFail == "" {
 					firstFail = f.Path + ": " + f.SkipReason
 				}
-			case !f.Skipped && !f.IsDir:
-				total++
+			case !f.Skipped && f.IsDir:
+				res.Folders++
+			case !f.Skipped:
+				res.Files++
 			}
 		}
+		if job.Verify {
+			ok, fails, _ := pbscommon.VerifyRestoredFiles(context.Background(), files, nil)
+			res.Verified += ok
+			res.VerifyFailed = append(res.VerifyFailed, fails...)
+		}
 	}
+	res.Note = strings.Join(notes, "; ")
 	if failed > 0 {
-		return total, fmt.Errorf("%d files restored, %d could not be, for example %s", total, failed, firstFail)
+		return res, fmt.Errorf("%d files restored, %d could not be, for example %s", res.Files, failed, firstFail)
 	}
-	return total, nil
+	if len(res.VerifyFailed) > 0 {
+		return res, fmt.Errorf("%d restored files do not match the backup, for example %s", len(res.VerifyFailed), res.VerifyFailed[0])
+	}
+	return res, nil
 }

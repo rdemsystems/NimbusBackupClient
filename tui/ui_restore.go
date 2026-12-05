@@ -32,7 +32,7 @@ type restoreView struct {
 	treeInfo    *tview.TextView
 	destForm    *tview.Form
 	dest        *tview.InputField
-	overwrite   *tview.Checkbox
+	opt         restoreFormState // the destination step's options (ui_restore_options.go)
 	progress    *tview.TextView
 
 	mu       sync.Mutex
@@ -93,10 +93,10 @@ func (a *App) buildRestore() tview.Primitive {
 	step3 := tview.NewFlex().AddItem(r.tree, 0, 3, true).AddItem(r.treeInfo, 34, 0, false)
 
 	r.dest = tview.NewInputField().SetLabel("Restore into ").SetFieldWidth(60)
-	r.overwrite = tview.NewCheckbox().SetLabel("Overwrite files that exist ")
-	r.destForm = styleForm(tview.NewForm()).AddFormItem(r.dest).AddFormItem(r.overwrite)
-	r.destForm.AddButton("Restore", r.start).AddButton("Back", func() { r.show(2) })
-	r.destForm.SetTitle(" Where to put the files ")
+	r.opt = defaultRestoreFormState()
+	r.destForm = styleForm(tview.NewForm())
+	r.buildDestForm()
+	r.destForm.SetTitle(" Where to put the files, and how ")
 	r.destForm.SetInputCapture(func(ev *tcell.EventKey) *tcell.EventKey {
 		if ev.Key() == tcell.KeyEscape {
 			r.show(2)
@@ -549,6 +549,7 @@ func (r *restoreView) refreshInfo() {
 		}
 	}
 	b.WriteString("\n" + tag(colKey) + "Space[-] tick  " + tag(colKey) + "a[-] all  " + tag(colKey) + "c[-] clear\n" +
+		tag(colKey) + "p[-] tick by pattern\n" +
 		tag(colKey) + "Right/Left[-] open, close\n" + tag(colKey) + "PgDn[-] next step  " + tag(colKey) + "Esc[-] back")
 	r.treeInfo.SetText(b.String())
 }
@@ -594,6 +595,9 @@ func (r *restoreView) treeKeys(ev *tcell.EventKey) *tcell.EventKey {
 		r.refreshLabels()
 		r.refreshInfo()
 		return nil
+	case ev.Rune() == 'p':
+		r.askPatterns()
+		return nil
 	}
 	return ev
 }
@@ -607,42 +611,62 @@ func (r *restoreView) toDestination() {
 }
 
 func (r *restoreView) start() {
-	dest := strings.TrimSpace(r.dest.GetText())
-	if dest == "" {
+	job := r.job()
+	if !job.InPlace && job.Dest == "" {
 		r.a.errorBox("Choose a folder to restore into.")
 		return
 	}
-	inc := r.includes()
+	if job.InPlace {
+		r.a.confirm("Restore over the original files?\n\nFiles that are there now are replaced with the copies from the backup.", func() { r.run(job) })
+		return
+	}
+	r.run(job)
+}
+
+// run starts the restore job and shows its progress and outcome.
+func (r *restoreView) run(job RestoreJob) {
 	r.mu.Lock()
 	r.running = true
 	snap := r.snap
+	job.Passphrase = r.passphrase
 	r.mu.Unlock()
-	r.progress.SetText(fmt.Sprintf(" %sRestoring into %s ...[-]\n", tag(colHead), tview.Escape(dest)))
+	where := job.Dest
+	if job.InPlace {
+		where = "the original folders"
+	}
+	r.progress.SetText(fmt.Sprintf(" %sRestoring into %s ...[-]\n", tag(colHead), tview.Escape(where)))
 	r.show(4)
 	srv := r.serverID()
-	overwrite := r.overwrite.IsChecked()
-	r.mu.Lock()
-	pass := r.passphrase
-	r.mu.Unlock()
 	go func() {
 		count := 0
-		n, err := r.a.be.RestoreFiles(srv, snap, inc, dest, overwrite, pass, func(file string) {
+		progress := func(file string) {
 			count++
 			c := count
 			r.a.app.QueueUpdateDraw(func() {
-				r.progress.SetText(fmt.Sprintf(" %sRestoring into %s[-]\n\n %s%d files so far[-]\n %s%s[-]", tag(colHead), tview.Escape(dest), tag(colOK), c, tag(colDim), tview.Escape(file)))
+				r.progress.SetText(fmt.Sprintf(" %sRestoring into %s[-]\n\n %s%d files so far[-]\n %s%s[-]", tag(colHead), tview.Escape(where), tag(colOK), c, tag(colDim), tview.Escape(file)))
 			})
-		})
+		}
+		var res RestoreResult
+		var err error
+		if rb, ok := r.a.be.(restoreWithBackend); ok {
+			res, err = rb.RestoreFilesWith(srv, snap, job, progress)
+		} else {
+			res.Files, err = r.a.be.RestoreFiles(srv, snap, job.Includes, job.Dest, job.Choices.Overwrite.Any(), job.Passphrase, progress)
+		}
 		r.mu.Lock()
 		r.running = false
 		r.mu.Unlock()
 		r.a.app.QueueUpdateDraw(func() {
+			if errors.Is(err, ErrOtherHost) {
+				r.progress.SetText(fmt.Sprintf(" %sNot restored:[-] %s\n\n Tick \"Allow another computer's backup\" to restore it here anyway.\n\n %sEsc[-] to go back", tag(colErr), tview.Escape(describeErr(err)), tag(colKey)))
+				return
+			}
 			if err != nil {
 				r.progress.SetText(fmt.Sprintf(" %sThe restore stopped:[-] %s\n\n %sEsc[-] to go back", tag(colErr), tview.Escape(describeErr(err)), tag(colKey)))
 				return
 			}
-			r.progress.SetText(fmt.Sprintf(" %sRestore finished.[-]\n\n %d file(s) restored into\n %s\n\n %sEsc[-] for a new restore", tag(colOK), n, tview.Escape(dest), tag(colKey)))
-			r.a.setFlash(fmt.Sprintf("restored %d files", n))
+			r.progress.SetText(restoreSummary(res, job))
+			r.a.setFlash(fmt.Sprintf("restored %d files", res.Files))
 		})
 	}()
 }

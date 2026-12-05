@@ -97,11 +97,22 @@ Screen 6 follows the app's five steps. Without the service, or in a script, `sal
 
 1. **Source.** Pick the server (**Tab** moves between the server and the list) and then a backup group, such as `host/DESKTOP-01`.
 2. **Snapshot.** Pick one of its snapshots.
-3. **Files.** The snapshot's files appear as a tree from its catalog. **Right** opens a folder and **Left** closes it, **Space** ticks a file or folder (a ticked folder takes everything in it), **a** ticks everything and **c** clears the ticks. Nothing ticked restores the whole snapshot. **PgDn** goes on.
-4. **Destination.** The folder to restore into (a new one named with the date is suggested) and whether to overwrite files that exist. Choose **Restore**.
-5. **Restore.** The files are written as they are read from the server. **Esc** starts over when it has finished.
+3. **Files.** The snapshot's files appear as a tree from its catalog. **Right** opens a folder and **Left** closes it, **Space** ticks a file or folder (a ticked folder takes everything in it), **a** ticks everything and **c** clears the ticks. **p** ticks by pattern (below). Nothing ticked restores the whole snapshot. **PgDn** goes on.
+4. **Destination.** Where the files go and how (below). Choose **Restore**.
+5. **Restore.** The files are written as they are read from the server. The end shows how many were restored, how many were already there and kept, and what details could not be put back. **Esc** starts over when it has finished.
 
-A snapshot of several folders restores each into a folder of its own below the destination.
+**Tick by pattern.** **p** asks for patterns, separated by commas, and ticks what they match in place of the ticks you had. They are the patterns of `salvanza-cli restore -pattern` and of the official client: `*.conf` matches a name at any depth, `etc/hosts` (with a slash) is taken from the top of the backed-up folder, `var/log/**` is everything below, `cache/` matches folders only, and `!*.tmp` leaves out again what an earlier pattern took in. The last pattern that matches decides. Each backed-up folder of the snapshot is matched from its own top.
+
+**Destination options.** The same choices as the app and `salvanza-cli restore`:
+
+* **Put the files**: into a folder keeping the folder tree (a new one named with the date is suggested); into a folder with only the ticked items, without the folders above them; or **back where they came from** (in place), to the folder each backed-up folder was backed up from. In place asks first and replaces what is there. A backup from another computer is refused in place unless **Allow another computer's backup** is ticked; one from another system (a Windows backup on Linux) always.
+* **If a file already exists**: keep it (the default; the restored copy is left out and counted) or replace it. **More overwrite options** shows which kinds may replace what is there: a file, a symbolic link, a hard link, as `-overwrite-files`, `-overwrite-symlinks` and `-overwrite-hardlinks`.
+* **Restore modification times**, **Restore ACLs**, **Restore extended attributes** (on Windows the alternate data streams and NTFS extended attributes), **Restore permissions** (on Windows the file attributes), **Restore owners**: each detail on its own, all ticked by default, as `-no-times`, `-ignore-acls`, `-ignore-xattrs`, `-ignore-permissions` and `-ignore-ownership`. Owners are only put back when the window runs as root on Linux, macOS or the BSDs; elsewhere the choice is greyed and the hint below the form says why.
+* **Verify after restore** reads every restored file back and compares it with the backup.
+
+The details a backup keeps in its separate permissions file (`proxmox-client-acls.json.gz.blob`: NTFS permissions, attributes, creation times and streams on Windows, the SELinux label on Linux, ACLs, file flags and birth times on macOS) are put back too, by the same code as the app's Restore, following the choices above.
+
+A snapshot of several folders restores each into a folder of its own below the destination. An encrypted or signed snapshot is checked against the server's key before anything is written: a key it was not made with, or a signature that does not match, is refused.
 
 **Encrypted backups.** The server's encryption key is the one the service has stored for it (set up under [Servers and encryption keys](#6-servers-and-encryption-keys) or in the app). If the key has a passphrase and the service has not stored it, the window asks for it once, masked, when you open the snapshot, and uses it for the restore. A wrong passphrase is explained and asked for again. A server with no key set up says so.
 
@@ -191,5 +202,5 @@ The Ctrl keys work everywhere, in the way of nano; the plain letters and numbers
 
 * The **paper key** (printing it, reading it back) is in the app only, by design.
 * A disk image (a machine backup) is not restored here: use the [bare-metal restore](BMR.md).
-* The Restore screen puts back the files' contents, owners (as root), permissions, times and links. The details a backup keeps in its separate permissions file (`proxmox-client-acls.json.gz.blob`: NTFS permissions, and on macOS ACLs and file flags) are put back by Undelete and Roll back, which run in the service program, and by the desktop app's Restore, not by this screen yet.
+* Searching for a file across snapshots is in the app only for now; here, open a snapshot and tick by pattern.
 * The window is in English only.

@@ -13,7 +13,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 
@@ -34,6 +33,20 @@ type restoreOptions struct {
 	ignoreDeviceErrors, ignoreMissingSignature                bool
 	preludeTarget                                             string
 	noTimes                                                   bool
+}
+
+// choices are the options as the shared restore code takes them.
+func (r restoreOptions) choices() pbscommon.RestoreChoices {
+	c := pbscommon.RestoreChoices{
+		IgnoreACLs: r.ignoreACLs, IgnoreXattrs: r.ignoreXattrs,
+		IgnoreOwnership: r.ignoreOwnership, IgnorePermissions: r.ignorePerms,
+		NoTimes:   r.noTimes,
+		Overwrite: pbscommon.OverwriteKinds{Files: r.overwriteFiles, Symlinks: r.overwriteSymlinks, Hardlinks: r.overwriteHL},
+	}
+	if r.overwrite {
+		c.Overwrite = pbscommon.OverwriteAll()
+	}
+	return c
 }
 
 func restoreMain() {
@@ -192,16 +205,7 @@ func blobOutsideManifest(o *pbsOpts, c *pbscommon.PBSClient, ref snapshotRef, ar
 
 // checkManifestKey refuses a key that is not the one the snapshot was
 // signed or encrypted with, as the official client's check_fingerprint.
-func checkManifestKey(m *pbscommon.BackupManifest, crypt *pbscommon.CryptConfig) error {
-	if crypt == nil || m.Unprotected.KeyFingerprint == nil {
-		return nil
-	}
-	want := strings.ToLower(strings.TrimSpace(*m.Unprotected.KeyFingerprint))
-	if want != "" && want != crypt.Fingerprint() {
-		return fmt.Errorf("wrong key: the snapshot was made with the key %s, and the key given is %s", want, crypt.Fingerprint())
-	}
-	return nil
-}
+var checkManifestKey = pbscommon.CheckManifestKey
 
 func isPxarIndex(name string) bool {
 	return strings.HasSuffix(name, ".pxar.didx") || strings.HasSuffix(name, ".mpxar.didx")
@@ -304,16 +308,13 @@ func copyArchive(target string, src io.Reader, toStdout bool) error {
 }
 
 func extractPxar(o *pbsOpts, rc *pbscommon.PBSClient, m *pbscommon.BackupManifest, r restoreOptions, name, payloadName, target string) error {
-	if fi, err := os.Stat(target); err == nil {
-		if !fi.IsDir() {
-			return fmt.Errorf("the target %s is a file, not a folder", target)
+	if err := pbscommon.CheckRestoreTarget(target, r.allowExistingDirs); err != nil {
+		if strings.Contains(err.Error(), "is not empty") {
+			return fmt.Errorf("the target folder %s is not empty: add -allow-existing-dirs to restore into it (folders already there are merged into)", target)
 		}
-		if !r.allowExistingDirs {
-			if ents, _ := os.ReadDir(target); len(ents) > 0 {
-				return fmt.Errorf("the target folder %s is not empty: add -allow-existing-dirs to restore into it (folders already there are merged into)", target)
-			}
-		}
+		return err
 	}
+	ch := r.choices()
 	// The target itself is made by the extraction, so it gets the archive's
 	// top folder's mode, owner and time, as with the official client.
 	if err := os.MkdirAll(filepath.Dir(filepath.Clean(target)), 0o755); err != nil {
@@ -341,31 +342,20 @@ func extractPxar(o *pbsOpts, rc *pbscommon.PBSClient, m *pbscommon.BackupManifes
 		}
 	}
 
-	owner := runtime.GOOS != "windows" && os.Geteuid() == 0 && !r.ignoreOwnership
-	reader.SetRestoreOwnership(owner)
-	reader.SetRestoreTimes(!r.noTimes)
-	// The details the archive records itself (extended attributes, POSIX
-	// ACLs, file capabilities, file attributes such as immutable, quota
-	// project id), as the official client restores them, with its options
-	// to leave the ACLs or the extended attributes out.
-	reader.SetRestoreDetails(pbscommon.EntryMetaOptions{
-		Xattrs: true, Attributes: true,
-		NoACLs: r.ignoreACLs, NoPlainXattrs: r.ignoreXattrs,
-	})
-	if fm := reader.PlaceholderFileMode(nil); fm != 0 {
-		reader.SetFixedPermissions(fm)
-	}
-	if o.verbose {
-		reader.SetFileCallback(func(p string) { fmt.Fprintln(os.Stderr, p) })
-	}
 	// The side-car: the details this client records beside the archive.
 	var archMeta *pbscommon.BackupFileMeta
 	if fm, err := rc.DownloadFileMeta(); err == nil && fm != nil {
 		archMeta = fm.Archives[strings.TrimSuffix(strings.TrimSuffix(name, ".mpxar.didx"), ".pxar.didx")]
 	}
-	// Windows links are made again as the kind they were (file or folder
-	// symbolic link, junction) with their exact names.
-	reader.SetLinkInfo(pbscommon.LinkInfoFor(archMeta))
+	// Owners (root only), times, the details the archive records itself
+	// (extended attributes, POSIX ACLs, file capabilities, file attributes
+	// such as immutable, quota project id) as the official client restores
+	// them with its options to leave some out, and Windows links made again
+	// as the kind they were with their exact names.
+	ch.PrepareReader(reader, nil, archMeta)
+	if o.verbose {
+		reader.SetFileCallback(func(p string) { fmt.Fprintln(os.Stderr, p) })
+	}
 
 	includes, err := restoreSelection(rc, m, reader, name, r.patterns)
 	if err != nil {
@@ -375,41 +365,19 @@ func extractPxar(o *pbsOpts, rc *pbscommon.PBSClient, m *pbscommon.BackupManifes
 		return fmt.Errorf("nothing in %s matches the patterns %s", name, strings.Join(r.patterns, ", "))
 	}
 
-	anyOverwrite := r.overwrite || r.overwriteFiles || r.overwriteSymlinks || r.overwriteHL
 	// The file this program puts at the root of every archive it writes
 	// (the folder's original path) is its own bookkeeping, not restored.
-	rewriter := func(p string) string {
+	rewriter, err := ch.OverwriteRewriter(reader, func(p string) string {
 		if p == pbscommon.BackupMetaFilename {
 			return ""
 		}
 		return filepath.Join(target, filepath.FromSlash(p))
-	}
-	if anyOverwrite && !r.overwrite && !(r.overwriteFiles && r.overwriteSymlinks) {
-		// Only some kinds may replace what is there: entries of the other
-		// kind are left out where something already exists.
-		links, err := symlinkPaths(reader)
-		if err != nil {
-			return err
-		}
-		allowLinks, allowFiles := r.overwriteSymlinks, r.overwriteFiles || r.overwriteHL
-		base := rewriter
-		rewriter = func(p string) string {
-			dst := base(p)
-			if dst == "" {
-				return ""
-			}
-			fi, err := os.Lstat(dst)
-			if err != nil || fi.IsDir() {
-				return dst
-			}
-			if links[p] && !allowLinks || !links[p] && !allowFiles {
-				return ""
-			}
-			return dst
-		}
+	})
+	if err != nil {
+		return err
 	}
 
-	files, err := reader.ExtractWithRewriter(rewriter, includes, anyOverwrite)
+	files, err := reader.ExtractWithRewriter(rewriter, includes, ch.Overwrite.Any())
 	if err != nil {
 		pbscommon.RelockDirs(files)
 		return fmt.Errorf("error extracting archive: %w", err)
@@ -417,50 +385,19 @@ func extractPxar(o *pbsOpts, rc *pbscommon.PBSClient, m *pbscommon.BackupManifes
 	if err := os.MkdirAll(target, 0o700); err != nil { // an archive with nothing selected
 		return err
 	}
-	if !r.noTimes {
-		pbscommon.ApplyDirTimes(files)
-	}
-	// What of the archive's own records could not be applied (no root for
-	// file capabilities, a file system without ACLs): counted and named.
-	var detailNotes []string
-	for _, f := range files {
-		for _, n := range f.MetaNotes {
-			detailNotes = append(detailNotes, f.Path+": "+n)
-		}
-	}
-	detailNotes = append(detailNotes, pbscommon.FinishDirs(files, owner)...)
-	if r.ignorePerms {
-		// No recorded permission bits: what was written gets the mode a new
-		// file or folder gets here (the umask), owners stay as restored.
-		defaultModes(files)
-	}
-
-	// The side-car's details, by the same code as the app's restore: Linux
-	// extended attributes the archive does not hold (the SELinux label) and,
-	// for older backups, the ACLs and attributes recorded there; Windows
+	// Folder times and modes, the side-car's details (by the same code as
+	// the app's restore: Linux extended attributes the archive does not hold
+	// and, for older backups, the ACLs and attributes recorded there; Windows
 	// permissions, attributes, creation times, streams and links' own; macOS
-	// ACLs, flags, birth times and large attributes.
+	// ACLs, flags, birth times and large attributes), file attributes last.
+	fin, _ := ch.FinishRestore(files, archMeta)
 	metaNote := ""
-	res, _ := pbscommon.ApplyFileMeta(archMeta, files, pbscommon.FileMetaApplyOptions{
-		ACLs:         !r.ignoreACLs,
-		Xattrs:       !r.ignoreXattrs,
-		Attrs:        !r.ignorePerms,
-		Streams:      !r.ignoreXattrs,
-		Created:      (runtime.GOOS == "windows" || runtime.GOOS == "darwin") && !r.noTimes,
-		KeepNewTimes: r.noTimes,
-	})
-	if n := res.Failed + res.StreamsFailed + res.CreatedFailed; n > 0 && len(res.Errors) > 0 {
-		metaNote = fmt.Sprintf("; recorded permissions or attributes not put back on %d (for example %s)", n, res.Errors[0])
+	if n := fin.MetaNote(); n != "" {
+		metaNote = "; " + n
 	}
-	// File attributes such as immutable and append-only last: nothing can
-	// change those files and folders afterwards.
-	detailNotes = append(detailNotes, pbscommon.ApplyEntryFlags(files)...)
-	if len(detailNotes) > 0 {
-		metaNote += fmt.Sprintf("; %d details from the archive not applied (for example %s)", len(detailNotes), detailNotes[0])
-		if o.verbose {
-			for _, n := range detailNotes {
-				fmt.Fprintln(os.Stderr, "Not applied: "+n)
-			}
+	if o.verbose {
+		for _, n := range fin.Notes {
+			fmt.Fprintln(os.Stderr, "Not applied: "+n)
 		}
 	}
 
@@ -507,27 +444,10 @@ func extractPxar(o *pbsOpts, rc *pbscommon.PBSClient, m *pbscommon.BackupManifes
 // all). Plain paths are used as they are; patterns are matched against the
 // snapshot's catalog, or the archive's own listing when it has none.
 func restoreSelection(rc *pbscommon.PBSClient, m *pbscommon.BackupManifest, reader *pbscommon.PXARReader, name string, patterns []string) ([]string, error) {
-	if len(patterns) == 0 {
-		return nil, nil
-	}
-	literal := true
-	for _, p := range patterns {
-		literal = literal && isLiteralPattern(p)
-	}
-	if literal {
-		var out []string
-		for _, p := range patterns {
-			if p = strings.Trim(strings.ReplaceAll(p, `\`, "/"), "/"); p != "" {
-				out = append(out, p)
-			}
-		}
-		return out, nil
-	}
-	entries, err := archiveEntries(rc, m, reader, name)
-	if err != nil {
-		return nil, err
-	}
-	return selectByPatterns(entries, parsePatterns(patterns)), nil
+	return pbscommon.RestoreSelection(patterns, func() ([]pbscommon.RestoreEntry, error) {
+		entries, err := archiveEntries(rc, m, reader, name)
+		return restoreEntries(entries), err
+	})
 }
 
 // archiveEntries lists an archive's entries, parents first: from the
@@ -559,21 +479,6 @@ func archiveEntries(rc *pbscommon.PBSClient, m *pbscommon.BackupManifest, reader
 	out := make([]selectEntry, 0, len(list))
 	for _, e := range list {
 		out = append(out, selectEntry{path: e.Path, isDir: e.IsDir})
-	}
-	return out, nil
-}
-
-// symlinkPaths lists the archive paths of the symbolic links in an archive.
-func symlinkPaths(reader *pbscommon.PXARReader) (map[string]bool, error) {
-	list, err := reader.ListEntries()
-	if err != nil {
-		return nil, err
-	}
-	out := map[string]bool{}
-	for _, e := range list {
-		if e.IsSymlink {
-			out[e.Path] = true
-		}
 	}
 	return out, nil
 }

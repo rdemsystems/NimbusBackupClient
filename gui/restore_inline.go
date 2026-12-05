@@ -100,6 +100,13 @@ type RestoreOptions struct {
 	// written ("Restore modification times" unticked). The zero value restores
 	// the backed-up times, so every other caller keeps doing that.
 	KeepNewTimes bool
+	// Choices, when set, are the Restore page's finer options, the same as
+	// salvanza-cli restore's (pbscommon.RestoreChoices): ACLs, extended
+	// attributes, owners, permissions, times and what may replace what is
+	// already there, each on its own. Nil keeps the switches above as they
+	// always were, so Undelete, Roll back and other callers are unchanged.
+	// restoreChoicesInto sets the switches above to match.
+	Choices *pbscommon.RestoreChoices
 
 	// Ctx, when set, bounds the whole restore: cancelling it aborts an
 	// in-flight chunk fetch immediately (see DIDXReaderAt.SetContext) instead
@@ -1412,6 +1419,11 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 
 	// A machine backup: files come out of the disk image (restore_image.go).
 	fillSnapshotKind(&opts)
+	// A key the snapshot was not made with, or a signed snapshot whose
+	// signature does not match, is refused before anything is written.
+	if err := checkRestoreKey(opts); err != nil {
+		return err
+	}
 	if isImageSnapshot(opts) {
 		return restoreImageSnapshot(opts, mode, progress, stage)
 	}
@@ -1445,6 +1457,12 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 			opts.Overwrite = true
 		}
 		writeBackupLog(fmt.Sprintf("In-place target: %s (host=%s, os=%s)", meta.OriginalPath, meta.Hostname, meta.OS))
+	}
+	if c := opts.Choices; c != nil && opts.Overwrite && !c.Overwrite.Any() {
+		// In place replaces what is there (above): every kind.
+		cc := *c
+		cc.Overwrite = pbscommon.OverwriteAll()
+		opts.Choices = &cc
 	}
 
 	progress(0.02, "Preparing restore...")
@@ -1708,12 +1726,12 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 		}, nil, func(reader *pbscommon.PXARReader) error {
 			stage("transferring", archiveDetail)
 			reader.SetHashFiles(opts.VerifyAfterRestore)
-			reader.SetRestoreOwnership(restoreOwnershipEnabled())
+			reader.SetRestoreOwnership(opts.restoreOwners())
 			reader.SetRestoreTimes(!opts.KeepNewTimes)
 			// The details the archive records itself (Linux extended
 			// attributes, POSIX ACLs, file capabilities, file attributes such
 			// as immutable, quota project id), with the permissions option.
-			reader.SetRestoreDetails(pbscommon.EntryMetaOptions{Xattrs: opts.RestoreACLs, Attributes: opts.RestoreACLs})
+			reader.SetRestoreDetails(opts.entryMetaOptions())
 			if fm := reader.PlaceholderFileMode(metaByArchive[archiveName]); fm != 0 {
 				reader.SetFixedPermissions(fm)
 				writeBackupLog(fmt.Sprintf("%s records no real permissions or owners (made on Windows, or by a client before 2.0): files restored as %04o, folders as created, owned by the restoring account", archiveName, fm))
@@ -1745,6 +1763,16 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 					opts.OnStats(statsNow())
 				}
 			})
+			// Only some kinds may replace what is there (the Restore page's
+			// finer overwrite choice): the others are left out where
+			// something already exists.
+			if opts.Choices != nil {
+				rw, rerr := opts.Choices.OverwriteRewriter(reader, archiveRewriter)
+				if rerr != nil {
+					return fmt.Errorf("listing %s: %w", archiveName, rerr)
+				}
+				archiveRewriter = rw
+			}
 			var eerr error
 			if opts.ParallelExtraction {
 				extractedHere, eerr = reader.ExtractWithRewriterParallel(archiveRewriter, archiveIncludes, opts.Overwrite, parallelExtractWorkers)
@@ -1842,24 +1870,18 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 			// streams, creation time and attributes first, the permissions in a
 			// second pass, because a folder's permissions reach what inherits
 			// from it at once and may take away the right to write the rest.
-			_, aerr := pbscommon.ApplyFileMetaItems(items, pbscommon.FileMetaApplyOptions{
-				ACLs:         opts.RestoreACLs,
-				Xattrs:       opts.RestoreACLs,
-				Attrs:        opts.RestoreACLs,
-				Streams:      !opts.SkipStreams,
-				Created:      restoreCreated,
-				KeepNewTimes: opts.KeepNewTimes,
-				Ctx:          opts.Ctx,
-				Log:          writeBackupLog,
-				Progress: func(pass, passes, n, total int) {
-					if time.Since(lastEmit) < 250*time.Millisecond {
-						return
-					}
-					lastEmit = time.Now()
-					done := float64(pass*total+n+1) / float64(passes*total)
-					progress(0.95+0.05*done, fmt.Sprintf("%s: %d of %d files", label, n+1, total))
-				},
-			})
+			applyOpts := opts.fileMetaApplyOptions(restoreCreated)
+			applyOpts.Ctx = opts.Ctx
+			applyOpts.Log = writeBackupLog
+			applyOpts.Progress = func(pass, passes, n, total int) {
+				if time.Since(lastEmit) < 250*time.Millisecond {
+					return
+				}
+				lastEmit = time.Now()
+				done := float64(pass*total+n+1) / float64(passes*total)
+				progress(0.95+0.05*done, fmt.Sprintf("%s: %d of %d files", label, n+1, total))
+			}
+			_, aerr := pbscommon.ApplyFileMetaItems(items, applyOpts)
 			if aerr != nil {
 				return aerr
 			}
@@ -1967,10 +1989,16 @@ func finishExtraction(opts RestoreOptions, extracted []pbscommon.PXARExtractedFi
 		// Folder modes (and owners for a root restore), now that their
 		// contents are written, with the folders' recorded extended
 		// attributes and ACLs.
-		logMetaNotes("Folder details", pbscommon.FinishDirs(extracted, restoreOwnershipEnabled()))
+		logMetaNotes("Folder details", pbscommon.FinishDirs(extracted, opts.restoreOwners()))
 		if opts.Ctx != nil && opts.Ctx.Err() != nil {
 			return errorSkipCount, nil, fmt.Errorf("restore cancelled while setting folder timestamps")
 		}
+	}
+	if opts.Choices != nil && opts.Choices.IgnorePermissions {
+		// No recorded permission bits: what was written gets the mode a new
+		// file or folder gets here (the umask), as salvanza-cli restore.
+		pbscommon.DefaultModes(extracted)
+		writeBackupLog("Permissions: not restored (option off), new files and folders have the default mode")
 	}
 
 	if opts.VerifyAfterRestore {
