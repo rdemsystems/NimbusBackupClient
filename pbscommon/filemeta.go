@@ -41,6 +41,14 @@ type FileMetaEntry struct {
 	// extended ACL in the text form of acl_to_text(3), each entry with its
 	// user or group UUID and name.
 	MacACL string `json:"ma,omitempty"`
+	// macOS, added 2026-12-05; older readers ignore them. On macOS Created
+	// holds the birth time (still a FILETIME, so a restore on Windows puts it
+	// back as the creation time) and CreatedNs its nanoseconds below
+	// Created's 100 ns unit. Flags are the BSD file flags (chflags(2)), all
+	// of them; a restore puts back only those an owner, or root, may set
+	// (MacRestorableFlags).
+	CreatedNs uint32 `json:"cn,omitempty"`
+	Flags     uint32 `json:"fl,omitempty"`
 }
 
 // StreamEntry is one alternate data stream. Skipped is empty when its

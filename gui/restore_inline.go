@@ -1489,9 +1489,10 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 	// fails the restore.
 	// The same blob carries each file's creation time, which a restore on
 	// Windows always puts back (like the modification time), so it is fetched
-	// there whether or not ACLs were asked for.
+	// there whether or not ACLs were asked for; macOS does the same with the
+	// birth time.
 	var combinedACLMeta *CombinedBackupFileMeta
-	restoreCreated := runtime.GOOS == "windows"
+	restoreCreated := runtime.GOOS == "windows" || runtime.GOOS == "darwin"
 	if opts.RestoreACLs || restoreCreated {
 		aclClient := &pbscommon.PBSClient{
 			BaseURL: opts.BaseURL, CertFingerPrint: opts.CertFingerprint,
@@ -1873,7 +1874,7 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 				// Creation time next: the ACL applied after may take away the
 				// right to change it.
 				if restoreCreated && it.entry.Created > 0 {
-					if cerr := applyCreationTime(it.path, it.entry.Created); cerr != nil {
+					if cerr := applyEntryCreationTime(it.path, it.entry); cerr != nil {
 						cFailed++
 						if cFailed <= 50 {
 							writeBackupLog(fmt.Sprintf("Creation time not set on %s: %v", it.path, cerr))

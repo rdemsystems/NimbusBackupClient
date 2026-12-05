@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"time"
 	"unsafe"
+
+	"golang.org/x/sys/unix"
 )
 
 // macOS ACLs through libSystem without cgo. The command line for macOS is
@@ -116,8 +118,45 @@ func ApplyMacACL(path, text string) error {
 	return nil
 }
 
+// SetMacBirthTime sets path's birth (creation) time, not following a symbolic
+// link, with setattrlist(2) ATTR_CMN_CRTIME. Nothing else changes.
+func SetMacBirthTime(path string, unixNano int64) error {
+	al := unix.Attrlist{Bitmapcount: unix.ATTR_BIT_MAP_COUNT, Commonattr: unix.ATTR_CMN_CRTIME}
+	ts := unix.NsecToTimespec(unixNano)
+	buf := (*[unsafe.Sizeof(ts)]byte)(unsafe.Pointer(&ts))[:]
+	if err := unix.Setattrlist(path, &al, buf, unix.FSOPT_NOFOLLOW); err != nil {
+		return fmt.Errorf("setattrlist birth time: %w", err)
+	}
+	return nil
+}
+
+// ApplyMacFlags sets the recorded BSD file flags of path that a restore may
+// put back (MacRestorableFlags: the owner's, plus the system's when running
+// as root), keeping any flags it does not handle. left are the recorded
+// flags not put back. Run it last: uchg and schg stop every later change.
+func ApplyMacFlags(path string, recorded uint32) (left uint32, err error) {
+	apply, left := MacRestorableFlags(recorded, os.Geteuid() == 0)
+	var st unix.Stat_t
+	if err := unix.Lstat(path, &st); err != nil {
+		return left, err
+	}
+	handled := uint32(MacUserFlags)
+	if os.Geteuid() == 0 {
+		handled |= MacRootFlags
+	}
+	want := st.Flags&^handled | apply
+	if want == st.Flags || st.Mode&unix.S_IFMT == unix.S_IFLNK {
+		return left, nil
+	}
+	if err := unix.Chflags(path, int(want)); err != nil {
+		return left, fmt.Errorf("chflags %s: %w", MacFlagNames(apply), err)
+	}
+	return left, nil
+}
+
 // XattrCollector implements MetaCollector on macOS: each file's and folder's
-// extended ACL (the name is shared with the Linux collector).
+// extended ACL, birth time and file flags (the name is shared with the Linux
+// collector).
 type XattrCollector struct {
 	root string
 
@@ -152,6 +191,12 @@ func (c *XattrCollector) Collect(absPath string, info os.FileInfo, isDir bool) e
 		return nil
 	}
 	e := FileMetaEntry{Path: filepath.ToSlash(rel), IsDir: isDir}
+	if st, ok := info.Sys().(*syscall.Stat_t); ok {
+		if b := st.Birthtimespec; b.Sec != 0 || b.Nsec != 0 {
+			e.Created, e.CreatedNs = UnixNanoToCreated(b.Sec*1e9 + b.Nsec)
+		}
+		e.Flags = st.Flags
+	}
 	if acl, aerr := ReadMacACL(absPath); aerr != nil {
 		if !errors.Is(aerr, syscall.ENOTSUP) {
 			c.incErr()

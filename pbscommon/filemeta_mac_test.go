@@ -20,6 +20,43 @@ func TestHasMacACL(t *testing.T) {
 	}
 }
 
+func TestMacCreatedRoundTrip(t *testing.T) {
+	for _, ns := range []int64{0, 1, 99, 100, 1420167845123456789, -1, -150, 1796439470301003515} {
+		c, r := UnixNanoToCreated(ns)
+		if r > 99 {
+			t.Fatalf("%d: rest %d", ns, r)
+		}
+		if got := CreatedToUnixNano(c, r); got != ns {
+			t.Errorf("%d -> (%d, %d) -> %d", ns, c, r, got)
+		}
+	}
+	// 1970-01-01 is the FILETIME epoch offset; Windows reads Created alone.
+	if c, _ := UnixNanoToCreated(0); c != 116444736000000000 {
+		t.Errorf("epoch = %d", c)
+	}
+}
+
+func TestMacRestorableFlags(t *testing.T) {
+	rec := uint32(UFHidden | UFImmutable | UFCompressed | UFTracked | SFImmutable | 0x00080000) // + SF_RESTRICTED
+	a, l := MacRestorableFlags(rec, false)
+	if a != UFHidden|UFImmutable || l != UFCompressed|UFTracked|SFImmutable|0x00080000 {
+		t.Errorf("user: apply %s, left %s", MacFlagNames(a), MacFlagNames(l))
+	}
+	a, l = MacRestorableFlags(rec, true)
+	if a != UFHidden|UFImmutable|SFImmutable || l != UFCompressed|UFTracked|0x00080000 {
+		t.Errorf("root: apply %s, left %s", MacFlagNames(a), MacFlagNames(l))
+	}
+	if n := MacFlagNames(UFImmutable | UFHidden | 0x00080000); n != "uchg,hidden,0x80000" {
+		t.Errorf("names = %q", n)
+	}
+	if d := MacOnlyDetails(FileMetaEntry{Flags: UFCompressed}); d != "" {
+		t.Errorf("system flags only: %q", d)
+	}
+	if d := MacOnlyDetails(FileMetaEntry{Flags: UFHidden}); d != "file flags hidden" {
+		t.Errorf("hidden: %q", d)
+	}
+}
+
 // An entry without macOS details serializes exactly as before, so older
 // readers and older blobs are unaffected; one with them round-trips.
 func TestFileMetaEntryMacFieldsJSON(t *testing.T) {

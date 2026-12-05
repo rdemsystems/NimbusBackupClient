@@ -10,6 +10,53 @@ import (
 	"testing"
 )
 
+// TestMacBirthTimeAndFlags records a file's birth time and flags with the
+// collector, applies them to another file, and checks stat agrees.
+func TestMacBirthTimeAndFlags(t *testing.T) {
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
+	for _, p := range []string{src, dst} {
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { _ = exec.Command("chflags", "nouchg", src, dst).Run() })
+	birth := int64(1420167845123456789) // 2015-01-02, with nanoseconds
+	if err := SetMacBirthTime(src, birth); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("chflags", "hidden,nodump,uchg", src).CombinedOutput(); err != nil {
+		t.Fatalf("chflags: %v: %s", err, out)
+	}
+	c := NewXattrCollector(dir, "h")
+	fi, _ := os.Lstat(src)
+	_ = c.Collect(src, fi, false)
+	m, _ := c.FinalizeRaw()
+	e := m.Entries[0]
+	if got := CreatedToUnixNano(e.Created, e.CreatedNs); got != birth {
+		t.Errorf("recorded birth %d, want %d", got, birth)
+	}
+	if want := uint32(UFHidden | UFNodump | UFImmutable); e.Flags != want {
+		t.Errorf("recorded flags %s, want %s", MacFlagNames(e.Flags), MacFlagNames(want))
+	}
+	if err := SetMacBirthTime(dst, CreatedToUnixNano(e.Created, e.CreatedNs)); err != nil {
+		t.Fatal(err)
+	}
+	if left, err := ApplyMacFlags(dst, e.Flags|UFCompressed); err != nil || left != UFCompressed {
+		t.Fatalf("ApplyMacFlags: left %s, %v", MacFlagNames(left), err)
+	}
+	stat := func(p string) string {
+		out, err := exec.Command("stat", "-t", "%s", "-f", "%FB %Sf", p).CombinedOutput()
+		if err != nil {
+			t.Fatalf("stat: %v: %s", err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	if a, b := stat(src), stat(dst); a != b || !strings.HasPrefix(a, "1420167845.123456789 ") {
+		t.Errorf("stat differs or wrong: src %q, dst %q", a, b)
+	}
+}
+
 // TestMacACLRoundTrip sets an ACL with chmod +a, reads it back through
 // libSystem, applies it to a second file and compares what ls -le shows.
 func TestMacACLRoundTrip(t *testing.T) {
