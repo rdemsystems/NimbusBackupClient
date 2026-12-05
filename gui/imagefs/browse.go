@@ -281,7 +281,7 @@ func writeFile(p Pick, f FileReader, o ExtractOptions, onWrite func(int64)) (kep
 	if err := os.MkdirAll(filepath.Dir(p.Dest), 0o755); err != nil {
 		return false, false, err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(p.Dest), filepath.Base(p.Dest)+".proxmox-*.part")
+	tmp, err := os.CreateTemp(filepath.Dir(p.Dest), partTempPattern(filepath.Base(p.Dest)))
 	if err != nil {
 		return false, false, err
 	}

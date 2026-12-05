@@ -709,7 +709,7 @@ func writeImageFile(opts RestoreOptions, dest string, f imagefs.FileReader, e im
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return skip(false, err.Error())
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(dest), filepath.Base(dest)+".proxmox-*.part")
+	tmp, err := os.CreateTemp(filepath.Dir(dest), pbscommon.PartTempPattern(filepath.Base(dest)))
 	if err != nil {
 		return skip(false, err.Error())
 	}

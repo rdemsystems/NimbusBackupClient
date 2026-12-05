@@ -1696,7 +1696,7 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 		// can still redirect the write — confining the parent chain (no-follow /
 		// Windows reparse handling) is a separate hardening.
 		fsStart := time.Now()
-		out, err := os.CreateTemp(filepath.Dir(osp), filepath.Base(fullPath)+".proxmox-*.part")
+		out, err := os.CreateTemp(filepath.Dir(osp), PartTempPattern(filepath.Base(fullPath)))
 		pr.fsOverheadNanos.Add(int64(time.Since(fsStart)))
 		if err != nil {
 			extracted = append(extracted, PXARExtractedFile{
@@ -2182,7 +2182,7 @@ func (pr *PXARReader) extractWithRewriterParallel(rewriter PathRewriter, include
 func (pr *PXARReader) extractOneFileParallel(e PXARTreeEntry, fullPath string, payload *io.SectionReader) PXARExtractedFile {
 	osp := OSPath(fullPath) // the \\?\ form for a Windows device name (com1, nul.txt)
 	fsStart := time.Now()
-	out, err := os.CreateTemp(filepath.Dir(osp), filepath.Base(fullPath)+".proxmox-*.part")
+	out, err := os.CreateTemp(filepath.Dir(osp), PartTempPattern(filepath.Base(fullPath)))
 	pr.fsOverheadNanos.Add(int64(time.Since(fsStart)))
 	if err != nil {
 		return PXARExtractedFile{
