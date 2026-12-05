@@ -1008,6 +1008,8 @@ Selective restore reads only the chunks that hold the ticked files, so restoring
 
 On Windows the **creation time** (Explorer's "Date created") of every file and folder is put back too, whether or not permissions are restored, for backups made by version 1.2 or later; version 1.1, and test builds from before 11 October 2026, did not record it.
 
+**Symbolic links and junctions.** A folder backup stores every symbolic link as a link and never follows it; on Windows junctions too (version 2.1 and later; earlier versions left both out), with their kind (file or folder symbolic link, junction) and their own permissions and attributes, so Windows' own junctions such as `Application Data` and `My Music` keep their deny entry and stay hidden and system. A restore on Windows makes the links after every file and folder, each pointing where it pointed when it was backed up, with its own time, and, with **Restore permissions/ACLs** ticked, its own permissions and attributes, put on the link itself and never on what it points to. Restored to another folder, a link keeps its recorded target: one given as a full path (`C:\Users\Public`) still points to the original place, and the restore log says so. Making a symbolic link needs administrator rights or Developer Mode (the background service has them); without them the link is left out with that reason. A link from a Linux backup is made on Windows when its target is relative; a Windows link restored on Linux gets its target with forward slashes, or is left out with the reason when it points to a full Windows path. Undelete and Roll back list and put back links like files.
+
 Click **▶️ Restore** (with **Stop** beside it). The result shows under the options until another restore starts. Once a restore has finished, its button reads **✓ Completed** and is greyed, so the same restore is not started twice by mistake; change any choice (files, destination, an option) and it reads **Restore** again.
 
 ### 9.5 The restore card
@@ -1155,7 +1157,7 @@ Click a run for its details:
 | Type | Folders, Full machine, Restore, Undelete or Roll back |
 | Encryption | Encrypted or Unencrypted |
 | Change detection | Legacy, Data (split archive) or Metadata (unchanged files skipped), with "N unchanged files reused without reading, size" |
-| Duration, Backup size, Chunks, New/changed data, Data transferred, Compression ratio | A finished backup's figures. Chunks gives the total, New, Reused and, for a machine backup, Blank (reused chunks that are blank space). New/changed data is the size of the new chunks; Data transferred is what they took on the network once compressed (backups made before this version show New/changed data only). Warnings gives the number of files the backup could not read; Left out gives the links, sockets, pipes and system files it leaves out on purpose, which is not a problem. The backup log names each one |
+| Duration, Backup size, Chunks, New/changed data, Data transferred, Compression ratio | A finished backup's figures. Chunks gives the total, New, Reused and, for a machine backup, Blank (reused chunks that are blank space). New/changed data is the size of the new chunks; Data transferred is what they took on the network once compressed (backups made before this version show New/changed data only). Warnings gives the number of files the backup could not read; Left out gives the sockets, pipes and system files it leaves out on purpose, which is not a problem. The backup log names each one |
 | Message | The result message, for a failed run, a run with errors or a machine backup with unreadable sectors (where they are) |
 | Backup ID, VSS, Folders | |
 | Snapshot, Destination, Paths, Files, Size, Verification, Duration | Restores, Undeletes and Roll backs |
@@ -1164,7 +1166,7 @@ A failed backup has a **Rerun** button that loads its folders and Backup ID into
 
 ## 13. Message Log and log files
 
-**Message Log** is a timestamped list of backup and restore messages (✅ finished, ℹ️ information, ⚠️ warning, ❌ error, ⏹️ stopped by you) with their source, capped at 1,000 entries. A finished backup shows its figures underneath, as in Reports: duration, backup size, chunks, new/changed data, data transferred and the compression ratio. It has a ✅ when it read everything it set out to, also when it left out links, sockets, pipes or system files on purpose (listed as "items left out by design"), and a ⚠️ when it could not read some files.
+**Message Log** is a timestamped list of backup and restore messages (✅ finished, ℹ️ information, ⚠️ warning, ❌ error, ⏹️ stopped by you) with their source, capped at 1,000 entries. A finished backup shows its figures underneath, as in Reports: duration, backup size, chunks, new/changed data, data transferred and the compression ratio. It has a ✅ when it read everything it set out to, also when it left out sockets, pipes or system files on purpose (listed as "items left out by design"), and a ⚠️ when it could not read some files.
 
 Each line has a **📄** button that opens the log at that message: a backup's own run log, or for anything else the app's log at the message's time.
 
@@ -1310,6 +1312,8 @@ This client adds two things to its folder snapshots, and the official client res
 * `.proxmox_backup_client_meta.json` at the root, which records the original path. The official client restores it as an ordinary file.
 * `proxmox-client-acls.json.gz.blob`, which records the permissions and other file details: on Windows the NTFS permissions, attributes, creation times, alternate data streams and extended attributes; on Linux the extended attributes and POSIX ACLs. The official client and the PBS web page leave it out; this app's Restore puts them back.
 
+A Windows symbolic link or junction is stored as an ordinary symlink entry holding its target as Windows shows it (`C:\Users\Public`, `..\notes.txt`); the official client restores it on Linux as a symbolic link with that text as its target. Its kind and its own permissions are in the metadata blob above.
+
 On Linux the official client keeps POSIX ACLs, extended attributes and file capabilities inside the archive itself. This client does not write or read those entries yet, so on Linux ACLs do not carry between the two clients in either direction; see the [roadmap](../../TODO.md).
 
 ## 17. Troubleshooting
@@ -1318,7 +1322,7 @@ On Linux the official client keeps POSIX ACLs, extended attributes and file capa
 
 **A backup stays at "Creating VSS snapshot..." (Windows).** Another shadow copy is being made, by another backup program, System Restore or a backup of this app that timed out. The backup tries again every 30 seconds for up to 10 minutes, then fails with "another shadow copy was still being made after 10m0s". It never deletes other shadow copies or restarts the VSS service; `vssadmin list shadows` and `vssadmin list writers` show what VSS is doing.
 
-**A folder backup says files or folders could not be read.** The run's log (the **Logs** page, or **View this run** on the set's card) has a part headed `=== COULD NOT BE READ (N) ===`: a count for each reason, then each file by name, up to 50,000. "Access is denied" and "permission denied" mean the account the backup runs as may not open the file; "being used by another process" means a program held it open (on Windows, check that **Use VSS** is ticked for the Backup Set). The part headed `=== LEFT OUT BY DESIGN (N) ===` counts what is skipped on purpose (junction points, system files, sockets, pipes) and is no cause for concern.
+**A folder backup says files or folders could not be read.** The run's log (the **Logs** page, or **View this run** on the set's card) has a part headed `=== COULD NOT BE READ (N) ===`: a count for each reason, then each file by name, up to 50,000. "Access is denied" and "permission denied" mean the account the backup runs as may not open the file; "being used by another process" means a program held it open (on Windows, check that **Use VSS** is ticked for the Backup Set). The part headed `=== LEFT OUT BY DESIGN (N) ===` counts what is skipped on purpose (system files, sockets, pipes) and is no cause for concern. Symbolic links and junctions are backed up as links, not skipped, since version 2.1.
 
 **A machine backup ends as partial.** Part of a disk could not be read (bad sectors). That part is zeros in the image; the card, the Reports row and the log say where and how much. Check the disk's health.
 
