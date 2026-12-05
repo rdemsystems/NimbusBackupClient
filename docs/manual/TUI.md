@@ -103,6 +103,18 @@ Screen 6 follows the app's five steps. Without the service, or in a script, `sal
 4. **Destination.** Where the files go and how (below). Run as root on Linux, macOS, the BSDs or Solaris, it also has an **Owners** button, before **Restore**, which opens **Owner of every file**, **Restore uids as** and **Restore gids as**: empty (**As recorded**), files get the owners the backup recorded; filled in and **OK**, as the command line's `-owner`, `-map-uid` and `-map-gid`, and the step's title shows the choice ([CLI.md, "Restoring as another owner"](CLI.md#restoring-as-another-owner)). Choose **Restore**.
 5. **Restore.** The files are written as they are read from the server. The end shows how many were restored, how many were already there and kept, and what details could not be put back. **Esc** starts over when it has finished.
 
+Search for a file. When you do not know which backup holds a file, press `/` (or `f`) on the first step. A search window opens over it and looks through every snapshot of the server chosen at the top, as the app's "Find a file" does ([GUI manual, section 9.2](GUI.md#92-search-for-a-file)):
+
+* Search for: the name, for example `invoice`, `*.docx` or `report-2024`. `*` and `?` work as wildcards.
+* Match: part of the file name (the default), part of the whole path (folders included), or a regular expression on the file name. Capitals do not matter.
+* Backup name contains: only the backups whose name contains this are searched, so the split parts of one computer are searched together. Empty searches them all.
+* From day and To day: only snapshots taken in that period, written as `2026-03-01`. Either can be left empty.
+* Also read snapshots with no file list (slow): the app keeps a file list for most snapshots (the catalog) and the search reads those at once. A snapshot without one is left out unless this is ticked, because it has to be read through, which can take a long time and a lot of downloading. The summary under the results says how many were left out.
+
+Choose Search (or press Enter in the first field). The results show the snapshot's date, the backup, the file and its size, newest snapshot first. The search stops at 5,000 results; narrow it if you reach that. Esc on the results goes back to the fields, and Esc again closes the search. If a backup is encrypted and its key needs a passphrase, the window asks for it, masked, and searches again.
+
+Enter (or Right) on a result opens that snapshot, ticks that file and goes straight to the Destination step; choose where to put it as for any restore. Esc there goes back to the snapshot's files.
+
 **Tick by pattern.** **p** asks for patterns, separated by commas, and ticks what they match in place of the ticks you had. They are the patterns of `salvanza-cli restore -pattern` and of the official client: `*.conf` matches a name at any depth, `etc/hosts` (with a slash) is taken from the top of the backed-up folder, `var/log/**` is everything below, `cache/` matches folders only, and `!*.tmp` leaves out again what an earlier pattern took in. The last pattern that matches decides. Each backed-up folder of the snapshot is matched from its own top.
 
 **Destination options.** The same choices as the app and `salvanza-cli restore`:

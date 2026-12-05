@@ -34,6 +34,10 @@ type restoreView struct {
 	dest        *tview.InputField
 	opt         restoreFormState // the destination step's options (ui_restore_options.go)
 	progress    *tview.TextView
+	srch        *searchView // the open search (ui_search.go), nil when none
+	// pendingTick is what a search result asked to tick, once the snapshot's
+	// files are loaded (ui_search.go).
+	pendingTick []string
 
 	mu       sync.Mutex
 	groups   []Group
@@ -56,7 +60,7 @@ func (a *App) buildRestore() tview.Primitive {
 	r.server = tview.NewDropDown().SetLabel(" Server ").SetFieldBackgroundColor(colSel).SetFieldTextColor(colWhite)
 	r.server.SetLabelColor(colDim)
 	r.groupsTable = newTable()
-	r.groupsTable.SetTitle(" Backups on the server ").SetTitleAlign(tview.AlignLeft)
+	r.groupsTable.SetTitle(" Backups on the server (/ finds a file in all of them) ").SetTitleAlign(tview.AlignLeft)
 	r.groupsTable.SetSelectedFunc(func(row, _ int) { r.pickGroup(row) })
 	r.groupsTable.SetInputCapture(func(ev *tcell.EventKey) *tcell.EventKey {
 		switch ev.Key() {
@@ -68,6 +72,11 @@ func (a *App) buildRestore() tview.Primitive {
 				r.pickGroup(row)
 			}
 			return nil
+		case tcell.KeyRune:
+			if ev.Rune() == '/' || ev.Rune() == 'f' { // search for a file in all the snapshots
+				r.openSearch()
+				return nil
+			}
 		}
 		return ev
 	})
@@ -246,6 +255,12 @@ func (r *restoreView) pickGroup(row int) {
 	r.group = r.groups[row-1]
 	g := r.group
 	r.mu.Unlock()
+	r.loadSnapshots(g, nil)
+}
+
+// loadSnapshots shows the snapshots of a backup group (the second step); after,
+// if given, is called with them once they are read.
+func (r *restoreView) loadSnapshots(g Group, after func([]SnapshotInfo)) {
 	r.snapTable.Clear()
 	header(r.snapTable, "Taken", "Size", "Archives", "Encrypted")
 	r.snapTable.SetCell(1, 0, cell("reading the snapshots...", colDim))
@@ -280,6 +295,9 @@ func (r *restoreView) pickGroup(row int) {
 			if len(snaps) > 0 {
 				selectTop(r.snapTable)
 			}
+			if after != nil {
+				after(snaps)
+			}
 		})
 	}()
 }
@@ -292,6 +310,7 @@ func (r *restoreView) pickSnapshot(row int) {
 	}
 	r.snap = r.snaps[row-1]
 	r.passphrase = ""
+	r.pendingTick = nil
 	s := r.snap
 	r.mu.Unlock()
 	if len(s.Archives) == 0 {
@@ -416,6 +435,7 @@ func (r *restoreView) loadTree(items []CatalogItem) {
 	}
 	r.refreshLabels()
 	r.refreshInfo()
+	r.takePendingTick() // a search result: tick it and go to the destination
 }
 
 func (r *restoreView) addChildren(n *tview.TreeNode, path string) {
