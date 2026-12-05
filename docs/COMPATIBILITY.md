@@ -64,7 +64,8 @@ What a folder backup keeps of each file besides its contents:
 |---|---|---|---|
 | Linux | Stored as links | Real permissions, owner, time to the nanosecond | Extended attributes and POSIX ACLs |
 | Windows | Skipped, as are junctions | NTFS permissions (owner, group, access list) | Attributes, creation time, alternate data streams, extended attributes |
-| BSD, Solaris, macOS | Skipped | Fixed: 0777, owner 1000, whole seconds | None |
+| macOS | Stored as links | Real permissions, owner, time to the nanosecond | ACLs, birth (creation) time, file flags (hidden, locked and the others), extended attributes (Finder tags and info, resource forks, the quarantine mark) |
+| BSD, Solaris | Stored as links | Real permissions, owner, time to the nanosecond | None |
 
 ## Proxmox Backup Server
 
@@ -78,7 +79,8 @@ What a folder backup keeps of each file besides its contents:
 Backups made by Salvanza restore byte for byte with proxmox-backup-client
 (tested with 3.4.9 and 4.2.14), and backups made by it restore with Salvanza.
 What Salvanza records beside the archive (Windows permissions and attributes,
-Linux extended attributes and ACLs) is only applied by Salvanza; see the
+Linux extended attributes and ACLs, macOS ACLs, birth times and file flags) is
+only applied by Salvanza; see the
 [command line manual](manual/CLI.md).
 
 ## The restore ISO
