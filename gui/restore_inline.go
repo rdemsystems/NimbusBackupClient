@@ -1914,6 +1914,21 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 				writeBackupLog(fmt.Sprintf("Alternate data streams: %d restored, %d recorded by name only (not restored); extended attributes restored on %d files; %d files failed",
 					sWritten, sSkipped, eaFiles, sFailed))
 			}
+			if opts.RestoreACLs && runtime.GOOS != "darwin" {
+				// What a macOS backup recorded that only macOS can put back.
+				macOnly := 0
+				for _, it := range items {
+					if d := pbscommon.MacOnlyDetails(it.entry); d != "" {
+						macOnly++
+						if macOnly <= 50 {
+							writeBackupLog(fmt.Sprintf("Not restored on %s, macOS only: %s of %s", runtime.GOOS, d, it.path))
+						}
+					}
+				}
+				if macOnly > 0 {
+					writeBackupLog(fmt.Sprintf("macOS details (ACLs, file flags) left out on %d files: only a restore on macOS puts them back", macOnly))
+				}
+			}
 			if opts.RestoreACLs {
 				writeBackupLog(fmt.Sprintf("NTFS ACLs/attributes: applied %d (owner kept as the restoring account on %d), failed %d", applied, ownerKept, failed))
 			}

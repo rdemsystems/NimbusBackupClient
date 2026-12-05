@@ -37,6 +37,10 @@ type FileMetaEntry struct {
 	// only, added 2026-10-14; older readers ignore them.
 	Streams []StreamEntry `json:"t,omitempty"`
 	EAs     []EAEntry     `json:"e,omitempty"`
+	// MacACL is macOS only, added 2026-12-05 (older readers ignore it): the
+	// extended ACL in the text form of acl_to_text(3), each entry with its
+	// user or group UUID and name.
+	MacACL string `json:"ma,omitempty"`
 }
 
 // StreamEntry is one alternate data stream. Skipped is empty when its

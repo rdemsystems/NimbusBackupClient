@@ -1,10 +1,11 @@
-//go:build !linux
+//go:build !linux && !darwin
 
 package pbscommon
 
 import "os"
 
-// XattrCollector is a no-op off Linux (Windows uses NTFSMetaCollector).
+// XattrCollector is a no-op off Linux and macOS (Windows uses
+// NTFSMetaCollector).
 type XattrCollector struct{}
 
 func NewXattrCollector(root, hostname string) *XattrCollector { return &XattrCollector{} }
