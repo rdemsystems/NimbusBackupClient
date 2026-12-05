@@ -94,6 +94,7 @@ type SnapshotInfo struct {
 	Type, BackupID string
 	Time           time.Time
 	Archives       []string // the data archives: "docs.pxar.didx" or the metadata half "docs.mpxar.didx"
+	Images         []string // the disk images of a machine backup: "drive-scsi0.img.fidx"
 	Size           int64
 	Encrypted      bool
 	HasCatalog     bool
@@ -146,6 +147,9 @@ func manifestToInfo(m pbscommon.BackupManifest) SnapshotInfo {
 		if isDataArchive(f.Filename) {
 			s.Archives = append(s.Archives, f.Filename)
 		}
+		if strings.HasSuffix(f.Filename, imageSuffix) {
+			s.Images = append(s.Images, f.Filename)
+		}
 		if f.Filename == catalogName {
 			s.HasCatalog = true
 		}
@@ -155,6 +159,7 @@ func manifestToInfo(m pbscommon.BackupManifest) SnapshotInfo {
 		s.Size += f.Size
 	}
 	sort.Strings(s.Archives)
+	sort.Strings(s.Images)
 	return s
 }
 
@@ -201,6 +206,9 @@ func listSnapshotsOf(a Access, backupType, backupID string) ([]SnapshotInfo, err
 
 // readCatalog lists the files of a snapshot from its catalog.
 func readCatalog(a Access, s SnapshotInfo, passphrase string) ([]CatalogItem, error) {
+	if s.isImage() {
+		return readImageCatalog(a, s, passphrase) // restore_image.go
+	}
 	if !s.HasCatalog {
 		return nil, fmt.Errorf("this snapshot has no catalog, so its files cannot be listed quickly")
 	}
@@ -393,6 +401,9 @@ func readBackupMeta(reader *pbscommon.PXARReader) *pbscommon.BackupMeta {
 // signed snapshot whose signature does not match, is refused first.
 func restoreFilesWith(a Access, s SnapshotInfo, job RestoreJob, progress func(file string)) (RestoreResult, error) {
 	var res RestoreResult
+	if s.isImage() {
+		return restoreImage(a, s, job, progress) // restore_image.go
+	}
 	dest := job.Dest
 	if !job.InPlace {
 		if dest == "" {
@@ -403,7 +414,7 @@ func restoreFilesWith(a Access, s SnapshotInfo, job RestoreJob, progress func(fi
 		}
 	}
 	if len(s.Archives) == 0 {
-		return res, fmt.Errorf("this snapshot holds no files to restore (a disk image is restored with the bare-metal restore)")
+		return res, fmt.Errorf("this snapshot holds no files to restore")
 	}
 	c, err := a.clientFor(s, job.Passphrase)
 	if err != nil {

@@ -163,19 +163,10 @@ func (s *imageSession) close() { s.client.Close() }
 // volumeName is the folder a volume is shown and restored under:
 // "Partition 3 - Windows (NTFS, 127.3 GB)", with "Disk 2 " in front when the
 // snapshot has more than one disk.
+// The naming, the system-folder filter and the selection are shared with the
+// text window (gui/imagefs/browse.go).
 func volumeName(p imagefs.Partition, label, fsName string, disk, disks int) string {
-	name := fmt.Sprintf("Partition %d", p.Number)
-	if p.Number == 0 {
-		name = "Whole disk"
-	}
-	if label = strings.TrimSpace(strings.NewReplacer("/", "_", "\\", "_", ":", "_").Replace(label)); label != "" {
-		name += " - " + label
-	}
-	name += " (" + fsName + ", " + imagefs.HumanBytes(p.Size) + ")"
-	if disks > 1 {
-		name = fmt.Sprintf("Disk %d %s", disk, name)
-	}
-	return name
+	return imagefs.VolumeName(p, label, fsName, disk, disks)
 }
 
 // openImageVolumes finds the browsable volumes in every disk of the session
@@ -254,19 +245,7 @@ func openImageVolumes(s *imageSession, opts RestoreOptions, list bool, cancel fu
 // kept at the root (.pbs_snapshot_N.cow; its blocks are left out of newer
 // images), keeping the entries' order.
 func withoutSystemFolders(entries []imagefs.Entry) []imagefs.Entry {
-	const svi = "system volume information"
-	out := entries[:0]
-	for _, e := range entries {
-		p := strings.ToLower(e.Path)
-		if p == svi || strings.HasPrefix(p, svi+"/") {
-			continue
-		}
-		if !e.IsDir && strings.HasPrefix(p, ".pbs_snapshot_") && strings.HasSuffix(p, ".cow") && !strings.Contains(p, "/") {
-			continue
-		}
-		out = append(out, e)
-	}
-	return out
+	return imagefs.WithoutSystemFolders(entries)
 }
 
 // listImageSnapshot is assembleSnapshotTree for a disk-image snapshot.
@@ -306,20 +285,7 @@ func listImageSnapshot(opts RestoreOptions, cancel func() bool) ([]SnapshotEntry
 // path, "" for the whole volume) covers: the entry itself and, for a folder,
 // everything below it. entries are sorted by path.
 func pickEntries(entries []imagefs.Entry, rel string) []imagefs.Entry {
-	if rel == "" {
-		return entries
-	}
-	var out []imagefs.Entry
-	i := sort.Search(len(entries), func(i int) bool { return entries[i].Path >= rel })
-	if i < len(entries) && entries[i].Path == rel {
-		out = append(out, entries[i])
-	}
-	prefix := rel + "/"
-	j := sort.Search(len(entries), func(i int) bool { return entries[i].Path >= prefix })
-	for ; j < len(entries) && strings.HasPrefix(entries[j].Path, prefix); j++ {
-		out = append(out, entries[j])
-	}
-	return out
+	return imagefs.PickEntries(entries, rel)
 }
 
 // restoreImageSnapshot is RestoreSnapshotInline for a disk-image snapshot.

@@ -9,8 +9,8 @@ require (
 	github.com/go-toast/toast v0.0.0-20190211030409-01e6764cf0a4
 	github.com/kardianos/service v1.3.0
 	github.com/makiuchi-d/gozxing v0.1.1
-	github.com/masahiro331/go-xfs-filesystem v0.0.0-20260422061116-d21e5e4481bb
 	github.com/salvanza/salvanza_client/gui/api v0.0.0
+	github.com/salvanza/salvanza_client/gui/imagefs v0.0.0
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	github.com/wailsapp/wails/v2 v2.13.0
 	golang.org/x/crypto v0.51.0
@@ -21,7 +21,6 @@ require (
 	retry v0.0.0
 	security v0.0.0
 	snapshot v0.0.0
-	www.velocidex.com/golang/go-ntfs v0.2.1
 )
 
 require (
@@ -52,6 +51,7 @@ require (
 	github.com/leaanthony/gosod v1.0.4 // indirect
 	github.com/leaanthony/slicer v1.6.0 // indirect
 	github.com/leaanthony/u v1.1.1 // indirect
+	github.com/masahiro331/go-xfs-filesystem v0.0.0-20260422061116-d21e5e4481bb // indirect
 	github.com/mattn/go-colorable v0.1.13 // indirect
 	github.com/mattn/go-isatty v0.0.20 // indirect
 	github.com/nu7hatch/gouuid v0.0.0-20131221200532-179d4d0c4d8d // indirect
@@ -60,7 +60,6 @@ require (
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/rivo/uniseg v0.4.7 // indirect
 	github.com/rodolfoag/gow32 v0.0.0-20230512144032-1e896a3c51aa // indirect
-	github.com/rogpeppe/go-internal v1.16.0 // indirect
 	github.com/samber/lo v1.49.1 // indirect
 	github.com/st-matskevich/go-vss v0.4.3 // indirect
 	github.com/tawesoft/golib/v2 v2.16.0 // indirect
@@ -77,12 +76,14 @@ require (
 	golang.org/x/term v0.43.0 // indirect
 	golang.org/x/text v0.37.0 // indirect
 	golang.org/x/xerrors v0.0.0-20220907171357-04be3eba64a2 // indirect
+	www.velocidex.com/golang/go-ntfs v0.2.1 // indirect
 )
 
 // Local package replacements to use sibling directories
 replace (
 	clientcommon => ../clientcommon
 	github.com/salvanza/salvanza_client/gui/api => ./api
+	github.com/salvanza/salvanza_client/gui/imagefs => ./imagefs
 	machinebackuplib => ../machinebackuplib
 	pbscommon => ../pbscommon
 	retry => ../pkg/retry
