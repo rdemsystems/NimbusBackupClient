@@ -34,10 +34,15 @@ func TestFollowTaskPrintsLogUntilStopped(t *testing.T) {
 				_, _ = io.WriteString(w, `{"data":{"status":"stopped","exitstatus":"`+r.URL.Query().Get("x")+`OK"}}`)
 			}
 		case strings.HasSuffix(r.URL.Path, "/log"):
+			// As PBS: start includes the line numbered start (lines count
+			// from 1; 0 and 1 both begin at the first).
 			switch r.URL.Query().Get("start") {
 			case "0":
 				_, _ = io.WriteString(w, `{"data":[{"n":1,"t":"starting"},{"n":2,"t":"step"}]}`)
 			case "2":
+				// Asking again from the last line printed would print it twice.
+				_, _ = io.WriteString(w, `{"data":[{"n":2,"t":"step"}]}`)
+			case "3":
 				if polls.Load() >= 2 {
 					_, _ = io.WriteString(w, `{"data":[{"n":3,"t":"done"},{"n":4,"t":"TASK OK"}]}`)
 					return

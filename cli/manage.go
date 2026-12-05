@@ -571,7 +571,10 @@ func followTask(c *pbscommon.PBSClient, upid string, w io.Writer) error {
 				if t := taskTimePrefix.ReplaceAllString(l.T, ""); t != "TASK OK" {
 					fmt.Fprintln(w, t)
 				}
-				start = l.N
+				// The server's start includes the line numbered start (PBS
+				// counts from 1 and skips only lines below start), so the
+				// next read begins after the last line printed.
+				start = l.N + 1
 			}
 			if len(lines) < 500 {
 				break
