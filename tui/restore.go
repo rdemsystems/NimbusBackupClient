@@ -319,6 +319,8 @@ func restoreFiles(a Access, s SnapshotInfo, includes []string, dest string, over
 		// folder times, then folder permissions once the contents are written.
 		owner := runtime.GOOS != "windows" && os.Geteuid() == 0
 		reader.SetRestoreOwnership(owner)
+		// Owners mapped in the Restore screen (ui_restore_owner.go).
+		reader.SetOwnerMap(restoreOwnerMap.Load())
 		// The details the archive records (extended attributes, POSIX ACLs,
 		// file capabilities, file attributes, quota project id), as the
 		// official client restores them by default.

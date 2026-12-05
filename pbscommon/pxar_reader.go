@@ -90,6 +90,10 @@ type PXARReader struct {
 	// Linux, and ownership only changes when running as root.
 	restoreOwner bool
 
+	// ownerMap, when set, changes the recorded owners a restore applies
+	// (SetOwnerMap). nil applies them as recorded.
+	ownerMap *OwnerMap
+
 	// keepNewTimes leaves extracted files with the time they were written
 	// instead of the archive's modification time.
 	keepNewTimes bool
@@ -155,6 +159,11 @@ func (pr *PXARReader) progressWeight(e PXARTreeEntry, matched bool) int64 {
 // bits. Off by default: archives written on Windows carry a fixed 1000:1000
 // and 0777, which must not be applied to a Linux restore unless asked for.
 func (pr *PXARReader) SetRestoreOwnership(on bool) { pr.restoreOwner = on }
+
+// SetOwnerMap makes extraction give restored entries other owners than the
+// recorded ones (see OwnerMap). It matters where owners are restored at all:
+// SetRestoreOwnership on, as root. nil turns it off.
+func (pr *PXARReader) SetOwnerMap(m *OwnerMap) { pr.ownerMap = m }
 
 // SetFixedPermissions makes extraction give every file recorded as 0777
 // fileMode instead, and leave every owner as the restoring account; folders
@@ -1759,6 +1768,7 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 		if pr.onFile != nil && !e.IsDir && matched {
 			pr.onFile(e.Path)
 		}
+		e.UID, e.GID = pr.ownerMap.Apply(e.UID, e.GID)
 		if err := extractEntry(e, payload); err != nil {
 			return err
 		}
@@ -1903,6 +1913,7 @@ func (t topFolder) append(pr *PXARReader, extracted []PXARExtractedFile) []PXARE
 	if !ok {
 		return extracted
 	}
+	root.UID, root.GID = pr.ownerMap.Apply(root.UID, root.GID)
 	return append(extracted, PXARExtractedFile{
 		Path: t.path, ArchivePath: ArchiveTopPath, IsDir: true,
 		Mode: os.FileMode(root.Mode & 0o777), ModTime: root.ModTime, ModNanos: root.ModNanos, ModTimeSet: root.ModTimeSet,
@@ -2117,6 +2128,7 @@ func (pr *PXARReader) extractWithRewriterParallel(rewriter PathRewriter, include
 	// shared across goroutines.
 	cb := func(e PXARTreeEntry, payload *io.SectionReader) error {
 		queued = false
+		e.UID, e.GID = pr.ownerMap.Apply(e.UID, e.GID)
 		if err := extractEntry(e, payload); err != nil {
 			return err
 		}

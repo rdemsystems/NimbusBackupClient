@@ -34,6 +34,10 @@ type restoreOptions struct {
 	ignoreDeviceErrors, ignoreMissingSignature                bool
 	preludeTarget                                             string
 	noTimes                                                   bool
+	// Owner mapping (not in the official client): restore as a chosen owner,
+	// or with some recorded uids and gids changed.
+	owner          string
+	mapUID, mapGID listFlag
 }
 
 func restoreMain() {
@@ -64,6 +68,9 @@ func restoreMain() {
 	fs.BoolVar(&r.ignoreMissingSignature, "ignore-missing-signature", false, "Accepted for scripts written for the official client")
 	fs.StringVar(&r.preludeTarget, "prelude-target", "", "Write the archive's prelude (split archives made with exclude patterns) to this file")
 	fs.BoolVar(&r.noTimes, "no-times", false, "Leave the restored files and folders with the time of the restore instead of the recorded one")
+	fs.StringVar(&r.owner, "owner", "", "Give every restored file this owner: user, user:group or :group, names or numbers on this computer (root, Unix only; not in the official client)")
+	fs.Var(&r.mapUID, "map-uid", "Restore files recorded as uid FROM as TO (a number or a user name here), as FROM:TO; repeat or separate with commas (root, Unix only; not in the official client)")
+	fs.Var(&r.mapGID, "map-gid", "Restore files recorded as gid FROM as TO (a number or a group name here), as FROM:TO; repeat or separate with commas (root, Unix only; not in the official client)")
 	pos := spec.parse(fs, os.Args[1:])
 	if err := o.resolve(); err != nil {
 		fail(spec.name, err)
@@ -343,6 +350,18 @@ func extractPxar(o *pbsOpts, rc *pbscommon.PBSClient, m *pbscommon.BackupManifes
 
 	owner := runtime.GOOS != "windows" && os.Geteuid() == 0 && !r.ignoreOwnership
 	reader.SetRestoreOwnership(owner)
+	ownerMap, err := pbscommon.ParseOwnerMap(r.owner, r.mapUID, r.mapGID)
+	if err != nil {
+		return err
+	}
+	if ownerMap != nil {
+		if !owner {
+			fmt.Fprintln(os.Stderr, "Note: -owner, -map-uid and -map-gid only change anything in a restore run as root on Unix without -ignore-ownership")
+		} else {
+			fmt.Fprintf(os.Stderr, "Owners: %s\n", ownerMap)
+		}
+		reader.SetOwnerMap(ownerMap)
+	}
 	reader.SetRestoreTimes(!r.noTimes)
 	// The details the archive records itself (extended attributes, POSIX
 	// ACLs, file capabilities, file attributes such as immutable, quota

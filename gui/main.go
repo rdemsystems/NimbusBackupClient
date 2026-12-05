@@ -1759,6 +1759,7 @@ func (a *App) RestoreSnapshot(pbsID, backupID, snapshotID, destPath, mode string
 		OnProgress:         emit,
 		ParallelExtraction: a.config.ParallelRestore,
 		VerifyAfterRestore: verifyAfterRestore,
+		OwnerMap:           takeRestoreOwnerMap(), // restore_owner.go
 	}
 	var fileEmitMu sync.Mutex
 	var lastFileEmit time.Time

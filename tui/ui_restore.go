@@ -95,6 +95,7 @@ func (a *App) buildRestore() tview.Primitive {
 	r.dest = tview.NewInputField().SetLabel("Restore into ").SetFieldWidth(60)
 	r.overwrite = tview.NewCheckbox().SetLabel("Overwrite files that exist ")
 	r.destForm = styleForm(tview.NewForm()).AddFormItem(r.dest).AddFormItem(r.overwrite)
+	r.addOwnerFields() // ui_restore_owner.go
 	r.destForm.AddButton("Restore", r.start).AddButton("Back", func() { r.show(2) })
 	r.destForm.SetTitle(" Where to put the files ")
 	r.destForm.SetInputCapture(func(ev *tcell.EventKey) *tcell.EventKey {
@@ -610,6 +611,10 @@ func (r *restoreView) start() {
 	dest := strings.TrimSpace(r.dest.GetText())
 	if dest == "" {
 		r.a.errorBox("Choose a folder to restore into.")
+		return
+	}
+	if err := r.takeOwnerMap(); err != nil { // ui_restore_owner.go
+		r.a.errorBox("Owners: " + err.Error())
 		return
 	}
 	inc := r.includes()

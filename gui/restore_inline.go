@@ -100,6 +100,9 @@ type RestoreOptions struct {
 	// written ("Restore modification times" unticked). The zero value restores
 	// the backed-up times, so every other caller keeps doing that.
 	KeepNewTimes bool
+	// OwnerMap, when set, changes the owners a root restore on Unix puts back
+	// (restore_owner.go); nil restores the recorded ones.
+	OwnerMap *pbscommon.OwnerMap
 
 	// Ctx, when set, bounds the whole restore: cancelling it aborts an
 	// in-flight chunk fetch immediately (see DIDXReaderAt.SetContext) instead
@@ -1709,6 +1712,10 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 			stage("transferring", archiveDetail)
 			reader.SetHashFiles(opts.VerifyAfterRestore)
 			reader.SetRestoreOwnership(restoreOwnershipEnabled())
+			if opts.OwnerMap != nil && restoreOwnershipEnabled() {
+				reader.SetOwnerMap(opts.OwnerMap)
+				writeBackupLog(fmt.Sprintf("Owners of %s: %s", archiveName, opts.OwnerMap))
+			}
 			reader.SetRestoreTimes(!opts.KeepNewTimes)
 			// The details the archive records itself (Linux extended
 			// attributes, POSIX ACLs, file capabilities, file attributes such
