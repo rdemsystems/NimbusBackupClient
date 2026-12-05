@@ -46,6 +46,18 @@ func commands() []command {
 		{"install-snapshot-module", "build and load elastio-snap for disk snapshots (Linux, root)", installSnapshotModule, nil},
 		{"tui", "text window for Backup Sets, running backups and history (administrator or root)", runTUI, nil},
 		{"server-details", "save or read the recovery ISO's server details file (USB stick)", serverDetailsMain, nil},
+		{"restore", "restore an archive of a snapshot to a folder, a file or standard output", restoreMain, nil},
+		{"list", "list the backup groups", listGroupsMain, nil},
+		{"snapshot", "list, forget and protect snapshots, their files, notes and logs", snapshotMain, nil},
+		{"catalog", "print the catalog of a snapshot (catalog dump)", catalogMain, nil},
+		{"group", "remove or move a backup group", groupMain, nil},
+		{"prune", "remove the snapshots of a group that keep rules do not keep", pruneMain, nil},
+		{"garbage-collect", "start garbage collection on the datastore", garbageCollectMain, nil},
+		{"change-owner", "give a backup group another owner", changeOwnerMain, nil},
+		{"namespace", "list, create, remove and move namespaces", namespaceMain, nil},
+		{"status", "the datastore's size, use and free space", statusMain, nil},
+		{"task", "list, follow and stop server tasks", taskMain, nil},
+		{"key", "create and manage encryption keys and the RSA master key", keyMain, nil},
 	}
 }
 

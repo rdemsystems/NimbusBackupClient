@@ -306,6 +306,17 @@ type PBSClient struct {
 	// else. Nil (the default) keeps the pre-existing unencrypted framing.
 	Crypt *CryptConfig
 
+	// SignKey, with Crypt nil, makes a sign-only snapshot (crypt-mode
+	// sign-only): chunks and blobs stay unencrypted with plain digests, as the
+	// official client writes them, and only the manifest is signed with
+	// this key and names its fingerprint.
+	SignKey *CryptConfig
+
+	// RSAEncryptedKey, when set, is stored as rsa-encrypted.key.blob before
+	// the manifest (RSAEncryptKey: the key, encrypted with a master public
+	// key), so the key can be recovered with the master private key.
+	RSAEncryptedKey []byte
+
 	// activeConn is the raw TLS socket underlying the HTTP/2 transport for
 	// this backup session. Close() uses it to force-terminate the connection
 	// so PBS releases the writer / snapshot lock immediately, without waiting
@@ -1452,7 +1463,18 @@ func (pbs *PBSClient) UploadManifest() error {
 			return fmt.Errorf("the archive %s was never closed, so PBS would refuse the snapshot", f.Filename)
 		}
 	}
-	if pbs.Crypt != nil {
+	// The key copy for a master key goes in first, unencrypted, so the
+	// manifest lists it (an upload retried after this keeps the one entry).
+	if len(pbs.RSAEncryptedKey) > 0 && !pbs.hasManifestFile(EncryptedKeyBlobName) {
+		if err := pbs.uploadBlob(EncryptedKeyBlobName, pbs.RSAEncryptedKey, false); err != nil {
+			return err
+		}
+	}
+	signKey, mode := pbs.Crypt, CryptModeEncrypt
+	if signKey == nil && pbs.SignKey != nil {
+		signKey, mode = pbs.SignKey, CryptModeSignOnly
+	}
+	if signKey != nil {
 		for i := range pbs.Manifest.Files {
 			// index.json.blob's own entry is appended by uploadBlob below,
 			// i.e. after this loop and after serialization — matching
@@ -1460,7 +1482,7 @@ func (pbs *PBSClient) UploadManifest() error {
 			if pbs.Manifest.Files[i].Filename == ManifestBlobName {
 				continue
 			}
-			pbs.Manifest.Files[i].CryptMode = CryptModeEncrypt
+			pbs.Manifest.Files[i].CryptMode = mode
 		}
 	}
 
@@ -1473,13 +1495,13 @@ func (pbs *PBSClient) UploadManifest() error {
 		return err
 	}
 
-	if pbs.Crypt != nil {
+	if signKey != nil {
 		signed, err := canonicalJSONBytes(manifestBin)
 		if err != nil {
 			return fmt.Errorf("failed to canonicalize manifest for signing: %w", err)
 		}
-		pbs.Manifest.Signature = hex.EncodeToString(pbs.Crypt.ComputeAuthTag(signed))
-		fingerprint := pbs.Crypt.Fingerprint()
+		pbs.Manifest.Signature = hex.EncodeToString(signKey.ComputeAuthTag(signed))
+		fingerprint := signKey.Fingerprint()
 		pbs.Manifest.Unprotected.KeyFingerprint = &fingerprint
 
 		// Re-marshal: the signature and the fingerprint only become visible
@@ -1491,6 +1513,15 @@ func (pbs *PBSClient) UploadManifest() error {
 	}
 
 	return pbs.uploadBlob(ManifestBlobName, manifestBin, false)
+}
+
+func (pbs *PBSClient) hasManifestFile(name string) bool {
+	for _, f := range pbs.Manifest.Files {
+		if f.Filename == name {
+			return true
+		}
+	}
+	return false
 }
 
 // SetComment sets a snapshot's comment via PBS's dedicated notes API (PUT

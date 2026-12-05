@@ -109,6 +109,7 @@ func loadConfig() (*machinebackuplib.Config, clientcommon.SpeedLimits, clientcom
 		BackupType: "host",
 	}
 	pbscommon.ApplyPBSEnvVars(&config.BaseURL, &config.AuthID, &config.Secret, &config.Datastore, &config.CertFingerprint)
+	config.Namespace = pbscommon.NamespaceFromEnv()
 	var limits clientcommon.SpeedLimits
 	var after clientcommon.AfterRun
 	var enc struct {

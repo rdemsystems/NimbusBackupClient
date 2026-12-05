@@ -1,0 +1,588 @@
+package main
+
+// salvanza-cli restore: proxmox-backup-client restore on the command line.
+// The archive is read and written by the same code as the app's and the text
+// window's restores (pbscommon's PXARReader on a lazily fetched archive).
+
+import (
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+
+	"pbscommon"
+)
+
+// listFlag is a repeatable string option.
+type listFlag []string
+
+func (l *listFlag) String() string     { return strings.Join(*l, ",") }
+func (l *listFlag) Set(v string) error { *l = append(*l, v); return nil }
+
+type restoreOptions struct {
+	patterns                                                  listFlag
+	allowExistingDirs                                         bool
+	ignoreACLs, ignoreXattrs, ignoreOwnership, ignorePerms    bool
+	overwrite, overwriteFiles, overwriteSymlinks, overwriteHL bool
+	ignoreDeviceErrors, ignoreMissingSignature                bool
+	preludeTarget                                             string
+	noTimes                                                   bool
+}
+
+func restoreMain() {
+	spec := cmdSpec{
+		name: "restore", args: "<snapshot> <archive-name> <target>", min: 3, max: 3,
+		summary: "Restores one archive of a snapshot, as proxmox-backup-client restore does.\n" +
+			"<snapshot> is type/id/time (host/web1/2026-12-05T10:00:00Z), or a group (host/web1)\n" +
+			"for its newest snapshot. <archive-name> is a name salvanza-cli snapshot files lists\n" +
+			"(root.pxar or root.pxar.didx; a split archive by its .pxar or .mpxar name; disk.img;\n" +
+			"index.json; a .blob). <target> is the folder a file archive is restored into, the\n" +
+			"file a blob or disk image is written to, or - for standard output (not a split archive).",
+	}
+	fs := flag.NewFlagSet("restore", flag.ContinueOnError)
+	var o pbsOpts
+	o.register(fs, true, false)
+	var r restoreOptions
+	fs.Var(&r.patterns, "pattern", "Restore only what matches this path or pattern (gitignore style, as the official client: *.conf anywhere, etc/hosts from the root, var/log/**, cache/ folders only, !x to leave out again); repeat for several")
+	fs.BoolVar(&r.allowExistingDirs, "allow-existing-dirs", false, "Restore into a target folder that already has something in it (folders already there are merged into)")
+	fs.BoolVar(&r.ignoreACLs, "ignore-acls", false, "Do not put back ACLs (POSIX ACLs on Linux, NTFS permissions on Windows)")
+	fs.BoolVar(&r.ignoreXattrs, "ignore-xattrs", false, "Do not put back extended attributes (on Windows: alternate data streams and NTFS extended attributes)")
+	fs.BoolVar(&r.ignoreOwnership, "ignore-ownership", false, "Do not put back owners and groups (no chown); owners are only put back by root on Linux, macOS and the BSDs")
+	fs.BoolVar(&r.ignorePerms, "ignore-permissions", false, "Do not put back permission bits (no chmod): files get 0644 and folders the mode they are made with; on Windows the file attributes are not put back either")
+	fs.BoolVar(&r.overwrite, "overwrite", false, "Replace whatever is already there (files and links)")
+	fs.BoolVar(&r.overwriteFiles, "overwrite-files", false, "Replace what is already there with the archive's files")
+	fs.BoolVar(&r.overwriteSymlinks, "overwrite-symlinks", false, "Replace what is already there with the archive's symbolic links")
+	fs.BoolVar(&r.overwriteHL, "overwrite-hardlinks", false, "Replace what is already there with the archive's hard links (taken as files until hard links are restored as links)")
+	fs.BoolVar(&r.ignoreDeviceErrors, "ignore-extract-device-errors", false, "Carry on when a device node cannot be made (accepted for scripts written for the official client)")
+	fs.BoolVar(&r.ignoreMissingSignature, "ignore-missing-signature", false, "Accepted for scripts written for the official client")
+	fs.StringVar(&r.preludeTarget, "prelude-target", "", "Write the archive's prelude (split archives made with exclude patterns) to this file")
+	fs.BoolVar(&r.noTimes, "no-times", false, "Leave the restored files and folders with the time of the restore instead of the recorded one")
+	pos := spec.parse(fs, os.Args[1:])
+	if err := o.resolve(); err != nil {
+		fail(spec.name, err)
+	}
+	if err := runRestore(&o, r, pos[0], pos[1], pos[2]); err != nil {
+		fail(spec.name, err)
+	}
+}
+
+func runRestore(o *pbsOpts, r restoreOptions, snapArg, archiveArg, target string) error {
+	toStdout := target == "-"
+	if toStdout && len(r.patterns) > 0 {
+		return errors.New("patterns are not allowed when restoring to standard output")
+	}
+	ref, err := parseSnapshotRef(snapArg, false, false)
+	if err != nil {
+		return err
+	}
+	crypt, err := o.crypt()
+	if err != nil {
+		return err
+	}
+	c, err := o.client()
+	if err != nil {
+		return err
+	}
+	if ref.isGroup() {
+		if ref, err = latestSnapshot(c, ref); err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "Restoring from %s (the newest snapshot of the group)\n", ref)
+	}
+	rc, err := o.readerFor(ref, crypt)
+	if err != nil {
+		return err
+	}
+	defer rc.Close()
+	rawManifest, err := rc.DownloadBlob(pbscommon.ManifestBlobName)
+	if err != nil {
+		return fmt.Errorf("reading the snapshot %s: %w", ref, err)
+	}
+	var m pbscommon.BackupManifest
+	if err := json.Unmarshal(rawManifest, &m); err != nil {
+		return fmt.Errorf("the manifest of %s cannot be read: %w", ref, err)
+	}
+	if err := checkManifestKey(&m, crypt); err != nil {
+		return err
+	}
+	if err := pbscommon.VerifyManifestSignature(rawManifest, crypt); err != nil {
+		return err
+	}
+	name, payloadName, err := serverArchiveName(archiveArg, &m)
+	if err != nil {
+		// A blob that is in the snapshot but not in its manifest: the
+		// client log upload-log attaches (client.log.blob), which the
+		// official client cannot restore. It comes through the REST API.
+		if data, ok := blobOutsideManifest(o, c, ref, archiveArg, crypt); ok {
+			return writeData(target, data, toStdout)
+		}
+		return err
+	}
+	if crypt != nil {
+		fmt.Fprintf(os.Stderr, "Encryption key fingerprint: %s\n", crypt.Fingerprint())
+	}
+
+	switch {
+	case name == pbscommon.ManifestBlobName:
+		return writeData(target, rawManifest, toStdout)
+	case strings.HasSuffix(name, ".blob"):
+		data, err := rc.DownloadBlob(name)
+		if err != nil {
+			return fmt.Errorf("reading %s: %w", name, err)
+		}
+		return writeData(target, data, toStdout)
+	case strings.HasSuffix(name, ".fidx"):
+		ra, size, err := rc.NewFIDXReaderAt(name, 16, nil)
+		if err != nil {
+			return err
+		}
+		ra.LimitPrefetchToRanges([][2]int64{{0, size}})
+		return copyArchive(target, io.NewSectionReader(ra, 0, size), toStdout)
+	case !isPxarIndex(name):
+		// A dynamic index that is not a file archive (the catalog, a stream
+		// backed up with -backupstream): its bytes as they are.
+		ra, size, err := rc.NewDIDXReaderAt(name, 64, nil)
+		if err != nil {
+			return err
+		}
+		return copyArchive(target, io.NewSectionReader(ra, 0, size), toStdout)
+	case toStdout:
+		if payloadName != "" {
+			return errors.New("a split archive (.mpxar and .ppxar) cannot be written to standard output: restore it into a folder")
+		}
+		ra, size, err := rc.NewDIDXReaderAt(name, 64, nil)
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(stdout, io.NewSectionReader(ra, 0, size))
+		return err
+	}
+	return extractPxar(o, rc, &m, r, name, payloadName, target)
+}
+
+// blobOutsideManifest fetches a blob of the snapshot that its manifest does
+// not list (client.log.blob), decrypted with crypt when it is encrypted.
+func blobOutsideManifest(o *pbsOpts, c *pbscommon.PBSClient, ref snapshotRef, arg string, crypt *pbscommon.CryptConfig) ([]byte, bool) {
+	name := arg
+	if !strings.HasSuffix(name, ".blob") {
+		if strings.Contains(name, ".didx") || strings.Contains(name, ".fidx") {
+			return nil, false
+		}
+		name += ".blob"
+	}
+	p := snapshotParams(o, ref)
+	p.Set("file-name", name)
+	raw, err := c.APIDownload(datastorePath(o, "download"), p)
+	if err != nil {
+		return nil, false
+	}
+	data, err := pbscommon.DecodeEncryptedBlob(raw, crypt, nil)
+	if err != nil {
+		return nil, false
+	}
+	return data, true
+}
+
+// checkManifestKey refuses a key that is not the one the snapshot was
+// signed or encrypted with, as the official client's check_fingerprint.
+func checkManifestKey(m *pbscommon.BackupManifest, crypt *pbscommon.CryptConfig) error {
+	if crypt == nil || m.Unprotected.KeyFingerprint == nil {
+		return nil
+	}
+	want := strings.ToLower(strings.TrimSpace(*m.Unprotected.KeyFingerprint))
+	if want != "" && want != crypt.Fingerprint() {
+		return fmt.Errorf("wrong key: the snapshot was made with the key %s, and the key given is %s", want, crypt.Fingerprint())
+	}
+	return nil
+}
+
+func isPxarIndex(name string) bool {
+	return strings.HasSuffix(name, ".pxar.didx") || strings.HasSuffix(name, ".mpxar.didx")
+}
+
+// serverArchiveName turns an archive name as the official client takes it
+// into the snapshot's file name, and for a split archive also the payload's.
+func serverArchiveName(arg string, m *pbscommon.BackupManifest) (name, payload string, err error) {
+	has := map[string]bool{pbscommon.ManifestBlobName: true}
+	var names []string
+	for _, f := range m.Files {
+		has[f.Filename] = true
+		names = append(names, f.Filename)
+	}
+	sort.Strings(names)
+	base := arg
+	switch {
+	case arg == "index.json" || arg == pbscommon.ManifestBlobName:
+		return pbscommon.ManifestBlobName, "", nil
+	case strings.HasSuffix(arg, ".pxar.didx"), strings.HasSuffix(arg, ".mpxar.didx"), strings.HasSuffix(arg, ".ppxar.didx"):
+		base = strings.TrimSuffix(arg, ".didx")
+	case strings.HasSuffix(arg, ".didx"), strings.HasSuffix(arg, ".fidx"), strings.HasSuffix(arg, ".blob"):
+		if !has[arg] {
+			return "", "", fmt.Errorf("the snapshot has no archive %s; it has %s", arg, strings.Join(names, ", "))
+		}
+		return arg, "", nil
+	}
+	var cands []string
+	switch {
+	case strings.HasSuffix(base, ".pxar"):
+		b := strings.TrimSuffix(base, ".pxar")
+		cands = []string{b + ".pxar.didx", b + ".mpxar.didx"}
+	case strings.HasSuffix(base, ".mpxar"), strings.HasSuffix(base, ".ppxar"):
+		b := strings.TrimSuffix(strings.TrimSuffix(base, ".mpxar"), ".ppxar")
+		cands = []string{b + ".mpxar.didx"}
+	case strings.HasSuffix(base, ".img"):
+		cands = []string{base + ".fidx"}
+	case strings.HasSuffix(base, ".pcat1"):
+		cands = []string{base + ".didx"}
+	default:
+		cands = []string{base + ".blob", base + ".pxar.didx", base + ".mpxar.didx", base + ".img.fidx"}
+	}
+	for _, cnd := range cands {
+		if has[cnd] {
+			if strings.HasSuffix(cnd, ".mpxar.didx") {
+				p := strings.TrimSuffix(cnd, ".mpxar.didx") + ".ppxar.didx"
+				if !has[p] {
+					return "", "", fmt.Errorf("the split archive %s has no payload %s in the snapshot", cnd, p)
+				}
+				return cnd, p, nil
+			}
+			return cnd, "", nil
+		}
+	}
+	return "", "", fmt.Errorf("the snapshot has no archive %s; it has %s", arg, strings.Join(names, ", "))
+}
+
+// writeData writes a blob to target, which must not exist yet (as the
+// official client), or to standard output.
+func writeData(target string, data []byte, toStdout bool) error {
+	if toStdout {
+		_, err := stdout.Write(data)
+		return err
+	}
+	f, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fmt.Errorf("unable to create the target file: %w", err)
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "Wrote %s (%s)\n", target, humanBytes(int64(len(data))))
+	return nil
+}
+
+// copyArchive writes an archive's bytes (a disk image, the catalog, a
+// stream) to a new file or to standard output.
+func copyArchive(target string, src io.Reader, toStdout bool) error {
+	if toStdout {
+		_, err := io.CopyBuffer(stdout, src, make([]byte, 4<<20))
+		return err
+	}
+	f, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fmt.Errorf("unable to create the target file: %w", err)
+	}
+	n, err := io.CopyBuffer(f, src, make([]byte, 4<<20))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return fmt.Errorf("writing %s: %w", target, err)
+	}
+	fmt.Fprintf(os.Stderr, "Wrote %s (%s)\n", target, humanBytes(n))
+	return nil
+}
+
+func extractPxar(o *pbsOpts, rc *pbscommon.PBSClient, m *pbscommon.BackupManifest, r restoreOptions, name, payloadName, target string) error {
+	if fi, err := os.Stat(target); err == nil {
+		if !fi.IsDir() {
+			return fmt.Errorf("the target %s is a file, not a folder", target)
+		}
+		if !r.allowExistingDirs {
+			if ents, _ := os.ReadDir(target); len(ents) > 0 {
+				return fmt.Errorf("the target folder %s is not empty: add -allow-existing-dirs to restore into it (folders already there are merged into)", target)
+			}
+		}
+	}
+	// The target itself is made by the extraction, so it gets the archive's
+	// top folder's mode, owner and time, as with the official client.
+	if err := os.MkdirAll(filepath.Dir(filepath.Clean(target)), 0o755); err != nil {
+		return fmt.Errorf("creating the target folder: %w", err)
+	}
+	metaRA, metaSize, err := rc.NewDIDXReaderAt(name, 64, nil)
+	if err != nil {
+		return err
+	}
+	var reader *pbscommon.PXARReader
+	if payloadName != "" {
+		pra, psize, err := rc.NewDIDXReaderAt(payloadName, 64, nil)
+		if err != nil {
+			return fmt.Errorf("opening the payload %s: %w", payloadName, err)
+		}
+		if reader, err = pbscommon.NewSplitPXARReaderAt(metaRA, metaSize, pra, psize); err != nil {
+			return err
+		}
+	} else {
+		reader = pbscommon.NewPXARReaderAt(metaRA, metaSize)
+	}
+	if r.preludeTarget != "" {
+		if err := writePrelude(metaRA, metaSize, r.preludeTarget, r.overwrite || r.overwriteFiles); err != nil {
+			return err
+		}
+	}
+
+	owner := runtime.GOOS != "windows" && os.Geteuid() == 0 && !r.ignoreOwnership
+	reader.SetRestoreOwnership(owner)
+	reader.SetRestoreTimes(!r.noTimes)
+	if fm := reader.PlaceholderFileMode(nil); fm != 0 {
+		reader.SetFixedPermissions(fm)
+	}
+	if o.verbose {
+		reader.SetFileCallback(func(p string) { fmt.Fprintln(os.Stderr, p) })
+	}
+
+	includes, err := restoreSelection(rc, m, reader, name, r.patterns)
+	if err != nil {
+		return err
+	}
+	if len(r.patterns) > 0 && len(includes) == 0 {
+		return fmt.Errorf("nothing in %s matches the patterns %s", name, strings.Join(r.patterns, ", "))
+	}
+
+	anyOverwrite := r.overwrite || r.overwriteFiles || r.overwriteSymlinks || r.overwriteHL
+	// The file this program puts at the root of every archive it writes
+	// (the folder's original path) is its own bookkeeping, not restored.
+	rewriter := func(p string) string {
+		if p == pbscommon.BackupMetaFilename {
+			return ""
+		}
+		return filepath.Join(target, filepath.FromSlash(p))
+	}
+	if anyOverwrite && !r.overwrite && !(r.overwriteFiles && r.overwriteSymlinks) {
+		// Only some kinds may replace what is there: entries of the other
+		// kind are left out where something already exists.
+		links, err := symlinkPaths(reader)
+		if err != nil {
+			return err
+		}
+		allowLinks, allowFiles := r.overwriteSymlinks, r.overwriteFiles || r.overwriteHL
+		base := rewriter
+		rewriter = func(p string) string {
+			dst := base(p)
+			if dst == "" {
+				return ""
+			}
+			fi, err := os.Lstat(dst)
+			if err != nil || fi.IsDir() {
+				return dst
+			}
+			if links[p] && !allowLinks || !links[p] && !allowFiles {
+				return ""
+			}
+			return dst
+		}
+	}
+
+	files, err := reader.ExtractWithRewriter(rewriter, includes, anyOverwrite)
+	if err != nil {
+		pbscommon.RelockDirs(files)
+		return fmt.Errorf("error extracting archive: %w", err)
+	}
+	if err := os.MkdirAll(target, 0o700); err != nil { // an archive with nothing selected
+		return err
+	}
+	if !r.noTimes {
+		pbscommon.ApplyDirTimes(files)
+	}
+	pbscommon.FinishDirs(files, owner)
+	if r.ignorePerms {
+		// No recorded permission bits: what was written gets the mode a new
+		// file or folder gets here (the umask), owners stay as restored.
+		defaultModes(files)
+	}
+
+	// The side-car's details (Linux extended attributes and ACLs recorded
+	// there, Windows permissions, attributes, creation times and streams).
+	metaNote := ""
+	if fm, err := rc.DownloadFileMeta(); err == nil && fm != nil {
+		base := strings.TrimSuffix(strings.TrimSuffix(name, ".mpxar.didx"), ".pxar.didx")
+		if am := fm.Archives[base]; am != nil {
+			res := pbscommon.ApplyFileMeta(am, files, pbscommon.FileMetaApplyOptions{
+				ACLs:         !r.ignoreACLs,
+				Xattrs:       !r.ignoreXattrs,
+				Attrs:        runtime.GOOS == "windows" && !r.ignorePerms,
+				Created:      runtime.GOOS == "windows" && !r.noTimes,
+				KeepNewTimes: r.noTimes,
+			})
+			if res.Failed > 0 {
+				metaNote = fmt.Sprintf("; recorded permissions or attributes not put back on %d (for example %s)", res.Failed, res.Errors[0])
+			}
+		}
+	}
+
+	restored, dirs, kept, leftOut, failed := 0, 0, 0, 0, 0
+	var bytes int64
+	firstFail, firstLeft := "", ""
+	for _, f := range files {
+		switch {
+		case f.Skipped && f.Expected && f.SkipReason == "already exists":
+			kept++
+		case f.Skipped && f.Expected:
+			// Left out on purpose here (a symbolic link on Windows).
+			leftOut++
+			if firstLeft == "" {
+				firstLeft = f.Path + ": " + f.SkipReason
+			}
+		case f.Skipped:
+			failed++
+			if firstFail == "" {
+				firstFail = f.Path + ": " + f.SkipReason
+			}
+		case f.IsDir:
+			dirs++
+		default:
+			restored++
+			bytes += int64(f.Size)
+		}
+	}
+	msg := fmt.Sprintf("Restored %d files and %d folders (%s) into %s", restored, dirs, humanBytes(bytes), target)
+	if kept > 0 {
+		msg += fmt.Sprintf("; %d already there and kept (add -overwrite to replace them)", kept)
+	}
+	if leftOut > 0 {
+		msg += fmt.Sprintf("; %d not restored on this system, for example %s", leftOut, firstLeft)
+	}
+	fmt.Fprintln(os.Stderr, msg+metaNote)
+	if failed > 0 {
+		return fmt.Errorf("%d entries could not be restored, for example %s", failed, firstFail)
+	}
+	return nil
+}
+
+// restoreSelection turns -pattern into the archive paths to extract (nil:
+// all). Plain paths are used as they are; patterns are matched against the
+// snapshot's catalog, or the archive's own listing when it has none.
+func restoreSelection(rc *pbscommon.PBSClient, m *pbscommon.BackupManifest, reader *pbscommon.PXARReader, name string, patterns []string) ([]string, error) {
+	if len(patterns) == 0 {
+		return nil, nil
+	}
+	literal := true
+	for _, p := range patterns {
+		literal = literal && isLiteralPattern(p)
+	}
+	if literal {
+		var out []string
+		for _, p := range patterns {
+			if p = strings.Trim(strings.ReplaceAll(p, `\`, "/"), "/"); p != "" {
+				out = append(out, p)
+			}
+		}
+		return out, nil
+	}
+	entries, err := archiveEntries(rc, m, reader, name)
+	if err != nil {
+		return nil, err
+	}
+	return selectByPatterns(entries, parsePatterns(patterns)), nil
+}
+
+// archiveEntries lists an archive's entries, parents first: from the
+// snapshot's catalog when there is one (quick), else from the archive.
+func archiveEntries(rc *pbscommon.PBSClient, m *pbscommon.BackupManifest, reader *pbscommon.PXARReader, name string) ([]selectEntry, error) {
+	for _, f := range m.Files {
+		if f.Filename != catalogFile {
+			continue
+		}
+		items, err := readCatalogEntries(rc)
+		if err != nil {
+			break
+		}
+		prefix := name + "/"
+		var out []selectEntry
+		for _, it := range items {
+			if strings.HasPrefix(it.Path, prefix) {
+				out = append(out, selectEntry{path: strings.TrimPrefix(it.Path, prefix), isDir: it.IsDir})
+			}
+		}
+		if len(out) > 0 {
+			return out, nil
+		}
+	}
+	list, err := reader.ListEntries()
+	if err != nil {
+		return nil, fmt.Errorf("listing %s: %w", name, err)
+	}
+	out := make([]selectEntry, 0, len(list))
+	for _, e := range list {
+		out = append(out, selectEntry{path: e.Path, isDir: e.IsDir})
+	}
+	return out, nil
+}
+
+// symlinkPaths lists the archive paths of the symbolic links in an archive.
+func symlinkPaths(reader *pbscommon.PXARReader) (map[string]bool, error) {
+	list, err := reader.ListEntries()
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, e := range list {
+		if e.IsSymlink {
+			out[e.Path] = true
+		}
+	}
+	return out, nil
+}
+
+// writePrelude writes the PRELUDE record of a split archive's metadata
+// stream (it follows the FORMAT_VERSION record) to path.
+func writePrelude(ra io.ReaderAt, size int64, path string, overwrite bool) error {
+	off := int64(0)
+	for i := 0; i < 2 && off+16 <= size; i++ {
+		var hdr [16]byte
+		if _, err := ra.ReadAt(hdr[:], off); err != nil {
+			return err
+		}
+		typ := binary.LittleEndian.Uint64(hdr[0:8])
+		n := int64(binary.LittleEndian.Uint64(hdr[8:16]))
+		if n < 16 || off+n > size {
+			break
+		}
+		switch typ {
+		case pbscommon.PXAR_FORMAT_VERSION:
+			off += n
+			continue
+		case pbscommon.PXAR_PRELUDE:
+			data := make([]byte, n-16)
+			if _, err := ra.ReadAt(data, off+16); err != nil {
+				return err
+			}
+			flags := os.O_WRONLY | os.O_CREATE | os.O_EXCL
+			if overwrite {
+				flags = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+			}
+			f, err := os.OpenFile(path, flags, 0o644)
+			if err != nil {
+				return fmt.Errorf("error creating prelude file %s: %w", path, err)
+			}
+			if _, err := f.Write(data); err != nil {
+				_ = f.Close()
+				return err
+			}
+			return f.Close()
+		}
+		break
+	}
+	fmt.Fprintln(os.Stderr, "No prelude entry found, skip prelude restore.")
+	return nil
+}

@@ -15,6 +15,9 @@ This manual covers the command line, `salvanza-cli`. It applies to version 2.1 (
 9. [Exit codes](#9-exit-codes)
 10. [Scheduling](#10-scheduling)
 11. [Compatibility with the official Proxmox client](#11-compatibility-with-the-official-proxmox-client)
+12. [restore and the listings](#12-restore-and-the-listings)
+13. [Managing snapshots, groups and namespaces](#13-managing-snapshots-groups-and-namespaces)
+14. [Keys and the master key](#14-keys-and-the-master-key)
 
 ## 1. salvanza-cli and its commands
 
@@ -28,6 +31,10 @@ The command line is one program, `salvanza-cli` (`salvanza-cli.exe` on Windows),
 | `salvanza-cli install-snapshot-module` | Linux only, as root. Builds and loads the elastio-snap snapshot module that `backup-disk` needs ([below](#installing-the-snapshot-module-linux)) |
 | `salvanza-cli tui` | A text-mode window for Backup Sets, running backups, history and restore, for servers and SSH sessions. Run it as administrator or root with the service running ([TUI.md](TUI.md)) |
 | `salvanza-cli server-details` | Saves or reads the recovery ISO's server details file, `salvanza-server.json` ([below](#the-server-details-file)) |
+| `salvanza-cli restore` | Restores an archive of a snapshot into a folder, a file or standard output ([section 12](#12-restore-and-the-listings)) |
+| `salvanza-cli list`, `snapshot list`, `snapshot files`, `catalog dump` | List backup groups, snapshots, a snapshot's files and every file in its catalog ([section 12](#12-restore-and-the-listings)) |
+| `salvanza-cli snapshot forget`, `snapshot notes`, `snapshot protected`, `snapshot upload-log`, `group`, `prune`, `garbage-collect`, `change-owner`, `namespace`, `status`, `task` | Manage what is on the server ([section 13](#13-managing-snapshots-groups-and-namespaces)) |
+| `salvanza-cli key` | Create and manage encryption keys and the RSA master key ([section 14](#14-keys-and-the-master-key)) |
 | `salvanza-cli version` | Prints the version (also `-version`) |
 | `salvanza-cli help` | Lists the commands. `salvanza-cli <command> -help` (or `salvanza-cli help <command>`) lists a command's options |
 
@@ -55,7 +62,7 @@ Where to get it:
 | The macOS service archive (`salvanza-service-<version>-macos-arm64.tar.gz` or `-macos-x64.tar.gz`) | `/usr/local/bin/salvanza-cli`, next to the background service ([section 10](#macos-the-background-service)) |
 | Neither | The per-platform `salvanza-cli` archives on the [releases page](https://github.com/salvanza/salvanza_client/releases): Windows, Linux, macOS, FreeBSD, OpenBSD, NetBSD and Solaris. It is a static build and needs no installation. On the BSDs and Solaris it is the whole client: there is no app and no background service, and the system's own scheduler runs it ([section 10](#freebsd-openbsd-netbsd-and-solaris-cron)). On macOS there is no app either, but there is the background service, set up with the text window ([section 10](#macos-the-background-service)); a launchd job running `salvanza-cli` also works ([section 10](#macos-launchd)) |
 
-These tools only back up: none of them restores a folder backup. Restore one with the GUI, with the text window (`salvanza-cli tui`, [TUI.md](TUI.md#5-restore); the way to restore on macOS), or with the official `proxmox-backup-client` ([section 11](#11-compatibility-with-the-official-proxmox-client)). Two of the GUI's restores, Undelete and Roll back, can also be run from the command line, for a Backup Set defined in the GUI, by the GUI's own programs (on Windows its service program, `salvanza-svc.exe`), which come with the GUI's installer or Linux package: see [GUI.md, Undelete and Roll back from the command line](GUI.md#undelete-and-roll-back-from-the-command-line). The service program's other options (install, start, stop) are in [GUI.md](GUI.md#the-service-program-from-the-command-line) too.
+From version 2.1 `salvanza-cli restore` restores folder backups, and the listing, management and key commands of the official `proxmox-backup-client` are here too, with its names and arguments, so scripts and computers without the app (servers, macOS, the BSDs, Solaris) can do everything from the command line ([sections 12 to 14](#12-restore-and-the-listings)). Two of the GUI's restores, Undelete and Roll back, can also be run from the command line, for a Backup Set defined in the GUI, by the GUI's own programs (on Windows its service program, `salvanza-svc.exe`), which come with the GUI's installer or Linux package: see [GUI.md, Undelete and Roll back from the command line](GUI.md#undelete-and-roll-back-from-the-command-line). The service program's other options (install, start, stop) are in [GUI.md](GUI.md#the-service-program-from-the-command-line) too.
 
 Run the backup commands as administrator (Windows) for VSS, or as root (Linux) for snapshots and disk access. `backup-folder` and `backup-disk` also print their version with `-version`.
 
@@ -77,16 +84,18 @@ On Linux the packages install `/usr/bin/proxmoxbackup-directory`, `proxmoxbackup
 
 ## 2. Connecting to PBS
 
-All three commands take the same connection flags:
+All the commands that talk to PBS take the same connection flags:
 
 | Flag | Meaning |
 |---|---|
 | `-baseurl` | PBS URL with port, for example `https://192.168.1.10:8007` |
-| `-certfingerprint` | The server certificate's SHA-256 fingerprint, `aa:bb:...` |
+| `-certfingerprint` | The server certificate's SHA-256 fingerprint, `aa:bb:...` (also `-fingerprint` for the commands of sections 12 to 14) |
 | `-authid` | API token ID, for example `backup@pbs!laptop` |
 | `-secret` | API token secret |
 | `-datastore` | Datastore name |
-| `-namespace` | Namespace (optional) |
+| `-namespace` | Namespace (optional; `-ns` too for the commands of sections 12 to 14) |
+
+The commands of sections 12 to 14 also take the official client's `-repository [[auth-id@]server[:port]:]datastore` (or `--repository`, as every option can be written with two dashes), and log in with a user's password when the auth-id is a user (`user@pbs`, no `!`), asking for it when it is not given.
 
 Instead of a token you can log in with a PBS user. The backup commands use `-pbsusername` and `-pbspassword`; `attach-nbd` uses `-username` and `-password`. A user login takes priority over a token. If you give a user name without a password, the backup commands ask for it on the console.
 
@@ -103,8 +112,29 @@ Instead of a token you can log in with a PBS user. The backup commands use `-pbs
 | `PBS_PASSWORD` | Token secret; for `attach-nbd -username`, the user's password |
 | `PBS_FINGERPRINT` | Certificate fingerprint |
 | `PBS_ENCRYPTION_PASSWORD` | Passphrase for a protected `-keyfile` |
+| `PBS_NAMESPACE` | Namespace (version 2.1 and later) |
 
 A secret in the environment stays out of the process list, where any user on the computer can read a command line.
+
+**Secrets from a file, a descriptor or a command** (version 2.1 and later). As with the official client, `PBS_PASSWORD` and `PBS_ENCRYPTION_PASSWORD` can each be given in one of four forms, tried in this order; each takes the first line only:
+
+| Form | The secret is |
+|---|---|
+| `PBS_PASSWORD` | the value itself |
+| `PBS_PASSWORD_FD=3` | read from the open file descriptor 3 (`3<file` in the shell) |
+| `PBS_PASSWORD_FILE=/root/pbs.secret` | read from the file |
+| `PBS_PASSWORD_CMD="pass show pbs/backup"` | printed by the command (split as a shell would split it, but run without a shell) |
+
+**systemd credentials.** When none of these is set, the secret, the repository and the fingerprint are read from the systemd credentials `proxmox-backup-client.password`, `proxmox-backup-client.encryption-password`, `proxmox-backup-client.repository` and `proxmox-backup-client.fingerprint` in `$CREDENTIALS_DIRECTORY`, the names the official client reads, so a unit written for it works unchanged:
+
+```ini
+[Service]
+LoadCredentialEncrypted=proxmox-backup-client.password:/etc/salvanza/pbs-password.cred
+Environment=PBS_REPOSITORY=backup@pbs!host@pbs.example.com:backup
+ExecStart=/usr/bin/salvanza-cli backup-folder -backupdir /home -certfingerprint AA:BB:...
+```
+
+None of the commands prints a secret; a message names the variable, not what it holds.
 
 **JSON config file.** `backup-folder` and `backup-disk` take `-config <file>`. Flags given on the command line override values from the file. See [`config.json.example`](../../config.json.example):
 
@@ -160,6 +190,9 @@ Chunks sent in the lost session are sent again. The run prints when it starts ag
 | `-novss` | VSS on | Do not snapshot the source first. Needed for file systems without VSS (VeraCrypt volumes) and on Linux unless you run as root with `elastio-snap` or `dattobd` loaded, and on btrfs (Fedora's default), which neither module can snapshot. Without it the run says what is missing, or that the file system has less than the 10% free a snapshot needs. A network path (a share or a drive mapped to one; NFS, SMB/CIFS or FUSE on Linux) is read without a snapshot on its own, with a note, as in the GUI |
 | `-keyfile <file>` | | Encrypt with this PBS key file ([section 7](#7-encryption)) |
 | `-keyfile-passphrase <text>` | asked | Passphrase for a protected key |
+| `-keyfd <n>` | | Read the key from open file descriptor `n` instead of `-keyfile` (version 2.1 and later) |
+| `-crypt-mode <mode>` | `encrypt` with a key | `encrypt`, `sign-only` (data stored unencrypted, the snapshot signed with the key) or `none` ([section 7](#7-encryption)) |
+| `-master-pubkey-file <file>`, `-master-pubkey-fd <n>` | | Also store the key in each snapshot, encrypted with this RSA master public key ([section 14](#14-keys-and-the-master-key)) |
 | `-no-compress-encrypted` | off | With `-keyfile`: write encrypted chunks uncompressed, as version 2.0 did, so version 2.0 and restore ISOs made with it can restore the backup. Without it chunks are compressed before they are encrypted and the backup needs version 2.1 or later to restore ([section 7](#7-encryption)) |
 | `-no-mtime` | off | Record 1970-01-01 as every file and folder time ([below](#leaving-times-out-of-the-archive)) |
 | `-backupstream <name>` | | Back up standard input as `<name>.didx` instead of a folder |
@@ -179,7 +212,7 @@ Chunks sent in the lost session are sent again. The run prints when it starts ag
 | `-cancel-below <M>` | `0` (never) | Cancel the backup if, on battery, the charge drops below M% (0 to 99, lower than N of `above:N`); checked every 30 seconds. Nothing from a cancelled run is saved (the snapshot is not finished, and on Linux the backup's snapshots are removed); it ends with exit code 5 |
 | `-mail-...` | | Email report ([section 8](#8-email-reports)) |
 
-Plus the connection flags in [section 2](#2-connecting-to-pbs). JSON names: `backupdir` (one folder), `backupdirs` (a list), `backup-id`, `change-detection-mode`, `exclude` (a list), `usevss`, `keyfile`, `keyfilepassphrase`, `no-compress-encrypted`, `no-mtime`, `backupstreamname`, `pxarout`, `progress`, `pbs-username`, `pbs-password`, `upload-limit`, `download-limit`, `disk-read-limit`, `upload-threads`, `chunk-timeout`, `compression`, `read-ahead`, `then`, `then-after`, `shutdown-after`, `smtp`.
+Plus the connection flags in [section 2](#2-connecting-to-pbs). JSON names: `backupdir` (one folder), `backupdirs` (a list), `backup-id`, `change-detection-mode`, `exclude` (a list), `usevss`, `keyfile`, `keyfilepassphrase`, `crypt-mode`, `master-pubkey-file`, `no-compress-encrypted`, `no-mtime`, `backupstreamname`, `pxarout`, `progress`, `pbs-username`, `pbs-password`, `upload-limit`, `download-limit`, `disk-read-limit`, `upload-threads`, `chunk-timeout`, `compression`, `read-ahead`, `then`, `then-after`, `shutdown-after`, `smtp`.
 
 New chunks are sent to PBS up to 8 at a time while the folder is read on, as in the app; they are compressed as they are sent, so this also spreads the compression over several processor cores.
 
@@ -404,7 +437,9 @@ For a passphrase-protected key (scrypt or PBKDF2), pass `-keyfile-passphrase` or
 
 Key files from the original project's tools and GUI work too. A protected key in the flat layout that its code expected before October 2026 (`"kdf": {"kdf": "scrypt", ...}`) is read as well. A key file this client writes is always in the official layout.
 
-Without the key an encrypted snapshot cannot be restored. Keep a copy away from the computer.
+Without the key an encrypted snapshot cannot be restored. Keep a copy away from the computer, or give the backups a master key (`-master-pubkey-file`, [section 14](#14-keys-and-the-master-key)) so a lost key can be recovered from any snapshot.
+
+**Sign only.** `-crypt-mode sign-only` with a key stores the data unencrypted, as without a key, and signs the snapshot's manifest with the key, as `proxmox-backup-client --crypt-mode sign-only` does: a restore with the key (this client's or the official one) checks that the snapshot was made with it and was not changed. Such a snapshot also restores without the key. `-crypt-mode none` leaves a key given in the config file unused. Version 2.1 and later write sign-only snapshots; earlier versions already restore them.
 
 ## 8. Email reports
 
@@ -590,4 +625,132 @@ proxmox-backup-client snapshot files "host/laptop-documents/2026-10-07T20:45:51Z
 proxmox-backup-client restore "host/laptop-documents/2026-10-07T20:45:51Z" <archive> /tmp/restore
 ```
 
-Give the archive name without `.didx`: a snapshot from `salvanza-cli backup-folder` holds `backup.pxar.didx` (legacy) or `backup.mpxar.didx` plus `backup.ppxar.didx` (data, metadata), so restore `backup.pxar` or `backup.mpxar`. The GUI names one archive per folder (for example `f__data.mpxar` for F:\Data), so check `snapshot files` first. Add `--keyfile` for an encrypted snapshot. The restored tree contains one extra file, `.proxmox_backup_client_meta.json`, which this client adds to record the original path. The permissions and other file details this client records in the snapshot's `proxmox-client-acls.json.gz.blob` (NTFS permissions, attributes, creation times, alternate data streams and extended attributes on Windows; extended attributes and POSIX ACLs on Linux) are not applied by the official client; restore with the GUI to get them back. On Linux the archive itself also holds the extended attributes, ACLs and the rest (version 2.1 and later, [section 3](#permissions-attributes-and-dates)), which the official client restores. Version 2.0 and earlier restore a newer Linux backup's files and, from the details file, its extended attributes, ACLs and file capabilities, but not file attributes, FIFOs, sockets, device nodes, or the further names of a file with several names.
+`salvanza-cli restore` takes the same arguments ([section 12](#12-restore-and-the-listings)) and also puts back what the official client leaves out. Give the archive name without `.didx`: a snapshot from `salvanza-cli backup-folder` holds `backup.pxar.didx` (legacy) or `backup.mpxar.didx` plus `backup.ppxar.didx` (data, metadata), so restore `backup.pxar` or `backup.mpxar`. The GUI names one archive per folder (for example `f__data.mpxar` for F:\Data), so check `snapshot files` first. Add `--keyfile` for an encrypted snapshot. The restored tree contains one extra file, `.proxmox_backup_client_meta.json`, which this client adds to record the original path. The permissions and other file details this client records in the snapshot's `proxmox-client-acls.json.gz.blob` (NTFS permissions, attributes, creation times, alternate data streams and extended attributes on Windows; extended attributes and POSIX ACLs on Linux) are not applied by the official client; restore with the GUI or `salvanza-cli restore` to get them back. On Linux the archive itself also holds the extended attributes, ACLs and the rest (version 2.1 and later, [section 3](#permissions-attributes-and-dates)), which the official client restores. Version 2.0 and earlier restore a newer Linux backup's files and, from the details file, its extended attributes, ACLs and file capabilities, but not file attributes, FIFOs, sockets, device nodes, or the further names of a file with several names.
+
+## 12. restore and the listings
+
+These commands work as `proxmox-backup-client`'s commands of the same names, with the same arguments and options (written with one dash or two), so a script written for the official client needs only the program name changed. The server comes from the connection flags or the `PBS_*` variables ([section 2](#2-connecting-to-pbs)). A snapshot is written as the official client writes it, `type/id/time`, for example `host/laptop/2026-12-05T10:00:00Z`; where a snapshot is restored or dumped, a group (`host/laptop`) means its newest snapshot.
+
+### Listings
+
+| Command | Prints |
+|---|---|
+| `list` | The backup groups: group, last snapshot, number of snapshots, files |
+| `snapshot list [group]` | The snapshots, of one group or all: snapshot, size, files |
+| `snapshot files <snapshot>` | The snapshot's files (archives and blobs) with their size and crypt mode |
+| `catalog dump <snapshot>` | Every folder (`d`), file (`f`, with size and time) and link (`l`) in the snapshot's catalog, as the official client prints them. Needs `-keyfile` for an encrypted snapshot |
+
+Each prints a table, or with `-output-format json` (one line) or `json-pretty` the server's own data, for scripts. Only the command's output goes to standard output; with `-verbose` the protocol's lines are shown on standard error.
+
+```bash
+salvanza-cli snapshot list host/laptop -output-format json | jq -r '.[]."backup-time"'
+```
+
+### restore
+
+```
+salvanza-cli restore [options] <snapshot> <archive-name> <target>
+```
+
+`<archive-name>` is one of the names `snapshot files` lists, with or without `.didx`, `.fidx` or `.blob`: `backup.pxar` for a folder archive (a split archive, `.mpxar` plus `.ppxar`, is found from its `.pxar` or `.mpxar` name), `drive-scsi0.img` for a disk image, `index.json` for the manifest, `qemu-server.conf` or another blob. `<target>` is:
+
+* for a folder archive, the folder to restore into. It is made with the archive's top folder's permissions, owner and time. If it is already there and not empty, the restore stops unless `-allow-existing-dirs` is given; folders already there are then merged into, and files already there are kept unless an `-overwrite` option says otherwise;
+* for a disk image, a blob or the catalog, a file, which must not exist yet;
+* `-` for standard output: the archive's bytes as they are (a folder archive as a `.pxar` stream, which a split archive cannot be), a disk image, a blob or the manifest.
+
+The restore is done by the same code as the app's, so it puts back what the app does: contents, permissions, owners (as root on Linux, macOS and the BSDs), times, symbolic links (not on Windows, where they are left out and counted), and from the snapshot's `proxmox-client-acls.json.gz.blob` the extended attributes and POSIX ACLs (Linux) or the NTFS permissions, attributes, creation times, alternate data streams and NTFS extended attributes (Windows). The file `.proxmox_backup_client_meta.json` this client puts at the top of each archive is not restored. When it ends it prints, on standard error, how many files and folders it wrote and how many were kept or failed; any failure ends it with exit code 1.
+
+| Option | Meaning |
+|---|---|
+| `-pattern <p>` | Restore only what matches; repeat for several. A plain path (`etc/hosts`, `home/alice`) restores that file or folder. A pattern is matched as by the official client (gitignore style, case sensitive): without a `/` it matches a name at any depth (`*.conf`), with one it starts at the archive's top (`home/*/.ssh`), `**` stands for any number of folders (`var/log/**/*.gz`), a `/` at the end matches folders only and `!` first leaves out again what an earlier pattern took in; the last pattern that matches decides, and a folder that matches brings everything in it. Not with `-` as target |
+| `-allow-existing-dirs` | Restore into a target folder that already has something in it |
+| `-overwrite` | Replace files and links already there |
+| `-overwrite-files`, `-overwrite-symlinks`, `-overwrite-hardlinks` | Replace only with the archive's files, links or hard links (hard links are restored as files) |
+| `-ignore-acls` | Do not put back ACLs (POSIX ACLs; NTFS permissions on Windows) |
+| `-ignore-xattrs` | Do not put back extended attributes (on Windows: alternate data streams and NTFS extended attributes) |
+| `-ignore-ownership` | Do not put back owners and groups |
+| `-ignore-permissions` | Do not put back permission bits: files and folders get the mode a new one gets (the umask); on Windows the file attributes are left out |
+| `-no-times` | Leave the time of the restore on what is written |
+| `-prelude-target <file>` | Write a split archive's prelude (the official client records its exclude patterns there) to this file |
+| `-keyfile <file>`, `-keyfd <n>`, `-keyfile-passphrase` | The key of an encrypted snapshot. A signed snapshot's signature is checked against it, and a key that is not the snapshot's is refused, naming both fingerprints |
+| `-crypt-mode none` | Do not use a key given in the environment |
+| `-ignore-extract-device-errors`, `-ignore-missing-signature` | Taken for scripts written for the official client |
+
+Examples:
+
+```bash
+# The newest snapshot of a group into /srv/restore
+salvanza-cli restore host/web1 backup.pxar /srv/restore
+# Only the configuration files, from a given snapshot
+salvanza-cli restore -pattern '*.conf' -pattern 'etc/**' host/web1/2026-12-05T02:00:00Z backup.pxar /srv/conf
+# A disk image to a file, and a whole archive to another machine through a pipe
+salvanza-cli restore vm/100/2026-12-05T01:00:00Z drive-scsi0.img /var/tmp/disk0.raw
+salvanza-cli restore host/web1 backup.pxar - | ssh other 'cat > web1.pxar'
+```
+
+On Windows a path is given as usual (`C:\Restore`); restoring as administrator lets the recorded owners be put back.
+
+## 13. Managing snapshots, groups and namespaces
+
+| Command | Does |
+|---|---|
+| `snapshot forget <snapshot>` | Removes the snapshot (refused while it is protected) |
+| `snapshot notes show <snapshot>` | Prints its notes (the first line is the comment PBS shows) |
+| `snapshot notes update <snapshot> <notes>` | Sets them; `-` reads them from standard input |
+| `snapshot protected show <snapshot>` | Prints `true` or `false` |
+| `snapshot protected update <snapshot> <true\|false>` | Protects it from prune and removal, or lets it go again |
+| `snapshot upload-log <snapshot> <file>` | Attaches a log (for example the output of the backup run) as `client.log.blob`; with `-keyfile` and `-crypt-mode encrypt` it is encrypted. PBS keeps it beside the snapshot, not in its manifest: `salvanza-cli restore <snapshot> client.log <file>` reads it back, which the official client cannot |
+| `group forget <group>` | Removes the group with all its snapshots. It asks first; `-yes` answers for a script |
+| `group move <group> -target-ns <ns>` | Moves the group to another namespace (`-merge-group` decides about a group of the same name there) |
+| `prune <group>` | Removes the snapshots the keep rules do not keep: `-keep-last`, `-keep-hourly`, `-keep-daily`, `-keep-weekly`, `-keep-monthly`, `-keep-yearly`. `-dry-run` shows what would go and removes nothing; `-quiet` shows only what goes. Protected snapshots stay. A prune with no keep rule is refused rather than removing everything |
+| `garbage-collect` | Starts garbage collection on the datastore and shows its log until it ends |
+| `change-owner <group> <new-owner>` | Gives the group another owner (a user or an API token) |
+| `namespace list [ns]`, `namespace create <ns>`, `namespace delete <ns>`, `namespace move <ns> -target-ns <ns>` | Namespaces; `delete` removes an empty one, or with `-delete-groups` everything in it |
+| `status` | The datastore's size, use and free space |
+| `task list`, `task log <upid>`, `task stop <upid>` | This login's server tasks (`-all` for ended ones too); `log` follows a task until it ends |
+
+Each needs the right on PBS that the web interface needs for the same thing: removing, pruning and protecting snapshots of a group the token owns need `Datastore.Backup` there, garbage collection, namespaces and other owners' groups need `Datastore.Modify`. A refusal is printed with PBS's own message and ends with exit code 1. Commands that start a server task (garbage collection, moves) show its log, or with `-output-format json` print only its task ID.
+
+```bash
+# Keep the last 7 daily and 4 weekly snapshots of a group
+salvanza-cli prune host/web1 -keep-daily 7 -keep-weekly 4 -dry-run
+salvanza-cli prune host/web1 -keep-daily 7 -keep-weekly 4
+# Keep a snapshot for good, with a note
+salvanza-cli snapshot protected update host/web1/2026-12-01T02:00:00Z true
+salvanza-cli snapshot notes update host/web1/2026-12-01T02:00:00Z "Before the upgrade to 2.1"
+```
+
+The app shows notes and protection in its restore list; these commands also set them.
+
+## 14. Keys and the master key
+
+`salvanza-cli key` makes and manages keys in the official client's formats: a key or master key made by either program works with the other.
+
+| Command | Does |
+|---|---|
+| `key create [path]` | Makes a new key. `-kdf scrypt` (the default) or `pbkdf2` protects it with a passphrase, asked for twice; `-kdf none` stores it as it is. `-hint` stores a hint for the passphrase. Without a path it becomes the default key, `~/.config/proxmox-backup/encryption-key.json` |
+| `key change-passphrase [path]` | Changes the passphrase, or with `-kdf` the protection; the key and its fingerprint stay, so existing backups still restore |
+| `key show [path]` | Prints the kdf, the dates, the fingerprint and the hint; no passphrase needed |
+| `key create-master-key` | Makes an RSA 4096 master key pair in the current folder: `master-public.pem` for the computers, and `master-private.pem`, protected by a password, to keep safe elsewhere |
+| `key import-master-pubkey <file>` | Makes a master public key the default one (`~/.config/proxmox-backup/master-public.pem`) |
+| `key show-master-pubkey [file]` | Prints its modulus, exponent and length |
+| `key import-with-master-key [path] -master-keyfile <private> -encrypted-keyfile <copy>` | Recovers a key from a snapshot's copy of it; `-kdf` and `-hint` as for `create` |
+
+A key's passphrase is asked for on the terminal. For scripts, where the official client needs a terminal, it can also come from `PBS_ENCRYPTION_PASSWORD`, a new one (`change-passphrase`, `import-with-master-key`) from `PBS_NEW_ENCRYPTION_PASSWORD`, and the master key's password from `PBS_MASTER_KEY_PASSWORD`, each also in the `_FD`, `_FILE` and `_CMD` forms ([section 2](#2-connecting-to-pbs)).
+
+**Recovering a lost key.** Give the backups the master public key:
+
+```bash
+salvanza-cli backup-folder -backupdir /home -keyfile /root/pbs.key -master-pubkey-file /root/master-public.pem
+```
+
+Each snapshot then also holds `rsa-encrypted.key.blob`, the key encrypted with the master key (the official client's `--master-pubkey-file` does the same). If the key is lost, on any computer with the master private key:
+
+```bash
+salvanza-cli restore host/laptop rsa-encrypted.key /tmp/encrypted.key
+salvanza-cli key import-with-master-key /root/recovered.key -master-keyfile master-private.pem -encrypted-keyfile /tmp/encrypted.key
+```
+
+The copy restores without the key. The recovered key restores every snapshot made with it. A master private key made with OpenSSL (`openssl genpkey -algorithm RSA ... -aes-256-cbc`) is read too.
+
+The app's Encryption tab makes keys without a passphrase and prints paper keys ([GUI.md](GUI.md#encryption-tab)); the command line has no `key paperkey`.

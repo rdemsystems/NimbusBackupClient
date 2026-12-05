@@ -93,7 +93,7 @@ Both work on the selected Backup Set through the service program (`salvanza-svc`
 
 ## 5. Restore
 
-Screen 6 follows the app's five steps.
+Screen 6 follows the app's five steps. Without the service, or in a script, `salvanza-cli restore` does the same from the command line ([CLI.md, section 12](CLI.md#12-restore-and-the-listings)).
 
 1. **Source.** Pick the server (**Tab** moves between the server and the list) and then a backup group, such as `host/DESKTOP-01`.
 2. **Snapshot.** Pick one of its snapshots.
