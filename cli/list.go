@@ -134,7 +134,7 @@ func listGroups(o *pbsOpts, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	raw, err := c.APIRequest("GET", datastorePath(o, "groups"), nsParams(o))
+	raw, err := c.ListGroupsRaw()
 	if err != nil {
 		return err
 	}
@@ -182,11 +182,12 @@ func listSnapshots(o *pbsOpts, group *snapshotRef, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	params := nsParams(o)
+	var g *pbscommon.SnapshotRef
 	if group != nil {
-		params = snapshotParams(o, *group)
+		r := libRef(*group)
+		g = &r
 	}
-	raw, err := c.APIRequest("GET", datastorePath(o, "snapshots"), params)
+	raw, err := c.ListSnapshotsRaw(g)
 	if err != nil {
 		return err
 	}
@@ -228,7 +229,7 @@ func snapshotFilesMain(name string, args []string) {
 	if err != nil {
 		fail(spec.name, err)
 	}
-	raw, err := c.APIRequest("GET", datastorePath(&o, "files"), snapshotParams(&o, ref))
+	raw, err := c.SnapshotFilesRaw(libRef(ref))
 	if err != nil {
 		fail(spec.name, err)
 	}

@@ -17,6 +17,7 @@ It is new after version 2.0.
 9. [Keys](#9-keys)
 10. [Scripts and checks](#10-scripts-and-checks)
 11. [What it does not do yet](#11-what-it-does-not-do-yet)
+12. [Manage a server](#12-manage-a-server)
 
 ## 1. Start it
 
@@ -39,7 +40,7 @@ The window needs a terminal at least 80 columns wide and 24 lines high; it uses 
 
 ## 2. The screens
 
-The top line shows whether the service answers, its version and how many backups run. **Left** and **Right** on a list, **Tab**, the numbers 1 to 9 and the function keys F1 to F9 switch screens. (While you are typing in a field the characters belong to the field, so there use the function keys or the Ctrl keys below.)
+The top line shows whether the service answers, its version and how many backups run. **Left** and **Right** on a list, **Tab**, the numbers 1 to 9 and 0 and the function keys F1 to F10 switch screens. (While you are typing in a field the characters belong to the field, so there use the function keys or the Ctrl keys below.)
 
 | Screen | Shows |
 |---|---|
@@ -52,6 +53,7 @@ The top line shows whether the service answers, its version and how many backups
 | 7 Reports | Runs, successes and failures for each Backup Set ([section 7](#7-reports-and-log-files)) |
 | 8 Logs | The service's log files |
 | 9 Preferences | Backup options and the e-mail account ([section 8](#8-preferences)) |
+| 0 Manage | A server's backups: notes, protection, removing snapshots and groups, prune, namespaces, the datastore's use, garbage collection and the server's tasks ([section 12](#12-manage-a-server)) |
 
 On a narrow terminal the screen names in the top bar are shortened.
 
@@ -177,7 +179,7 @@ Only what you changed is sent, through the same settings the app uses, so the se
 | **Ctrl+S** | Save, in a form |
 | **Left**, **Right** | On a list, the previous or next screen. On Restore's lists **Right** goes in (it is Enter) and **Left** goes back. In a form, a field or a file tree they belong to that |
 | **Alt+Left**, **Alt+Right** | The previous or next page of a form or of Preferences (**PgUp** and **PgDn** do the same) |
-| **Tab**, **1** to **9**, **F1** to **F9** | Switch screen (the numbers when you are not typing) |
+| **Tab**, **1** to **9** and **0**, **F1** to **F10** | Switch screen (the numbers when you are not typing) |
 | **Up**, **Down**, **PgUp**, **PgDn**, **Home**, **End** | Move in a list |
 | **g** | Refresh now (the window also refreshes every 2 seconds) |
 | **?** | Help (when you are not typing) |
@@ -204,3 +206,28 @@ The Ctrl keys work everywhere, in the way of nano; the plain letters and numbers
 * A disk image (a machine backup) is not restored here: use the [bare-metal restore](BMR.md).
 * Searching for a file across snapshots is in the app only for now; here, open a snapshot and tick by pattern.
 * The window is in English only.
+
+## 12. Manage a server
+
+Screen 0 (or **F10**) does what `salvanza-cli snapshot`, `group`, `prune`, `garbage-collect`, `change-owner`, `namespace`, `status` and `task` do ([CLI.md](CLI.md)), for one server at a time, with the same calls. It opens on the default server and its own namespace. The top lines name the server, the namespace shown, the datastore, the login, and the rights the login has there (Audit, Read, Backup, Prune, Modify, as the Proxmox Backup Server reports them).
+
+On the left are the namespace's backup groups; **Enter** goes to the chosen group's snapshots on the right, **Esc** back. The box below lists what can be done with the group or snapshot in focus. What the login may not do is greyed out there with the reason (for example "this login has no Modify right here", or "only the group's owner may remove with this login"), and its key then only puts that reason on the status line.
+
+| Key | On | Does |
+|---|---|---|
+| **s** | anywhere | Chooses the server |
+| **n** | anywhere | Chooses the namespace to show, also one that is not the server's own |
+| **w** | anywhere | Namespaces: **Enter** shows one's backups, **c** creates one inside the chosen one, **m** moves it below another (with everything in it), **x** removes it |
+| **d** | anywhere | The datastore: its size, use and free space, and **Start garbage collection** |
+| **t** | anywhere | The login's server tasks on the datastore (**a**: also those that have ended). **Enter** follows a task's log, **s** asks the server to stop it |
+| **p** | a group | Prune: keep the last N, and the newest of each of the last N hours, days, weeks, months and years. **Preview** lists what would go and what stays; nothing is removed until you press **y** there |
+| **m** | a group | Moves it to another namespace, merging into a group of the same name there if you like |
+| **o** | a group | Gives it another owner (a user or an API token), after asking |
+| **x** | a group | Removes the group with all its snapshots, after asking with their number and size |
+| **e** | a snapshot | Its notes; the first line is its comment. **Ctrl+S** saves |
+| **p** | a snapshot | Protects it from prune and removal, or takes the protection off |
+| **f** | a snapshot | Its files with sizes and encryption. On a blob (the manifest `index.json.blob`, the log `client.log.blob`) **v** shows it and **w** saves it to a file (never over an existing one) |
+| **l** | a snapshot | Attaches a log file to it as `client.log.blob`, as `salvanza-cli snapshot upload-log` does; encrypted with the server's key when the snapshot is encrypted |
+| **x** | a snapshot | Removes it, after asking. A protected snapshot is never removed: remove its protection first |
+
+Whatever removes something asks first and names what goes and how much. Removing a namespace that holds backups says how many groups and snapshots it and the namespaces below it hold, and removes them only with your yes; protected snapshots stay, and so do the namespaces that hold them. Garbage collection removes no snapshot: it frees the space of data no snapshot uses any more, and its log is shown as it runs. Moving a group or a namespace runs as a server task, whose log is shown too. An encrypted blob needs the server's key; a key with a passphrase the service has not stored asks for it.

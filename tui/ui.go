@@ -25,10 +25,10 @@ var (
 	colOK      = tcell.NewRGBColor(91, 214, 138)
 	colWarn    = tcell.NewRGBColor(255, 180, 84)
 	colErr     = tcell.NewRGBColor(255, 107, 107)
-	tabNames   = []string{"Dashboard", "Backup Sets", "History", "Messages", "Servers", "Restore", "Reports", "Logs", "Preferences"}
-	tabShort   = []string{"Dash", "Sets", "Hist", "Msgs", "Servers", "Restore", "Reports", "Logs", "Prefs"}
-	tabTiny    = []string{"Dash", "Sets", "Hist", "Msgs", "Srv", "Rest", "Rpt", "Logs", "Prefs"} // an 80 column terminal
-	tabPages   = []string{"dash", "sets", "hist", "msgs", "srv", "rest", "rep", "logs", "prefs"}
+	tabNames   = []string{"Dashboard", "Backup Sets", "History", "Messages", "Servers", "Restore", "Reports", "Logs", "Preferences", "Manage"}
+	tabShort   = []string{"Dash", "Sets", "Hist", "Msgs", "Servers", "Restore", "Reports", "Logs", "Prefs", "Manage"}
+	tabTiny    = []string{"Dash", "Sets", "Hist", "Msgs", "Srv", "Rest", "Rpt", "Logs", "Prefs", "Mng"} // an 80 column terminal, no gaps
+	tabPages   = []string{"dash", "sets", "hist", "msgs", "srv", "rest", "rep", "logs", "prefs", "mng"}
 	refreshRun = 2 * time.Second
 	refreshAll = 10 * time.Second
 )
@@ -56,6 +56,7 @@ type App struct {
 	srvDetail  *tview.TextView
 	rs         *restoreView
 	pf         *prefsView
+	mg         *manageView // the Manage screen (ui_manage.go)
 	keyCache   map[string]KeyInfo
 	repTable   *tview.Table
 	repFail    *tview.TextView
@@ -130,6 +131,7 @@ func (a *App) build() {
 	a.pages.AddPage("rep", a.buildReports(), true, false)
 	a.pages.AddPage("logs", a.buildLogs(), true, false)
 	a.pages.AddPage("prefs", a.buildPrefs(), true, false)
+	a.pages.AddPage("mng", a.buildManage(), true, false)
 
 	root := tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(a.header, 1, 0, false).
@@ -322,7 +324,7 @@ func (a *App) keys(ev *tcell.EventKey) *tcell.EventKey {
 		case tcell.KeyEnter, tcell.KeyEscape:
 			a.clearFlash()
 		case tcell.KeyRune:
-			if r := ev.Rune(); r < '1' || r > '9' {
+			if r := ev.Rune(); r < '0' || r > '9' {
 				a.clearFlash()
 			}
 		}
@@ -371,7 +373,7 @@ func (a *App) keys(ev *tcell.EventKey) *tcell.EventKey {
 		}
 		a.switchTab((a.tab + len(tabPages) - 1) % len(tabPages))
 		return nil
-	case tcell.KeyF1, tcell.KeyF2, tcell.KeyF3, tcell.KeyF4, tcell.KeyF5, tcell.KeyF6, tcell.KeyF7, tcell.KeyF8, tcell.KeyF9:
+	case tcell.KeyF1, tcell.KeyF2, tcell.KeyF3, tcell.KeyF4, tcell.KeyF5, tcell.KeyF6, tcell.KeyF7, tcell.KeyF8, tcell.KeyF9, tcell.KeyF10:
 		a.switchTab(int(ev.Key() - tcell.KeyF1))
 		return nil
 	case tcell.KeyCtrlC:
@@ -391,6 +393,9 @@ func (a *App) keys(ev *tcell.EventKey) *tcell.EventKey {
 	case '1', '2', '3', '4', '5', '6', '7', '8', '9':
 		a.switchTab(int(ev.Rune() - '1'))
 		return nil
+	case '0':
+		a.switchTab(9)
+		return nil
 	case '?':
 		a.help()
 		return nil
@@ -398,6 +403,9 @@ func (a *App) keys(ev *tcell.EventKey) *tcell.EventKey {
 		go a.refresh(true)
 		if a.tab == 7 {
 			a.loadLogFiles()
+		}
+		if a.tab == 9 {
+			a.mg.load()
 		}
 		a.setFlash("refreshing")
 		return nil
@@ -481,6 +489,8 @@ func (a *App) switchTab(i int) {
 		a.app.SetFocus(a.logsTable)
 	case 8:
 		a.pf.enter()
+	case 9:
+		a.mg.enter()
 	}
 	a.renderChrome()
 }
@@ -560,15 +570,16 @@ func (a *App) renderChrome() {
 	_, _, tw, _ := a.tabs.GetRect()
 	names := tabNamesFor(tw)
 	spans := make([][2]int, len(names))
+	gap := tabGap(names)
 	x := 0
 	for i, n := range names {
-		label := fmt.Sprintf(" %d %s ", i+1, n)
+		label := tabLabel(i, n)
 		spans[i] = [2]int{x, x + len([]rune(label))}
-		x += len([]rune(label)) + 1
+		x += len([]rune(label)) + len(gap)
 		if i == tab {
-			fmt.Fprintf(&b, "[black:%s]%s[-:-] ", spec(colHead), label)
+			fmt.Fprintf(&b, "[black:%s]%s[-:-]%s", spec(colHead), label, gap)
 		} else {
-			fmt.Fprintf(&b, "%s%s[-:-] ", tag(colDim), label)
+			fmt.Fprintf(&b, "%s%s[-:-]%s", tag(colDim), label, gap)
 		}
 	}
 	a.mu.Lock()
@@ -620,6 +631,8 @@ func (a *App) renderChrome() {
 		hints = append(hints, [][2]string{{"Enter", "open the log"}, {"g", "refresh"}}...)
 	case 8:
 		hints = append(hints, [][2]string{{"Ctrl+S", "save"}, {"PgDn", "next page"}}...)
+	case 9:
+		hints = append(hints, [][2]string{{"Enter", "snapshots"}, {"Esc", "groups"}, {"s", "server"}, {"n", "namespace"}, {"w", "namespaces"}, {"d", "datastore"}, {"t", "tasks"}}...)
 	}
 	hints = append(hints, [2]string{"Tab", "next"})
 	_, _, fw, _ := a.footer.GetRect()
@@ -659,11 +672,26 @@ func tabNamesFor(width int) []string {
 }
 
 func tabBarWidth(names []string) int {
-	w := len(names) - 1 // the space between the tabs
+	w := (len(names) - 1) * len(tabGap(names)) // the space between the tabs
 	for i, n := range names {
-		w += len([]rune(fmt.Sprintf(" %d %s ", i+1, n)))
+		w += len([]rune(tabLabel(i, n)))
 	}
 	return w
+}
+
+// tabLabel is a tab's name with the key that opens it: 1 to 9, and 0 for the
+// tenth (Manage).
+func tabLabel(i int, name string) string {
+	return fmt.Sprintf(" %d %s ", (i+1)%10, name)
+}
+
+// tabGap is the space between two tabs: none in the narrowest set, where the
+// labels' own padding keeps them apart, so all ten fit an 80 column window.
+func tabGap(names []string) string {
+	if len(names) > 0 && len(tabTiny) > 0 && &names[0] == &tabTiny[0] {
+		return ""
+	}
+	return " "
 }
 
 // width is the window's width as last laid out (0 before the first draw).
@@ -1363,7 +1391,7 @@ func (a *App) help() {
 	t.SetText("\n" +
 		k("Ctrl+Q, Ctrl+X", "quit from anywhere (in a form it asks first)") +
 		k("Ctrl+G", "this help, from anywhere") +
-		k("Left, Right", "previous, next screen (Tab, 1-9 and F1 to F9 too)") +
+		k("Left, Right", "previous, next screen (Tab, 1-9, 0 and F1 to F10 too)") +
 		k("Alt+Left/Right", "previous, next page of a form or Preferences (PgUp, PgDn too)") +
 		k("Ctrl+S", "save, in a form") +
 		k("Up, Down", "move in a list (PgUp, PgDn, Home, End)") +
@@ -1378,6 +1406,7 @@ func (a *App) help() {
 		k("6", "Restore: browse a backup and restore files") +
 		k("Servers", "n new, Enter edit, d delete, t test, u default, f pin") +
 		k("7, 8, 9", "Reports (w: period), Log files, Preferences") +
+		k("0", "Manage a server: snapshots, prune, namespaces, tasks") +
 		k("g", "refresh now (it also refreshes every 2 s)") +
 		k("q, Ctrl+C", "quit when you are not typing; running backups go on in the service") +
 		"\n " + tag(colDim) + "Press Esc to close.")
@@ -1392,7 +1421,7 @@ func (a *App) help() {
 	})
 	flex := tview.NewFlex().
 		AddItem(nil, 0, 1, false).
-		AddItem(tview.NewFlex().SetDirection(tview.FlexRow).AddItem(nil, 0, 1, false).AddItem(t, 26, 0, true).AddItem(nil, 0, 1, false), 64, 0, true).
+		AddItem(tview.NewFlex().SetDirection(tview.FlexRow).AddItem(nil, 0, 1, false).AddItem(t, 27, 0, true).AddItem(nil, 0, 1, false), 64, 0, true).
 		AddItem(nil, 0, 1, false)
 	a.modal = true
 	a.pages.AddPage("help", flex, true, true)
