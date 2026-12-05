@@ -266,6 +266,16 @@ Which details are read follows the official client: none on tmpfs and FAT (FAT k
 
 On macOS the command records each file's and folder's ACL (the allow and deny entries `chmod +a` sets, with each user's or group's name and UUID), birth (creation) time to the nanosecond, file flags (hidden, nodump, locked `uchg`, append-only `uappnd`, and the system flags `schg`, `sappnd`, `arch`) and extended attributes: Finder tags and Finder info, resource forks, the quarantine mark a downloaded file carries, and any others. The extended attributes are stored in the archive itself; one too large for the archive's attribute record (over 64 KB, usually a big resource fork) is kept with the other details, up to 1 MB each and 8 MB per folder backup, and a larger one is named in the log of a restore as not backed up. A restore on macOS puts all of it back: the birth time always, and the ACLs, flags and the attributes kept beside the archive when permissions are restored. Flags come last, so a locked file is locked only once everything else is set; the system flags need a restore run as root, and flags macOS sets by itself (compressed, tracked, restricted) are not set. A restore on Linux or Windows writes the files and their contents and says in its log which macOS details it left out (on Windows the birth time becomes the creation time); a restore on Linux sets only `user.` attributes, which a Mac rarely has. A change of ACL, flags, birth time or attribute alone is in the next backup in every change-detection mode.
 
+On FreeBSD, NetBSD, Solaris and illumos, from version 2.1, the archive holds extended attributes and POSIX ACLs in the same records as on Linux, so the official client and this client on any system read them:
+
+| System | In the archive | In the snapshot's details file |
+|---|---|---|
+| FreeBSD, NetBSD | user namespace attributes, as `user.<name>`; POSIX ACLs (UFS mounted with `acls`; NetBSD 10 FFS with `posix1eacls`), access and default | system namespace attributes (read as root); attributes too large for the archive; NFSv4 ACLs (ZFS, UFS with `nfsv4acls`) that say more than the mode |
+| Solaris, illumos | named attributes (`runat`), as `user.<name>`, without the system attribute views `SUNWattr_ro` and `SUNWattr_rw`; POSIX-draft ACLs (UFS) | attributes too large for the archive; NFSv4 ACLs (ZFS) that say more than the mode |
+| OpenBSD | nothing: the system has no extended attributes or ACLs | nothing |
+
+Hard links, FIFOs, sockets and device nodes are recorded on these systems and on macOS as on Linux. A restore on the same kind of system puts everything back. On another system a `user.*` attribute becomes that system's own (on Linux and macOS `user.<name>`, on the BSDs the user namespace, on Solaris a named attribute) and the POSIX ACLs are set where the file system has them; NFSv4 ACLs and the BSD system namespace are left out there, with a note in the log. A named attribute restored on Solaris is readable by the file's owner only, since the archive does not record an attribute's own permissions.
+
 ### Leaving times out of the archive
 
 Every file's and folder's modification time is part of the archive, so a time that changes changes the archive bytes, and the chunks around that entry are uploaded again even though nothing in them changed. For most data that is the right trade. Some trees, though, keep touching their folders while the files stay the same: a store that files its data under hash-named folders (`aa/bb/<rest of the hash>`) can end up uploading a large part of the archive again on every run for that reason alone.
@@ -669,6 +679,8 @@ The restore is done by the same code as the app's, so it puts back what the app 
 | `-ignore-acls` | Do not put back ACLs (POSIX ACLs; NTFS permissions on Windows; ACLs on macOS) |
 | `-ignore-xattrs` | Do not put back extended attributes, the SELinux label among them; file capabilities are still put back, as with the official client (on Windows: alternate data streams and NTFS extended attributes) |
 | `-ignore-ownership` | Do not put back owners and groups |
+| `-owner <user[:group]>` | Give every restored file this owner and, with `:group`, group (`:group` alone: the group only); names or numbers on this computer. Not in the official client |
+| `-map-uid <from:to>`, `-map-gid <from:to>` | Restore files recorded as uid (gid) `from` as `to`, a number or a name on this computer; repeat, or separate with commas, for several. Other numbers stay as recorded. Not in the official client |
 | `-ignore-permissions` | Do not put back permission bits: files and folders get the mode a new one gets (the umask); on Windows the file attributes and on macOS the file flags are left out |
 | `-no-times` | Leave the time of the restore on what is written |
 | `-prelude-target <file>` | Write a split archive's prelude (the official client records its exclude patterns there) to this file |
@@ -689,6 +701,17 @@ salvanza-cli restore host/web1 backup.pxar - | ssh other 'cat > web1.pxar'
 ```
 
 On Windows a path is given as usual (`C:\Restore`); restoring as administrator lets the recorded owners be put back.
+
+A backup made on Linux, macOS, the BSDs or Solaris restored on Windows: its relative symbolic links are made as Windows symbolic links (to a file or a folder, as the target is; a dangling one as a file link), and a link to an absolute Unix path such as `/etc/hosts` is left out with that reason. Windows cannot hold Unix owners and permission bits, and this client does not make Windows permissions up from them; the restore writes them instead to `unix-permissions.salvanza.sh` in the target folder, as a `chown` and a `chmod` line for each file and folder (`chown -h` only for a link). Copy the folder to a Unix system and run `sh unix-permissions.salvanza.sh` there as root to put them back. With `-ignore-ownership` or `-ignore-permissions` it is not written, and a Windows backup never needs it.
+
+### Restoring as another owner
+
+A restore run as root on Linux, macOS, the BSDs or Solaris gives every file the owner and group the backup recorded, by number. When the same people have other numbers on the computer restored to, such as Richard, uid 1000 on his laptop and 1512 on his desktop, that gives his files to whoever is 1000 there. `-map-uid 1000:1512 -map-gid 1000:1512` restores them as 1512 and leaves every other owner as recorded; `-owner richard:richard` gives every restored file to Richard. The app's restore wizard (Options step) and the text window's Restore screen have the same three fields, shown only where they do anything. A restore not run as root makes every file the restoring account's anyway, and ACL entries for named users and groups keep their recorded numbers. The official client has no such option.
+
+```bash
+# Richard's home from his laptop's backup, onto the desktop where he is 1512
+sudo salvanza-cli restore -map-uid 1000:1512 -map-gid 1000:1512 -pattern home/richard host/laptop backup.pxar /srv/restore
+```
 
 ## 13. Managing snapshots, groups and namespaces
 

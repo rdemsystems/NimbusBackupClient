@@ -98,7 +98,7 @@ Screen 6 follows the app's five steps. Without the service, or in a script, `sal
 1. **Source.** Pick the server (**Tab** moves between the server and the list) and then a backup group, such as `host/DESKTOP-01`.
 2. **Snapshot.** Pick one of its snapshots.
 3. **Files.** The snapshot's files appear as a tree from its catalog. **Right** opens a folder and **Left** closes it, **Space** ticks a file or folder (a ticked folder takes everything in it), **a** ticks everything and **c** clears the ticks. Nothing ticked restores the whole snapshot. **PgDn** goes on.
-4. **Destination.** The folder to restore into (a new one named with the date is suggested) and whether to overwrite files that exist. Choose **Restore**.
+4. **Destination.** The folder to restore into (a new one named with the date is suggested) and whether to overwrite files that exist. Run as root on Linux, macOS, the BSDs or Solaris, it also has **Owner of every file**, **Restore uids as** and **Restore gids as**: empty, files get the owners the backup recorded; filled in, as the command line's `-owner`, `-map-uid` and `-map-gid` ([CLI.md, "Restoring as another owner"](CLI.md#restoring-as-another-owner)). Choose **Restore**.
 5. **Restore.** The files are written as they are read from the server. **Esc** starts over when it has finished.
 
 A snapshot of several folders restores each into a folder of its own below the destination.
