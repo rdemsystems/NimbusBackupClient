@@ -13,7 +13,11 @@ on:
   workflow_dispatch:
     inputs:
       legacy_windows:
-        description: 'Also build the optional Windows 7 installers (windows7-x64 and windows7-x86)'
+        description: 'Also build the Windows 7 installers (windows7-x64 and windows7-x86); a tag always does'
+        type: boolean
+        default: false
+      legacy_iso:
+        description: 'Also build the 32-bit restore ISO (Salvanza-BMR-<version>-x86.iso); a tag always does'
         type: boolean
         default: false
 
@@ -503,9 +507,11 @@ jobs:
            name: Salvanza-Windows
            path: dist/*.msi
 
-  # The optional Windows 7 installers, built only by a run by hand with
-  # "Also build the optional Windows 7 installers" ticked: never on a push,
-  # pull request or tag, and never part of a release. Built on Windows by
+  # The Windows 7 installers, best-effort legacy support: built for a v* tag,
+  # and put in its release, and by a run by hand with "Also build the Windows 7
+  # installers" ticked; never on a branch push or pull request. A failure does
+  # not stop the release: it goes out without them and its notes say so (job
+  # release). Built on Windows by
   # installer/wix/build-msi-win7.ps1 with go-legacy-win7 (pinned and checksum
   # checked) and WiX, like build-gui: Wine, which make msi-win7 uses on Linux,
   # cannot start inside a docker build on GitHub's runners. The files are the
@@ -516,7 +522,7 @@ jobs:
   # See BUILD.md.
   build-win7:
     name: Windows 7 installers (${{ matrix.processor }})
-    if: github.event_name == 'workflow_dispatch' && inputs.legacy_windows && github.ref_type != 'tag'
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.legacy_windows)
     needs: [security, test, check-32bit]
     strategy:
       fail-fast: false
@@ -726,8 +732,7 @@ jobs:
   # The bare-metal restore ISO, Salvanza-BMR-<version>-x64.iso, built by the
   # same workflow as a build by hand. The artifact's name puts it in its own
   # folder when the release job downloads every artifact, from where it is
-  # copied into release/ with the rest. The optional 32-bit ISO (-x86) is not
-  # built here: run "Build Bare Metal Restore ISO" by hand with x86.
+  # copied into release/ with the rest. The 32-bit ISO is job build-iso-x86.
   build-iso:
     name: Build Bare Metal Restore ISO
     needs: iso-changes
@@ -739,6 +744,24 @@ jobs:
       version: ${{ needs.iso-changes.outputs.version }}
       artifact_name: Salvanza-BMR-x64
 
+  # The 32-bit restore ISO, Salvanza-BMR-<version>-x86.iso, best-effort legacy
+  # support for machines with a 32-bit only processor. It is built on
+  # Clonezilla's last 32-bit release (3.2.0-5), so it does not get Clonezilla's
+  # later fixes. Built for a v* tag, and put in its release, and by a run by
+  # hand with "Also build the 32-bit restore ISO" ticked. A failure does not
+  # stop the release: it goes out without it and its notes say so.
+  build-iso-x86:
+    name: Build Bare Metal Restore ISO (32-bit)
+    needs: iso-changes
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.legacy_iso)
+    permissions:
+      contents: read
+    uses: ./.github/workflows/build-clonezilla-iso.yml
+    with:
+      version: ${{ needs.iso-changes.outputs.version }}
+      clonezilla_arch: x86
+      artifact_name: Salvanza-BMR-x86
+
   # Create release on tag
   release:
     name: Create Release
@@ -746,7 +769,9 @@ jobs:
     # checked here instead: every build must have succeeded, except that the
     # ISO may have been skipped (a tag always builds it, so in practice it is
     # there). A failed or cancelled ISO build stops the release, as a failed
-    # MSI does.
+    # MSI does. The legacy builds (build-win7, build-iso-x86) are waited for
+    # but not required: the release goes out without what failed, and its
+    # notes say which.
     if: >-
       !cancelled()
       && startsWith(github.ref, 'refs/tags/v')
@@ -758,7 +783,7 @@ jobs:
       && needs.build-macos-service.result == 'success'
       && needs.iso-changes.result == 'success'
       && (needs.build-iso.result == 'success' || needs.build-iso.result == 'skipped')
-    needs: [build-cli, check-32bit, cli-archives, build-gui, build-linux, build-macos-service, iso-changes, build-iso]
+    needs: [build-cli, check-32bit, cli-archives, build-gui, build-linux, build-macos-service, iso-changes, build-iso, build-win7, build-iso-x86]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -813,6 +838,26 @@ jobs:
           # (it is compressed already). Copied only when it was built.
           if [ "${{ needs.build-iso.result }}" = success ]; then
             cp artifacts/Salvanza-BMR-x64/*.iso release/
+          fi
+
+          # Best-effort legacy builds: the Windows 7 installers (x64, x86) and
+          # the 32-bit ISO. Whatever was built goes in; whatever is missing is
+          # listed in legacy-missing.txt for the release notes.
+          : > legacy-missing.txt
+          for p in x64 x86; do
+            if ls artifacts/Salvanza-windows7-$p/* >/dev/null 2>&1; then
+              cp artifacts/Salvanza-windows7-$p/* release/
+            else
+              echo "the Windows 7 $p installers" >> legacy-missing.txt
+            fi
+          done
+          if ls artifacts/Salvanza-BMR-x86/*.iso >/dev/null 2>&1; then
+            cp artifacts/Salvanza-BMR-x86/*.iso release/
+          else
+            echo "the 32-bit restore ISO" >> legacy-missing.txt
+          fi
+          if [ -s legacy-missing.txt ]; then
+            echo "::warning::Not in this release (their build failed): $(paste -sd, legacy-missing.txt)"
           fi
 
           ls -l release
@@ -956,9 +1001,29 @@ jobs:
           machine with no system and restores a disk backup onto it; see the
           [bare-metal restore manual](https://github.com/${{ github.repository }}/blob/${{ steps.version.outputs.VERSION }}/docs/manual/BMR.md).
 
+          ### Legacy systems (best-effort)
+
+          For older Windows and 32-bit machines. These are the same code,
+          built with a Go that keeps Windows 7 support, or on Clonezilla's last
+          32-bit release. They are tested less than the files above and may
+          get Go or Clonezilla fixes later.
+
+          | File | For |
+          |---|---|
+          | `Salvanza-<version>-windows7-x64.msi` | Windows 7, 8 and 8.1, 64-bit (also `NimbusBackup-` and `EtitechBackup-`) |
+          | `Salvanza-<version>-windows7-x86.msi` | 32-bit Windows 7, 8, 8.1 or 10 (also `NimbusBackup-` and `EtitechBackup-`) |
+          | `salvanza-cli-<version>-windows7-x64.zip`, `...-windows7-x86.zip` | The command line on its own for those systems |
+          | `Salvanza-BMR-<version>-x86.iso` | Bare-metal restore of a machine with a 32-bit only processor |
+
           ## 📝 What's in this release
 
           EOFNOTES
+
+          # A legacy build that failed is named, so nobody looks for it.
+          if [ -s legacy-missing.txt ]; then
+            echo "Not in this release, as its build failed: $(paste -sd, legacy-missing.txt | sed 's/,/, /g'). The files above are complete." >> RELEASE_BODY.md
+            echo "" >> RELEASE_BODY.md
+          fi
 
           # What changed: CHANGELOG.md, and the full comparison with the
           # previous tag. Not the commit titles themselves: 2.0.0 had ~750 since

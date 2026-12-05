@@ -50,7 +50,7 @@
 - **文本模式窗口：`salvanza-cli tui`。** 在终端中运行的应用，适用于服务器、SSH 会话和没有桌面的计算机，包括 Linux 文本控制台。可以管理文件夹和整盘的 Backup Set（运行、暂停、停止、编辑、添加）、恢复（包括加密备份）、Undelete 和 Roll back、PBS 服务器和加密密钥、网络共享、首选项、历史记录、消息日志和日志文件。参见[文本模式窗口手册](docs/manual/TUI.md)。
 - **裸机恢复到更小的磁盘。** 以前，机器备份需要一块至少和原磁盘一样大的磁盘。现在恢复 ISO 会先检查数据是否放得下，显示方案，在恢复过程中缩小一个分区，保留磁盘和分区的 ID，并且从不写入备份。支持 Windows 和 Linux、MBR 和 GPT、UEFI 和 BIOS。恢复向导也更简明了，每个版本都有自己的 ISO。参见[恢复到更小的磁盘](docs/manual/BMR.md#8-restoring-onto-a-smaller-disk)。
 - **从恢复 ISO 备份整台计算机。** 适用于无法运行 Salvanza 的计算机（Windows XP、旧版 Linux）或已无法启动的计算机：ISO 菜单的第二项会把它的磁盘备份为普通的整机备份，恢复向导会列出它。两个向导都可以把服务器信息保存在 U 盘上，并用密码保护。参见[从 ISO 备份整台计算机](docs/manual/BMR.md#10-backing-up-a-whole-computer-from-the-iso)。
-- **面向较旧计算机的可选版本。** 适用于 Windows 7、8 和 8.1（`windows7-x64`）以及 32 位 Windows 7 至 10（`windows7-x86`）的单独安装程序，由同一份代码用 go-legacy-win7 构建，这是恢复了 Windows 7 支持的社区版 Go；尽力而为，不提供任何保证。另有 32 位恢复 ISO（`Salvanza-BMR-<version>-x86.iso`），适用于处理器无法运行 64 位程序的计算机，包含两个向导：已在仅支持 32 位的处理器上用 Windows XP 测试。它们不包含在正式版本中；参见 [Optional builds for older computers](README.md#optional-builds-for-older-computers)（英文）。
+- **面向较旧计算机的可选版本。** 适用于 Windows 7、8 和 8.1（`windows7-x64`）以及 32 位 Windows 7 至 10（`windows7-x86`）的单独安装程序，由同一份代码用 go-legacy-win7 构建，这是恢复了 Windows 7 支持的社区版 Go；尽力而为，不提供任何保证。另有 32 位恢复 ISO（`Salvanza-BMR-<version>-x86.iso`），适用于处理器无法运行 64 位程序的计算机，包含两个向导：已在仅支持 32 位的处理器上用 Windows XP 测试。自 2.1 起的每个正式版本都包含它们，位于 "Legacy systems" 下，尽力而为；参见 [Optional builds for older computers](README.md#optional-builds-for-older-computers)（英文）。
 - **Backup Set 按触发器运行，笔记本电脑可在夜间备份。** 备份集的 **When to run**（何时运行；以前叫 **Schedule** 选项卡）选项卡列出它的触发器，定时计划现在只是三种触发器之一：
   - **At set times**（在设定的时间）：和以前一样的计划，每个备份集可有多个，每个计划都可以单独选择是否为其运行把计算机从睡眠或休眠中唤醒、到时连不上服务器时是否等待，以及是否只在某些网络上运行。
   - **When the server can be reached**（能连上服务器时）：笔记本电脑一回到家或连上 VPN 就备份，最多每 N 小时一次，可选只在某些网络或连接类型上运行，并且不在按流量计费的连接上运行。
@@ -138,7 +138,7 @@ Salvanza 是 Proxmox Backup Client 的新名称，升级是自动完成的。安
 | macOS | macOS 服务归档 `salvanza-service-<version>-macos-arm64.tar.gz`（Apple 芯片）或 `-macos-x64.tar.gz`（Intel）：后台服务和 `salvanza-cli`，用文本窗口（`sudo salvanza-cli tui`）设置。解压后运行 `sudo sh install.sh`（[方法](docs/manual/CLI.md#macos-the-background-service)） |
 | 只用命令行 | 各平台的 `salvanza-cli` 压缩包 |
 | 需要恢复的机器 | 裸机恢复 ISO（[裸机恢复手册](docs/manual/BMR.md#3-get-the-iso-and-make-the-boot-media)），或自行构建（[见下文](#-bare-metal-restore-iso)） |
-| Windows 7、8 或 8.1、32 位 Windows，或仅支持 32 位的计算机 | 可选版本，不包含在正式版本中（[获取方法](README.md#optional-builds-for-older-computers)，英文） |
+| Windows 7、8 或 8.1、32 位 Windows，或仅支持 32 位的计算机 | 可选版本，自 2.1 起的每个正式版本的 "Legacy systems" 下都有（[获取方法](README.md#optional-builds-for-older-computers)，英文） |
 
 如果某个版本没有提供 Linux 软件包，可以用 `make deb`、`make pkgfedora` 或 `make pkgarch` 自行构建（[BUILD.md](BUILD.md)、[packaging/debian/README.md](packaging/debian/README.md)）。
 

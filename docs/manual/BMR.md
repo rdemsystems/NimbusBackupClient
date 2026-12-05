@@ -482,4 +482,4 @@ Things to know:
 
 Tested on a VM whose processor has no 64-bit support, with 1 GB of memory and BIOS: Windows XP backed up with the Full Computer Backup Wizard (16 GiB disk, 1 min 24 s), then restored onto a 12 GiB disk (the copy took 9 minutes) and onto a 16 GiB disk (2 to 3 minutes), each started to its logon screen; server details loaded from a stick with a password and saved to one. The 64-bit ISO, started on the same VM, stops with "This kernel requires an x86-64 CPU".
 
-It is not part of every release: it is built when asked for, by `make clonezilla-x86`, or by running the "Build Bare Metal Restore ISO" workflow by hand with the processor **x86** (the ISO is in the run's artifact `Salvanza-BMR-x86`). Ask on the project's issues page if you need one and cannot build it.
+It is in every release from 2.1 on, as `Salvanza-BMR-<version>-x86.iso`, as best-effort legacy support: if its build fails, that release goes out without it and its notes say so. You can also build it with `make clonezilla-x86`, or by running the "Build Bare Metal Restore ISO" workflow by hand with the processor **x86** (the ISO is in the run's artifact `Salvanza-BMR-x86`).

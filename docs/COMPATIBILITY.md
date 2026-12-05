@@ -149,7 +149,7 @@ machine backup ([Backing up a whole computer from the ISO](manual/BMR.md#10-back
 | ISO | Processor | Status |
 |---|---|---|
 | `Salvanza-BMR-<version>-x64.iso` | 64-bit (x86-64) | Tested: Windows 10, Windows Server 2022, Windows XP and several Linux distributions; BIOS and UEFI ([tested routes](manual/BMR.md#tested-routes), [smaller disks](manual/BMR.md#89-tested)) |
-| `Salvanza-BMR-<version>-x86.iso` (optional, not in a release) | 32-bit or 64-bit PC, BIOS | Tested: Windows XP backed up and restored on a 32-bit-only processor; 32-bit UEFI not tested ([the 32-bit ISO](manual/BMR.md#12-the-32-bit-iso-for-computers-without-64-bit-support)) |
+| `Salvanza-BMR-<version>-x86.iso` (legacy, best effort) | 32-bit or 64-bit PC, BIOS | Tested: Windows XP backed up and restored on a 32-bit-only processor; 32-bit UEFI not tested ([the 32-bit ISO](manual/BMR.md#12-the-32-bit-iso-for-computers-without-64-bit-support)) |
 
 An older computer that will not start from a USB stick can start the ISO from a CD.
 
