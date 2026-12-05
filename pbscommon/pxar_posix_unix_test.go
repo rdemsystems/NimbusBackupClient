@@ -84,18 +84,20 @@ func TestPosixArchiveRoundTrip(t *testing.T) {
 	root := buildPosixTree(t)
 	pxar, catalog, a := writePosixArchive(t, root)
 
-	// The FIFO is skipped and reported, not hung on.
+	// The FIFO is never opened (the backup does not hang): on Linux it is
+	// recorded as the official client records it, elsewhere skipped and
+	// reported.
 	foundFifo := false
 	for _, s := range a.SkippedFiles {
 		if filepath.Base(s) == "fifo" {
 			foundFifo = true
 		}
 	}
-	if !foundFifo {
-		t.Errorf("fifo not reported as skipped: %v", a.SkippedFiles)
+	if foundFifo == recordsLinuxKinds {
+		t.Errorf("fifo reported as skipped: %v, want %v: %v", foundFifo, !recordsLinuxKinds, a.SkippedFiles)
 	}
 
-	// Catalog lists the symlinks (by name) and not the fifo.
+	// Catalog lists the symlinks (by name), and the fifo only on Linux.
 	cat, err := ParseCatalog(catalog)
 	if err != nil {
 		t.Fatal(err)
@@ -109,8 +111,8 @@ func TestPosixArchiveRoundTrip(t *testing.T) {
 			t.Errorf("catalog missing %s (have %v)", p, have)
 		}
 	}
-	if have["test.pxar.didx/fifo"] {
-		t.Error("catalog lists the fifo")
+	if have["test.pxar.didx/fifo"] != recordsLinuxKinds {
+		t.Errorf("catalog lists the fifo: %v", have["test.pxar.didx/fifo"])
 	}
 
 	// Reader sees real modes, symlink targets and nanosecond mtime.
@@ -143,8 +145,8 @@ func TestPosixArchiveRoundTrip(t *testing.T) {
 	if e := byPath["dangling"]; !e.IsSymlink || e.LinkTarget != "does-not-exist" {
 		t.Errorf("dangling: %+v", e)
 	}
-	if _, ok := byPath["fifo"]; ok {
-		t.Error("fifo was archived")
+	if e, ok := byPath["fifo"]; ok != recordsLinuxKinds || (ok && (uint64(e.Mode)&IFMT != IFIFO || e.Mode&0o7777 != 0o644 || !e.IsSpecial())) {
+		t.Errorf("fifo archived: %v %+v", ok, e)
 	}
 	if e := byPath["plain.txt"]; e.UID != srcPlainSt.Uid || e.GID != srcPlainSt.Gid {
 		t.Errorf("owner %d:%d, want %d:%d", e.UID, e.GID, srcPlainSt.Uid, srcPlainSt.Gid)
@@ -191,8 +193,8 @@ func TestPosixArchiveRoundTrip(t *testing.T) {
 	if fi, _ := os.Stat(filepath.Join(dest, "suid")); fi == nil || fi.Mode()&os.ModeSetuid == 0 {
 		t.Errorf("setuid lost: %v", fi)
 	}
-	if _, err := os.Lstat(filepath.Join(dest, "fifo")); err == nil {
-		t.Error("fifo was restored")
+	if fi, err := os.Lstat(filepath.Join(dest, "fifo")); (err == nil) != recordsLinuxKinds || (err == nil && fi.Mode()&os.ModeNamedPipe == 0) {
+		t.Errorf("fifo restored: %v %v", fi, err)
 	}
 
 	// Without the ownership switch the old 0777-masked behaviour applies.

@@ -89,6 +89,21 @@ func specialKind(m os.FileMode) uint64 {
 	return 0
 }
 
+// specialName names a FIFO, socket or device node's kind for messages.
+func specialName(mode uint32) string {
+	switch uint64(mode) & IFMT {
+	case IFIFO:
+		return "FIFO"
+	case IFSOCK:
+		return "Socket"
+	case IFCHR:
+		return "Character device"
+	case IFBLK:
+		return "Block device"
+	}
+	return "Special file"
+}
+
 // DevMajorMinor splits a Linux dev_t (glibc encoding) as pxar's
 // Device::from_dev_t does (pxar src/format/mod.rs).
 func DevMajorMinor(dev uint64) (major, minor uint64) {

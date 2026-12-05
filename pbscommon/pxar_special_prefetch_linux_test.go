@@ -48,12 +48,16 @@ func TestSpecialFilesNotReadAhead(t *testing.T) {
 		t.Fatal("backup still running after 10 s: read-ahead is stuck on the FIFO")
 	}
 
-	if !strings.Contains(strings.Join(archive.SkippedFiles, "\n"), "Pipe (FIFO) (skipped, holds no file data)") {
-		t.Errorf("FIFO not in the skipped list: %v", archive.SkippedFiles)
+	// On Linux the FIFO is recorded (never opened) and restored as a FIFO.
+	if strings.Contains(strings.Join(archive.SkippedFiles, "\n"), "Pipe (FIFO)") {
+		t.Errorf("FIFO in the skipped list: %v", archive.SkippedFiles)
 	}
 	dest := t.TempDir()
 	if _, err := NewPXARReader(p.Bytes()).ExtractAll(dest); err != nil {
 		t.Fatalf("archive does not restore: %v", err)
+	}
+	if fi, err := os.Lstat(filepath.Join(dest, "a-pipe")); err != nil || fi.Mode()&os.ModeNamedPipe == 0 {
+		t.Errorf("a-pipe not restored as a FIFO: %v %v", fi, err)
 	}
 	if got, _ := os.ReadFile(filepath.Join(dest, "z.txt")); !bytes.Equal(got, last) {
 		t.Errorf("z.txt not backed up after the FIFO: %q", got)

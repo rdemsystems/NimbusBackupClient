@@ -1563,6 +1563,11 @@ func (a *PXARArchive) WriteFile(path string, basename string, prefetched *prefet
 	// socket file (WSL, ssh-agent) failed to open and counted as a read error.
 	// Skip them like junction points: an expected skip, not a read error.
 	if kind := specialFileKind(fileInfo.Mode()); kind != "" {
+		if recordsLinuxKinds {
+			// On Linux they are recorded as the official client records them
+			// (an ENTRY, and a DEVICE record for a device node), never opened.
+			return a.writeSpecial(basename, fileInfo, specialKind(fileInfo.Mode()))
+		}
 		a.SkippedFiles = append(a.SkippedFiles,
 			fmt.Sprintf("%s (skipped, holds no file data): %s", kind, path))
 		return CatalogFile{}, nil

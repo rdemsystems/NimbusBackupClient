@@ -360,6 +360,19 @@ type PXARTreeEntry struct {
 	// path. Such an entry has no ENTRY, metadata or payload of its own.
 	IsHardlink     bool
 	HardlinkTarget string
+	// Rdev is a device node's device number (Linux dev_t encoding, see
+	// DevFromMajorMinor). FIFOs, sockets and device nodes are told apart by
+	// Mode (IsSpecial); they have no payload.
+	Rdev uint64
+}
+
+// IsSpecial reports whether the entry is a FIFO, socket or device node.
+func (e PXARTreeEntry) IsSpecial() bool {
+	switch uint64(e.Mode) & IFMT {
+	case IFIFO, IFSOCK, IFCHR, IFBLK:
+		return !e.IsDir && !e.IsSymlink && !e.IsHardlink
+	}
+	return false
 }
 
 // PXARExtractedFile represents an extracted file (or directory) with metadata.
@@ -672,6 +685,26 @@ func (pr *PXARReader) walkRange(cb walkCallback, startOffset, endOffset int64, i
 		currentPath = d.Path
 		return nil
 	}
+	// A FIFO or socket is an ENTRY and its records only; it is handed over
+	// at the next FILENAME or GOODBYE (pxar decoder: InSpecialFile).
+	flushSpecial := func() error {
+		if !hasPendingFile {
+			return nil
+		}
+		if k := pendingFileMode & IFMT; k != IFIFO && k != IFSOCK {
+			return nil
+		}
+		hasPendingFile = false
+		weight := pr.offset - lastEmit
+		lastEmit = pr.offset
+		err := cb(PXARTreeEntry{
+			Path: joinArchivePath(currentPath, pendingName), Mode: uint32(pendingFileMode),
+			ModTime: int64(pendingFileMtime), ModTimeSet: true, ModNanos: pendingNanos,
+			UID: pendingUID, GID: pendingGID, Weight: weight, Meta: takeMeta(),
+		}, nil)
+		pendingName = ""
+		return err
+	}
 
 walkLoop:
 	for {
@@ -702,6 +735,9 @@ walkLoop:
 
 		switch header.Type {
 		case PXAR_FILENAME:
+			if err := flushSpecial(); err != nil {
+				return err
+			}
 			if err := flushDir(); err != nil {
 				return err
 			}
@@ -899,7 +935,34 @@ walkLoop:
 			hasPendingFile = false
 			pendingMeta = nil
 
+		case PXAR_DEVICE:
+			if contentSize != 16 {
+				return fmt.Errorf("pxar device record of %d bytes at offset %d", contentSize, pr.offset)
+			}
+			pr.skip(16)
+			data, err := pr.read(contentSize)
+			if err != nil {
+				return fmt.Errorf("read device: %w", err)
+			}
+			if k := pendingFileMode & IFMT; hasPendingFile && (k == IFCHR || k == IFBLK) {
+				weight := pr.offset - lastEmit
+				lastEmit = pr.offset
+				if err := cb(PXARTreeEntry{
+					Path: joinArchivePath(currentPath, pendingName), Mode: uint32(pendingFileMode),
+					ModTime: int64(pendingFileMtime), ModTimeSet: true, ModNanos: pendingNanos,
+					UID: pendingUID, GID: pendingGID, Weight: weight, Meta: takeMeta(),
+					Rdev: DevFromMajorMinor(binary.LittleEndian.Uint64(data[0:8]), binary.LittleEndian.Uint64(data[8:16])),
+				}, nil); err != nil {
+					return err
+				}
+				hasPendingFile = false
+				pendingName = ""
+			}
+
 		case PXAR_GOODBYE:
+			if err := flushSpecial(); err != nil {
+				return err
+			}
 			if err := flushDir(); err != nil {
 				return err
 			}
@@ -922,6 +985,9 @@ walkLoop:
 			// prelude of a split archive) are read past.
 			pr.skip(int64(header.Size))
 		}
+	}
+	if err := flushSpecial(); err != nil {
+		return err
 	}
 	if err := flushDir(); err != nil {
 		return err
@@ -1479,6 +1545,10 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 			links = append(links, pendingLink{e: e, fullPath: fullPath})
 			return nil
 		}
+		if e.IsSpecial() {
+			extracted = append(extracted, pr.extractSpecial(e, fullPath, overwrite))
+			return nil
+		}
 		if e.IsSymlink {
 			extracted = append(extracted, pr.extractSymlink(e, fullPath, overwrite))
 			return nil
@@ -1908,6 +1978,10 @@ func (pr *PXARReader) extractWithRewriterParallel(rewriter PathRewriter, include
 		}
 		if e.IsHardlink {
 			links = append(links, pendingLink{e: e, fullPath: fullPath})
+			return nil
+		}
+		if e.IsSpecial() {
+			appendResult(pr.extractSpecial(e, fullPath, overwrite))
 			return nil
 		}
 		if e.IsSymlink {
