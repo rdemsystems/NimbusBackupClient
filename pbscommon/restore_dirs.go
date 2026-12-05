@@ -87,7 +87,9 @@ func FinishDirs(extracted []PXARExtractedFile, owner bool) []string {
 // no-dump and the others, and FAT attributes) of every restored file and
 // folder, deepest first. It is the last step of a restore: an immutable or
 // append-only file or folder cannot be changed afterwards, not even to add a
-// hard link to it (official: metadata.rs apply runs apply_flags last). Only
+// hard link to it (official: metadata.rs apply runs apply_flags last). Unlike
+// the official client, whose default restore flags leave no-dump out, no-dump
+// is set back too, so the restored tree is the same as the source. Only
 // entries restored with Attributes on (SetRestoreDetails) are touched; the
 // notes say what could not be set.
 func ApplyEntryFlags(extracted []PXARExtractedFile) []string {
