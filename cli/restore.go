@@ -430,13 +430,19 @@ func extractPxar(o *pbsOpts, rc *pbscommon.PBSClient, m *pbscommon.BackupManifes
 		}
 	}
 
-	restored, dirs, kept, failed := 0, 0, 0, 0
+	restored, dirs, kept, leftOut, failed := 0, 0, 0, 0, 0
 	var bytes int64
-	firstFail := ""
+	firstFail, firstLeft := "", ""
 	for _, f := range files {
 		switch {
-		case f.Skipped && f.Expected:
+		case f.Skipped && f.Expected && f.SkipReason == "already exists":
 			kept++
+		case f.Skipped && f.Expected:
+			// Left out on purpose here (a symbolic link on Windows).
+			leftOut++
+			if firstLeft == "" {
+				firstLeft = f.Path + ": " + f.SkipReason
+			}
 		case f.Skipped:
 			failed++
 			if firstFail == "" {
@@ -452,6 +458,9 @@ func extractPxar(o *pbsOpts, rc *pbscommon.PBSClient, m *pbscommon.BackupManifes
 	msg := fmt.Sprintf("Restored %d files and %d folders (%s) into %s", restored, dirs, humanBytes(bytes), target)
 	if kept > 0 {
 		msg += fmt.Sprintf("; %d already there and kept (add -overwrite to replace them)", kept)
+	}
+	if leftOut > 0 {
+		msg += fmt.Sprintf("; %d not restored on this system, for example %s", leftOut, firstLeft)
 	}
 	fmt.Fprintln(os.Stderr, msg+metaNote)
 	if failed > 0 {
