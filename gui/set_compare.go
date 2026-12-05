@@ -83,6 +83,12 @@ type LiveIndex struct {
 	NotOpened bool
 
 	files map[string]struct{} // pathKey of every file, built on first HasFile
+
+	// linksOptional: the links listed here count only against a snapshot
+	// that holds links. Windows folder backups before 2.1 left links out, so
+	// a link on disk is not "new since" such a snapshot, and a roll back to
+	// it must not remove it.
+	linksOptional bool
 }
 
 // unknownAt reports whether rel is in a part of the folder that could not be
@@ -121,7 +127,7 @@ func walkLiveFolder(root string, excludes []string, keepLinks bool, cancel func(
 	} else if !fi.IsDir() {
 		return nil, errors.New(root + " is not a folder")
 	}
-	li := &LiveIndex{Root: root}
+	li := &LiveIndex{Root: root, linksOptional: keepLinks && runtime.GOOS == "windows"}
 	var lastReport time.Time
 	var walk func(dir, rel string) error
 	walk = func(dir, rel string) error {
@@ -156,7 +162,9 @@ func walkLiveFolder(root string, excludes []string, keepLinks bool, cancel func(
 				continue
 			}
 			if pbscommon.IsLinkEntry(childPath, info) {
-				if keepLinks && info.Mode()&os.ModeSymlink != 0 {
+				// On Windows junctions are links too (a Windows folder backup
+				// stores both since 2.1).
+				if keepLinks && (info.Mode()&os.ModeSymlink != 0 || runtime.GOOS == "windows") {
 					li.Entries = append(li.Entries, IndexEntry{Path: childRel, Link: true, MTime: info.ModTime().Unix()})
 				}
 				continue
@@ -221,6 +229,9 @@ type ChangedFile struct {
 // removes them when they end up empty); everything else is about files.
 func compareIndexes(snap []IndexEntry, live *LiveIndex) CompareResult {
 	var r CompareResult
+	if live.linksOptional && !hasLinks(snap) {
+		live = withoutLinks(live)
+	}
 	i, j := 0, 0
 	for i < len(snap) || j < len(live.Entries) {
 		var s, l *IndexEntry
@@ -282,6 +293,29 @@ func compareIndexes(snap []IndexEntry, live *LiveIndex) CompareResult {
 		}
 	}
 	return r
+}
+
+// hasLinks reports whether a snapshot archive's file list holds any link.
+func hasLinks(snap []IndexEntry) bool {
+	for i := range snap {
+		if snap[i].Link {
+			return true
+		}
+	}
+	return false
+}
+
+// withoutLinks is live with its links left out (a copy; live is unchanged).
+func withoutLinks(live *LiveIndex) *LiveIndex {
+	c := *live
+	c.files = nil
+	c.Entries = make([]IndexEntry, 0, len(live.Entries))
+	for _, e := range live.Entries {
+		if !e.Link {
+			c.Entries = append(c.Entries, e)
+		}
+	}
+	return &c
 }
 
 // moveHints finds, for files missing from disk, a live file elsewhere with the

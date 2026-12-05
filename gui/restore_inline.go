@@ -1718,6 +1718,14 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 				reader.SetFixedPermissions(fm)
 				writeBackupLog(fmt.Sprintf("%s records no real permissions or owners (made on Windows, or by a client before 2.0): files restored as %04o, folders as created, owned by the restoring account", archiveName, fm))
 			}
+			if m := metaByArchive[archiveName]; m != nil && m.OS == "windows" {
+				reader.SetMadeOnWindows(true)
+			}
+			if combinedACLMeta != nil {
+				// Windows links are made again as the kind they were (file or
+				// folder symbolic link, junction) with their exact names.
+				reader.SetLinkInfo(linkInfoFor(combinedACLMeta.Archives[archiveBaseOf(archiveName)]))
+			}
 			if opts.OnFile != nil {
 				reader.SetFileCallback(opts.OnFile)
 			}
@@ -1802,6 +1810,9 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 			}
 		}
 
+		if mode != RestoreModeOriginal {
+			logLinksKeptTargets(extractedHere)
+		}
 		extracted = append(extracted, extractedHere...)
 	}
 
@@ -1883,7 +1894,11 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 					}
 				}
 				if opts.RestoreACLs && it.entry.Attrs != 0 {
-					applyFileAttributes(it.path, it.entry.Attrs)
+					if isLinkItem(it) {
+						applyLinkAttributes(it.path, it.entry.Attrs)
+					} else {
+						applyFileAttributes(it.path, it.entry.Attrs)
+					}
 				}
 				emit(0, n)
 			}

@@ -1501,9 +1501,9 @@ func WriteSharedCatalogRoot(catalogWriteCB PXAROutCB, catalogPos uint64, entries
 }
 
 // KeepsSymlinks reports whether a backup on this platform stores every
-// symbolic link as a link, folder links included (Linux), rather than
-// skipping links and junctions.
-const KeepsSymlinks = posixFidelity
+// symbolic link as a link, folder links included (Linux and the other Unix
+// systems; Windows since 2.1, junctions too), rather than skipping links.
+const KeepsSymlinks = posixFidelity || storesWindowsLinks
 
 // IsLinkEntry reports whether fi (from os.Lstat of path) is a link a backup
 // never follows: a symbolic link, or on Windows a junction too.
@@ -1551,7 +1551,13 @@ func (a *PXARArchive) WriteFile(path string, basename string, prefetched *prefet
 		return a.writeSymlink(path, basename, fileInfo)
 	}
 
-	// Skip junction points and symlinks (common on Windows: "Application Data", etc.)
+	// Windows symbolic links and junctions ("Application Data" and the like in
+	// every profile) are stored as links, never followed (link_windows.go).
+	if storesWindowsLinks && isLinkEntry(path, fileInfo) {
+		return a.writeWindowsLink(path, basename, fileInfo)
+	}
+
+	// Any other link is skipped.
 	if isLinkEntry(path, fileInfo) {
 		skipMsg := fmt.Sprintf("%s (skipped): %s", linkKind(fileInfo), path)
 		a.SkippedFiles = append(a.SkippedFiles, skipMsg)
@@ -1794,7 +1800,13 @@ func (a *PXARArchive) writeSymlink(path, basename string, info os.FileInfo) (Cat
 		a.addReadError(fmt.Sprintf("Cannot read symlink: %s (Error: %v)", path, err))
 		return CatalogFile{}, nil
 	}
+	return a.writeSymlinkRecord(basename, info, target)
+}
 
+// writeSymlinkRecord writes the FILENAME, ENTRY (IFLNK) and SYMLINK records
+// of a link whose target text is already known (a Unix symlink, or a Windows
+// symbolic link or junction: link_windows.go).
+func (a *PXARArchive) writeSymlinkRecord(basename string, info os.FileInfo, target string) (CatalogFile, error) {
 	binary.Write(&a.buffer, binary.LittleEndian, &PXARFilenameEntry{
 		hdr: PXAR_FILENAME,
 		len: uint64(16) + uint64(len(basename)) + 1,

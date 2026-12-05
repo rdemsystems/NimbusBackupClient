@@ -98,6 +98,28 @@ func TestWalkLiveFolderLinks(t *testing.T) {
 	}
 }
 
+// On Windows links on disk count only against a snapshot that holds links:
+// one made before Windows backups kept links (2.1) has none, and a roll back
+// to it must not take the links on disk for files added since.
+func TestCompareIndexesOptionalLinks(t *testing.T) {
+	live := &LiveIndex{linksOptional: true, Entries: []IndexEntry{
+		{Path: "a.txt", Size: 1},
+		{Path: "j", Link: true},
+	}}
+	old := []IndexEntry{{Path: "a.txt", Size: 1}}
+	if r := compareIndexes(old, live); len(r.New) != 0 || r.Unchanged != 1 {
+		t.Errorf("snapshot without links: new %v, unchanged %d", paths(r.New), r.Unchanged)
+	}
+	if len(live.Entries) != 2 {
+		t.Errorf("the live index was changed")
+	}
+	withLink := []IndexEntry{{Path: "a.txt", Size: 1}, {Path: "k", Link: true}}
+	r := compareIndexes(withLink, live)
+	if strings.Join(paths(r.New), ",") != "j" || strings.Join(paths(r.Missing), ",") != "k" {
+		t.Errorf("snapshot with links: new %v, missing %v", paths(r.New), paths(r.Missing))
+	}
+}
+
 // A link in the snapshot and on disk is unchanged whatever its size and time
 // (the catalog records neither); a file that became a link, or the other way
 // round, is changed.

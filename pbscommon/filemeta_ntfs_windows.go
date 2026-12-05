@@ -102,8 +102,20 @@ func (c *NTFSMetaCollector) Collect(absPath string, info os.FileInfo, isDir bool
 	var attrs uint32
 	var streams []StreamEntry
 	var eas []EAEntry
+	var link *LinkMeta
+	var reparseTag uint32
 	opened := false
-	if listedAttrs&windows.FILE_ATTRIBUTE_REPARSE_POINT == 0 {
+	if listedAttrs&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 && info != nil && isLinkEntry(absPath, info) {
+		// A symbolic link or junction stored as a link: its own security
+		// descriptor and attributes (Windows' built-in junctions deny
+		// everyone listing them and are hidden and system), never its
+		// target's, and how to make it again.
+		opened = true
+		sddl, attrs = linkSecurity(absPath)
+		if lm, tag, err := ReadWindowsLink(absPath); err == nil {
+			link, reparseTag = lm, tag
+		}
+	} else if listedAttrs&windows.FILE_ATTRIBUTE_REPARSE_POINT == 0 {
 		if h, herr := openMetaHandle(absPath); herr == nil {
 			opened = true
 			if sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT,
@@ -167,8 +179,29 @@ func (c *NTFSMetaCollector) Collect(absPath string, info os.FileInfo, isDir bool
 		Created: created,
 		Streams: streams,
 		EAs:     eas,
+		Link:    link,
+		Reparse: reparseTag,
 	})
 	return nil
+}
+
+// linkSecurity reads the SDDL and attributes of a link itself, through a
+// handle opened on the link, not its target.
+func linkSecurity(absPath string) (sddl string, attrs uint32) {
+	h, err := OpenLinkHandle(absPath, windows.READ_CONTROL|windows.FILE_READ_ATTRIBUTES)
+	if err != nil {
+		return "", 0
+	}
+	defer windows.CloseHandle(h)
+	if sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT,
+		windows.OWNER_SECURITY_INFORMATION|windows.GROUP_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION); err == nil && sd != nil {
+		sddl = sd.String()
+	}
+	var bi windows.ByHandleFileInformation
+	if windows.GetFileInformationByHandle(h, &bi) == nil {
+		attrs = bi.FileAttributes
+	}
+	return sddl, attrs
 }
 
 // StreamStats returns how many alternate data streams were recorded with
