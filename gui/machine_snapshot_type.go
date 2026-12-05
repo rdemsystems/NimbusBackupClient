@@ -44,7 +44,7 @@ func validateScheduledJob(job ScheduledJob) error {
 	if err := validateAfterBackup(job); err != nil {
 		return err
 	}
-	if p := job.WalkSettings.Problem(); p != "" && job.BackupType != "machine" {
+	if p := job.Problem(); p != "" && job.BackupType != "machine" {
 		return errors.New(p)
 	}
 	if job.BackupType != "machine" || !job.MachineAsVM {
