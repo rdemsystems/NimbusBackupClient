@@ -67,11 +67,11 @@ func buildAppMenu(a *App) *menu.Menu {
 		runtime.EventsEmit(a.ctx, "nav:preferences")
 	})
 	toolsMenu.AddSeparator()
-	// Points at /releases/latest rather than a specific version's asset URL,
-	// so this never goes stale across future releases even though the ISO's
-	// filename carries a version number.
+	// The release page of this version (the latest for a dev build), not an
+	// asset URL, as the ISO's file name carries a version number
+	// (iso_link.go).
 	toolsMenu.AddText("Download Bare Metal Restore ISO…", nil, func(_ *menu.CallbackData) {
-		runtime.BrowserOpenURL(a.ctx, projectRepo+"/releases/latest")
+		runtime.BrowserOpenURL(a.ctx, isoReleaseURL(appVersion))
 	})
 	// These two mirror each other's naming ("Bare Metal Restore ISO"/"Bare
 	// Metal Restore Guide") deliberately, so both halves of disaster-recovery

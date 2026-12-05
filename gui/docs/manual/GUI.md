@@ -377,7 +377,7 @@ The menu bar:
 | View | Reports, Message Log, Full Logs | Opens that page |
 | Tools | Backup, Restore, Undelete, Roll back | Opens that page |
 | Tools | Preferences… | Opens the Preferences dialog |
-| Tools | Download Bare Metal Restore ISO… | Opens the latest release page in your browser |
+| Tools | Download Bare Metal Restore ISO… | Opens the release page of this version of the app in your browser, whose ISO restores everything this version writes (a test build opens the latest release) |
 | Tools | View Bare Metal Restore Guide | Opens the bare-metal restore manual on the Help page |
 | Tools | Save Bare Metal Restore Guide… | Saves that manual as a Markdown file |
 | Help | User Manual (F1) | Opens this manual on the Help page |
