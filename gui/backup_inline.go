@@ -1434,8 +1434,9 @@ func runBackupInlineInternal(opts BackupOptions) (returnErr error) {
 		combinedACLs := &CombinedBackupFileMeta{
 			Version:  FileMetaFormatVers,
 			Captured: time.Now().UTC().Format(time.RFC3339),
-			Host:     hostname,
-			Archives: make(map[string]*BackupFileMeta),
+			Host:      hostname,
+			MachineID: pbscommon.MachineID(),
+			Archives:  make(map[string]*BackupFileMeta),
 		}
 
 		// Launch every directory's background size scan CONCURRENTLY, right

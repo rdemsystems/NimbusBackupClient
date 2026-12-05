@@ -1162,6 +1162,7 @@ function App() {
   const [restorePBSID, setRestorePBSID] = useState('')
   const [selectedSnapshot, setSelectedSnapshot] = useState(null) // { id, unix, time }
   const [snapshotMeta, setSnapshotMeta] = useState(null)         // .proxmox_backup_client_meta.json sidecar (null if legacy)
+  const [aclCheck, setAclCheck] = useState(null)                 // CheckRestoreACLs: set when the snapshot's ACLs name accounts this computer lacks
   const [snapshotChildren, setSnapshotChildren] = useState(() => new Map()) // dir path ('' = root) -> sorted children, loaded lazily
   const [snapshotCount, setSnapshotCount] = useState(0)             // total entries in the open snapshot
   const [selectionBytes, setSelectionBytes] = useState(0)
@@ -3723,6 +3724,23 @@ function App() {
         // ignored — banner stays hidden
       }
     }
+    // Restore ACLs starts ticked for each snapshot. When its ACLs name
+    // accounts this computer does not have (another computer, or this one
+    // reinstalled), it starts unticked and the options step asks.
+    setAclCheck(null)
+    setRestoreOptions(o => ({ ...o, acls: true }))
+    if (window.go?.main?.App?.CheckRestoreACLs) {
+      try {
+        const c = await window.go.main.App.CheckRestoreACLs(restorePBSID || '', effectiveBackupId, snap.unix)
+        if (snapshotCtxRef.current?.gen !== gen) return
+        if (c && c.different) {
+          setAclCheck(c)
+          setRestoreOptions(o => ({ ...o, acls: false }))
+        }
+      } catch (_err) {
+        // cannot tell: ACLs stay on, as the command line
+      }
+    }
   }
 
   const handleReloadSnapshot = async () => {
@@ -4393,6 +4411,7 @@ function App() {
     clearRestoreListing()
     setSnapshots([])
     setSnapshotMeta(null)
+    setAclCheck(null)
     setRestorePBSID(defaultPBSID || '')
     setRestoreBackupId(config['backup-id'] || hostname || '')
     setShowRestoreIdList(false)
@@ -7524,6 +7543,30 @@ function App() {
               {restoreStep === 5 && (<>
               <div className="wiz-panel">
                 <h3>{tl('wizOptions', 'Options')}</h3>
+                {aclCheck && aclCheck.different && (
+                  <div role="alert" style={{ border: '1px solid var(--fg-b45309, #b45309)', borderRadius: '6px', padding: '10px 12px', marginBottom: '12px' }}>
+                    <div style={{ marginBottom: '6px' }}>{aclCheck.reason}</div>
+                    {aclCheck.unknown && aclCheck.unknown.length > 0 && (
+                      <div style={{ fontSize: '12px', marginBottom: '6px', wordBreak: 'break-all' }}>
+                        {tl('aclCheckNotFound', 'Not found here:')} {aclCheck.unknown.join(', ')}
+                        {aclCheck.unknown_count > aclCheck.unknown.length ? ` ${tl('aclCheckMore', 'and {n} more').replace('{n}', aclCheck.unknown_count - aclCheck.unknown.length)}` : ''}
+                      </div>
+                    )}
+                    <div style={{ marginBottom: '8px' }}>
+                      {restoreOptions.acls
+                        ? tl('aclCheckOn', 'Restore ACLs is ticked: the files get the permissions they had there.')
+                        : tl('aclCheckOff', 'Restore ACLs is unticked, so the files take the permissions of the folder they go into (recommended).')}
+                    </div>
+                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                      <button type="button" onClick={() => setRestoreOptions(o => ({ ...o, acls: false }))} disabled={!restoreOptions.acls}>
+                        {tl('aclCheckKeepOff', 'Keep ACLs off')}
+                      </button>
+                      <button type="button" onClick={() => setRestoreOptions(o => ({ ...o, acls: true }))} disabled={restoreOptions.acls}>
+                        {tl('aclCheckRestoreAnyway', 'Restore ACLs anyway')}
+                      </button>
+                    </div>
+                  </div>
+                )}
                 <RestoreOptionsPanel t={t} tl={tl} os={systemInfo.os} canSetOwners={!!systemInfo.can_set_owners}
                   isInPlace={isInPlace} value={restoreOptions} onChange={setRestoreOptions} />
                 <RestoreOwnerFields tl={tl} />

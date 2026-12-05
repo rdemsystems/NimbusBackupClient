@@ -12,6 +12,7 @@ import (
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
+	"pbscommon"
 )
 
 // restoreView is the Restore screen: five steps like the desktop app's
@@ -49,6 +50,11 @@ type restoreView struct {
 	running  bool
 	// the key's passphrase, once asked for, for this snapshot
 	passphrase string
+	// aclCheck: whether this snapshot's ACLs name accounts this computer
+	// lacks (nil until known); aclAsked: the question was put for it
+	// (ui_restore_aclcheck.go).
+	aclCheck *pbscommon.ACLAccountCheck
+	aclAsked bool
 }
 
 func (a *App) buildRestore() tview.Primitive {
@@ -316,6 +322,8 @@ func (r *restoreView) pickSnapshot(row int) {
 	r.snap = r.snaps[row-1]
 	r.passphrase = ""
 	r.pendingTick = nil
+	r.aclCheck, r.aclAsked = nil, false
+	r.opt.acls = true // each snapshot starts with ACLs on; the check may ask
 	s := r.snap
 	r.mu.Unlock()
 	if len(s.Archives) == 0 && !s.isImage() {
@@ -356,6 +364,7 @@ func (r *restoreView) readCatalog(s SnapshotInfo, passphrase string) {
 				r.passphrase = passphrase
 				r.mu.Unlock()
 				r.loadTree(items)
+				r.startACLCheck(s, passphrase)
 			}
 		})
 	}()
@@ -650,6 +659,7 @@ func (r *restoreView) toDestination() {
 	}
 	r.buildDestForm() // its hint depends on the snapshot (a disk image cannot go in place)
 	r.show(3)
+	r.askACLsIfOtherSystem()
 }
 
 func (r *restoreView) start() {

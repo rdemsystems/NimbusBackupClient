@@ -192,7 +192,10 @@ type CombinedBackupFileMeta struct {
 	Version  int                        `json:"version"`
 	Captured string                     `json:"captured"` // RFC3339 timestamp
 	Host     string                     `json:"host"`
-	Archives map[string]*BackupFileMeta `json:"archives"`
+	// MachineID is pbscommon.MachineID() of the computer backed up (from
+	// 2.1): the restore's same-system check compares it with its own.
+	MachineID string                     `json:"machine_id,omitempty"`
+	Archives  map[string]*BackupFileMeta `json:"archives"`
 }
 
 // SerializeFileMeta gzips a single archive's metadata.

@@ -358,6 +358,21 @@ func extractPxar(o *pbsOpts, rc *pbscommon.PBSClient, m *pbscommon.BackupManifes
 	var archMeta *pbscommon.BackupFileMeta
 	if fm, err := rc.DownloadFileMeta(); err == nil && fm != nil {
 		archMeta = fm.Archives[strings.TrimSuffix(strings.TrimSuffix(name, ".mpxar.didx"), ".pxar.didx")]
+		// ACLs are put back unless -ignore-acls, as with the official
+		// client; from another system, say what that means.
+		if !r.ignoreACLs {
+			if c := pbscommon.CheckACLAccounts(fm); c.Different {
+				fmt.Fprintf(os.Stderr, "Warning: %s", c.Reason)
+				if len(c.Unknown) > 0 {
+					fmt.Fprintf(os.Stderr, " Not found here: %s", strings.Join(c.Unknown, ", "))
+					if c.UnknownCount > len(c.Unknown) {
+						fmt.Fprintf(os.Stderr, " and %d more", c.UnknownCount-len(c.Unknown))
+					}
+					fmt.Fprint(os.Stderr, ".")
+				}
+				fmt.Fprintln(os.Stderr, " Add -ignore-acls to give the files the permissions of the folder they go into instead.")
+			}
+		}
 	}
 	// Owners (root only), times, the details the archive records itself
 	// (extended attributes, POSIX ACLs, file capabilities, file attributes

@@ -720,7 +720,7 @@ The restore is done by the same code as the app's, so it puts back what the app 
 | `-allow-existing-dirs` | Restore into a target folder that already has something in it |
 | `-overwrite` | Replace files and links already there |
 | `-overwrite-files`, `-overwrite-symlinks`, `-overwrite-hardlinks` | Replace only with the archive's files, links or hard links |
-| `-ignore-acls` | Do not put back ACLs (POSIX ACLs; NTFS permissions on Windows; ACLs on macOS) |
+| `-ignore-acls` | Do not put back ACLs (POSIX ACLs; NTFS permissions on Windows; ACLs on macOS). Without it they are put back; when the backup's ACLs name accounts this computer does not have (on Windows) or it comes from another computer (elsewhere), the restore says so first and names the accounts |
 | `-ignore-xattrs` | Do not put back extended attributes, the SELinux label among them; file capabilities are still put back, as with the official client (on Windows: alternate data streams and NTFS extended attributes) |
 | `-ignore-ownership` | Do not put back owners and groups |
 | `-owner <user[:group]>` | Give every restored file this owner and, with `:group`, group (`:group` alone: the group only); names or numbers on this computer. Not in the official client |

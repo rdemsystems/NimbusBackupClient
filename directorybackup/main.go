@@ -1090,7 +1090,8 @@ func backup_real(client *pbscommon.PBSClient, newchunk, reusechunk *atomic.Uint6
 		combined := &pbscommon.CombinedBackupFileMeta{
 			Version:  pbscommon.FileMetaVersion,
 			Captured: m.Captured,
-			Host:     hostname,
+			Host:      hostname,
+			MachineID: pbscommon.MachineID(),
 			Archives: map[string]*pbscommon.BackupFileMeta{
 				"backup": m, // archive base name, same key for classic and split archives
 			},
