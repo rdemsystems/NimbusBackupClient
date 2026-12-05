@@ -24,6 +24,7 @@ import { suggestBackupId, setsSharingGroup } from './backupId'
 import ScheduleEditor from './components/ScheduleEditor'
 import LastRunAgo from './components/LastRunAgo'
 import LogsPage, { logRequestFor } from './components/LogsPage'
+import ServerAdmin from './components/ServerAdmin'
 import StorageOffer from './components/StorageOffer'
 import { aboutLinks, PROJECT_REPO } from './aboutBrand'
 import { holdEta, finishAt } from './etaHold'
@@ -4393,6 +4394,9 @@ function App() {
         <button className={`nav-btn ${activeTab === 'rollback' ? 'active' : ''}`} onClick={() => openWizard('rollback')}>
           {tl('navRollback', 'Roll back')}
         </button>
+        <button className={`nav-btn ${activeTab === 'manage' ? 'active' : ''}`} onClick={() => setActiveTab('manage')}>
+          {tl('navManage', 'Manage')}
+        </button>
         <div className="nav-sep" role="separator" />
         <button className={`nav-btn ${activeTab === 'reports' ? 'active' : ''}`} onClick={() => setActiveTab('reports')}>
           {t('navReports')}
@@ -7846,6 +7850,11 @@ function App() {
             </div>
           )}
           <p style={{fontSize: '11px', color: 'var(--fg-a0aec0, #a0aec0)', marginTop: '10px'}}>{t('msgLogCap')}</p>
+        </div>
+
+        {/* Manage: the backups, namespaces, datastore and tasks of a server */}
+        <div className={`tab-content ${activeTab === 'manage' ? 'active' : ''}`}>
+          <ServerAdmin active={activeTab === 'manage'} pbsServers={pbsServers} defaultPBSID={defaultPBSID} />
         </div>
 
         {/* View Full Logs */}
