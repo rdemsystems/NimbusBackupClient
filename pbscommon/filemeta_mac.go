@@ -2,6 +2,7 @@ package pbscommon
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -111,5 +112,17 @@ func MacOnlyDetails(e FileMetaEntry) string {
 	if f, _ := MacRestorableFlags(e.Flags, true); f != 0 {
 		parts = append(parts, "file flags "+MacFlagNames(f))
 	}
+	if len(e.MacXattrs) > 0 {
+		parts = append(parts, fmt.Sprintf("%d extended attributes kept in the metadata (%s)", len(e.MacXattrs), strings.Join(sortedKeys(e.MacXattrs), ", ")))
+	}
 	return strings.Join(parts, ", ")
+}
+
+func sortedKeys(m map[string][]byte) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }

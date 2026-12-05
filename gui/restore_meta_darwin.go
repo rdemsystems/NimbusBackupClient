@@ -28,14 +28,20 @@ func applyEntryCreationTime(destPath string, e FileMetaEntry) error {
 }
 
 // applyNTFSMetadata puts back what the macOS collector recorded for one file
-// or folder (the name is shared with Windows and Linux): its extended ACL,
-// then its file flags, last, because uchg and schg stop every later change.
+// or folder (the name is shared with Windows and Linux): the extended
+// attributes kept in the side-car, its extended ACL, then its file flags, last, because uchg and schg stop every later change.
 // Flags only root may set are left out of a restore not run as root, and
 // flags the system sets (compressed, tracked, restricted) are never set.
 // A Linux backup's extended attributes are not written here: their names
 // carry Linux namespaces (user., system., security.) macOS does not have.
 func applyNTFSMetadata(destPath string, entry FileMetaEntry, sddls []string) error {
 	var errs []string
+	// Extended attributes the archive did not carry first, while nothing
+	// stops writing them (a deny entry of the ACL, uchg).
+	errs = append(errs, pbscommon.ApplyMacSidecarXattrs(destPath, entry.MacXattrs)...)
+	if len(entry.MacXattrsLeft) > 0 {
+		errs = append(errs, "extended attributes too large to back up, not restored: "+strings.Join(entry.MacXattrsLeft, ", "))
+	}
 	if entry.MacACL != "" {
 		if err := pbscommon.ApplyMacACL(destPath, entry.MacACL); err != nil {
 			errs = append(errs, err.Error())

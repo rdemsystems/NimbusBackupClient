@@ -163,6 +163,9 @@ type XattrCollector struct {
 	mu     sync.Mutex
 	meta   *BackupFileMeta
 	errors int
+	// xattrBudget is how many bytes of extended attribute values the
+	// side-car may still take (MaxStreamBytesTotal per archive).
+	xattrBudget int64
 }
 
 func NewXattrCollector(root, hostname string) *XattrCollector {
@@ -171,7 +174,8 @@ func NewXattrCollector(root, hostname string) *XattrCollector {
 		absRoot = root
 	}
 	return &XattrCollector{
-		root: absRoot,
+		root:        absRoot,
+		xattrBudget: MaxStreamBytesTotal,
 		meta: &BackupFileMeta{
 			Version:  FileMetaVersion,
 			Root:     absRoot,
@@ -204,7 +208,15 @@ func (c *XattrCollector) Collect(absPath string, info os.FileInfo, isDir bool) e
 	} else {
 		e.MacACL = acl
 	}
+	// Extended attributes the archive does not carry (see
+	// filemeta_mac_xattr_darwin.go). With the archive carrying them, only a
+	// file with a large one needs them read here as well.
+	xs, problems, xerr := readMacXattrs(absPath)
+	if xerr != nil || len(problems) > 0 {
+		c.incErr()
+	}
 	c.mu.Lock()
+	collectMacSidecarXattrs(&e, xs, &c.xattrBudget)
 	c.meta.Entries = append(c.meta.Entries, e)
 	c.mu.Unlock()
 	return nil

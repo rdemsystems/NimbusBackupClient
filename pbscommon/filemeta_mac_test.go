@@ -55,6 +55,9 @@ func TestMacRestorableFlags(t *testing.T) {
 	if d := MacOnlyDetails(FileMetaEntry{Flags: UFHidden}); d != "file flags hidden" {
 		t.Errorf("hidden: %q", d)
 	}
+	if d := MacOnlyDetails(FileMetaEntry{MacXattrs: map[string][]byte{"com.apple.ResourceFork": {1}}}); d != "1 extended attributes kept in the metadata (com.apple.ResourceFork)" {
+		t.Errorf("xattrs: %q", d)
+	}
 }
 
 // An entry without macOS details serializes exactly as before, so older

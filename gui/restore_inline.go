@@ -1927,7 +1927,7 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 					}
 				}
 				if macOnly > 0 {
-					writeBackupLog(fmt.Sprintf("macOS details (ACLs, file flags) left out on %d files: only a restore on macOS puts them back", macOnly))
+					writeBackupLog(fmt.Sprintf("macOS details (ACLs, file flags, extended attributes kept in the metadata) left out on %d files: only a restore on macOS puts them back", macOnly))
 				}
 			}
 			if opts.RestoreACLs {

@@ -49,6 +49,12 @@ type FileMetaEntry struct {
 	// (MacRestorableFlags).
 	CreatedNs uint32 `json:"cn,omitempty"`
 	Flags     uint32 `json:"fl,omitempty"`
+	// MacXattrs are macOS extended attributes kept here rather than in the
+	// archive: those too large for a pxar record (a big resource fork), name
+	// -> value. MacXattrsLeft names attributes too large for the side-car as
+	// well (see filemeta_mac_xattr_darwin.go). macOS only, added 2026-12-05.
+	MacXattrs     map[string][]byte `json:"mx,omitempty"`
+	MacXattrsLeft []string          `json:"mxl,omitempty"`
 }
 
 // StreamEntry is one alternate data stream. Skipped is empty when its

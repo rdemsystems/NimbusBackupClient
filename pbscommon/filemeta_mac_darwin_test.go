@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestMacBirthTimeAndFlags records a file's birth time and flags with the
@@ -54,6 +55,85 @@ func TestMacBirthTimeAndFlags(t *testing.T) {
 	}
 	if a, b := stat(src), stat(dst); a != b || !strings.HasPrefix(a, "1420167845.123456789 ") {
 		t.Errorf("stat differs or wrong: src %q, dst %q", a, b)
+	}
+}
+
+// TestMacXattrsSidecar reads tags, quarantine and a resource fork larger
+// than a pxar record, keeps the right ones in the side-car with and without
+// the archive carrying attributes, and applies them keeping the mtime.
+func TestMacXattrsSidecar(t *testing.T) {
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
+	for _, p := range []string{src, dst} {
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	big := make([]byte, 200*1024)
+	for i := range big {
+		big[i] = byte(i * 7)
+	}
+	if err := os.WriteFile(src+"/..namedfork/rsrc", big, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("xattr", "-w", "com.apple.quarantine", "0083;6751e0a0;Safari;", src).CombinedOutput(); err != nil {
+		t.Fatalf("xattr: %v: %s", err, out)
+	}
+	if out, err := exec.Command("xattr", "-w", "com.apple.metadata:_kMDItemUserTags", "x", src).CombinedOutput(); err != nil {
+		t.Fatalf("xattr: %v: %s", err, out)
+	}
+	xs, problems, err := readMacXattrs(src)
+	if err != nil || len(problems) > 0 {
+		t.Fatalf("readMacXattrs: %v %v", err, problems)
+	}
+	var names []string
+	for _, x := range xs {
+		names = append(names, x.name)
+	}
+	if strings.Join(names, " ") != "com.apple.ResourceFork com.apple.metadata:_kMDItemUserTags com.apple.quarantine" || len(xs[0].value) != len(big) {
+		t.Fatalf("read %v (fork %d bytes)", names, len(xs[0].value))
+	}
+	defer func(v bool) { macXattrsInArchive = v }(macXattrsInArchive)
+	for _, inArchive := range []bool{false, true} {
+		macXattrsInArchive = inArchive
+		var e FileMetaEntry
+		budget := int64(MaxStreamBytesTotal)
+		collectMacSidecarXattrs(&e, xs, &budget)
+		want := 3
+		if inArchive {
+			want = 1 // only the fork, over the record size
+		}
+		if len(e.MacXattrs) != want || e.MacXattrs["com.apple.ResourceFork"] == nil || len(e.MacXattrsLeft) != 0 {
+			t.Errorf("in archive %v: side-car %d attributes, left %v", inArchive, len(e.MacXattrs), e.MacXattrsLeft)
+		}
+	}
+	var small FileMetaEntry
+	tiny := int64(10)
+	collectMacSidecarXattrs(&small, xs, &tiny)
+	if len(small.MacXattrsLeft) != 1 || small.MacXattrsLeft[0] != "com.apple.ResourceFork" {
+		t.Errorf("over budget: left %v", small.MacXattrsLeft)
+	}
+
+	mt := time.Date(2020, 1, 2, 3, 4, 5, 123456789, time.UTC)
+	if err := os.Chtimes(dst, mt, mt); err != nil {
+		t.Fatal(err)
+	}
+	m := map[string][]byte{}
+	for _, x := range xs {
+		m[x.name] = x.value
+	}
+	if notes := ApplyMacSidecarXattrs(dst, m); len(notes) > 0 {
+		t.Fatalf("apply: %v", notes)
+	}
+	got, _, _ := readMacXattrs(dst)
+	if len(got) != 3 || string(got[0].value) != string(big) {
+		t.Errorf("applied: %d attributes", len(got))
+	}
+	if fi, _ := os.Lstat(dst); !fi.ModTime().Equal(mt) {
+		t.Errorf("mtime changed to %v", fi.ModTime())
+	}
+	if rf, _ := os.ReadFile(dst + "/..namedfork/rsrc"); len(rf) != len(big) {
+		t.Errorf("resource fork through ..namedfork: %d bytes", len(rf))
 	}
 }
 
