@@ -56,20 +56,6 @@ func downloadCombinedBackupFileMeta(client *pbscommon.PBSClient) (*CombinedBacku
 	return &meta, nil
 }
 
-// buildFileMetaIndex turns a BackupFileMeta's Entries slice into a
-// path->entry lookup, built once per archive instead of scanning the
-// (potentially large) slice for every restored file.
-func buildFileMetaIndex(meta *BackupFileMeta) map[string]FileMetaEntry {
-	if meta == nil {
-		return nil
-	}
-	idx := make(map[string]FileMetaEntry, len(meta.Entries))
-	for _, e := range meta.Entries {
-		idx[e.Path] = e
-	}
-	return idx
-}
-
 // BackupMeta stores metadata about the backup, injected as a virtual file
 // at the root of the PXAR archive. Allows restore tools to recover the
 // original path (with spaces, accents) from the sanitized backup-id.

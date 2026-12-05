@@ -6,11 +6,8 @@ import "pbscommon"
 // Windows links' own; Linux extended attributes; macOS ACLs, flags, birth
 // times and large attributes) are put back by pbscommon (filemeta_apply*.go),
 // the one path every restore uses. These names are the app's own callers'
-// (disk image restore, tests).
-
-// errOwnerKept: a file's permissions were restored but not its recorded
-// owner, which stays the restoring account.
-var errOwnerKept = pbscommon.ErrFileMetaOwnerKept
+// (disk image restore, tests); the Windows-only ones are in
+// restore_meta_windows.go.
 
 // aclItem is one restored file or folder and the metadata recorded for it.
 type aclItem = pbscommon.FileMetaItem
@@ -27,14 +24,5 @@ func applyCreationTime(destPath string, created int64) error {
 	return pbscommon.ApplyCreationTime(destPath, created)
 }
 
-// applyNTFSMetadata puts back one entry's permissions, attributes and the
-// side-car's extended attributes, as a restore with permissions does.
-func applyNTFSMetadata(destPath string, entry FileMetaEntry, sddls []string) error {
-	return pbscommon.ApplySidecarSecurity(destPath, entry, sddls, pbscommon.FileMetaApplyOptions{ACLs: true, Xattrs: true, Attrs: true})
-}
-
 // applyFileAttributes sets read-only, hidden, system and archive (Windows).
 func applyFileAttributes(path string, attrs uint32) { pbscommon.ApplyFileAttributes(path, attrs) }
-
-// applyLinkAttributes sets the attributes of a link itself, not its target.
-func applyLinkAttributes(path string, attrs uint32) { pbscommon.ApplyLinkAttributes(path, attrs) }
