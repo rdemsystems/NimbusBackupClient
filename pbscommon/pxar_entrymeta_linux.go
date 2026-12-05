@@ -277,23 +277,9 @@ func ioctlPtr(fd int, req uint, p unsafe.Pointer) error {
 }
 
 // Kernel POSIX ACL extended attribute format (linux/posix_acl_xattr.h): a
-// 4-byte version (2), then 8-byte entries: tag u16, perm u16, id u32.
-const (
-	aclXattrVersion = 2
-	aclUserObj      = 0x01
-	aclUser         = 0x02
-	aclGroupObj     = 0x04
-	aclGroup        = 0x08
-	aclMask         = 0x10
-	aclOther        = 0x20
-	aclUndefinedID  = 0xffffffff
-)
-
-type kernelACLEntry struct {
-	tag  uint16
-	perm uint16
-	id   uint32
-}
+// 4-byte version (2), then 8-byte entries: tag u16, perm u16, id u32. The
+// tags and the mapping to pxar records are in pxar_acl_posix.go.
+const aclXattrVersion = 2
 
 func parseKernelACL(b []byte) ([]kernelACLEntry, error) {
 	if len(b) < 4 || binary.LittleEndian.Uint32(b[:4]) != aclXattrVersion || (len(b)-4)%8 != 0 {
@@ -311,10 +297,7 @@ func parseKernelACL(b []byte) ([]kernelACLEntry, error) {
 }
 
 // readPosixACL fills acl from the access ACL and, for a folder, the default
-// ACL, the way process_acl maps libacl's entries: named users and groups
-// sorted by id; the access GROUP_OBJ only when there is a mask (the mode's
-// group bits then hold the mask); the default ACL's base entries with
-// ACLNoMask for an entry that is not set.
+// ACL (posixACLFromEntries).
 func readPosixACL(path string, dir bool, acl *PosixACL) error {
 	read := func(name string) ([]kernelACLEntry, error) {
 		v, err := getXattr(path, name)
@@ -330,90 +313,28 @@ func readPosixACL(path string, dir bool, acl *PosixACL) error {
 	if err != nil {
 		return err
 	}
-	var groupObj *uint64
-	hasMask := false
-	acl.Users, acl.Groups, acl.GroupObj = nil, nil, nil
-	for _, e := range access {
-		p := uint64(e.perm)
-		switch e.tag {
-		case aclUser:
-			acl.Users = append(acl.Users, ACLEntry{ID: uint64(e.id), Perm: p})
-		case aclGroup:
-			acl.Groups = append(acl.Groups, ACLEntry{ID: uint64(e.id), Perm: p})
-		case aclGroupObj:
-			v := p
-			groupObj = &v
-		case aclMask:
-			hasMask = true
+	var def []kernelACLEntry
+	if dir {
+		if def, err = read(xattrNameACLDefault); err != nil {
+			return err
 		}
 	}
-	if hasMask && groupObj != nil {
-		acl.GroupObj = groupObj
-	}
-	sortACLEntries(acl.Users)
-	sortACLEntries(acl.Groups)
-	if !dir {
-		return nil
-	}
-	def, err := read(xattrNameACLDefault)
-	if err != nil {
-		return err
-	}
-	acl.Default, acl.DefaultUsers, acl.DefaultGroups = nil, nil, nil
-	if len(def) == 0 {
-		return nil
-	}
-	d := ACLDefault{UserObj: ACLNoMask, GroupObj: ACLNoMask, Other: ACLNoMask, Mask: ACLNoMask}
-	seen := false
-	for _, e := range def {
-		p := uint64(e.perm)
-		switch e.tag {
-		case aclUserObj:
-			d.UserObj, seen = p, true
-		case aclGroupObj:
-			d.GroupObj, seen = p, true
-		case aclOther:
-			d.Other, seen = p, true
-		case aclMask:
-			d.Mask, seen = p, true
-		case aclUser:
-			acl.DefaultUsers = append(acl.DefaultUsers, ACLEntry{ID: uint64(e.id), Perm: p})
-		case aclGroup:
-			acl.DefaultGroups = append(acl.DefaultGroups, ACLEntry{ID: uint64(e.id), Perm: p})
-		}
-	}
-	if seen {
-		acl.Default = &d
-	}
-	sortACLEntries(acl.DefaultUsers)
-	sortACLEntries(acl.DefaultGroups)
+	posixACLFromEntries(access, def, dir, acl)
 	return nil
 }
 
-// buildKernelACL encodes entries for setxattr, in the order the kernel
-// requires (owner, named users, owning group, named groups, mask, other).
-func buildKernelACL(userObj uint64, users []ACLEntry, groupObj uint64, groups []ACLEntry, mask uint64, other uint64) []byte {
-	b := make([]byte, 4, 4+8*(4+len(users)+len(groups)))
+// buildKernelACL encodes entries (in the order aclEntryList gives them, the
+// one the kernel requires) for setxattr.
+func buildKernelACL(es []kernelACLEntry) []byte {
+	b := make([]byte, 4, 4+8*len(es))
 	binary.LittleEndian.PutUint32(b, aclXattrVersion)
-	add := func(tag uint16, perm uint64, id uint32) {
+	for _, x := range es {
 		var e [8]byte
-		binary.LittleEndian.PutUint16(e[0:], tag)
-		binary.LittleEndian.PutUint16(e[2:], uint16(perm&7))
-		binary.LittleEndian.PutUint32(e[4:], id)
+		binary.LittleEndian.PutUint16(e[0:], x.tag)
+		binary.LittleEndian.PutUint16(e[2:], x.perm)
+		binary.LittleEndian.PutUint32(e[4:], x.id)
 		b = append(b, e[:]...)
 	}
-	add(aclUserObj, userObj, aclUndefinedID)
-	for _, u := range users {
-		add(aclUser, u.Perm, uint32(u.ID))
-	}
-	add(aclGroupObj, groupObj, aclUndefinedID)
-	for _, g := range groups {
-		add(aclGroup, g.Perm, uint32(g.ID))
-	}
-	if mask != ACLNoMask {
-		add(aclMask, mask, aclUndefinedID)
-	}
-	add(aclOther, other, aclUndefinedID)
 	return b
 }
 
@@ -484,28 +405,16 @@ func linuxApplySecurity(path string, m *EntryMeta, o EntryMetaOptions) []string 
 
 func applyPosixACL(path string, mode uint32, dir bool, a *PosixACL) []string {
 	var notes []string
-	userObj := uint64(mode>>6) & 7
-	groupBits := uint64(mode>>3) & 7
-	other := uint64(mode) & 7
-	if len(a.Users) > 0 || len(a.Groups) > 0 || a.GroupObj != nil {
-		groupObj, mask := groupBits, ACLNoMask
-		if a.GroupObj != nil {
-			groupObj, mask = *a.GroupObj, groupBits
-		} else if len(a.Users) > 0 || len(a.Groups) > 0 {
-			// metadata.rs: a missing GROUP_OBJ is reset to the mask's value.
-			mask = groupBits
-		}
-		v := buildKernelACL(userObj, a.Users, groupObj, a.Groups, mask, other)
-		if err := unix.Lsetxattr(path, xattrNameACLAccess, v, 0); err != nil {
+	if es := accessACLEntries(mode, a); es != nil {
+		if err := unix.Lsetxattr(path, xattrNameACLAccess, buildKernelACL(es), 0); err != nil {
 			if isNotSupported(err) {
 				return []string{"ACL not restored: the file system does not support ACLs"}
 			}
 			notes = append(notes, fmt.Sprintf("ACL not restored: %v", err))
 		}
 	}
-	if d := a.Default; d != nil && dir {
-		v := buildKernelACL(d.UserObj, a.DefaultUsers, d.GroupObj, a.DefaultGroups, d.Mask, d.Other)
-		if err := unix.Lsetxattr(path, xattrNameACLDefault, v, 0); err != nil {
+	if es := defaultACLEntries(a); es != nil && dir {
+		if err := unix.Lsetxattr(path, xattrNameACLDefault, buildKernelACL(es), 0); err != nil {
 			if isNotSupported(err) {
 				return append(notes, "default ACL not restored: the file system does not support ACLs")
 			}

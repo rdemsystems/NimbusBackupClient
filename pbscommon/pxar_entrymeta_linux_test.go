@@ -76,11 +76,11 @@ func TestLinuxEntryMetaRoundTrip(t *testing.T) {
 	must(unix.Lsetxattr(f, "user.b", []byte("second"), 0))
 	must(unix.Lsetxattr(f, "user.a", []byte{0, 1, 2}, 0))
 	// Access ACL: owner rw, user 1001 rw, owning group r, mask rw, other none.
-	acl := buildKernelACL(6, []ACLEntry{{ID: 1001, Perm: 6}}, 4, nil, 6, 0)
+	acl := buildKernelACL(aclEntryList(6, []ACLEntry{{ID: 1001, Perm: 6}}, 4, nil, 6, 0))
 	if err := unix.Lsetxattr(f, xattrNameACLAccess, acl, 0); err != nil {
 		t.Skipf("POSIX ACLs not supported here: %v", err)
 	}
-	def := buildKernelACL(7, []ACLEntry{{ID: 1002, Perm: 5}}, 5, []ACLEntry{{ID: 2002, Perm: 7}}, 7, 0)
+	def := buildKernelACL(aclEntryList(7, []ACLEntry{{ID: 1002, Perm: 5}}, 5, []ACLEntry{{ID: 2002, Perm: 7}}, 7, 0))
 	must(unix.Lsetxattr(d, xattrNameACLDefault, def, 0))
 	// The privileged parts run only where the privilege exists: root in a
 	// container without CAP_SYS_ADMIN (the CI container) may not set trusted.*

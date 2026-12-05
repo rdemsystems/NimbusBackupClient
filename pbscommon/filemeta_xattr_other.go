@@ -1,11 +1,12 @@
-//go:build !linux && !darwin
+//go:build !linux && !darwin && !freebsd && !netbsd && !solaris
 
 package pbscommon
 
 import "os"
 
-// XattrCollector is a no-op off Linux and macOS (Windows uses
-// NTFSMetaCollector).
+// XattrCollector is a no-op on OpenBSD, which has neither extended attributes
+// nor ACLs, and the other systems without a collector of their own (Windows
+// uses NTFSMetaCollector).
 type XattrCollector struct{}
 
 func NewXattrCollector(root, hostname string) *XattrCollector { return &XattrCollector{} }
