@@ -241,8 +241,8 @@ func TestExtractFromADiskImageFixture(t *testing.T) {
 		t.Fatalf("restore: %+v, %v", res, err)
 	}
 	check(dest, ntfs+"/hello.txt")
-	if res.Note == "" {
-		t.Error("the note about NTFS permissions is missing")
+	if res.Note != "" {
+		t.Errorf("nothing failed, yet the note says %q", res.Note)
 	}
 
 	// Flat: the file straight in the folder; a second run keeps it.

@@ -208,17 +208,22 @@ func extractImage(vols []imagefs.ImageVolume, job RestoreJob, progress func(file
 		return res, fmt.Errorf("nothing in the disk image matches what was ticked")
 	}
 	ch := job.Choices
+	// The same choices as a folder restore (pbscommon.RestoreChoices), each on
+	// its own: permissions, extended attributes and streams, attributes,
+	// times, owners.
+	m := ch.MetaApply()
 	out, err := imagefs.Extract(picks, imagefs.ExtractOptions{
 		Overwrite: ch.Overwrite.Any(), Times: !ch.NoTimes, Perms: !ch.IgnorePermissions, Owners: !ch.IgnoreOwnership, Verify: job.Verify,
+		Meta: imagefs.MetaChoices{ACLs: m.ACLs, Owners: !ch.IgnoreOwnership, Streams: m.Streams, EAs: m.Xattrs, Attrs: m.Attrs, Times: !ch.NoTimes},
 	}, nil, progress, nil)
 	res.Files, res.Folders, res.Kept, res.Verified = out.Files, out.Folders, out.Kept, out.Verified
 	res.Targets = []string{job.Dest}
-	for _, p := range picks {
-		if p.Vol.FS == "NTFS" && (!ch.IgnoreACLs || !ch.IgnoreXattrs) {
-			res.Note = "NTFS permissions and alternate data streams are not put back from a disk image by this window (the desktop app's Restore page does)"
-			break
-		}
+	var notes []string
+	if n := len(out.Skipped); n > 0 {
+		notes = append(notes, fmt.Sprintf("%d links not made (for example %s)", n, out.Skipped[0]))
 	}
+	notes = append(notes, out.Notes...)
+	res.Note = strings.Join(notes, "; ")
 	if err != nil {
 		return res, err
 	}

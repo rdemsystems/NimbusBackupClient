@@ -23,6 +23,3 @@ func aclItems(meta *BackupFileMeta, files []pbscommon.PXARExtractedFile) []aclIt
 func applyCreationTime(destPath string, created int64) error {
 	return pbscommon.ApplyCreationTime(destPath, created)
 }
-
-// applyFileAttributes sets read-only, hidden, system and archive (Windows).
-func applyFileAttributes(path string, attrs uint32) { pbscommon.ApplyFileAttributes(path, attrs) }

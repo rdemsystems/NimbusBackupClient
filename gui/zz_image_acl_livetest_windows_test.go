@@ -8,7 +8,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
+	"github.com/salvanza/salvanza_client/gui/imagefs"
 	"golang.org/x/sys/windows"
 )
 
@@ -136,6 +138,28 @@ func TestLiveImageACLsAndStreams(t *testing.T) {
 		t.Fatal("nothing checked")
 	}
 	t.Logf("%d restored files have the image's DACL", checked)
+}
+
+// imageSDDL returns the SDDL form of an NTFS entry's security descriptor
+// from $Secure, caching by security id.
+func imageSDDL(vol imagefs.Volume, e imagefs.Entry, cache map[uint32]string) (string, bool) {
+	nv, ok := vol.(*imagefs.NTFS)
+	if !ok || e.SecurityID == 0 {
+		return "", false
+	}
+	if s, ok := cache[e.SecurityID]; ok {
+		return s, s != ""
+	}
+	sd, ok := nv.SecurityDescriptor(e.SecurityID)
+	if !ok || len(sd) < 20 {
+		cache[e.SecurityID] = ""
+		return "", false
+	}
+	buf := make([]byte, len(sd))
+	copy(buf, sd)
+	s := (*windows.SECURITY_DESCRIPTOR)(unsafe.Pointer(&buf[0])).String()
+	cache[e.SecurityID] = s
+	return s, s != ""
 }
 
 // explicitDACL drops inherited entries (ID in the flags field) and the

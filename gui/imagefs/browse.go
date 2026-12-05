@@ -170,12 +170,23 @@ type ExtractOptions struct {
 	Perms     bool // set the permissions of a Linux volume's files
 	Owners    bool // set owners of a Linux volume's files (only as root)
 	Verify    bool // read each file back and compare it with the image
+	// Meta is which details of an NTFS volume's files are put back (on
+	// Windows: permissions, owners, streams, extended attributes, attributes,
+	// creation times; see Restorer). The zero value puts none back.
+	Meta MetaChoices
+	// Log, if set, gets what could not be put back.
+	Log func(string)
 }
 
 // ExtractResult is what Extract did.
 type ExtractResult struct {
 	Files, Folders, Kept, Verified int
 	Failed                         []string // "path: reason"
+	// Skipped are links left out for a reason that is not a failure (made only
+	// by an administrator, a Windows link on another system): "path: reason".
+	Skipped []string
+	// Notes say which details could not be put back, one line each.
+	Notes []string
 }
 
 // Extract writes the picked entries to their destinations: folders, files
@@ -183,10 +194,17 @@ type ExtractResult struct {
 // links, then the folders' times. A file that is already there is kept unless
 // Overwrite. One bad file is listed in Failed and does not stop the rest.
 // Contents, times and, from a Linux volume, permissions (and owners as root)
-// come back; Windows permissions and alternate data streams do not.
+// come back; from an NTFS volume, on Windows, so do the permissions, owners,
+// alternate data streams, extended attributes, attributes and creation times
+// o.Meta asks for, and symbolic links and junctions are made again. An
+// EFS-encrypted file is not written (its content in the image is the encrypted
+// data) and is listed in Failed with the reason.
 func Extract(picks []Pick, o ExtractOptions, cancel func() bool, onFile func(path string), onWrite func(n int64)) (ExtractResult, error) {
 	var res ExtractResult
 	fail := func(dest string, err error) { res.Failed = append(res.Failed, dest+": "+err.Error()) }
+	rs := NewRestorer(o.Meta, o.Log)
+	var restored, linkPicks []Pick // for the permissions, last of all; links to make
+	keepDir := map[string]bool{} // folders that were there already: their permissions stay
 	// Each volume's files in the order the file system keeps them (one read
 	// pass over its file table).
 	sort.SliceStable(picks, func(i, j int) bool {
@@ -195,6 +213,10 @@ func Extract(picks []Pick, o ExtractOptions, cancel func() bool, onFile func(pat
 		}
 		return picks[i].Entry.Record < picks[j].Entry.Record
 	})
+	// Folders first, so that one that was already there is told from one a
+	// file made on the way to it.
+	isFolder := func(p Pick) bool { return p.Entry.IsDir && !p.Entry.Symlink }
+	sort.SliceStable(picks, func(i, j int) bool { return isFolder(picks[i]) && !isFolder(picks[j]) })
 	var dirs []Pick
 	for _, p := range picks {
 		if cancel != nil && cancel() {
@@ -207,14 +229,49 @@ func Extract(picks []Pick, o ExtractOptions, cancel func() bool, onFile func(pat
 			onFile(p.Dest)
 		}
 		switch {
+		case p.Entry.Symlink:
+			// After the folders: making a link makes the folder it is in.
+			linkPicks = append(linkPicks, p)
 		case p.Entry.IsDir:
+			if _, err := os.Lstat(p.Dest); err == nil && !o.Overwrite {
+				keepDir[p.Dest] = true
+			}
 			if err := os.MkdirAll(p.Dest, 0o755); err != nil {
 				fail(p.Dest, err)
 				continue
 			}
+			rs.Data(p.Vol.Vol, p.Dest, p.Entry)
 			dirs = append(dirs, p)
 			res.Folders++
-		case p.Entry.Symlink:
+		default:
+			if p.Vol.FS == "NTFS" {
+				if why := NTFSSkipReason(p.Entry); why != "" {
+					fail(p.Dest, errors.New(why))
+					continue
+				}
+			}
+			f, err := p.Vol.Vol.Open(p.Entry)
+			if err != nil {
+				fail(p.Dest, err)
+				continue
+			}
+			kept, ok, err := writeFile(p, f, o, rs, onWrite)
+			switch {
+			case err != nil:
+				fail(p.Dest, err)
+			case kept:
+				res.Kept++
+			default:
+				res.Files++
+				restored = append(restored, p)
+				if ok {
+					res.Verified++
+				}
+			}
+		}
+	}
+	for _, p := range linkPicks {
+		if p.Entry.ReparseTag == 0 {
 			kept, err := writeLink(p.Dest, p.Entry.LinkTarget, o.Overwrite)
 			switch {
 			case err != nil:
@@ -224,32 +281,51 @@ func Extract(picks []Pick, o ExtractOptions, cancel func() bool, onFile func(pat
 			default:
 				res.Files++
 			}
+			continue
+		}
+		// A symbolic link or junction of an NTFS volume.
+		reason, expected := rs.Link(p.Dest, p.Entry, o.Overwrite)
+		switch {
+		case reason == "":
+			res.Files++
+			restored = append(restored, p)
+		case reason == "already exists":
+			res.Kept++
+		case expected:
+			res.Skipped = append(res.Skipped, p.Dest+": "+reason)
 		default:
-			f, err := p.Vol.Vol.Open(p.Entry)
-			if err != nil {
-				fail(p.Dest, err)
-				continue
-			}
-			kept, ok, err := writeFile(p, f, o, onWrite)
-			switch {
-			case err != nil:
-				fail(p.Dest, err)
-			case kept:
-				res.Kept++
-			default:
-				res.Files++
-				if ok {
-					res.Verified++
-				}
-			}
+			fail(p.Dest, errors.New(reason))
 		}
 	}
 	// Folders last, deepest first: writing into a folder changes its time, and
 	// a read-only folder must not stop what goes into it.
 	sort.SliceStable(dirs, func(i, j int) bool { return len(dirs[i].Dest) > len(dirs[j].Dest) })
 	for _, d := range dirs {
+		rs.Created(d.Dest, d.Entry)
 		applyMeta(d.Dest, d.Entry, o)
 	}
+	// Permissions last, as a folder restore has them: a restrictive DACL must
+	// not stop the writing or the folder times.
+	for _, p := range restored {
+		_, _, _ = rs.Permissions(p.Vol.Vol, p.Dest, p.Entry)
+	}
+	for _, d := range dirs {
+		if !keepDir[d.Dest] {
+			_, _, _ = rs.Permissions(d.Vol.Vol, d.Dest, d.Entry)
+		}
+	}
+	// The attributes after that: changing permissions sets the archive
+	// attribute again, and a folder marked compressed would compress what is
+	// made in it afterwards.
+	for _, p := range restored {
+		rs.Attributes(p.Dest, p.Entry)
+	}
+	for _, d := range dirs {
+		if !keepDir[d.Dest] {
+			rs.Attributes(d.Dest, d.Entry)
+		}
+	}
+	res.Notes = rs.Notes()
 	return res, nil
 }
 
@@ -274,7 +350,7 @@ func writeLink(dest, target string, overwrite bool) (kept bool, err error) {
 
 // writeFile copies one file to p.Dest through a .part file. kept: the file was
 // already there and is left alone. verified: it was read back and matches.
-func writeFile(p Pick, f FileReader, o ExtractOptions, onWrite func(int64)) (kept, verified bool, err error) {
+func writeFile(p Pick, f FileReader, o ExtractOptions, rs *Restorer, onWrite func(int64)) (kept, verified bool, err error) {
 	if _, e := os.Lstat(p.Dest); e == nil && !o.Overwrite {
 		return true, false, nil
 	}
@@ -286,7 +362,13 @@ func writeFile(p Pick, f FileReader, o ExtractOptions, onWrite func(int64)) (kep
 		return false, false, err
 	}
 	h := sha256.New()
-	_, cerr := io.Copy(io.MultiWriter(tmp, h), &countingReader{r: io.NewSectionReader(f, 0, f.Size()), onRead: onWrite})
+	// Compression and sparseness of an NTFS file are put back on the new file
+	// before its content is written.
+	out, finish := rs.OpenOutput(tmp, p.Entry)
+	_, cerr := io.Copy(io.MultiWriter(out, h), &countingReader{r: io.NewSectionReader(f, 0, f.Size()), onRead: onWrite})
+	if e := finish(); cerr == nil {
+		cerr = e
+	}
 	if e := tmp.Close(); cerr == nil {
 		cerr = e
 	}
@@ -317,7 +399,12 @@ func writeFile(p Pick, f FileReader, o ExtractOptions, onWrite func(int64)) (kep
 		}
 		verified = true
 	}
+	// Streams and extended attributes first (writing a stream changes the
+	// modification time), then the times, then the attributes (a read-only
+	// file takes no more writes).
+	rs.Data(p.Vol.Vol, p.Dest, p.Entry)
 	applyMeta(p.Dest, p.Entry, o)
+	rs.Created(p.Dest, p.Entry)
 	return false, verified, nil
 }
 
