@@ -384,7 +384,7 @@ Sus copias nunca quedan atadas a este cliente. Dos añadidos acompañan a los ar
 - `.proxmox_backup_client_meta.json`, en la raíz de una instantánea de carpeta, registra la ruta original. El cliente oficial lo restaura como un archivo normal.
 - `proxmox-client-acls.json.gz.blob`, guardado con cada instantánea de carpeta, registra lo que el archivo de copia no puede contener en Windows (permisos NTFS, atributos, fechas de creación, flujos de datos alternativos y atributos extendidos) y, en Linux, los atributos extendidos y las ACL POSIX. El cliente oficial y la interfaz web de PBS lo omiten; la restauración de este cliente los vuelve a aplicar.
 
-En Linux, el cliente oficial guarda las ACL POSIX, los atributos extendidos y las capacidades de archivo dentro del propio archivo de copia. Este cliente todavía no escribe ni lee esas entradas, así que en Linux las ACL no pasan de un cliente a otro en ningún sentido. Hacerlo al modo oficial, como opción, figura en la [hoja de ruta](TODO.md).
+En Linux, el cliente oficial guarda las ACL POSIX, los atributos extendidos, las capacidades de archivo, los atributos de archivo, los enlaces duros y los archivos especiales dentro del propio archivo de copia. Desde la versión 2.1, este cliente los escribe y los lee del mismo modo, así que pasan de un cliente a otro en ambos sentidos.
 
 ## Copia en caliente de la máquina completa
 

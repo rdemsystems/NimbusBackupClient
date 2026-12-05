@@ -384,7 +384,7 @@ I tuoi backup non sono mai vincolati a questo client. Due aggiunte accompagnano 
 - `.proxmox_backup_client_meta.json`, nella radice di uno snapshot di cartella, registra il percorso originale. Il client ufficiale lo ripristina come un normale file.
 - `proxmox-client-acls.json.gz.blob`, salvato con ogni snapshot di cartella, registra ciò che l'archivio non può contenere su Windows (permessi NTFS, attributi, date di creazione, stream di dati alternativi e attributi estesi) e, su Linux, gli attributi estesi e le ACL POSIX. Il client ufficiale e l'interfaccia web di PBS lo ignorano; il ripristino di questo client li rimette al loro posto.
 
-Su Linux il client ufficiale conserva le ACL POSIX, gli attributi estesi e le capability dei file all'interno dell'archivio stesso. Questo client non scrive né legge ancora queste voci, quindi su Linux le ACL non passano da un client all'altro, in nessuna delle due direzioni. Farlo come il client ufficiale, come opzione, è nella [roadmap](TODO.md).
+Su Linux il client ufficiale conserva le ACL POSIX, gli attributi estesi, le capability dei file, gli attributi dei file, gli hard link e i file speciali all'interno dell'archivio stesso. Dalla versione 2.1 questo client li scrive e li legge allo stesso modo, quindi passano da un client all'altro in entrambe le direzioni.
 
 ## Backup a caldo dell'intera macchina
 

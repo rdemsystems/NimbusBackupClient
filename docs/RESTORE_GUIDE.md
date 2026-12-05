@@ -1,6 +1,6 @@
 # Restore scenarios
 
-Which restore to use, and where the steps are. Applies to version 2.0 (see the [changelog](../CHANGELOG.md)). The steps themselves are in the [GUI manual's Restore chapter](manual/GUI.md#9-restore) and in [BMR.md](manual/BMR.md); this page only points the way.
+Which restore to use, and where the steps are. Applies to version 2.1 (see the [changelog](../CHANGELOG.md)). The steps themselves are in the [GUI manual's Restore chapter](manual/GUI.md#9-restore) and in [BMR.md](manual/BMR.md); this page only points the way.
 
 | Scenario | Method | Steps |
 |---|---|---|
@@ -16,7 +16,9 @@ Which restore to use, and where the steps are. Applies to version 2.0 (see the [
 | Physical machine into a Proxmox VE VM | `vm` machine backup restored from Proxmox VE | [BMR.md, Proxmox VE](manual/BMR.md#6-restoring-a-vm-snapshot-onto-proxmox-ve) |
 | Very different hardware | Fresh OS install, then a GUI restore of the data (from a folder backup, or the files of a machine backup) | [BMR.md, different hardware](manual/BMR.md#7-restoring-onto-different-hardware-p2v-and-replacement-machines) |
 | Mount a disk image read-only (Linux, or from the ISO) | `pbs-nbd` on the ISO, or `salvanza-cli attach-nbd` on Linux, then mount read-only | [BMR.md, pbs-nbd](manual/BMR.md#5-the-manual-pbs-nbd-entry) |
-| Undelete or Roll back without the GUI (a script, a server) | `salvanza-svc -undelete` / `-rollback` | [GUI.md, from the command line](manual/GUI.md#undelete-and-roll-back-from-the-command-line) |
+| Undelete or Roll back without the GUI (a script, a server) | `salvanza-svc -undelete` / `-rollback`, or the text window (`salvanza-cli tui`) | [GUI.md, from the command line](manual/GUI.md#undelete-and-roll-back-from-the-command-line), [TUI.md](manual/TUI.md#undelete-and-roll-back) |
+| Restore files on a server, a Mac or a BSD with no app | `salvanza-cli restore` (a folder, a pattern, an archive or a disk image to a file), or the text window's Restore screen | [CLI.md, restore](manual/CLI.md#12-restore-and-the-listings), [TUI.md, Restore](manual/TUI.md#5-restore) |
+| A restore onto a computer where the same people have other user or group numbers (Unix, as root) | The owner options: `-owner`, `-map-uid`, `-map-gid`, or the Owners fields of the app and the text window | [CLI.md, Restoring as another owner](manual/CLI.md#restoring-as-another-owner) |
 | A folder snapshot without this client | The official `proxmox-backup-client restore` (Legacy, Data and Metadata snapshots verified) | [CLI.md, compatibility](manual/CLI.md#11-compatibility-with-the-official-proxmox-client) |
 
 ## Ransomware and corruption
@@ -33,9 +35,10 @@ From a folder backup:
 
 * File contents, verified against the snapshot if you tick **Verify after restore**.
 * Modification times of files and folders, and on Windows creation times (backups made by version 1.2 or later).
-* With **Restore permissions/ACLs**: on Windows owner, group, permissions (DACL) and the Hidden, System, Archive and ReadOnly attributes (run as administrator so any recorded owner can be set); on Linux POSIX ACLs, extended attributes, file capabilities, file attributes such as immutable (set last) and quota project ids, plus owner and mode when restoring as root.
-* With **Restore alternate data streams and extended attributes** (Windows, on by default): the data attached to files and folders, such as Zone.Identifier, up to 1 MB per stream, and NTFS extended attributes. Folder backups made by version 1.1 or earlier, or by a test build from before 14 October 2026, lack them.
-* Where a file has two names (a hard link), both come back as links to one file for Linux backups made by version 2.1 or later or by the official client; a name whose file is outside the selection is reported as failed. Other backups store each name as its own file. FIFOs, sockets and device nodes come back on Linux (device nodes only as root).
+* Each detail has its own choice (in the app and the text window, and as options of `salvanza-cli restore`): **Restore ACLs** (off to begin with in the app), extended attributes, permissions (on Windows the file attributes) and owners, each of them on its own, and modification times. On Windows ACLs are the owner, group and permissions (DACL), with the Hidden, System, Archive and ReadOnly attributes under file attributes (run as administrator so any recorded owner can be set); on Linux and the other Unix systems they are POSIX ACLs, with extended attributes, file capabilities, file attributes such as immutable (set last) and quota project ids, plus owner and mode when restoring as root.
+* **Restore alternate data streams and extended attributes** (Windows, on by default): the data attached to files and folders, such as Zone.Identifier, up to 1 MB per stream, and NTFS extended attributes. Folder backups made by version 1.1 or earlier, or by a test build from before 14 October 2026, lack them.
+* Where a file has two names (a hard link), both come back as links to one file for backups made on Linux, macOS, the BSDs or Solaris by version 2.1 or later or by the official client; a name whose file is outside the selection is reported as failed. Other backups store each name as its own file. FIFOs, sockets and device nodes come back on those systems (device nodes only as root).
+* A backup made on a Unix system and restored on Windows has its owners and modes written to `unix-permissions.salvanza.sh` in the destination folder, to run as root on a Unix copy of the folder.
 
 From a machine backup the files always go to another folder; the GUI manual lists what comes back ([section 9.6](manual/GUI.md#96-files-from-a-machine-backup)).
 

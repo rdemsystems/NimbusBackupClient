@@ -20,11 +20,12 @@ Project site: **[salvanza.org](https://salvanza.org/)** · Source code, releases
 
 It is a **suite of tools**:
 
-- **The Salvanza app**, `salvanza-gui` (originated by RDEM Systems as the Nimbus Backup GUI, reworked and extended by mjb-is): the app for Windows and Linux. Backup Sets that run on triggers (set times, computer events, the server coming into reach), folder and whole-disk backups with consistent snapshots (VSS on Windows, elastio-snap/dattobd on Linux), restore of files from folder and machine backups, Undelete and Roll back, several PBS servers, client-side encryption, and a background service, `salvanza-svc`, so Backup Sets run with nobody signed in.
+- **The Salvanza app**, `salvanza-gui` (originated by RDEM Systems as the Nimbus Backup GUI, reworked and extended by mjb-is): the app for Windows and Linux. Backup Sets that run on triggers (set times, computer events, the server coming into reach), folder and whole-disk backups with consistent snapshots (VSS on Windows, elastio-snap/dattobd on Linux), restore of files from folder and machine backups with every restore option, Undelete and Roll back, several PBS servers and the management of the backups on them, client-side encryption with master keys, and a background service, `salvanza-svc`, so Backup Sets run with nobody signed in.
 - **`salvanza-cli`**, one command line tool with a subcommand for each job:
   - **`salvanza-cli backup-folder`**: folder (pxar) backups with deduplication and change detection.
   - **`salvanza-cli backup-disk`**: live whole-disk backups (fidx) of Windows and Linux machines. The image is bootable after a restore.
   - **`salvanza-cli attach-nbd`**: attaches a disk backup as an NBD block device (Linux).
+  - **`salvanza-cli restore`** and the official client's listing, snapshot, group, prune, namespace, task and key commands, so servers and computers without the app can restore and manage backups from the command line.
 - **A bare-metal restore ISO** (Salvanza-BMR) built on Clonezilla Live, with a guided restore from power-on to reboot, and a wizard that backs up a whole computer that cannot run the client.
 - **Restores onto a smaller disk** when the data fits: the restore ISO shrinks a partition on the way, keeps the disk and partition IDs, and never writes to the backup ([how](docs/manual/BMR.md#8-restoring-onto-a-smaller-disk)).
 
@@ -44,7 +45,7 @@ The official `proxmox-backup-client` is a command-line tool for Linux. This clie
 
 The big additions:
 
-- **A text-mode window: `salvanza-cli tui`.** The app in a terminal, for servers, SSH sessions and computers without a desktop, the Linux text console included. Backup Sets for folders and whole disks (run, pause, stop, edit, add), Restore (encrypted backups too), Undelete and Roll back, PBS servers and encryption keys, network shares, preferences, history, the Message Log and log files. See the [text-mode window manual](docs/manual/TUI.md).
+- **A text-mode window: `salvanza-cli tui`.** The app in a terminal, for servers, SSH sessions and computers without a desktop, the Linux text console included. Backup Sets for folders and whole disks (run, pause, stop, edit, add), Restore with every restore option (encrypted backups too), Undelete and Roll back, PBS servers, encryption keys and master keys, managing the backups on a server, network shares, preferences, history, the Message Log and log files. See the [text-mode window manual](docs/manual/TUI.md).
 - **Bare-metal restore onto a smaller disk.** A machine backup used to need a disk at least as large as the one backed up. The restore ISO now checks whether the data fits, shows the plan, shrinks a partition on the way, keeps the disk and partition IDs, and never writes to the backup. Windows and Linux, MBR and GPT, UEFI and BIOS. The restore wizard is plainer too, and every release has its own ISO. See [Restoring onto a smaller disk](docs/manual/BMR.md#8-restoring-onto-a-smaller-disk).
 - **Back up a whole computer from the recovery ISO.** For a computer that cannot run Salvanza (Windows XP, an old Linux) or will not start: the ISO's second menu entry backs its disks up as an ordinary machine backup that the restore wizard lists. Both wizards can keep the server details on a USB stick, protected by a password. See [Backing up a whole computer from the ISO](docs/manual/BMR.md#10-backing-up-a-whole-computer-from-the-iso).
 - **Optional builds for older computers.** Separate installers for Windows 7, 8 and 8.1 (`windows7-x64`) and for 32-bit Windows 7 to 10 (`windows7-x86`), built from the same code with go-legacy-win7, a community build of Go that puts Windows 7 support back; best effort, with no warranty. And a 32-bit recovery ISO (`Salvanza-BMR-<version>-x86.iso`) for computers whose processor cannot run 64-bit programs, with both wizards: tested with Windows XP on a 32-bit-only processor. They are not in a release; see [Optional builds](#optional-builds-for-older-computers) below.
@@ -57,6 +58,12 @@ The big additions:
 
 - **Encrypted backups are compressed**, as proxmox-backup-client compresses them, so they take less room on the datastore and less time to send. Each server with a key has a **Compress encrypted backups** switch: off, backups stay readable by version 2.0 and its restore ISOs. Every backup now records the version that made it, so an older version that meets a newer form says which version it needs instead of failing part way. Compression can also be turned off altogether (the level None), for data that does not compress. See [Encryption tab](docs/manual/GUI.md#encryption-tab).
 - **Exclusions work as the official client's `.pxarexclude` does.** The patterns are read in order and the last one that matches decides. A pattern starting with `!` brings back what the ones before it left out, so `*`, `!**/`, `!*.pst` backs up every folder and only the `.pst` files in them. `**` crosses any number of folders (`**/cache`), and a pattern ending in `/` matches folders only. A list without `!` leaves out exactly what it did before. See [Exclusions](docs/manual/GUI.md#exclusions).
+- **A Linux folder backup walks what the official client walks.** It stays on the file system of the folder backed up (`-all-file-systems` and `-include-dev` change that), never enters `/proc`, `/sys` and the other virtual file systems, follows `.pxarexclude` files, and can leave out `lost+found` and files marked no dump. `-exclude-style official` reads the patterns by the official client's rules, and `-dry-run` shows what a backup would do without a server. The app's Exclusions tab and the text window's set editor have every one of these choices and a dry run; Linux sets saved before 2.1 keep backing up every file system. See [What a Linux backup walks](docs/manual/CLI.md#what-a-linux-backup-walks).
+- **Backups carry what the official client keeps, both ways.** On Linux, macOS, FreeBSD, NetBSD, Solaris and illumos the archive holds extended attributes, ACLs, hard links, FIFOs, sockets and device nodes, and on Linux also file capabilities, file attributes and quota project ids, in the same records as `proxmox-backup-client`, so each client restores the other's backups with them. Windows symbolic links and junctions are backed up and restored too. See [Permissions, attributes and dates](docs/manual/CLI.md#permissions-attributes-and-dates).
+- **Every restore option in the app and the text window.** Access control lists, extended attributes, permissions, owners and times each on its own, what may replace an existing file, ticking files by pattern, restoring in place, and a verify pass, the same choices as `salvanza-cli restore`. A root restore on Unix can give every file one owner or map user and group numbers to others (`-owner`, `-map-uid`, `-map-gid`, and the Owners fields in the app and the text window). A Unix backup restored on Windows writes its owners and modes to `unix-permissions.salvanza.sh`. See [Choose where and how](docs/manual/GUI.md#94-choose-where-and-how).
+- **Manage a server from the app and the text window.** The app's **Manage** page and the text window's screen 0 do what the command line's `snapshot`, `group`, `prune`, `garbage-collect`, `namespace` and `task` commands do: notes and protection, removing snapshots and groups, prune with a preview, namespaces, the datastore's use, garbage collection and the server's tasks. See [Manage a server](docs/manual/GUI.md#18-manage-a-server).
+- **Master keys, sign-only backups and new passphrases in the app and the text window.** Make a master key so a lost encryption key can be recovered from any snapshot, store backups unencrypted but signed, and give a key a new passphrase. See [Encryption tab](docs/manual/GUI.md#encryption-tab).
+- **The bare-metal restore ISO download matches the app.** **Tools > Download Bare Metal Restore ISO** opens the release page of the installed version, whose ISO restores everything that version writes.
 
 Also: the release files are named `<name>-<version>-<system>-<processor>` (for example `Salvanza-2.1.0-windows-x64.msi`; the CHANGELOG lists the old and new names), run logs are kept one file a week instead of one file per run, Test connection says what the account may do on the datastore, a restore puts back the permissions of the folder it creates and leaves those of folders already there alone, and about 28 fixes. See the [CHANGELOG](CHANGELOG.md).
 
@@ -106,15 +113,15 @@ Salvanza is the new name of Proxmox Backup Client, and the upgrade is automatic.
 | **Files back from machine backups** | A laptop's 127 GB C: drive with 430,000 files lists in 4 to 15 seconds. Nothing is mounted or downloaded first. |
 | **Bare-metal restore** | Boot the ISO (USB stick, CD or network), enter the PBS details, pick the backup: a 32 GB Windows machine was back at its login screen 8 minutes after power-on. |
 | **Undelete** | After 39 GB were deleted from a 761,000-file share, an Undelete search over the last 7 days of backups found exactly those files in about a minute, and put them back. |
-| **Restore fidelity** | NTFS permissions, attributes, alternate data streams, extended attributes, creation and folder times on Windows; modes, owners, ACLs, extended attributes and symlinks on Linux. |
+| **Restore fidelity** | NTFS permissions, attributes, alternate data streams, extended attributes, creation and folder times on Windows; modes, owners, ACLs, extended attributes, file capabilities, hard links, special files and symlinks on Linux, macOS and the BSDs and Solaris as far as each system has them. |
 
 ## 📖 User manuals
 
 | Manual | Covers |
 |---|---|
-| **[GUI manual](docs/manual/GUI.md)** | Install, PBS servers, Backup Sets and schedules, incremental backups, progress, restore, Undelete, Roll back, Reports, logs, Preferences, the background service, troubleshooting |
+| **[GUI manual](docs/manual/GUI.md)** | Install, PBS servers and encryption keys, Backup Sets and schedules, incremental backups, progress, restore, Undelete, Roll back, managing a server, Reports, logs, Preferences, the background service, troubleshooting |
 | **[Text-mode window manual](docs/manual/TUI.md)** | `salvanza-cli tui`: the app in a terminal, for servers and SSH sessions: every screen and key |
-| **[Command line manual](docs/manual/CLI.md)** | `salvanza-cli backup-folder`, `backup-disk`, `attach-nbd`: every flag, config files, exit codes, scheduling |
+| **[Command line manual](docs/manual/CLI.md)** | `salvanza-cli backup-folder`, `backup-disk`, `attach-nbd`, `restore`, the listing and management commands and `key`: every flag, config files, exit codes, scheduling |
 | **[Bare-metal restore manual](docs/manual/BMR.md)** | The restore ISO, step by step; smaller disks; `vm` backups onto Proxmox VE; physical to virtual; different hardware; backing up a whole computer from the ISO; the 32-bit ISO |
 | [Restore scenarios](docs/RESTORE_GUIDE.md) | Which restore to use when |
 | [Manuals index](docs/manual/README.md) | An overview of the manuals |
@@ -220,7 +227,8 @@ Run elevated (admin); exit code `0` = success, `3010` = success + reboot require
 The main features are listed under [New in 2.1](#-new-in-21) and [New in 2.0](#-new-in-20). Also:
 - 19 interface languages: French, English, Italian, German, Polish, Spanish, Bulgarian, Czech, Greek, Hungarian, Latvian, Lithuanian, Dutch, Portuguese, Romanian, Slovak, Turkish, Ukrainian and Chinese
 - **One-off backups** of folders or whole disks, and machine backups stored as `host` or as a Proxmox VE `vm` backup, with a **forensic copy** option that reads free space too
-- **Restore** with file search (wildcards, regular expressions, full paths), selective restore, NTFS/POSIX ACLs, alternate data streams, Windows creation times and an optional verify pass
+- **Restore** with file search (wildcards, regular expressions, full paths), selective restore and ticking by pattern, NTFS/POSIX ACLs, extended attributes, permissions, owners (also mapped to other user and group numbers, as root on Unix) and times each on its own, what may replace an existing file, alternate data streams, Windows creation times and an optional verify pass
+- **Manage** the backups on a server: notes, protection, removing snapshots and groups, prune with a preview, namespaces, garbage collection and server tasks
 - **Pause, Resume and Stop** a running backup, also from the tray on Windows and for runs the background service makes
 - Live progress card (forecast finish, files done, upload speed, data transferred, compression ratio), **Reports**, a **Message Log** and **View Full Logs**
 - Email notifications, actions before and after the backup, Backup Set cloning, settings export and import
@@ -232,19 +240,21 @@ The main features are listed under [New in 2.1](#-new-in-21) and [New in 2.0](#-
 - `salvanza-cli backup-folder`: folder (pxar) backups with deduplication and `-change-detection-mode legacy|data|metadata`
 - `salvanza-cli backup-disk`: live whole-disk backups of Windows (VSS) and Linux (elastio-snap/dattobd) machines (fidx, incremental, free space skipped unless `-readfreespace`, `-type vm` for a Proxmox VE backup, `-skippartition <disk>:<number>` to leave a partition out)
 - `salvanza-cli attach-nbd`: NBD server for restoring disk backups (Linux)
+- `salvanza-cli restore`, `list`, `snapshot`, `catalog dump`, `group`, `prune`, `garbage-collect`, `change-owner`, `namespace`, `status`, `task` and `key`: the official client's commands, with its names and arguments, plus `-owner`, `-map-uid` and `-map-gid` on restore
 - `salvanza-cli tui`: the text-mode window, the app in a terminal ([below](#text-mode-window-salvanza-cli-tui))
 - `salvanza-cli version` prints the version, `salvanza-cli help` lists the subcommands, and `salvanza-cli <command> -help` lists a subcommand's options
 - The service program, `salvanza-svc` (`salvanza-svc.exe` on Windows; on Linux also the app, `salvanza-gui`): `-list-sets`, `-undelete` and `-rollback` for Backup Sets defined in the GUI
 
-The three subcommands accept `-keyfile` and `-keyfile-passphrase` for encrypted snapshots. The tools' earlier names, `proxmoxbackup-directory`, `proxmoxbackup-machine` and `proxmoxbackup-nbd` (and `pbsdirectorybackup`, `pbsmachinebackup`, `pbsnbd`), still run the same subcommands with the same flags, so existing scripts keep working. Full reference: [command line manual](docs/manual/CLI.md).
+`backup-folder`, `backup-disk` and `attach-nbd` accept `-keyfile` and `-keyfile-passphrase` for encrypted snapshots. The tools' earlier names, `proxmoxbackup-directory`, `proxmoxbackup-machine` and `proxmoxbackup-nbd` (and `pbsdirectorybackup`, `pbsmachinebackup`, `pbsnbd`), still run the same subcommands with the same flags, so existing scripts keep working. Full reference: [command line manual](docs/manual/CLI.md).
 
 ### Text-mode window: `salvanza-cli tui`
 
 The app in a terminal, for servers, SSH sessions and computers without a desktop: run `salvanza-cli tui` (add `-demo` to look around with invented data and no service). It works through the background service, as the app does, so it needs administrator rights (root on Linux).
 
 - **Backup Sets** for folders and for whole disks (a disk picker that can leave partitions out), one-off backups, and run, pause, stop, enable and edit
-- **Restore**, also of encrypted backups, **Undelete** and **Roll back** with Undo
-- **Servers** (test, pin the certificate fingerprint; the test says what the account may do on the datastore) and **encryption keys**, network share logins, preferences, and settings export and import
+- **Restore**, also of encrypted backups, with every restore option (each detail on its own, what may replace what is there, ticking by pattern, in place, owners and verify), **Undelete** and **Roll back** with Undo
+- **Servers** (test, pin the certificate fingerprint; the test says what the account may do on the datastore) and **encryption keys** (key tools: master key, sign-only backups, new passphrase), network share logins, preferences, and settings export and import
+- **Manage** (screen 0): the backups on a server, with notes, protection, removal, prune, namespaces, garbage collection and tasks
 - History, the Message Log, reports and log files
 - Ctrl+Q, Ctrl+G and Ctrl+S work everywhere, as in nano, and the arrow keys move between screens. It adapts to 8, 16, 256 and true colour terminals, the Linux text console included
 
@@ -401,7 +411,9 @@ Snapshots can be encrypted before they leave the machine, using a Proxmox Backup
 
 **GUI:** open **Preferences > Account Information**, edit a server and use its **Encryption** tab. **Import...** a key you already have (a copy of the key file, or a paper key read with the camera, from a scan or photo, or typed in) or **Generate...** a new one. The tab shows the key fingerprint. **Save a copy...** and **Print a paper key...** (with a QR code) keep a copy away from the computer. Reports show whether each backup was encrypted. **Without the key file a snapshot cannot be restored: keep a copy somewhere safe, away from this machine.**
 
-**Passphrase-protected keys (scrypt or PBKDF2):** **Ask me** keeps the passphrase in memory for one app session; **Remember on this computer** stores it like the PBS token, and is the choice for schedules and the background service.
+**Passphrase-protected keys (scrypt or PBKDF2):** **Ask me** keeps the passphrase in memory for one app session; **Remember on this computer** stores it like the PBS token, and is the choice for schedules and the background service. **Change the passphrase...** gives such a key a new one without changing the key.
+
+**Master key and sign-only:** with a master public key, each backup also stores a copy of the encryption key locked with it, so a lost key can be recovered from any snapshot with the master key's private half (**Create master key...**, **Use a master public key file...** and **Recover a lost key with the master key...** on the Encryption tab, `salvanza-cli key` on the command line). **Only sign the backups** stores the data unencrypted and signs each snapshot with the key (`-crypt-mode sign-only`). The text-mode window has the same in its **Key tools**.
 
 **CLI:**
 ```shell
@@ -411,7 +423,7 @@ salvanza-cli backup-folder -baseurl ... -backupdir "C:\data" -datastore store -k
 
 **Bare-metal restore:** the restore ISO asks for the key (none, a key file on a USB stick, or a typed path) and for the passphrase of a protected key. The key is never written to the ISO.
 
-Restoring an encrypted snapshot needs the same key file; there is no recovery if it is lost.
+Restoring an encrypted snapshot needs the same key file; there is no recovery if it is lost, unless the backups were given a master key.
 
 ## Faster folder backups: change detection
 
@@ -447,9 +459,9 @@ Verified with `proxmox-backup-client` 3.4.9 and PBS 4.2:
 Your backups are never tied to this client. Two extras ride alongside the standard archives, and the official client restores the files as normal without them:
 
 - `.proxmox_backup_client_meta.json`, at the root of a folder snapshot, records the original path. The official client restores it as an ordinary file.
-- `proxmox-client-acls.json.gz.blob`, stored with each folder snapshot, records what the archive has no place for on Windows (NTFS permissions, attributes, creation times, alternate data streams and extended attributes) and, on Linux, the extended attributes and POSIX ACLs. The official client and the PBS web page leave it out; this client's Restore puts them back.
+- `proxmox-client-acls.json.gz.blob`, stored with each folder snapshot, records what the archive has no place for on Windows (NTFS permissions, attributes, creation times, alternate data streams and extended attributes), the Linux SELinux label, macOS ACLs, flags and birth times, and the details of the BSDs and Solaris the archive cannot hold. The official client and the PBS web page leave it out; this client's Restore puts them back.
 
-On Linux the official client keeps POSIX ACLs, extended attributes and file capabilities inside the archive itself. This client does not write or read those entries yet, so on Linux ACLs do not carry between the two clients in either direction. Doing it the official way, as an option, is on the [roadmap](TODO.md).
+On Linux the official client keeps POSIX ACLs, extended attributes, file capabilities, file attributes, quota project ids, hard links, FIFOs, sockets and device nodes inside the archive itself. From version 2.1 this client writes and reads them the same way, so they carry between the two clients in both directions (tested with `proxmox-backup-client` 4.2.8). The extended attributes and POSIX ACLs of macOS, FreeBSD, NetBSD, Solaris and illumos are in the archive too. See [Supported systems](docs/COMPATIBILITY.md).
 
 ## Full machine live backup
 
@@ -518,9 +530,18 @@ salvanza-cli backup-folder
   -backup-id string          Backup ID (default: the hostname)
   -backupdir string          Source directory, must not be a symlink; repeat for several
   -change-detection-mode     legacy (default), data or metadata
+  -exclude string            Leave out files and folders matching the pattern; repeat for several
+  -exclude-style string      default, or official to read -exclude as proxmox-backup-client does
+  -all-file-systems, -include-dev string
+                             Linux: also back up file systems mounted inside the folder
+  -skip-lost-and-found, -skip-nodump
+                             Leave out lost+found; Linux: leave out files marked no dump
+  -dry-run                   Say what would be backed up, without connecting
   -novss                     Do not snapshot the source (VSS on Windows, elastio-snap/dattobd on Linux)
   -keyfile string            PBS encryption key file
   -keyfile-passphrase string Passphrase for a protected key (asked for when omitted)
+  -crypt-mode string         encrypt (default with a key), sign-only or none
+  -master-pubkey-file string RSA master public key: also store the key in each snapshot, locked with it
   -no-mtime                  Record 1970-01-01 as every file and folder time (see below)
   -backupstream string       Back up standard input as <name>.didx instead of a directory
   -pxarout string            Also write the archive to a local file (debugging)

@@ -72,6 +72,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Tools > Download Bare Metal Restore ISO opens the release of the app's own version.** It opened the latest release; it now opens the release of the installed version, whose ISO restores everything that version writes (an encrypted backup compressed by 2.1 needs a 2.1 ISO). A test build still opens the latest release. See [BMR manual, section 3](docs/manual/BMR.md#3-get-the-iso-and-make-the-boot-media).
+
 - **The app draws its own icons instead of emoji.** Results, buttons and banners used emoji (ticks, crosses, warning signs, hourglasses, padlocks), which each system draws in its own style and Windows 7, without a font update, as empty boxes. They are now small line icons in the colour of the text around them: a tick, cross, warning or information sign where something finished, failed or needs a look, play, pause and stop on their buttons, arrows on Back and Next, the padlock on a protected snapshot, the key on encryption keys and the star on the default server. Purely decorative ones are gone. The tray menu is in plain words. The warning sign in the text of some messages is no longer part of the translations; the message's own icon says it.
 - **Dark makes the whole app dark.** The Dark theme in Preferences > Theme used to change only the accent colour, on light pages. It now darkens the pages, lists, cards, dialogs and the fields you type in, keeps the green, amber and red of results readable, and gives the buttons a mid grey that shows on a dark page. Printing (a paper key) stays light. The other themes are as they were.
 

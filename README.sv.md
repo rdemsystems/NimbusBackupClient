@@ -387,7 +387,7 @@ Dina säkerhetskopior är aldrig bundna till den här klienten. Två tillägg f�
 - `.proxmox_backup_client_meta.json` i roten av en mappögonblicksbild registrerar den ursprungliga sökvägen. Den officiella klienten återställer den som en vanlig fil.
 - `proxmox-client-acls.json.gz.blob`, som sparas med varje mappögonblicksbild, registrerar det som arkivet inte har plats för i Windows (NTFS-behörigheter, attribut, skapandetider, alternativa dataströmmar och utökade attribut) och, i Linux, de utökade attributen och POSIX-ACL:erna. Den officiella klienten och PBS webbgränssnitt hoppar över den; den här klientens återställning lägger tillbaka dem.
 
-I Linux sparar den officiella klienten POSIX-ACL:er, utökade attribut och filkapabiliteter i själva arkivet. Den här klienten skriver och läser ännu inte de posterna, så i Linux följer ACL:er inte med mellan de två klienterna åt något håll. Att göra det på det officiella sättet, som ett val, finns i [färdplanen](TODO.md).
+I Linux sparar den officiella klienten POSIX-ACL:er, utökade attribut, filkapabiliteter, filattribut, hårda länkar och specialfiler i själva arkivet. Från version 2.1 skriver och läser den här klienten dem på samma sätt, så de följer med mellan de två klienterna åt båda hållen.
 
 ## Säkerhetskopiering av hela datorn under drift
 

@@ -37,7 +37,7 @@ A bare-metal restore needs a **machine** backup: a Backup Set or one-off backup 
 
 * Make a machine backup of the system disk on a schedule, and keep folder backups of your data as well.
 * Write down the PBS URL, a PBS **user name and password** that can read the datastore, the datastore name and any namespace. The restore ISO logs in with a user and password; it does not take API tokens. Make a dedicated PBS user (for example `restore@pbs`) with the **DatastoreReader** role on the datastore if you do not want to use an administrator account.
-* If your backups are encrypted, keep a copy of the key file (and its passphrase) on a USB stick, away from the machine.
+* If your backups are encrypted, keep a copy of the key file (and its passphrase) on a USB stick, away from the machine. If you gave the backups a master key, a lost key can be recovered from any snapshot with the master key's private half, on another computer, before you start the ISO ([GUI.md, Encryption tab](GUI.md#encryption-tab), [CLI.md, section 14](CLI.md#14-keys-and-the-master-key)).
 * Keep a spare USB stick with some free space, formatted as exFAT, NTFS or ext4. A restore onto a smaller disk may need it as scratch space ([section 8.4](#84-scratch-space)).
 * Make the boot media now and test it once on a spare machine or VM.
 * Note your machine's boot menu key (often F12, F11, F8, Esc or Del).

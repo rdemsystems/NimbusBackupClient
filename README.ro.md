@@ -387,7 +387,7 @@ Backup-urile dvs. nu sunt niciodată legate de acest client. Două elemente supl
 - `.proxmox_backup_client_meta.json`, la rădăcina unui instantaneu de folder, înregistrează calea originală. Clientul oficial îl restaurează ca pe un fișier obișnuit.
 - `proxmox-client-acls.json.gz.blob`, salvat cu fiecare instantaneu de folder, înregistrează ce nu încape în arhivă pe Windows (permisiuni NTFS, atribute, ore de creare, fluxuri de date alternative și atribute extinse) și, pe Linux, atributele extinse și ACL-urile POSIX. Clientul oficial și interfața web PBS îl ignoră; restaurarea acestui client le pune la loc.
 
-Pe Linux, clientul oficial păstrează ACL-urile POSIX, atributele extinse și capabilitățile fișierelor în arhiva însăși. Acest client nu scrie și nu citește încă aceste intrări, așa că pe Linux ACL-urile nu trec de la un client la altul în niciun sens. Realizarea acestui lucru în modul oficial, ca opțiune, este în [planul de dezvoltare](TODO.md).
+Pe Linux, clientul oficial păstrează ACL-urile POSIX, atributele extinse, capabilitățile fișierelor, atributele fișierelor, legăturile fizice și fișierele speciale în arhiva însăși. Începând cu versiunea 2.1, acest client le scrie și le citește în același mod, așa că trec de la un client la altul în ambele sensuri.
 
 ## Backup live al întregii mașini
 

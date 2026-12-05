@@ -386,7 +386,7 @@ salvanza-cli backup-folder -baseurl ... -backupdir "C:\data" -datastore store -k
 - 文件夹快照根目录下的 `.proxmox_backup_client_meta.json` 记录原始路径，官方客户端会把它当作普通文件恢复。
 - 每个文件夹快照中保存的 `proxmox-client-acls.json.gz.blob` 记录归档无法容纳的信息：Windows 上是 NTFS 权限、属性、创建时间、备用数据流和扩展属性；Linux 上是扩展属性和 POSIX ACL。官方客户端和 PBS 网页界面会忽略它；本客户端的恢复会把这些信息还原。
 
-在 Linux 上，官方客户端把 POSIX ACL、扩展属性和文件 capabilities 保存在归档本身中。本客户端目前还不写入也不读取这些条目，因此在 Linux 上，ACL 在两个客户端之间的任何方向都不会保留。以官方的方式实现这一点（作为可选项）已列入[路线图](TODO.md)。
+在 Linux 上，官方客户端把 POSIX ACL、扩展属性、文件 capabilities、文件属性、硬链接和特殊文件保存在归档本身中。从 2.1 版起，本客户端以同样的方式写入和读取这些内容，因此它们可以在两个客户端之间双向保留。
 
 ## 整机在线备份
 

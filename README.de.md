@@ -384,7 +384,7 @@ Ihre Sicherungen sind nie an diesen Client gebunden. Zwei Extras liegen neben de
 - `.proxmox_backup_client_meta.json` im Stammverzeichnis eines Ordner-Snapshots hält den ursprünglichen Pfad fest. Der offizielle Client stellt sie als gewöhnliche Datei wieder her.
 - `proxmox-client-acls.json.gz.blob`, mit jedem Ordner-Snapshot gespeichert, hält fest, wofür das Archiv unter Windows keinen Platz hat (NTFS-Berechtigungen, Attribute, Erstellungszeiten, alternative Datenströme und erweiterte Attribute), und unter Linux die erweiterten Attribute und POSIX-ACLs. Der offizielle Client und die PBS-Weboberfläche lassen sie aus; die Wiederherstellung dieses Clients setzt sie wieder.
 
-Unter Linux speichert der offizielle Client POSIX-ACLs, erweiterte Attribute und Datei-Capabilities im Archiv selbst. Dieser Client schreibt und liest diese Einträge noch nicht, daher gehen ACLs unter Linux in keiner Richtung von einem Client zum anderen über. Es auf die offizielle Weise zu tun, als Option, steht auf der [Roadmap](TODO.md).
+Unter Linux speichert der offizielle Client POSIX-ACLs, erweiterte Attribute, Datei-Capabilities, Dateiattribute, Hardlinks und Spezialdateien im Archiv selbst. Ab Version 2.1 schreibt und liest dieser Client sie auf dieselbe Weise, sodass sie in beiden Richtungen von einem Client zum anderen übergehen.
 
 ## Live-Sicherung der ganzen Maschine
 
