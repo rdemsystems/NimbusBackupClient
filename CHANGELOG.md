@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Windows Defender and speed.** The app manual's troubleshooting section now explains that Defender's real-time protection scans every file a backup or restore reads or writes, with measured figures, and how to leave the Salvanza programs out of it (a process exclusion, which also covers files read through a snapshot) for those who want the best speed and accept that trade.
+
 - **Backups on a timetable on macOS, the BSDs and Solaris.** The command line manual now shows how: a launchd job on macOS (tested on macOS 15, Intel: it ran on time as root and backed up a user's Documents folder) and a root cron line on FreeBSD, OpenBSD, NetBSD and Solaris. The manuals and the supported systems page now say plainly that these systems have the command line only, with no app or background service, and the command line manual lists every system that has a download, not only Windows and Linux.
 
 - **A Compact size for the app.** A small **A** and a large **A** beside the language picker choose between **Normal**, the app as it has always looked and where everyone starts, and **Compact**: smaller text and less space around buttons, fields, cards and steps, closer to other desktop programs and handy on a small screen. Each user's choice is kept for them (`ui-size.json` beside their theme) and used from the first moment of the next start.

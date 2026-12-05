@@ -1344,4 +1344,14 @@ On Linux the official client keeps POSIX ACLs, extended attributes and file capa
 
 **A restore says "the archive ends early, so this backup is incomplete or damaged".** The backup stopped part way when it was made, so the files after that point were never stored. The files before it are restored. A known cause: the Linux client of version 1.1.3 followed a symbolic link to a folder as if it were a file, and the backup ended there without an error; the official client cannot restore such a backup either. Back that folder up again with a current version. Later versions store such a link as a link.
 
-**A restore of many small files is slow (Windows).** Restoring many small files takes longer than a few large ones of the same total size. Most of the time per file goes on Windows Defender (or another virus scanner) checking each new file, and then on putting back its permissions; writing several files at once was measured and gave no gain. Restoring without **Restore permissions/ACLs**, when you do not need them, saves part of it.
+**A restore of many small files is slow (Windows).** Restoring many small files takes longer than a few large ones of the same total size. Most of the time per file goes on Windows Defender (or another virus scanner) checking each new file, and then on putting back its permissions; writing several files at once was measured and gave no gain. Restoring without **Restore permissions/ACLs**, when you do not need them, saves part of it. See also the next entry.
+
+**Backups and restores are slow with Windows Defender on (Windows).** Defender's real-time protection scans every file Salvanza opens or writes, so a folder with many files can take much longer. Measured: restoring many small files was about 3.5 times slower with Defender on, and a 762,000-file backup went from about 34 to about 25 minutes with Salvanza left out of the scanning. Large files and machine (disk image) backups are affected much less. If you want the best speed and accept that what Salvanza reads and writes is not scanned as it happens, add an exclusion for the Salvanza programs, in an administrator PowerShell:
+
+```powershell
+Add-MpPreference -ExclusionProcess "C:\Program Files\Salvanza\salvanza-svc.exe"
+Add-MpPreference -ExclusionProcess "C:\Program Files\Salvanza\salvanza-gui.exe"
+Add-MpPreference -ExclusionProcess "C:\Program Files\Salvanza\salvanza-cli.exe"
+```
+
+or in Windows Security under Virus & threat protection > Manage settings > Exclusions > Add an exclusion > Process. Exclude the programs rather than the folders you back up: a backup with a snapshot reads the files through the Volume Shadow Copy, which a folder exclusion does not cover. Defender still checks the files in its scheduled scans and when other programs open them. Undo it with `Remove-MpPreference -ExclusionProcess` and the same path. Another virus scanner usually has a similar setting.
