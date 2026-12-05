@@ -941,6 +941,8 @@ Anything waiting for its turn is listed under the card, each backup with a **Sto
 
 ## 9. Restore
 
+For scripts, or a computer without the app, `salvanza-cli restore` restores a folder archive with the same code ([CLI.md, section 12](CLI.md#12-restore-and-the-listings)), and `salvanza-cli snapshot` sets the notes and protection this page shows ([section 13](CLI.md#13-managing-snapshots-groups-and-namespaces)).
+
 Open the **Restore** page. It is a wizard of five steps, shown as chevrons across the top: **1 Source**, **2 Snapshot**, **3 Files**, **4 Destination** and **5 Options and restore**. Each step asks for one thing:
 
 * **Next** (for example **Next: list snapshots →**) goes on, and **← Back** goes back. Next is greyed, with what is missing as its tooltip, until the step is filled in.

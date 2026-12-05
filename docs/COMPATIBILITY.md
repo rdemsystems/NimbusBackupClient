@@ -81,6 +81,18 @@ What Salvanza records beside the archive (Windows permissions and attributes,
 Linux extended attributes and ACLs) is only applied by Salvanza; see the
 [command line manual](manual/CLI.md).
 
+From version 2.1 `salvanza-cli` also has the official client's restore,
+listing, snapshot management, namespace, task and key commands, with its names
+and arguments ([sections 12 to 14](manual/CLI.md#12-restore-and-the-listings)),
+on every system the command line runs on. Tested both ways with
+proxmox-backup-client 4.2.10 on Linux: each restores the other's snapshots
+(unified and split archives, encrypted and sign-only), and keys, master keys,
+recovered keys, notes and protection made by one are used by the other; the
+restore was also checked on Windows Server 2022. The official client's
+`mount`, `map`, `catalog shell`, `benchmark` and `key paperkey` are not in
+`salvanza-cli` (the app browses snapshots, `attach-nbd` attaches images and the
+app prints paper keys).
+
 ## The restore ISO
 
 The bare-metal restore ISO (built on Clonezilla Live) restores Windows and Linux
