@@ -3,6 +3,7 @@
 package pbscommon
 
 import (
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -156,6 +157,30 @@ func exportEFSRaw(path string, w io.Writer) error {
 		return syscall.Errno(r)
 	}
 	return nil
+}
+
+// efsRawSum returns the size and SHA-256 of the raw export of the encrypted
+// file at path, which is what a backup stores and a restore compares with. It
+// never decrypts, so it needs no certificate; it fails when this account may
+// not open the file for export.
+func efsRawSum(path string) (int64, []byte, error) {
+	h := sha256.New()
+	cw := &countWriter{w: h}
+	if err := exportEFSRaw(OSPath(path), cw); err != nil {
+		return 0, nil, err
+	}
+	return cw.n, h.Sum(nil), nil
+}
+
+type countWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (c *countWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n += int64(n)
+	return n, err
 }
 
 // importEFSRaw creates the file at path, which must not exist, from a raw

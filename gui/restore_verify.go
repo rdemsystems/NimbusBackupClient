@@ -6,3 +6,7 @@ import "pbscommon"
 // with what the snapshot delivered (pbscommon.VerifyRestoredFiles, shared
 // with the text window).
 var verifyRestoredFiles = pbscommon.VerifyRestoredFiles
+
+// verifyRestored is the same with the encrypted files counted apart
+// (pbscommon.VerifyRestored).
+var verifyRestored = pbscommon.VerifyRestored

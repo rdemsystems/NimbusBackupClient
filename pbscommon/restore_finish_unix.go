@@ -15,7 +15,7 @@ func DefaultModes(files []PXARExtractedFile) {
 	mask := syscall.Umask(0)
 	syscall.Umask(mask)
 	for _, f := range files {
-		if f.Skipped || f.ArchivePath == "" || f.Mode&os.ModeSymlink != 0 {
+		if f.Skipped || f.TimesOnly || f.ArchivePath == "" || f.Mode&os.ModeSymlink != 0 {
 			continue
 		}
 		mode := os.FileMode(0o666)

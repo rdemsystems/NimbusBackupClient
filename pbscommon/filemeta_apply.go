@@ -104,7 +104,7 @@ func FileMetaItems(meta *BackupFileMeta, files []PXARExtractedFile) []FileMetaIt
 	}
 	var top, rest []FileMetaItem
 	for _, f := range files {
-		if f.Skipped || f.ArchivePath == "" || (f.IsDir && f.Existed && f.KeepOwnTime) {
+		if f.Skipped || f.ArchivePath == "" || f.TimesOnly || (f.IsDir && f.Existed && f.KeepOwnTime) {
 			continue
 		}
 		entry, ok := idx[f.ArchivePath]
@@ -181,6 +181,10 @@ type FileMetaApplyResult struct {
 	// compressed, CompressFailed those it could not (a drive that cannot
 	// compress, such as FAT or ReFS).
 	CompressApplied, CompressFailed int
+	// CompressCleared counts the files and folders that were not compressed
+	// when backed up and had started compressed (made in a compressed
+	// folder), put back as they were.
+	CompressCleared int
 	// MacOnly counts the entries with details only a restore on macOS puts
 	// back (a macOS backup restored elsewhere).
 	MacOnly int
@@ -324,6 +328,20 @@ func ApplyFileMetaItems(items []FileMetaItem, opt FileMetaApplyOptions) (FileMet
 				res.CompressApplied++
 			}
 		}
+		// The reverse: a file or folder that was not compressed, made inside a
+		// folder that is (an in-place restore into one), starts compressed;
+		// it is put back as it was.
+		if opt.Attrs && it.Entry.Attrs != 0 && it.Entry.Attrs&attrCompressed == 0 && !it.IsLink() && !it.Entry.EFS && it.Entry.Attrs&attrEncrypted == 0 {
+			if changed, err := ClearCompression(it.Path); err != nil {
+				res.CompressFailed++
+				res.note(it.Path, err)
+				if res.CompressFailed <= fileMetaLogLimit {
+					logf("NTFS compression not cleared on %s: %v", it.Path, err)
+				}
+			} else if changed {
+				res.CompressCleared++
+			}
+		}
 		if opt.Attrs && it.Entry.Attrs != 0 {
 			if it.IsLink() {
 				ApplyLinkAttributes(it.Path, it.Entry.Attrs)
@@ -367,6 +385,9 @@ func ApplyFileMetaItems(items []FileMetaItem, opt FileMetaApplyOptions) (FileMet
 	}
 	if res.CompressApplied+res.CompressFailed > 0 {
 		logf("NTFS compression: put back on %d files and folders, %d could not be", res.CompressApplied, res.CompressFailed)
+	}
+	if res.CompressCleared > 0 {
+		logf("NTFS compression: switched off again on %d files and folders that were not compressed when backed up", res.CompressCleared)
 	}
 	if res.StreamsWritten+res.StreamsSkipped+res.StreamsFailed+res.EAFiles > 0 {
 		logf("Alternate data streams: %d restored, %d recorded by name only (not restored); extended attributes restored on %d files; %d files failed",

@@ -101,9 +101,10 @@ func (c RestoreChoices) PrepareReader(reader *PXARReader, meta *BackupMeta, arch
 	// is recreated as the encrypted file (or saved as <name>.efs).
 	reader.SetFileMetaInfo(FileMetaInfoFor(archMeta))
 	// A case-sensitive Windows folder is made so before anything goes in it.
-	if !c.IgnorePermissions {
-		reader.SetDirInit(DirInitFor(archMeta))
-	}
+	// This is the folder's structure, not a permission: with it off, sub and
+	// SUB would merge and a file be lost, so it is put back whatever the
+	// choice of restoring attributes and permissions.
+	reader.SetDirInit(DirInitFor(archMeta))
 }
 
 // OverwriteRewriter wraps base so that, when only some kinds may replace
@@ -190,8 +191,9 @@ func (f RestoreFinish) MetaNote() string {
 // the order the official client has them: folder times, then each folder's
 // mode, owner and recorded details, the default modes with
 // IgnorePermissions, the side-car's details (archMeta, may be nil), and the
-// file attributes such as immutable last, since nothing can change those
-// files afterwards. Only a cancelled side-car apply returns an error.
+// file attributes such as immutable, and on Windows the folders' times
+// (ApplyFolderTimesLast), last, since nothing can change those files
+// afterwards. Only a cancelled side-car apply returns an error.
 func (c RestoreChoices) FinishRestore(files []PXARExtractedFile, archMeta *BackupFileMeta) (RestoreFinish, error) {
 	var out RestoreFinish
 	if !c.NoTimes {
@@ -208,6 +210,9 @@ func (c RestoreChoices) FinishRestore(files []PXARExtractedFile, archMeta *Backu
 		return out, err
 	}
 	out.Notes = append(out.Notes, ApplyEntryFlags(files)...)
+	// Folder times really last (Windows): short names, object IDs, streams and
+	// permissions given to what is inside a folder would change them again.
+	ApplyFolderTimesLast(files, archMeta, c.MetaApply())
 	return out, nil
 }
 

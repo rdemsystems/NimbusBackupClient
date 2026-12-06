@@ -31,3 +31,11 @@ func markSparse(f *os.File) bool { return false }
 
 // ApplyCompression is NTFS compression, Windows only.
 func ApplyCompression(path string) (bool, error) { return false, nil }
+
+// efsRawSum is Windows only: the size and SHA-256 of an encrypted file's raw export.
+func efsRawSum(path string) (int64, []byte, error) {
+	return 0, nil, errors.New("not supported on this system")
+}
+
+// ClearCompression is NTFS compression, Windows only.
+func ClearCompression(path string) (bool, error) { return false, nil }

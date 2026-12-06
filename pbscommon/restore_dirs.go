@@ -32,6 +32,70 @@ func ApplyDirTimes(extracted []PXARExtractedFile) (applied, failed int) {
 	return applied, failed
 }
 
+// folderTimeJob is one folder's times for the last pass.
+type folderTimeJob struct {
+	path string
+	mod  time.Time
+	// created and accessed are FILETIMEs from the side-car, 0 when not recorded
+	// or not to be put back.
+	created, accessed int64
+}
+
+// folderTimeJobs lists the folders whose times the last pass sets, deepest
+// first: every folder the restore wrote (or, for an in-place restore, the
+// original top folder) that does not keep its own time. meta (may be nil) gives
+// the creation and last access times, put back only with opt.Created.
+func folderTimeJobs(files []PXARExtractedFile, meta *BackupFileMeta, opt FileMetaApplyOptions) []folderTimeJob {
+	if opt.KeepNewTimes {
+		return nil
+	}
+	var idx map[string]FileMetaEntry
+	if meta != nil && opt.Created {
+		idx = make(map[string]FileMetaEntry, len(meta.Entries))
+		for _, e := range meta.Entries {
+			if e.IsDir {
+				idx[e.Path] = e
+			}
+		}
+	}
+	var dirs []folderTimeJob
+	for _, f := range files {
+		if !f.IsDir || f.Skipped || f.KeepOwnTime || f.Mode&os.ModeSymlink != 0 || !(f.ModTimeSet || f.ModTime != 0) {
+			continue
+		}
+		j := folderTimeJob{path: f.Path, mod: time.Unix(f.ModTime, int64(f.ModNanos))}
+		if e, ok := idx[f.ArchivePath]; ok && f.ArchivePath != "" {
+			j.created, j.accessed = e.Created, e.Accessed
+		}
+		dirs = append(dirs, j)
+	}
+	sort.SliceStable(dirs, func(i, j int) bool { return len(dirs[i].path) > len(dirs[j].path) })
+	return dirs
+}
+
+// ApplyFolderTimesLast sets every restored folder's modification time, and on
+// Windows its last access and creation time too (opt.Created, from meta), as the
+// very last step of a restore. Anything done to a folder after its times were
+// set changes them again: a short (8.3) name, object ID, case flag or stream
+// given to something inside it, a file made in it, its own permissions. So the
+// restore runs this after every other step (the command line, the text window
+// and the app alike). It does nothing on other systems, whose folder times the
+// earlier pass (ApplyDirTimes) leaves final, and with opt.KeepNewTimes. A
+// failure on one folder is counted, never fatal.
+func ApplyFolderTimesLast(files []PXARExtractedFile, meta *BackupFileMeta, opt FileMetaApplyOptions) (applied, failed int) {
+	if runtime.GOOS != "windows" {
+		return 0, 0
+	}
+	for _, j := range folderTimeJobs(files, meta, opt) {
+		if err := setFolderTimes(OSPath(j.path), j.mod, j.created, j.accessed); err != nil {
+			failed++
+		} else {
+			applied++
+		}
+	}
+	return applied, failed
+}
+
 // FinishDirs applies the restored folders' recorded mode (and, with owner,
 // their owner) once their contents are written, deepest first, so that a
 // read-only folder does not stop its own restore. Every restore path calls

@@ -519,6 +519,11 @@ type PXARExtractedFile struct {
 	// created it; FinishDirs leaves the mode and owner of such a folder alone
 	// when it also keeps its own time.
 	Existed bool
+	// TimesOnly marks the restore's top folder when it was already there and
+	// may be overwritten (an in-place restore): only its times are put back,
+	// by the last pass (ApplyFolderTimesLast). FixedPerms is set with it, so
+	// no other step touches its mode, owner or permissions.
+	TimesOnly bool
 	// Unlocked marks a folder that was already there and that a restore not
 	// run as root had to open (u+wx) to write into; PrevMode is its mode
 	// before. FinishDirs applies the recorded mode from PrevMode, so the
@@ -1971,7 +1976,9 @@ func (pr *PXARReader) noteTopFolder(rewriter PathRewriter, includes []string, ov
 // restore into a new folder left it 0755, owned by the restoring account
 // and timed now, whatever the backup recorded.
 func (t topFolder) append(pr *PXARReader, extracted []PXARExtractedFile) []PXARExtractedFile {
-	if t.path == "" || t.existed {
+	// Only on Windows, where a restore is checked against the source down to
+	// the folder times; elsewhere an existing top folder is left as it is.
+	if t.path == "" || (t.existed && (t.keepTime || runtime.GOOS != "windows")) {
 		return extracted
 	}
 	if fi, err := os.Lstat(OSPath(t.path)); err != nil || !fi.IsDir() {
@@ -1980,6 +1987,16 @@ func (t topFolder) append(pr *PXARReader, extracted []PXARExtractedFile) []PXARE
 	root, ok := pr.rootEntry()
 	if !ok {
 		return extracted
+	}
+	if t.existed {
+		// A folder that was there and may be overwritten (the original folder
+		// of an in-place restore): only its times are put back, last. Its mode,
+		// owner and permissions are what they were.
+		return append(extracted, PXARExtractedFile{
+			Path: t.path, ArchivePath: ArchiveTopPath, IsDir: true, Existed: true, TimesOnly: true,
+			Mode: os.FileMode(root.Mode & 0o777), ModTime: root.ModTime, ModNanos: root.ModNanos, ModTimeSet: root.ModTimeSet,
+			FixedPerms: true,
+		})
 	}
 	root.UID, root.GID = pr.ownerMap.Apply(root.UID, root.GID)
 	return append(extracted, PXARExtractedFile{

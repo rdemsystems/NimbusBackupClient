@@ -12,6 +12,7 @@ import (
 const (
 	fsctlSetSparse      = 0x900C4
 	fsctlSetCompression = 0x9C040
+	compressionNone     = 0 // COMPRESSION_FORMAT_NONE
 	compressionDefault  = 1 // COMPRESSION_FORMAT_DEFAULT
 )
 
@@ -29,6 +30,19 @@ func markSparse(f *os.File) bool {
 // when it is compressed already. A read-only file is made writable for the
 // moment.
 func ApplyCompression(path string) (bool, error) {
+	return setCompression(path, true)
+}
+
+// ClearCompression turns NTFS compression off for the file or folder at path
+// (COMPRESSION_FORMAT_NONE), for one that was not compressed when backed up and
+// started compressed because the folder it was restored into is (a file made
+// in a compressed folder is compressed). Nothing is done when it is not
+// compressed.
+func ClearCompression(path string) (bool, error) {
+	return setCompression(path, false)
+}
+
+func setCompression(path string, on bool) (bool, error) {
 	op := OSPath(path)
 	p, err := windows.UTF16PtrFromString(op)
 	if err != nil {
@@ -38,7 +52,7 @@ func ApplyCompression(path string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if attrs&windows.FILE_ATTRIBUTE_COMPRESSED != 0 {
+	if (attrs&windows.FILE_ATTRIBUTE_COMPRESSED != 0) == on {
 		return false, nil
 	}
 	if attrs&windows.FILE_ATTRIBUTE_READONLY != 0 {
@@ -52,7 +66,10 @@ func ApplyCompression(path string) (bool, error) {
 		return false, err
 	}
 	defer windows.CloseHandle(h)
-	format := uint16(compressionDefault)
+	format := uint16(compressionNone)
+	if on {
+		format = compressionDefault
+	}
 	var n uint32
 	if err := windows.DeviceIoControl(h, fsctlSetCompression, (*byte)(unsafe.Pointer(&format)), 2, nil, 0, &n, nil); err != nil {
 		return false, err

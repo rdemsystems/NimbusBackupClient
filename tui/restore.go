@@ -427,7 +427,15 @@ func restoreFilesWith(a Access, s SnapshotInfo, job RestoreJob, progress func(fi
 		if dest == "" {
 			return res, fmt.Errorf("choose a folder to restore into")
 		}
-		if err := os.MkdirAll(dest, 0o755); err != nil {
+		// The destination itself is made by the restore, as salvanza-cli
+		// restore has it, so that the archive's own top folder (its owner,
+		// permissions and times) is put back on it. A folder that is already
+		// there is left as it is. A flat restore puts files straight into it.
+		mk := filepath.Dir(filepath.Clean(dest))
+		if job.Flat {
+			mk = dest
+		}
+		if err := os.MkdirAll(mk, 0o755); err != nil {
 			return res, fmt.Errorf("the destination folder: %w", err)
 		}
 	}
@@ -493,7 +501,7 @@ func restoreFilesWith(a Access, s SnapshotInfo, job RestoreJob, progress func(fi
 			target := dest
 			if len(s.Archives) > 1 {
 				target = filepath.Join(dest, archiveBase(arch))
-				if err := os.MkdirAll(target, 0o755); err != nil {
+				if err := os.MkdirAll(dest, 0o755); err != nil {
 					return res, err
 				}
 			}
@@ -527,6 +535,9 @@ func restoreFilesWith(a Access, s SnapshotInfo, job RestoreJob, progress func(fi
 			// write into gets its earlier mode back, as in the app.
 			pbscommon.RelockDirs(files)
 			return res, err
+		}
+		if !job.InPlace && !job.Flat {
+			_ = os.MkdirAll(archRoot, 0o755) // an archive with nothing selected
 		}
 		// Folder times and modes, the side-car's details, file attributes
 		// such as immutable last (FinishDirs also closes again a folder the
@@ -562,9 +573,12 @@ func restoreFilesWith(a Access, s SnapshotInfo, job RestoreJob, progress func(fi
 			}
 		}
 		if job.Verify {
-			ok, fails, _ := pbscommon.VerifyRestoredFiles(context.Background(), files, nil)
-			res.Verified += ok
-			res.VerifyFailed = append(res.VerifyFailed, fails...)
+			rep, _ := pbscommon.VerifyRestored(context.Background(), files, nil)
+			res.Verified += rep.Verified
+			res.VerifyFailed = append(res.VerifyFailed, rep.Failures...)
+			if n := rep.Note(); n != "" {
+				notes = append(notes, n)
+			}
 		}
 	}
 	res.Note = strings.Join(notes, "; ")

@@ -1548,6 +1548,8 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 		files []pbscommon.PXARExtractedFile
 	}
 	var aclJobs []aclJob
+	// What the last pass puts the folders' times back on (every archive).
+	var lastTimes []aclJob
 	includesToCheck := pbscommon.NormalizeIncludes(opts.IncludePaths)
 	anyIncludesMatched := false
 	// Extraction fills 0.05 to extractEnd; verify (when asked for) takes the
@@ -1757,9 +1759,9 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 				// <name>.efs when it cannot be).
 				reader.SetFileMetaInfo(pbscommon.FileMetaInfoFor(combinedACLMeta.Archives[archiveBaseOf(archiveName)]))
 				// A case-sensitive folder is made so before anything goes in it.
-				if opts.fileMetaApplyOptions(false).Attrs {
-					reader.SetDirInit(pbscommon.DirInitFor(combinedACLMeta.Archives[archiveBaseOf(archiveName)]))
-				}
+				// It is the folder's structure, so it comes back whatever the
+				// choice on attributes and permissions.
+				reader.SetDirInit(pbscommon.DirInitFor(combinedACLMeta.Archives[archiveBaseOf(archiveName)]))
 			}
 			if opts.OnFile != nil {
 				reader.SetFileCallback(opts.OnFile)
@@ -1834,6 +1836,7 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 				efsMeta = archiveMeta
 			}
 		}
+		lastTimes = append(lastTimes, aclJob{name: archiveName, meta: efsMeta, files: extractedHere})
 		// What became of encrypted (EFS) files, for the log and the result.
 		for _, l := range pbscommon.SummarizeEFS(extractedHere, efsMeta).Lines {
 			writeBackupLog(l)
@@ -1928,6 +1931,22 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 	// File attributes such as immutable and append-only last: nothing can
 	// change those files and folders afterwards.
 	logMetaNotes("File attributes", pbscommon.ApplyEntryFlags(extracted))
+
+	// The folders' times really last (Windows): a short name, object ID or
+	// stream given to something inside a folder, or its own permissions, would
+	// change them again.
+	if runtime.GOOS == "windows" {
+		timeOpts := opts.fileMetaApplyOptions(restoreCreated)
+		tApplied, tFailed := 0, 0
+		for _, j := range lastTimes {
+			a, f := pbscommon.ApplyFolderTimesLast(j.files, j.meta, timeOpts)
+			tApplied += a
+			tFailed += f
+		}
+		if tApplied+tFailed > 0 {
+			writeBackupLog(fmt.Sprintf("Folder times, last pass: applied %d, failed %d", tApplied, tFailed))
+		}
+	}
 
 	progress(1.0, "Restore completed")
 
@@ -2042,7 +2061,7 @@ func finishExtraction(opts RestoreOptions, extracted []pbscommon.PXARExtractedFi
 		stage("verifying", "")
 		var vMu sync.Mutex
 		var vLast time.Time
-		verified, fails, verr := verifyRestoredFiles(opts.Ctx, extracted, func(done, total int, path string) {
+		vrep, verr := verifyRestored(opts.Ctx, extracted, func(done, total int, path string) {
 			if opts.OnFile != nil {
 				opts.OnFile(path)
 			}
@@ -2056,6 +2075,10 @@ func finishExtraction(opts RestoreOptions, extracted []pbscommon.PXARExtractedFi
 		})
 		if verr != nil {
 			return errorSkipCount, nil, verr
+		}
+		verified, fails := vrep.Verified, vrep.Failures
+		if n := vrep.Note(); n != "" {
+			writeBackupLog(n)
 		}
 		for i, f := range fails {
 			if i >= 200 {
