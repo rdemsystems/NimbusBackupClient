@@ -17,9 +17,3 @@ type aclItem = pbscommon.FileMetaItem
 func aclItems(meta *BackupFileMeta, files []pbscommon.PXARExtractedFile) []aclItem {
 	return pbscommon.FileMetaItems(meta, files)
 }
-
-// applyCreationTime sets a restored file's or folder's creation time (birth
-// time on macOS) from a FILETIME; 0 leaves it alone.
-func applyCreationTime(destPath string, created int64) error {
-	return pbscommon.ApplyCreationTime(destPath, created)
-}

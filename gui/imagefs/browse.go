@@ -204,7 +204,7 @@ func Extract(picks []Pick, o ExtractOptions, cancel func() bool, onFile func(pat
 	fail := func(dest string, err error) { res.Failed = append(res.Failed, dest+": "+err.Error()) }
 	rs := NewRestorer(o.Meta, o.Log)
 	var restored, linkPicks []Pick // for the permissions, last of all; links to make
-	keepDir := map[string]bool{} // folders that were there already: their permissions stay
+	keepDir := map[string]bool{}   // folders that were there already: their permissions stay
 	// Each volume's files in the order the file system keeps them (one read
 	// pass over its file table).
 	sort.SliceStable(picks, func(i, j int) bool {

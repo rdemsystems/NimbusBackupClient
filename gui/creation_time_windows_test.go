@@ -10,7 +10,11 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows"
+	"pbscommon"
 )
+
+// applyCreationTime is the shared restore's (it was the app's own wrapper).
+var applyCreationTime = pbscommon.ApplyCreationTime
 
 // creationTimesKept: this OS has a settable creation time.
 const creationTimesKept = true
