@@ -28,9 +28,19 @@ import (
 //     prelude ({"exclude-patterns": ...}). A .pxarexclude-cli at the root of
 //     the folder backed up is never archived.
 //
+// The first two are Linux rules (walkRulesOS). The .pxarexclude files and the
+// recorded patterns apply on every system (excludeFilesOS): the official
+// client only runs on Linux, but nothing about them is Linux's, and a backup
+// should honour them the same way on Windows, macOS, the BSDs and Solaris.
+//
 // On every system lost+found can be left out (SkipLostAndFound), files and
 // folders marked chattr +d too (SkipNoDump, Linux), and the exclusion list
 // can be read with the official client's rules (OfficialPatterns).
+
+// excludeFilesOS: .pxarexclude files are read and the exclusion patterns
+// recorded in the archive (.pxarexclude-cli, or the split archive's prelude)
+// on every system.
+const excludeFilesOS = true
 
 // WalkSettings are a folder backup's choices about what it walks: the
 // command line's -all-file-systems, -include-dev, -skip-lost-and-found,
@@ -147,7 +157,7 @@ func (a *PXARArchive) beginWalk(root string, info os.FileInfo) error {
 		p, _ := parsePxPattern("lost+found", false)
 		a.walk.patterns = append(a.walk.patterns, p)
 	}
-	if walkRulesOS {
+	if excludeFilesOS {
 		lines = append(lines, pxarExcludesCLI(a.walk.patterns)...)
 		if len(lines) > 0 {
 			a.walk.recorded = lines
@@ -222,7 +232,7 @@ func (a *PXARArchive) enterDir(path string, info os.FileInfo) (skip bool, leave 
 func (a *PXARArchive) readPxarExclude(dir string) (restore func()) {
 	mark := len(a.walk.patterns)
 	restore = func() { a.walk.patterns = a.walk.patterns[:mark] }
-	if !walkRulesOS {
+	if !excludeFilesOS {
 		return restore
 	}
 	file := filepath.Join(dir, PxarExcludeName)
@@ -260,15 +270,15 @@ func (a *PXARArchive) readPxarExclude(dir string) (restore func()) {
 // at the top. Each is recorded in ExcludedFiles.
 func (a *PXARArchive) filterChildren(dir string, files []os.DirEntry) []os.DirEntry {
 	ours := len(a.ExcludeList) > 0 && !a.OfficialPatterns
-	if !ours && len(a.walk.patterns) == 0 && !a.SkipNoDump && !walkRulesOS {
+	top := dir == a.root
+	if !ours && len(a.walk.patterns) == 0 && !a.SkipNoDump && !(top && excludeFilesOS) {
 		return files
 	}
-	top := dir == a.root
 	kept := files[:0:0]
 	for _, f := range files {
 		name := f.Name()
 		child := filepath.Join(dir, name)
-		if top && walkRulesOS && name == PxarExcludeCLIName {
+		if top && excludeFilesOS && name == PxarExcludeCLIName {
 			continue // the official client's own file, never archived
 		}
 		if ours && isExcluded(relExcludePath(a.root, child), name, a.ExcludeRoot, a.ExcludeList, f.IsDir()) {

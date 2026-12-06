@@ -340,7 +340,7 @@ On Linux, from version 2.1, a folder backup decides what it enters as the offici
 - Files and folders marked no dump (`chattr +d`) are backed up, as the official client does (it has a flag for them that it never acts on). `-skip-nodump` leaves them out.
 - The exclusion patterns of the run (`-exclude` and `-skip-lost-and-found`) are recorded in the archive as the official client records them: a classic archive gets a file `.pxarexclude-cli` at its root (one pattern a line, owner the user who ran the backup, mode 0600), a split archive (`data` and `metadata` modes) gets them in its prelude, which `restore -prelude-target` writes out. A restore by either client puts `.pxarexclude-cli` back as a file, as the official restore does. A `.pxarexclude-cli` at the top of the folder backed up is never backed up.
 
-On Windows and macOS a folder backup walks as before: every folder is entered, `.pxarexclude` files are ordinary files and nothing is recorded. `-skip-lost-and-found` and `-exclude-style official` work there too.
+On Windows, macOS, the BSDs and Solaris a folder backup enters every folder, as before, but `.pxarexclude` files are followed and the exclusion patterns recorded just as on Linux (from 2.1). `-skip-lost-and-found` and `-exclude-style official` work there too.
 
 ### Trying it first with -dry-run
 
