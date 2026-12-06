@@ -37,8 +37,14 @@ var (
 	// time, and a server that does not answer is down, not coming up: the
 	// run fails at once, as before.
 	networkWaitWindow = 5 * time.Minute
-	// networkWaitMax is the longest a run waits for its server.
+	// networkWaitMax is the longest a run waits for its server after a wake.
 	networkWaitMax = 2 * time.Minute
+	// networkWaitMaxAfterStart is the longest after the computer started
+	// (this program started with it): a cold start brings the network up
+	// later than a wake, Wi-Fi that joins only once someone signs in later
+	// still (#176: a run at startup, or a missed run caught up then, failed
+	// with "no such host", with a name and with an IP address alike).
+	networkWaitMaxAfterStart = 10 * time.Minute
 	// networkRetryEvery is the pause between tries.
 	networkRetryEvery = 5 * time.Second
 	// networkDialTimeout bounds one try: an address that is not answering
@@ -170,11 +176,21 @@ func (a *App) waitForServerAfterWake(job ScheduledJob, trigger string) (time.Dur
 	if addr == "" {
 		return 0, nil
 	}
-	reachable, waited, err := waitForServer(name, addr, why)
+	limit := networkWaitMax
+	if afterStart(why) {
+		limit = networkWaitMaxAfterStart
+	}
+	reachable, waited, err := waitForServerUpTo(name, addr, why, limit)
 	if reachable {
 		return waited, nil
 	}
 	return waited, fmt.Errorf("the backup did not start: %s could not be reached in the %s %s (%v)", name, formatDuration(waited.Round(time.Second)), why, err)
+}
+
+// afterStart: why (noteResume's) is this program starting, with the computer
+// or by hand, rather than a wake (scheduler.go).
+func afterStart(why string) bool {
+	return why == "after the service started" || why == "after the app started"
 }
 
 // waitForServer tries addr every networkRetryEvery until it answers or

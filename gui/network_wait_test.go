@@ -149,6 +149,33 @@ func TestNetworkWaitUnreachableAfterWakeStopsTheRun(t *testing.T) {
 	}
 }
 
+// #176: started with the computer, a run (or a missed run caught up) found
+// the network not up yet and failed with "no such host". After a start it
+// now waits up to networkWaitMaxAfterStart: here the server answers after
+// five minutes and the run starts.
+func TestNetworkWaitAfterStartIsLonger(t *testing.T) {
+	start := time.Date(2020, 3, 1, 7, 40, 0, 0, time.Local)
+	tries := int(5*time.Minute/networkRetryEvery) + 1
+	f := newFakeNet(t, start, tries)
+	noteResume(start, "after the service started")
+	waited, err := appWithServer().waitForServerAfterWake(batterySet("", 0, 0), "startup")
+	if err != nil {
+		t.Fatalf("the server answered within %s, yet the run is not to start: %v", networkWaitMaxAfterStart, err)
+	}
+	if waited < 5*time.Minute || len(f.dials) != tries+1 {
+		t.Errorf("waited %s over %d tries", waited, len(f.dials))
+	}
+	// A wake keeps the shorter wait.
+	f2 := newFakeNet(t, start, 1000)
+	noteResume(start, "after the computer woke")
+	if _, err := appWithServer().waitForServerAfterWake(batterySet("", 0, 0), "scheduled"); err == nil {
+		t.Fatal("a server out of reach let the run start")
+	}
+	if f2.now.Sub(start) > networkWaitMax+networkRetryEvery {
+		t.Errorf("after a wake it waited %s, more than %s", f2.now.Sub(start), networkWaitMax)
+	}
+}
+
 func TestNetworkNoWaitWhenTheServerAnswersAtOnce(t *testing.T) {
 	start := time.Date(2020, 3, 1, 7, 40, 0, 0, time.Local)
 	f := newFakeNet(t, start, 0)
