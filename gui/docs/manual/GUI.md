@@ -1038,7 +1038,7 @@ Selective restore reads only the chunks that hold the ticked files, so restoring
 
 ### 9.4 Choose where and how
 
-**Step 4, Destination** ("Where should the files go?") has the first three settings below; **Next: options** opens **step 5, Options and restore**, with the rest, and **Ready to restore**, a list of everything chosen.
+**Step 4, Destination** ("Where should the files go?") has the first three settings below; **Next: options** opens **step 5, Options and restore**, with the rest, and **Ready to restore**, a list of everything chosen ([screenshot: step 5, Options and restore](../screenshots/gui-restore.png)).
 
 | Setting | Notes |
 |---|---|
@@ -1414,7 +1414,7 @@ or in Windows Security under Virus & threat protection > Manage settings > Exclu
 
 ## 18. Manage a server
 
-**Manage** in the sidebar does for a server what `salvanza-cli snapshot`, `group`, `prune`, `garbage-collect`, `change-owner`, `namespace`, `status` and `task` do ([command-line manual](CLI.md)), with the same calls. Choose the **Server** and the **Namespace** at the top: it opens on the default server and its own namespace, and any other namespace of the datastore can be shown. The line below names the datastore, the login, and the rights the login has in that namespace (Audit, Read, Backup, Prune, Modify, as the Proxmox Backup Server reports them). A button for something the login may not do is greyed out; its tooltip says why (for example "This login has no Modify right here", or "Only the owner of this group may remove its snapshots with this login").
+**Manage** in the sidebar does for a server what `salvanza-cli snapshot`, `group`, `prune`, `garbage-collect`, `change-owner`, `namespace`, `status` and `task` do ([command-line manual](CLI.md)), with the same calls. Choose the **Server** and the **Namespace** at the top: it opens on the default server and its own namespace, and any other namespace of the datastore can be shown. The line below names the datastore, the login, and the rights the login has in that namespace (Audit, Read, Backup, Prune, Modify, as the Proxmox Backup Server reports them). A button for something the login may not do is greyed out; its tooltip says why (for example "This login has no Modify right here", or "Only the owner of this group may remove its snapshots with this login"). [Screenshot: the Manage page of a login that has Audit, Read, Backup and Prune but not Modify, with Move to namespace... and the protected snapshot's Remove... greyed out](../screenshots/gui-manage.png).
 
 It has four tabs.
 

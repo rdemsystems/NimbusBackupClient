@@ -117,7 +117,7 @@ Enter (or Right) on a result opens that snapshot, ticks that file and goes strai
 
 **Tick by pattern.** **p** asks for patterns, separated by commas, and ticks what they match in place of the ticks you had. They are the patterns of `salvanza-cli restore -pattern` and of the official client: `*.conf` matches a name at any depth, `etc/hosts` (with a slash) is taken from the top of the backed-up folder, `var/log/**` is everything below, `cache/` matches folders only, and `!*.tmp` leaves out again what an earlier pattern took in. The last pattern that matches decides. Each backed-up folder of the snapshot is matched from its own top.
 
-**Destination options.** The same choices as the app and `salvanza-cli restore`:
+**Destination options.** The same choices as the app and `salvanza-cli restore` ([screenshot: the Destination step](../screenshots/tui-restore.png)):
 
 * **Put the files**: into a folder keeping the folder tree (a new one named with the date is suggested); into a folder with only the ticked items, without the folders above them; or **back where they came from** (in place), to the folder each backed-up folder was backed up from. In place asks first and replaces what is there. A backup from another computer is refused in place unless **Allow another computer's backup** is ticked; one from another system (a Windows backup on Linux) always.
 * **If a file already exists**: keep it (the default; the restored copy is left out and counted) or replace it. **More overwrite options** shows which kinds may replace what is there: a file, a symbolic link, a hard link, as `-overwrite-files`, `-overwrite-symlinks` and `-overwrite-hardlinks`.
@@ -244,7 +244,7 @@ The Ctrl keys work everywhere, in the way of nano; the plain letters and numbers
 
 Screen 0 (or **F10**) does what `salvanza-cli snapshot`, `group`, `prune`, `garbage-collect`, `change-owner`, `namespace`, `status` and `task` do ([CLI.md](CLI.md)), for one server at a time, with the same calls. It opens on the default server and its own namespace. The top lines name the server, the namespace shown, the datastore, the login, and the rights the login has there (Audit, Read, Backup, Prune, Modify, as the Proxmox Backup Server reports them).
 
-On the left are the namespace's backup groups; **Enter** goes to the chosen group's snapshots on the right, **Esc** back. The box below lists what can be done with the group or snapshot in focus. What the login may not do is greyed out there with the reason (for example "this login has no Modify right here", or "only the group's owner may remove with this login"), and its key then only puts that reason on the status line.
+On the left are the namespace's backup groups; **Enter** goes to the chosen group's snapshots on the right, **Esc** back. The box below lists what can be done with the group or snapshot in focus. What the login may not do is greyed out there with the reason (for example "this login has no Modify right here", or "only the group's owner may remove with this login"), and its key then only puts that reason on the status line. [Screenshot: the Manage screen of a login without the Modify right, with moving the group greyed out and its reason shown](../screenshots/tui-manage.png).
 
 | Key | On | Does |
 |---|---|---|
