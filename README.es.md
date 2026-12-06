@@ -647,9 +647,8 @@ Las contribuciones son bienvenidas, sobre todo:
 1. Traducciones de los README y de los manuales de usuario para la versión 2.0
 2. Subida asíncrona / multinúcleo de fragmentos (la compresión multinúcleo ya está implementada para la copia de máquina)
 3. Un parche en el lado de Proxmox para añadir al formato pxar otro tipo de entrada con los descriptores de seguridad de Windows
-4. Compatibilidad con los enlaces simbólicos y las uniones de Windows (hoy se omiten)
-5. Pruebas en más hardware, distribuciones Linux y kernels, sobre todo de restauraciones bare-metal
-6. Cualquier cosa interesante que se le ocurra :)
+4. Pruebas en más hardware, distribuciones Linux y kernels, sobre todo de restauraciones bare-metal
+5. Cualquier cosa interesante que se le ocurra :)
 
 ## Acerca de los colaboradores de Salvanza
 

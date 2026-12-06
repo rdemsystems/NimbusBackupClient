@@ -651,9 +651,8 @@ Bidrag är välkomna, särskilt:
 1. Översättningar av README-filerna och användarhandböckerna för version 2.0
 2. Asynkron / flerkärnig uppladdning av block (flerkärnig komprimering är redan implementerad för datorsäkerhetskopiering)
 3. En patch på Proxmox-sidan för att lägga till en ny typ av post i pxar-formatet med Windows säkerhetsbeskrivare
-4. Stöd för symboliska länkar och knutpunkter (junctions) i Windows (de hoppas över i dag)
-5. Tester på mer hårdvara, fler Linux-distributioner och kärnor, särskilt bare metal-återställningar
-6. Allt annat intressant du kan komma på :)
+4. Tester på mer hårdvara, fler Linux-distributioner och kärnor, särskilt bare metal-återställningar
+5. Allt annat intressant du kan komma på :)
 
 ## Om bidragsgivarna till Salvanza
 

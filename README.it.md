@@ -647,9 +647,8 @@ I contributi sono benvenuti, in particolare:
 1. Traduzioni dei README e dei manuali utente per la versione 2.0
 2. Upload asincrono / multicore dei chunk (la compressione multicore è già implementata per il backup macchina)
 3. Una patch lato Proxmox per aggiungere al formato pxar un altro tipo di voce contenente i descrittori di sicurezza di Windows
-4. Supporto per i collegamenti simbolici e le giunzioni di Windows (oggi vengono saltati)
-5. Test su più hardware, distribuzioni Linux e kernel, in particolare ripristini bare-metal
-6. Qualsiasi idea interessante che ti venga in mente :)
+4. Test su più hardware, distribuzioni Linux e kernel, in particolare ripristini bare-metal
+5. Qualsiasi idea interessante che ti venga in mente :)
 
 ## Informazioni sui contributori di Salvanza
 

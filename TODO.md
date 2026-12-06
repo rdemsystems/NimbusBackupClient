@@ -23,7 +23,8 @@ What is still open after 2.0. Finished work is in [CHANGELOG.md](CHANGELOG.md).
 - [x] **Attributes and ACLs inside the archive, as the official client does.** Done for 2.1, with no option: on Linux the archive holds extended attributes, POSIX ACLs, file capabilities, file attributes, quota project ids, hard links, FIFOs, sockets and device nodes as the official client writes them, and the reader applies them. macOS, FreeBSD, NetBSD, Solaris and illumos now also store extended attributes (and POSIX ACLs where the system has them), hard links and special files in the archive. `proxmox-client-acls.json.gz.blob` is still written for what the archive cannot hold: Windows NTFS permissions, macOS ACLs, flags and birth times, NFSv4 ACLs, the BSD system namespace and the SELinux label; older snapshots restore from it as before. Windows symbolic links and junctions are backed up as links. The first Metadata run after updating reads again only the files that have such details, since their recorded metadata changes.
 - [ ] **Smaller fixed chunks for machine backups** (1 MiB or 512 KiB instead of 4 MiB), to cut the data each backup sends for a changed block, rather than tracking dirty blocks through the USN journal. Measured on daily backups of three Windows VMs: the changed data at 1 MiB is 48 to 68% of the 4 MiB figure, at 512 KiB 35 to 49%. The cost is 4 to 8 times more chunks (index size, garbage collection, verify, upload requests). First check that PBS takes and verifies a fidx with another chunk size, that Proxmox VE restores it (also live restore) and that file browsing works: the fidx header carries the chunk size, but 4 MiB may be assumed elsewhere (`PBS_FIXED_CHUNK_SIZE` here). Ideas: a chunk size per disk (small for the system disk, larger for a disk of big shared files), and a warning about scheduled defragmentation of hard disks, which moves blocks so they all count as changed.
 - [ ] **Very large folders in split backups** are split one level deep only (`gui/backup_analysis.go`): a 700 GB subfolder becomes one 700 GB part. Decide whether recursive splitting is still wanted now that change detection reuses unchanged files.
-- [ ] Maybe: read files that only SYSTEM may read (Windows Defender's folders in Program Files, protected files in System32) with backup semantics (SeBackupPrivilege) when the app runs elevated or as the service. Today such a set ends as partial.
+- [x] **Windows fidelity.** Done for 2.1: a backup run as an administrator or as the service uses the backup privilege (files its account cannot read are backed up); EFS files stay encrypted; sparse and compressed files, large alternate data streams (in a stream store), the audit list, integrity label, 8.3 names, object IDs, case-sensitive folders, pinned and unpinned files, the access time, hard links, 100 ns times and the hidden, system and archive flags are recorded and put back, from a folder backup and from a disk image, in the app and in the text window.
+- [ ] Maybe: recreate OneDrive placeholders as placeholders on restore. Today they are backed up as real files and restored as ordinary files.
 - [ ] Maybe: a status of its own (warning) in Reports for a partial run (some files unreadable, the rest backed up), which shows as failed today.
 - [ ] Maybe: options per schedule (the monthly schedule does a full read, or goes to another server).
 - [ ] Maybe: an empty-block marker in machine backups, skipping the 4 MiB copy for blank chunks (a few minutes off a half-hour laptop run).
@@ -33,8 +34,17 @@ What is still open after 2.0. Finished work is in [CHANGELOG.md](CHANGELOG.md).
 - [ ] **Optionally format a left-out partition on restore.** A partition left out of a machine backup comes back empty and unformatted, in its place and at its size; the restore could offer to put a file system on it.
 - [ ] **Disk images: BitLocker volumes** cannot be browsed (they would need the recovery key).
 - [ ] Maybe: an "Other backup..." choice in the Undelete and Roll back set picker (server, backup ID, target folder) for another machine's backups.
-- [ ] **Text window: search for a file across snapshots.** The app has it (Restore, Find a file instead); the text window does not yet, and offers ticking by pattern within one snapshot.
-- [ ] **Text window: restoring a disk image.** The app browses a machine backup and restores single files from it; the text window does not yet, so a disk image is restored with the bare-metal ISO.
+- [x] **Text window: search for a file across snapshots.** Done for 2.1: `/` on the first step of Restore, as the app's Find a file.
+- [x] **Text window: restoring files from a disk image.** Done for 2.1: files inside a machine backup are browsed and restored, with every NTFS detail as in the app. A whole disk image is still put back with the bare-metal ISO.
+- [x] **Restore ACLs on by default** in the app, with a check that asks first when the backup comes from another system. Done for 2.1.
+- [x] **A run after the computer starts waits up to 10 minutes for its server** (#176). Done for 2.1.
+
+## Command line and packages
+
+- [ ] The official client's `mount`, `map`, `catalog shell`, `benchmark` and `key paperkey` are not in `salvanza-cli` (the app browses snapshots, `attach-nbd` attaches images and the app prints paper keys).
+- [ ] An app package for Alpine. Today Alpine has the service archive and the text window only.
+- [ ] Apple silicon: the macOS service for arm64 is built and expected to work, but has not been tried on a real Apple silicon Mac.
+- [ ] Issues #163, #164, #169 and #170 are still open.
 
 ## Bare-metal restore ISO
 

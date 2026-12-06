@@ -238,7 +238,6 @@ The Ctrl keys work everywhere, in the way of nano; the plain letters and numbers
 
 * The **paper key** (printing it, reading it back) is in the app only, by design.
 * A whole disk image cannot be put back on a disk here: use the [bare-metal restore](BMR.md). Single files and folders from inside one can be restored ([section 5](#5-restore)).
-* Searching for a file across snapshots is in the app only for now; here, open a snapshot and tick by pattern.
 * The window is in English only.
 
 ## 12. Manage a server

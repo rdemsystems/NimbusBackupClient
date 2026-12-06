@@ -651,9 +651,8 @@ Contribuțiile sunt binevenite, mai ales:
 1. Traduceri ale fișierelor README și ale manualelor de utilizare pentru versiunea 2.0
 2. Încărcarea asincronă / pe mai multe nuclee a blocurilor (compresia pe mai multe nuclee este deja implementată pentru backup-ul de mașină)
 3. Un patch pe partea Proxmox pentru a adăuga formatului pxar un alt tip de intrare, care să conțină descriptorii de securitate Windows
-4. Suport pentru legăturile simbolice și joncțiunile Windows (în prezent sunt omise)
-5. Testare pe mai mult hardware, mai multe distribuții Linux și kerneluri, în special restaurări bare-metal
-6. Orice lucru interesant care vă trece prin minte :)
+4. Testare pe mai mult hardware, mai multe distribuții Linux și kerneluri, în special restaurări bare-metal
+5. Orice lucru interesant care vă trece prin minte :)
 
 ## Despre contributorii Salvanza
 

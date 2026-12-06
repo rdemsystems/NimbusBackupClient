@@ -647,9 +647,8 @@ Beiträge sind willkommen, besonders:
 1. Übersetzungen der READMEs und der Benutzerhandbücher für Version 2.0
 2. Asynchrones / mehrkerniges Hochladen der Chunks (mehrkernige Kompression ist für die Maschinensicherung bereits umgesetzt)
 3. Ein Patch auf Proxmox-Seite, der dem pxar-Format eine weitere Art von Eintrag mit Windows-Sicherheitsdeskriptoren hinzufügt
-4. Unterstützung für symbolische Links und Junctions unter Windows (sie werden derzeit übersprungen)
-5. Tests auf mehr Hardware, Linux-Distributionen und Kerneln, besonders Bare-Metal-Wiederherstellungen
-6. Alles Interessante, das Ihnen einfällt :)
+4. Tests auf mehr Hardware, Linux-Distributionen und Kerneln, besonders Bare-Metal-Wiederherstellungen
+5. Alles Interessante, das Ihnen einfällt :)
 
 ## Über die Mitwirkenden an Salvanza
 

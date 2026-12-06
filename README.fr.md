@@ -647,9 +647,8 @@ Les contributions sont les bienvenues, en particulier :
 1. Les traductions des README et des manuels d'utilisation pour la version 2.0
 2. L'envoi asynchrone / multicœur des blocs (la compression multicœur est déjà implémentée pour la sauvegarde machine)
 3. Un correctif côté Proxmox pour ajouter au format pxar un autre type d'entrée contenant les descripteurs de sécurité Windows
-4. La prise en charge des liens symboliques et des jonctions Windows (ils sont ignorés aujourd'hui)
-5. Des tests sur davantage de matériels, de distributions Linux et de noyaux, en particulier des restaurations bare-metal
-6. Tout ce qui vous semble intéressant :)
+4. Des tests sur davantage de matériels, de distributions Linux et de noyaux, en particulier des restaurations bare-metal
+5. Tout ce qui vous semble intéressant :)
 
 ## À propos des contributeurs de Salvanza
 

@@ -254,7 +254,7 @@ The GUI groups folders differently: a Backup Set with several folders makes one 
 
 ### Permissions, attributes and dates
 
-Besides each file's contents and modification time, the command records on Windows each file's and folder's permissions (owner, group and access list), attributes (read-only, hidden, system...), creation time, alternate data streams (up to 1 MB each) and NTFS extended attributes, and on Linux extended attributes and POSIX ACLs. They are stored with the snapshot, and a restore in the GUI puts them back (permissions only when **Restore ACLs** is ticked). Backups made by `proxmoxbackup-directory` (the earlier name of `backup-folder`) in version 1.2 or earlier did not record them.
+Besides each file's contents and modification time, the command records on Windows each file's and folder's permissions (owner, group and access list), attributes (read-only, hidden, system...), creation time, alternate data streams (of any size) and NTFS extended attributes, and on Linux extended attributes and POSIX ACLs. They are stored with the snapshot, and a restore in the GUI puts them back (permissions only when **Restore ACLs** is ticked). Backups made by `proxmoxbackup-directory` (the earlier name of `backup-folder`) in version 1.2 or earlier did not record them.
 
 On Linux, from version 2.1, the archive itself also holds what the official `proxmox-backup-client` keeps there, written the same way, so either client restores it:
 

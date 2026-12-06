@@ -38,14 +38,14 @@ The official `proxmox-backup-client` is a command-line tool for Linux. This clie
 - **Windows.** There is no official client for Windows. Here there are command-line tools and an app, folder backups through VSS snapshots, and live whole-disk backups.
 - **An app for Windows and Linux**: Backup Sets that run at set times, when the computer starts, wakes, is signed in to or left idle, or when their server can be reached, run by a background service so nobody needs to be signed in, Restore with search, Undelete and Roll back, Reports and e-mail.
 - **Whole machines**: bootable disk images, single files back from them, and a guided bare-metal restore ISO, onto the same computer, new hardware or a Proxmox VE virtual machine.
-- **Windows file details kept**: NTFS permissions, attributes, alternate data streams, extended attributes and creation times are recorded with each folder backup, and this client's Restore puts them back.
+- **Windows file details kept**: NTFS permissions, attributes, alternate data streams of any size, extended attributes, creation and access times, hard links, 100 ns times, short names, object IDs, integrity labels and links are recorded with each folder backup, files the account has no permission to read are backed up too when run as administrator, EFS files stay encrypted, and this client's Restore puts them all back.
 - **No lock-in**: what this client backs up restores with the official client, and what the official client backs up restores with this one (see below).
 
 ## 🆕 New in 2.1
 
 The big additions:
 
-- **A text-mode window: `salvanza-cli tui`.** The app in a terminal, for servers, SSH sessions and computers without a desktop, the Linux text console included. Backup Sets for folders and whole disks (run, pause, stop, edit, add), Restore with every restore option (encrypted backups too), Undelete and Roll back, PBS servers, encryption keys and master keys, managing the backups on a server, network shares, preferences, history, the Message Log and log files. See the [text-mode window manual](docs/manual/TUI.md).
+- **A text-mode window: `salvanza-cli tui`.** The app in a terminal, for servers, SSH sessions and computers without a desktop, the Linux text console included. Backup Sets for folders and whole disks (run, pause, stop, edit, add), Restore with a search across snapshots and every restore option (encrypted backups and files inside disk images too), Undelete and Roll back, PBS servers, encryption keys and master keys, managing the backups on a server, network shares, preferences, history, the Message Log and log files. See the [text-mode window manual](docs/manual/TUI.md).
 - **Bare-metal restore onto a smaller disk.** A machine backup used to need a disk at least as large as the one backed up. The restore ISO now checks whether the data fits, shows the plan, shrinks a partition on the way, keeps the disk and partition IDs, and never writes to the backup. Windows and Linux, MBR and GPT, UEFI and BIOS. The restore wizard is plainer too, and every release has its own ISO. See [Restoring onto a smaller disk](docs/manual/BMR.md#8-restoring-onto-a-smaller-disk).
 - **Back up a whole computer from the recovery ISO.** For a computer that cannot run Salvanza (Windows XP, an old Linux) or will not start: the ISO's second menu entry backs its disks up as an ordinary machine backup that the restore wizard lists. Both wizards can keep the server details on a USB stick, protected by a password. See [Backing up a whole computer from the ISO](docs/manual/BMR.md#10-backing-up-a-whole-computer-from-the-iso).
 - **Optional builds for older computers.** Separate installers for Windows 7, 8 and 8.1 (`windows7-x64`) and for 32-bit Windows 7 to 10 (`windows7-x86`), built from the same code with go-legacy-win7, a community build of Go that puts Windows 7 support back; best effort, with no warranty. And a 32-bit recovery ISO (`Salvanza-BMR-<version>-x86.iso`) for computers whose processor cannot run 64-bit programs, with both wizards: tested with Windows XP on a 32-bit-only processor. They are in every release from 2.1 on, under "Legacy systems"; see [Optional builds](#optional-builds-for-older-computers) below.
@@ -113,7 +113,7 @@ Salvanza is the new name of Proxmox Backup Client, and the upgrade is automatic.
 | **Files back from machine backups** | A laptop's 127 GB C: drive with 430,000 files lists in 4 to 15 seconds. Nothing is mounted or downloaded first. |
 | **Bare-metal restore** | Boot the ISO (USB stick, CD or network), enter the PBS details, pick the backup: a 32 GB Windows machine was back at its login screen 8 minutes after power-on. |
 | **Undelete** | After 39 GB were deleted from a 761,000-file share, an Undelete search over the last 7 days of backups found exactly those files in about a minute, and put them back. |
-| **Restore fidelity** | NTFS permissions, attributes, alternate data streams, extended attributes, creation and folder times on Windows; modes, owners, ACLs, extended attributes, file capabilities, hard links, special files and symlinks on Linux, macOS and the BSDs and Solaris as far as each system has them. |
+| **Restore fidelity** | NTFS permissions, attributes, alternate data streams, extended attributes, hard links, links, EFS, sparse and compressed files, creation, access and folder times on Windows; modes, owners, ACLs, extended attributes, file capabilities, hard links, special files and symlinks on Linux, macOS and the BSDs and Solaris as far as each system has them. |
 
 ## 📖 User manuals
 
@@ -252,13 +252,13 @@ The main features are listed under [New in 2.1](#-new-in-21) and [New in 2.0](#-
 The app in a terminal, for servers, SSH sessions and computers without a desktop: run `salvanza-cli tui` (add `-demo` to look around with invented data and no service). It works through the background service, as the app does, so it needs administrator rights (root on Linux).
 
 - **Backup Sets** for folders and for whole disks (a disk picker that can leave partitions out), one-off backups, and run, pause, stop, enable and edit
-- **Restore**, also of encrypted backups, with every restore option (each detail on its own, what may replace what is there, ticking by pattern, in place, owners and verify), **Undelete** and **Roll back** with Undo
+- **Restore**, also of encrypted backups and of files inside disk image backups, with a search for a file across all the snapshots of a server (`/`) and every restore option (each detail on its own, what may replace what is there, ticking by pattern, in place, owners and verify), **Undelete** and **Roll back** with Undo
 - **Servers** (test, pin the certificate fingerprint; the test says what the account may do on the datastore) and **encryption keys** (key tools: master key, sign-only backups, new passphrase), network share logins, preferences, and settings export and import
 - **Manage** (screen 0): the backups on a server, with notes, protection, removal, prune, namespaces, garbage collection and tasks
 - History, the Message Log, reports and log files
 - Ctrl+Q, Ctrl+G and Ctrl+S work everywhere, as in nano, and the arrow keys move between screens. It adapts to 8, 16, 256 and true colour terminals, the Linux text console included
 
-Printing a paper key, and restoring a disk image, stay in the app and in the [bare-metal restore](docs/manual/BMR.md). Every screen and key is in the [text-mode window manual](docs/manual/TUI.md).
+Printing a paper key stays in the app, and putting a whole disk image back on a disk is done with the [bare-metal restore](docs/manual/BMR.md). Every screen and key is in the [text-mode window manual](docs/manual/TUI.md).
 
 <table>
 <tr>
@@ -736,9 +736,8 @@ Contributions are welcome. Pull requests go to the `develop` branch: [CONTRIBUTI
 1. Translations of the READMEs and the user manuals for version 2.0
 2. Async / multicore upload of chunks (multicore compression is already implemented for machine backup)
 3. Proxmox side patch to add another kind of entry to pxar format with Windows security descriptors in it
-4. Support for Windows symlinks and junctions (they are skipped today)
-5. Testing on more hardware, Linux distributions and kernels, especially bare-metal restores
-6. Anything interesting you can come up with :)
+4. Testing on more hardware, Linux distributions and kernels, especially bare-metal restores
+5. Anything interesting you can come up with :)
 
 ## About the Salvanza contributors
 

@@ -4,6 +4,20 @@ Version 2.0 is the first release under the new name: **Salvanza for Proxmox Back
 
 Version 2.0 merges a large body of work on the GUI, the background service and the backup engine into the project. The app now has Backup Sets with several schedules each, incremental folder backups with the official client's change detection, machine backups that skip free space and can leave partitions out, several backups at once, speed limits, Undelete and Roll back, client-side encryption with keys you can keep, a guided bare-metal restore ISO that also restores into a virtual machine (P2V), and 18 interface languages. With the background service installed, the computer's PBS servers and Backup Sets belong to the service, and the app connects to it with administrator rights. The command line is one program, `salvanza-cli`, with the commands `backup-folder`, `backup-disk` and `attach-nbd`. The [README](README.md#-new-in-20) lists what is new; [CHANGELOG.md](CHANGELOG.md) has every change.
 
+## New in 2.1
+
+The [README](README.md#-new-in-21) lists the big additions and [CHANGELOG.md](CHANGELOG.md) every change. In short:
+
+- A text-mode window, `salvanza-cli tui`, with the app's screens in a terminal. Its Restore searches for a file across all the snapshots of a server and restores files from inside disk image backups.
+- Backup Sets run on triggers (set times, when the computer starts, wakes, is signed in to or goes idle, when the server can be reached), can wake the computer, and have rules for battery and for what the computer does afterwards. A run after the computer starts waits up to 10 minutes for its server.
+- Windows backups keep much more: the backup privilege (files the account cannot read), EFS files kept encrypted, sparse and compressed files, alternate data streams of any size, the audit list and integrity label, 8.3 names, object IDs, case-sensitive folders, pinned files, hard links, 100 ns times, and symbolic links and junctions. A restore puts them back, from a folder backup and from a disk image, in the app and in the text window.
+- Linux, macOS, the BSDs and Solaris backups keep the details the official client keeps, both ways: extended attributes, ACLs, hard links, special files and, on Linux, file attributes and capabilities.
+- Restores: every choice of `salvanza-cli restore` is in the app and the text window, and Restore ACLs is on by default, with a check that asks first when the backup comes from another system. Files named with 255 characters restore, sparse files stay sparse, and the backup's own details file is not put in the restored folder.
+- `salvanza-cli` has the official client's restore, list, snapshot, prune, namespace and key commands, and the app and the text window can manage a server's backups.
+- The recovery ISO restores onto a smaller disk, and backs up whole computers. Every release has the Windows 7 and 32-bit Windows installers and the 32-bit ISO under "Legacy systems", as best-effort support.
+- Compression None, and a Compress encrypted backups switch per server. Encrypted backups compressed by 2.1 need 2.1 or later to restore, including restore ISOs; a server that already had a key starts with the switch off.
+- The release files have new names, `<name>-<version>-<system>-<processor>`: scripts that download them by name need the new names (see the table in CHANGELOG.md).
+
 ## Downloads
 
 All files are on the [releases page](https://github.com/salvanza/salvanza_client/releases), with `SHA256SUMS.txt` and a build provenance attestation ([verifying a download](README.md#-verifying-any-download)). The Windows programs are not yet Authenticode-signed.
@@ -16,6 +30,8 @@ All files are on the [releases page](https://github.com/salvanza/salvanza_client
 | Arch | Built from [packaging/arch/PKGBUILD](packaging/arch/PKGBUILD) with `make pkgarch` |
 | Command line only | The per-platform archives, `salvanza-cli-<version>-<system>-<processor>` (for example `salvanza-cli-<version>-linux-x64.tar.gz`) |
 | A machine to restore | `Salvanza-BMR-<version>-x64.iso` (2.0.0: `Salvanza-BMR-2.0.0.iso`), the bare-metal restore ISO |
+
+From 2.1 a release also has `salvanza-service-<version>-linux-x64.tar.gz`, `-linux-arm64.tar.gz`, `-macos-x64.tar.gz` and `-macos-arm64.tar.gz` (the background service and the command line, for systems with no package), and, under "Legacy systems", `Salvanza-<version>-windows7-x64.msi`, `-windows7-x86.msi` and `Salvanza-BMR-<version>-x86.iso`.
 
 When a release has no Linux package, build it with `make deb`, `make pkgfedora` or `make pkgarch` ([BUILD.md](BUILD.md)).
 
