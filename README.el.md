@@ -248,7 +248,7 @@ msiexec /x Salvanza-<version>-windows-x64.msi /quiet KEEP_CONFIG=0
 <td width="33%">
 
 [<img src="docs/screenshots/gui-restore.png" width="280">](docs/screenshots/gui-restore.png)
-**Επαναφορά**: επιλέξτε διακομιστή PBS και ID αντιγράφου ασφαλείας, εμφανίστε τα στιγμιότυπα ή αναζητήστε τα με όνομα αρχείου
+**Επαναφορά**: επιλέξτε τι επαναφέρεται (ACL, ροές, χαρακτηριστικά, κάτοχοι, χρόνοι) και τι μπορεί να αντικαταστήσει τα υπάρχοντα αρχεία
 
 </td>
 </tr>

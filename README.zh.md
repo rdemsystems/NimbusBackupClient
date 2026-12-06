@@ -247,7 +247,7 @@ msiexec /x Salvanza-<version>-windows-x64.msi /quiet KEEP_CONFIG=0
 <td width="33%">
 
 [<img src="docs/screenshots/gui-restore.png" width="280">](docs/screenshots/gui-restore.png)
-**Restore**（恢复）：选择 PBS 服务器和备份 ID，列出快照或按文件名搜索
+**Restore**（恢复）：选择要恢复的内容（ACL、数据流、属性、所有者、时间）以及可以替换已有文件的内容
 
 </td>
 </tr>

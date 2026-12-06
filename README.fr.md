@@ -246,7 +246,7 @@ Les trois sous-commandes acceptent `-keyfile` et `-keyfile-passphrase` pour les 
 <td width="33%">
 
 [<img src="docs/screenshots/gui-restore.png" width="280">](docs/screenshots/gui-restore.png)
-**Restauration** : choisissez un serveur PBS et un ID de sauvegarde, listez les instantanés ou recherchez-y un nom de fichier
+**Restauration** : choisissez ce qui est restauré (ACL, flux, attributs, propriétaires, dates) et ce qui peut remplacer les fichiers existants
 
 </td>
 </tr>

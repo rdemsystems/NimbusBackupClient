@@ -248,7 +248,7 @@ De tre underkommandona tar `-keyfile` och `-keyfile-passphrase` för krypterade 
 <td width="33%">
 
 [<img src="docs/screenshots/gui-restore.png" width="280">](docs/screenshots/gui-restore.png)
-**Restore** (återställ): välj en PBS-server och ett säkerhetskopierings-ID, lista ögonblicksbilder eller sök i dem efter filnamn
+**Restore** (återställ): välj vad som återställs (ACL:er, strömmar, attribut, ägare, tider) och vad som får ersätta befintliga filer
 
 </td>
 </tr>

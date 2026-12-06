@@ -246,7 +246,7 @@ Die drei Unterbefehle nehmen `-keyfile` und `-keyfile-passphrase` für verschlü
 <td width="33%">
 
 [<img src="docs/screenshots/gui-restore.png" width="280">](docs/screenshots/gui-restore.png)
-**Wiederherstellung**: PBS-Server und Sicherungs-ID wählen, Snapshots auflisten oder nach Dateinamen durchsuchen
+**Wiederherstellung**: wählen, was zurückkommt (ACLs, Streams, Attribute, Besitzer, Zeiten) und was vorhandene Dateien ersetzen darf
 
 </td>
 </tr>

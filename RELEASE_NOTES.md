@@ -1,8 +1,8 @@
-# Salvanza for Proxmox Backup Server 2.0: release notes
+# Salvanza for Proxmox Backup Server 2.1: release notes
 
-Version 2.0 is the first release under the new name: **Salvanza for Proxmox Backup Server** (Salvanza for short), formerly Proxmox Backup Client. Project site: [salvanza.org](https://salvanza.org/); source, releases and issues: [github.com/salvanza/salvanza_client](https://github.com/salvanza/salvanza_client).
+Salvanza for Proxmox Backup Server (Salvanza for short, formerly Proxmox Backup Client) backs up folders and whole computers to Proxmox Backup Server, with a desktop app, a text-mode window, a background service and a command line. Project site: [salvanza.org](https://salvanza.org/); source, releases and issues: [github.com/salvanza/salvanza_client](https://github.com/salvanza/salvanza_client).
 
-Version 2.0 merges a large body of work on the GUI, the background service and the backup engine into the project. The app now has Backup Sets with several schedules each, incremental folder backups with the official client's change detection, machine backups that skip free space and can leave partitions out, several backups at once, speed limits, Undelete and Roll back, client-side encryption with keys you can keep, a guided bare-metal restore ISO that also restores into a virtual machine (P2V), and 18 interface languages. With the background service installed, the computer's PBS servers and Backup Sets belong to the service, and the app connects to it with administrator rights. The command line is one program, `salvanza-cli`, with the commands `backup-folder`, `backup-disk` and `attach-nbd`. The [README](README.md#-new-in-20) lists what is new; [CHANGELOG.md](CHANGELOG.md) has every change.
+Version 2.1 is a large release: more like a major version than a point release. Upgrading from 2.0 is in place and keeps every setting ([Upgrading](#upgrading)).
 
 ## New in 2.1
 
@@ -18,6 +18,10 @@ The [README](README.md#-new-in-21) lists the big additions and [CHANGELOG.md](CH
 - Compression None, and a Compress encrypted backups switch per server. Encrypted backups compressed by 2.1 need 2.1 or later to restore, including restore ISOs; a server that already had a key starts with the switch off.
 - The release files have new names, `<name>-<version>-<system>-<processor>`: scripts that download them by name need the new names (see the table in CHANGELOG.md).
 
+## In 2.0
+
+Version 2.0 was the first release under the name Salvanza. It merged a large body of work on the GUI, the background service and the backup engine into the project: Backup Sets with several schedules each, incremental folder backups with the official client's change detection, machine backups that skip free space and can leave partitions out, several backups at once, speed limits, Undelete and Roll back, client-side encryption with keys you can keep, a guided bare-metal restore ISO that also restores into a virtual machine (P2V), and 18 interface languages. With the background service installed, the computer's PBS servers and Backup Sets belong to the service, and the app connects to it with administrator rights. The command line is one program, `salvanza-cli`. The [README](README.md#-new-in-20) lists what was new.
+
 ## Downloads
 
 All files are on the [releases page](https://github.com/salvanza/salvanza_client/releases), with `SHA256SUMS.txt` and a build provenance attestation ([verifying a download](README.md#-verifying-any-download)). The Windows programs are not yet Authenticode-signed.
@@ -27,7 +31,7 @@ All files are on the [releases page](https://github.com/salvanza/salvanza_client
 | Windows | `Salvanza-<version>-windows-x64.msi` (2.0.0: `Salvanza-2.0.0-x64.msi`): the app (`salvanza-gui.exe`), the background service (`salvanza-svc.exe`) and the command line (`salvanza-cli.exe`), in `C:\Program Files\Salvanza`. The branded installers (`NimbusBackup-<version>-windows-x64.msi`, `EtitechBackup-<version>-windows-x64.msi`) are the same build under another brand |
 | Debian, Ubuntu, Mint | `salvanza_<version>_amd64.deb` |
 | Fedora | `salvanza-<version>-*.rpm` |
-| Arch | Built from [packaging/arch/PKGBUILD](packaging/arch/PKGBUILD) with `make pkgarch` |
+| Arch, Manjaro, EndeavourOS | `salvanza-<version>-1-x86_64.pkg.tar.zst` (2.0.0: built from [packaging/arch/PKGBUILD](packaging/arch/PKGBUILD) with `make pkgarch`) |
 | Command line only | The per-platform archives, `salvanza-cli-<version>-<system>-<processor>` (for example `salvanza-cli-<version>-linux-x64.tar.gz`) |
 | A machine to restore | `Salvanza-BMR-<version>-x64.iso` (2.0.0: `Salvanza-BMR-2.0.0.iso`), the bare-metal restore ISO |
 
@@ -36,6 +40,14 @@ From 2.1 a release also has `salvanza-service-<version>-linux-x64.tar.gz`, `-lin
 When a release has no Linux package, build it with `make deb`, `make pkgfedora` or `make pkgarch` ([BUILD.md](BUILD.md)).
 
 ## Upgrading
+
+**From 2.0.** Install the 2.1 MSI or package over 2.0: it upgrades in place and keeps the servers, keys, Backup Sets and history; a Backup Set's schedules become its At set times triggers. Three things to know:
+
+- Restore ACLs is now on by default in the app, as it always was in the command line. When a backup comes from another computer whose users and groups differ, the app and the text window start with it off and ask.
+- Compress encrypted backups (a switch on each server with a key) makes encrypted backups that version 2.0 and its restore ISO cannot read. A server that already had a key starts with it off; turn it on once every machine that restores from that server, and the restore ISO you keep, are 2.1.
+- Linux, macOS and BSD backups made by 2.1 keep more details (hard links, special files, file attributes) in the archive the official client's way. Version 2.0 can restore those backups, but leaves out what it does not know: only the first name of a hard-linked file, no special files and no file attributes. To restore everything, use 2.1.
+
+Backups made by 2.0 and earlier restore with 2.1 as they always did.
 
 **From Proxmox Backup Client.** The upgrade is automatic. The Salvanza MSI removes an installed Proxmox Backup Client (and a Nimbus Backup or Etitech Backup install) as it would an older version of itself, and the Linux package `salvanza` replaces the `proxmoxbackupclient` and `pbsgo` packages. The earlier background service is removed. The first time Salvanza starts, it moves the earlier settings over once, from `C:\ProgramData\ProxmoxBackupClient`, `%APPDATA%\ProxmoxBackupClient`, `~/.proxmox-backup-guardian` or `/var/lib/proxmoxbackupclient`, to `C:\ProgramData\Salvanza`, `%APPDATA%\Salvanza`, `~/.salvanza` or `/var/lib/salvanza`, and keeps a dated copy of the settings files there, in `pre-salvanza-<date>`. The PBS servers, keys, Backup Sets and history carry on, and nothing changes on PBS.
 
@@ -60,6 +72,6 @@ The earlier command line names still work: the Linux packages install them as li
 
 ## More
 
-- [CHANGELOG.md](CHANGELOG.md): every change in 2.0, and the history of the GUI before it.
+- [CHANGELOG.md](CHANGELOG.md): every change in 2.1 and 2.0, and the history of the GUI before it.
 - [GUI manual](docs/manual/GUI.md), [command line manual](docs/manual/CLI.md) and [bare-metal restore manual](docs/manual/BMR.md); the same manuals are in the app (**Help**, F1).
 - [installer/DEPLOYMENT.md](installer/DEPLOYMENT.md): deploying the MSI to many computers.

@@ -246,7 +246,7 @@ I tre sottocomandi accettano `-keyfile` e `-keyfile-passphrase` per gli snapshot
 <td width="33%">
 
 [<img src="docs/screenshots/gui-restore.png" width="280">](docs/screenshots/gui-restore.png)
-**Ripristino**: scegli un server PBS e un ID backup, elenca gli snapshot o cercali per nome di file
+**Ripristino**: scegli cosa ripristinare (ACL, flussi, attributi, proprietari, date) e cosa può sostituire i file esistenti
 
 </td>
 </tr>

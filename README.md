@@ -277,7 +277,7 @@ Printing a paper key stays in the app, and putting a whole disk image back on a 
 <td width="33%">
 
 [<img src="docs/screenshots/tui-restore.png" width="280">](docs/screenshots/tui-restore.png)
-**Restore**: browse a backup and tick the files
+**Restore**: choose where the files go and which details come back, or search every snapshot with /
 
 </td>
 </tr>
@@ -322,7 +322,7 @@ Printing a paper key stays in the app, and putting a whole disk image back on a 
 <td width="33%">
 
 [<img src="docs/screenshots/gui-restore.png" width="280">](docs/screenshots/gui-restore.png)
-**Restore**: pick a PBS server and backup ID, list snapshots or search them by file name
+**Restore**: choose what comes back (ACLs, streams, attributes, owners, times) and what may replace files already there
 
 </td>
 </tr>

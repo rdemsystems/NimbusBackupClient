@@ -248,7 +248,7 @@ Cele trei subcomenzi acceptă `-keyfile` și `-keyfile-passphrase` pentru instan
 <td width="33%">
 
 [<img src="docs/screenshots/gui-restore.png" width="280">](docs/screenshots/gui-restore.png)
-**Restaurare**: alegeți un server PBS și un ID de backup, listați instantaneele sau căutați în ele după numele fișierului
+**Restaurare**: alegeți ce se restaurează (ACL-uri, fluxuri, atribute, proprietari, date) și ce poate înlocui fișierele existente
 
 </td>
 </tr>

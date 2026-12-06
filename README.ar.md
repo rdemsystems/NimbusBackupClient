@@ -247,7 +247,7 @@ msiexec /x Salvanza-<version>-windows-x64.msi /quiet KEEP_CONFIG=0
 <td width="33%">
 
 [<img src="docs/screenshots/gui-restore.png" width="280">](docs/screenshots/gui-restore.png)
-**Restore** (الاستعادة): اختر خادم PBS ومعرّف النسخة، واعرض اللقطات أو ابحث فيها باسم الملف
+**Restore** (الاستعادة): اختر ما يُستعاد (قوائم ACL، والتدفقات، والسمات، والمالكون، والأوقات) وما يمكن أن يحل محل الملفات الموجودة
 
 </td>
 </tr>

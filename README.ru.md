@@ -248,7 +248,7 @@ msiexec /x Salvanza-<version>-windows-x64.msi /quiet KEEP_CONFIG=0
 <td width="33%">
 
 [<img src="docs/screenshots/gui-restore.png" width="280">](docs/screenshots/gui-restore.png)
-**Restore** (восстановление): выберите сервер PBS и идентификатор копии, выведите список снимков или найдите в них файл по имени
+**Restore** (восстановление): выберите, что восстановить (ACL, потоки, атрибуты, владельцы, время) и что может заменить существующие файлы
 
 </td>
 </tr>

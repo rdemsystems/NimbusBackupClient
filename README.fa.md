@@ -247,7 +247,7 @@ msiexec /x Salvanza-<version>-windows-x64.msi /quiet KEEP_CONFIG=0
 <td width="33%">
 
 [<img src="docs/screenshots/gui-restore.png" width="280">](docs/screenshots/gui-restore.png)
-**Restore** (بازیابی): یک سرور PBS و شناسهٔ پشتیبان (backup ID) را انتخاب کنید، اسنپ‌شات‌ها را فهرست کنید یا آن‌ها را بر اساس نام فایل جست‌وجو کنید
+**Restore** (بازیابی): انتخاب کنید چه چیزی بازیابی شود (ACLها، جریان‌ها، ویژگی‌ها، مالکان، زمان‌ها) و چه چیزی می‌تواند جای فایل‌های موجود را بگیرد
 
 </td>
 </tr>

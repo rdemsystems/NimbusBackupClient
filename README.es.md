@@ -246,7 +246,7 @@ Los tres subcomandos aceptan `-keyfile` y `-keyfile-passphrase` para instantáne
 <td width="33%">
 
 [<img src="docs/screenshots/gui-restore.png" width="280">](docs/screenshots/gui-restore.png)
-**Restaurar**: elija un servidor PBS y un ID de copia de seguridad, liste las instantáneas o búsquelas por nombre de archivo
+**Restaurar**: elija qué se restaura (ACL, flujos, atributos, propietarios, fechas) y qué puede reemplazar los archivos existentes
 
 </td>
 </tr>
