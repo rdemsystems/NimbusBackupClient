@@ -146,7 +146,11 @@ func (c *NTFSMetaCollector) Collect(absPath string, info os.FileInfo, isDir bool
 	// file once more for the streams nearly doubled the cost per file
 	// (190 us against 109 us on C:\Program Files); one handle for all of it
 	// costs 125 us.
-	secInfo := windows.SECURITY_INFORMATION(windows.OWNER_SECURITY_INFORMATION | windows.GROUP_SECURITY_INFORMATION | windows.DACL_SECURITY_INFORMATION)
+	//
+	// The mandatory integrity label is always read (it needs only READ_CONTROL,
+	// no privilege), apart from the audit entries (SACL), which need the
+	// Security privilege: without it the label is still kept.
+	secInfo := windows.SECURITY_INFORMATION(windows.OWNER_SECURITY_INFORMATION | windows.GROUP_SECURITY_INFORMATION | windows.DACL_SECURITY_INFORMATION | labelSecurityInformation)
 	if c.sacl {
 		secInfo |= windows.SACL_SECURITY_INFORMATION
 	}
@@ -304,6 +308,11 @@ func linkSecurity(absPath string, secInfo windows.SECURITY_INFORMATION) (sddl st
 		access |= windows.ACCESS_SYSTEM_SECURITY
 	}
 	h, err := OpenLinkHandle(absPath, access)
+	if err != nil && secInfo&windows.SACL_SECURITY_INFORMATION != 0 {
+		// Not allowed to read the audit list of this one: keep the rest.
+		secInfo &^= windows.SACL_SECURITY_INFORMATION
+		h, err = OpenLinkHandle(absPath, access&^windows.ACCESS_SYSTEM_SECURITY)
+	}
 	if err != nil {
 		return "", 0
 	}

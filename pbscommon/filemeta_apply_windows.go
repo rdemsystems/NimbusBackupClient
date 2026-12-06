@@ -5,6 +5,7 @@ package pbscommon
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 
 	"golang.org/x/sys/windows"
@@ -23,10 +24,12 @@ var procAdjustTokenPrivilegesApply = windows.NewLazySystemDLL("advapi32.dll").Ne
 // refuses an owner other than the restoring account or its groups ("This
 // security ID may not be assigned as the owner of this object").
 //
-// SeSecurityPrivilege is switched on too, for the audit list (SACL): a
-// privilege the token does not hold is simply not enabled.
+// SeSecurityPrivilege is switched on too, for the audit list (SACL), and
+// SeRelabelPrivilege, which a mandatory integrity label above the restoring
+// process's own level needs: a privilege the token does not hold is simply not
+// enabled.
 var restorePrivileges = sync.OnceFunc(func() {
-	for _, name := range []string{"SeRestorePrivilege", "SeTakeOwnershipPrivilege"} {
+	for _, name := range []string{"SeRestorePrivilege", "SeTakeOwnershipPrivilege", "SeRelabelPrivilege"} {
 		_ = enablePrivilege(name)
 	}
 	EnableSecurityPrivilege()
@@ -121,7 +124,10 @@ func ApplySidecarSecurity(destPath string, entry FileMetaEntry, sddls []string, 
 	// A name Windows takes for a device (com1, nul.txt) is only reached in
 	// the \\?\ form; every call below hands the path to Windows.
 	destPath = OSPath(destPath)
-	isLink := entry.Link != nil
+	// A link's own details, never its target's: also for a link whose backup
+	// recorded no link details (an older one), which would otherwise be
+	// followed to the target.
+	isLink := entry.Link != nil || isLinkPath(destPath)
 	if opt.Attrs && entry.Attrs != 0 {
 		if isLink {
 			// The link's own attributes (Windows' built-in junctions are
@@ -170,23 +176,40 @@ func ApplySidecarSecurity(destPath string, entry FileMetaEntry, sddls []string, 
 	} else if dacl != nil {
 		secInfo |= windows.DACL_SECURITY_INFORMATION
 	}
-	// The audit list (SACL) is put back only with the Security privilege;
-	// without it the count is kept for one line in the result.
+	// The SACL holds two different things, which Windows reads and writes
+	// apart: the audit entries (SACL_SECURITY_INFORMATION, put back only with
+	// the Security privilege; without it the count is kept for one line in the
+	// result) and the mandatory integrity label (LABEL_SECURITY_INFORMATION,
+	// which needs no privilege to read and WRITE_OWNER to set, set last below).
 	restorePrivileges()
+	labelSDDL, auditSDDL := splitSACL(sddl)
 	var sacl *windows.ACL
 	saclSet := false
-	if s, _, serr := sd.SACL(); serr == nil && s != nil {
-		if secPrivState.Load() == 1 {
-			sacl, saclSet = s, true
-			secInfo |= windows.SACL_SECURITY_INFORMATION
-			if control, _, cerr := sd.Control(); cerr == nil && control&windows.SE_SACL_PROTECTED != 0 {
-				secInfo |= windows.PROTECTED_SACL_SECURITY_INFORMATION
+	if auditSDDL != "" {
+		if asd, aerr := windows.SecurityDescriptorFromString(auditSDDL); aerr == nil {
+			if s, _, serr := asd.SACL(); serr == nil && s != nil {
+				entries := strings.Contains(auditSDDL, "(")
+				if secPrivState.Load() == 1 {
+					sacl, saclSet = s, entries
+					secInfo |= windows.SACL_SECURITY_INFORMATION
+					if control, _, cerr := asd.Control(); cerr == nil && control&windows.SE_SACL_PROTECTED != 0 {
+						secInfo |= windows.PROTECTED_SACL_SECURITY_INFORMATION
+					}
+				} else if entries && opt.notes != nil {
+					opt.notes.saclSkipped.Add(1)
+				}
 			}
-		} else if opt.notes != nil {
-			opt.notes.saclSkipped.Add(1)
 		}
 	}
-	if secInfo == 0 {
+	var labelACL *windows.ACL
+	if labelSDDL != "" {
+		if lsd, lerr := windows.SecurityDescriptorFromString(labelSDDL); lerr == nil {
+			if l, _, serr := lsd.SACL(); serr == nil && l != nil {
+				labelACL = l
+			}
+		}
+	}
+	if secInfo == 0 && labelACL == nil {
 		return nil
 	}
 	// A DACL that did not inherit at the source must not start inheriting
@@ -206,6 +229,33 @@ func ApplySidecarSecurity(destPath string, entry FileMetaEntry, sddls []string, 
 			opt.notes.saclApplied.Add(1)
 		}
 	}
+	// The label goes on last: a label above the restoring process's level
+	// would stop it changing the rest, and the folder it sits on is changed by
+	// the passes before it is relabelled.
+	labelDone := func() {
+		if labelACL == nil {
+			return
+		}
+		var lerr error
+		if isLink {
+			lerr = setLinkSecurity(destPath, labelSecurityInformation, nil, nil, nil, labelACL)
+		} else {
+			lerr = windows.SetNamedSecurityInfo(destPath, windows.SE_FILE_OBJECT, labelSecurityInformation, nil, nil, nil, labelACL)
+		}
+		if opt.notes == nil {
+			return
+		}
+		if lerr != nil {
+			opt.notes.labelFailed.Add(1)
+			opt.notes.labelErr.CompareAndSwap(nil, strings.TrimPrefix(destPath, `\\?\`)+": "+lerr.Error())
+		} else {
+			opt.notes.labelApplied.Add(1)
+		}
+	}
+	if secInfo == 0 {
+		labelDone()
+		return nil
+	}
 	err = set(secInfo, owner)
 	if err != nil && saclSet {
 		// The audit list could not be set: put the rest back without it.
@@ -223,13 +273,16 @@ func ApplySidecarSecurity(destPath string, entry FileMetaEntry, sddls []string, 
 		// anyway and leave the owner as the restoring account.
 		if err2 := set(secInfo&^windows.OWNER_SECURITY_INFORMATION, nil); err2 == nil {
 			saclDone()
+			labelDone()
 			return fmt.Errorf("%w (%s): %v", ErrFileMetaOwnerKept, owner.String(), err)
 		}
 	}
 	if err != nil {
+		labelDone()
 		return fmt.Errorf("SetNamedSecurityInfo: %w", err)
 	}
 	saclDone()
+	labelDone()
 	return nil
 }
 
@@ -241,7 +294,7 @@ func setLinkSecurity(path string, si windows.SECURITY_INFORMATION, owner, group 
 	if si&windows.SACL_SECURITY_INFORMATION != 0 {
 		access |= windows.ACCESS_SYSTEM_SECURITY
 	}
-	if si&(windows.OWNER_SECURITY_INFORMATION|windows.GROUP_SECURITY_INFORMATION) != 0 {
+	if si&(windows.OWNER_SECURITY_INFORMATION|windows.GROUP_SECURITY_INFORMATION|labelSecurityInformation) != 0 {
 		access |= windows.WRITE_OWNER
 	}
 	h, err := OpenLinkHandle(path, access)

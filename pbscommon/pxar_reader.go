@@ -121,6 +121,11 @@ type PXARReader struct {
 	// dirInit, when set, is called for each folder right after it is made and
 	// before anything is created in it (see SetDirInit).
 	dirInit func(archivePath, osPath string) string
+
+	// caseNames are the files this restore is writing, by lower case path:
+	// two that differ only in case in a folder that folds case are a clash
+	// (see caseClash). Touched only by the walk.
+	caseNames map[string]string
 	// noPerms caches RecordsNoPermissions for the symlink extractor.
 	noPermsOnce   sync.Once
 	noPerms       bool
@@ -1713,6 +1718,16 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 			return nil
 		}
 
+		// A name that differs only in case from a file this restore just wrote,
+		// in a folder that does not keep them apart: failed, with the reason,
+		// not "already there".
+		if why := pr.caseClash(fullPath); why != "" {
+			extracted = append(extracted, PXARExtractedFile{
+				Path: fullPath, Size: e.Size,
+				Skipped: true, SkipReason: why,
+			})
+			return nil
+		}
 		if !overwrite {
 			if _, err := os.Stat(osp); err == nil {
 				extracted = append(extracted, PXARExtractedFile{
@@ -1722,6 +1737,7 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 				return nil
 			}
 		}
+		pr.noteCaseName(fullPath)
 
 		// Write to a sibling temp file then atomically rename into place. The
 		// existing target stays intact until the new content is fully written —
@@ -1844,10 +1860,12 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 	// possibly-confusing result.
 	top := pr.noteTopFolder(rewriter, includes, overwrite)
 	pr.pendingLinks = nil
+	pr.caseNames = nil
 	err := pr.walkIncludes(cb, includes, func() {
 		extracted = extracted[:0]
 		links = nil
 		pr.pendingLinks = nil
+		pr.caseNames = nil
 		pr.doneBytes.Store(0)
 	})
 	if err == nil {
@@ -2159,6 +2177,13 @@ func (pr *PXARReader) extractWithRewriterParallel(rewriter PathRewriter, include
 			})
 			return nil
 		}
+		if why := pr.caseClash(fullPath); why != "" {
+			appendResult(PXARExtractedFile{
+				Path: fullPath, Size: e.Size,
+				Skipped: true, SkipReason: why,
+			})
+			return nil
+		}
 		if !overwrite {
 			if _, err := os.Stat(osp); err == nil {
 				appendResult(PXARExtractedFile{
@@ -2168,6 +2193,7 @@ func (pr *PXARReader) extractWithRewriterParallel(rewriter PathRewriter, include
 				return nil
 			}
 		}
+		pr.noteCaseName(fullPath)
 		queued = true
 		jobs <- fileJob{entry: e, fullPath: fullPath, payload: payload, weight: pr.progressWeight(e, true)}
 		return nil
@@ -2199,6 +2225,7 @@ func (pr *PXARReader) extractWithRewriterParallel(rewriter PathRewriter, include
 	// 1,698-chunk folder). Any failure falls back to the full walk.
 	top := pr.noteTopFolder(rewriter, includes, overwrite)
 	pr.pendingLinks = nil
+	pr.caseNames = nil
 	walkErr := pr.walkIncludes(cb, includes, func() {
 		stopPool()
 		mu.Lock()
@@ -2206,6 +2233,7 @@ func (pr *PXARReader) extractWithRewriterParallel(rewriter PathRewriter, include
 		mu.Unlock()
 		links = nil
 		pr.pendingLinks = nil
+		pr.caseNames = nil
 		pr.doneBytes.Store(0)
 		startPool()
 	})

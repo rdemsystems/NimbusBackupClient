@@ -195,12 +195,18 @@ type FileMetaApplyResult struct {
 	ShortNameErr, ObjectIDErr, SACLErr   string
 	EncryptedDirErr                      string
 	SACLApplied, SACLSkipped, SACLFailed int
+	// Integrity labels (Windows: Low, Medium, High), counted apart from the
+	// audit lists above: Windows reads and writes them separately.
+	LabelApplied, LabelFailed int
+	LabelErr                  string
 }
 
 // applyNotes are the counts one apply keeps for its once-only lines.
 type applyNotes struct {
 	saclApplied, saclSkipped, saclFailed atomic.Int64
 	saclErr                              atomic.Value // string: the first failure
+	labelApplied, labelFailed            atomic.Int64
+	labelErr                             atomic.Value // string: the first failure
 }
 
 func (r *FileMetaApplyResult) fail(path string, err error) {
@@ -353,8 +359,9 @@ func ApplyFileMetaItems(items []FileMetaItem, opt FileMetaApplyOptions) (FileMet
 		logf("Creation and last access times: applied %d, failed %d", res.CreatedApplied, res.CreatedFailed)
 	}
 	res.SACLApplied, res.SACLSkipped, res.SACLFailed = int(opt.notes.saclApplied.Load()), int(opt.notes.saclSkipped.Load()), int(opt.notes.saclFailed.Load())
-	res.SACLApplied, res.SACLSkipped, res.SACLFailed = int(opt.notes.saclApplied.Load()), int(opt.notes.saclSkipped.Load()), int(opt.notes.saclFailed.Load())
 	res.SACLErr, _ = opt.notes.saclErr.Load().(string)
+	res.LabelApplied, res.LabelFailed = int(opt.notes.labelApplied.Load()), int(opt.notes.labelFailed.Load())
+	res.LabelErr, _ = opt.notes.labelErr.Load().(string)
 	for _, l := range res.DetailLines() {
 		logf("%s", l)
 	}
@@ -390,6 +397,12 @@ func ApplyFileMetaItems(items []FileMetaItem, opt FileMetaApplyOptions) (FileMet
 // and folder flags. Empty when the backup recorded none of them.
 func (r FileMetaApplyResult) DetailLines() []string {
 	var out []string
+	if r.LabelApplied > 0 {
+		out = append(out, fmt.Sprintf("Integrity labels (Low, Medium, High) put back on %d files and folders", r.LabelApplied))
+	}
+	if r.LabelFailed > 0 {
+		out = append(out, fmt.Sprintf("Integrity labels (Low, Medium, High) could not be put back on %d files and folders (for example %s): restore as an administrator or the SYSTEM account; a label above this account's own level also needs the Relabel privilege", r.LabelFailed, r.LabelErr))
+	}
 	if r.SACLApplied > 0 {
 		out = append(out, fmt.Sprintf("Audit lists (SACL) put back on %d files and folders", r.SACLApplied))
 	}

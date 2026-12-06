@@ -61,7 +61,7 @@ func WindowsDetails(path string) map[string]string {
 	if fa.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
 		out["tag"] = fmt.Sprintf("%#x", queryReparseTag(h))
 	}
-	si := windows.SECURITY_INFORMATION(windows.OWNER_SECURITY_INFORMATION | windows.GROUP_SECURITY_INFORMATION | windows.DACL_SECURITY_INFORMATION)
+	si := windows.SECURITY_INFORMATION(windows.OWNER_SECURITY_INFORMATION | windows.GROUP_SECURITY_INFORMATION | windows.DACL_SECURITY_INFORMATION | labelSecurityInformation)
 	if sacl {
 		si |= windows.SACL_SECURITY_INFORMATION
 	}
@@ -76,6 +76,11 @@ func WindowsDetails(path string) map[string]string {
 		if i := strings.LastIndex(s, "S:"); i >= 0 {
 			out["sacl"] = s[i:]
 		}
+		// The integrity label apart from the audit entries (Windows reads and
+		// writes them separately).
+		label, audit := splitSACL(s)
+		out["label"] = label
+		out["audit"] = audit
 	}
 	var names []string
 	for _, e := range queryEAs(h) {
