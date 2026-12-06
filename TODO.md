@@ -24,7 +24,6 @@ What is still open after 2.0. Finished work is in [CHANGELOG.md](CHANGELOG.md).
 - [ ] **Smaller fixed chunks for machine backups** (1 MiB or 512 KiB instead of 4 MiB), to cut the data each backup sends for a changed block, rather than tracking dirty blocks through the USN journal. Measured on daily backups of three Windows VMs: the changed data at 1 MiB is 48 to 68% of the 4 MiB figure, at 512 KiB 35 to 49%. The cost is 4 to 8 times more chunks (index size, garbage collection, verify, upload requests). First check that PBS takes and verifies a fidx with another chunk size, that Proxmox VE restores it (also live restore) and that file browsing works: the fidx header carries the chunk size, but 4 MiB may be assumed elsewhere (`PBS_FIXED_CHUNK_SIZE` here). Ideas: a chunk size per disk (small for the system disk, larger for a disk of big shared files), and a warning about scheduled defragmentation of hard disks, which moves blocks so they all count as changed.
 - [ ] **Very large folders in split backups** are split one level deep only (`gui/backup_analysis.go`): a 700 GB subfolder becomes one 700 GB part. Decide whether recursive splitting is still wanted now that change detection reuses unchanged files.
 - [x] **Windows fidelity.** Done for 2.1: a backup run as an administrator or as the service uses the backup privilege (files its account cannot read are backed up); EFS files stay encrypted; sparse and compressed files, large alternate data streams (in a stream store), the audit list, integrity label, 8.3 names, object IDs, case-sensitive folders, pinned and unpinned files, the access time, hard links, 100 ns times and the hidden, system and archive flags are recorded and put back, from a folder backup and from a disk image, in the app and in the text window.
-- [ ] Maybe: recreate OneDrive placeholders as placeholders on restore. Today they are backed up as real files and restored as ordinary files.
 - [ ] Maybe: a status of its own (warning) in Reports for a partial run (some files unreadable, the rest backed up), which shows as failed today.
 - [ ] Maybe: options per schedule (the monthly schedule does a full read, or goes to another server).
 - [ ] Maybe: an empty-block marker in machine backups, skipping the 4 MiB copy for blank chunks (a few minutes off a half-hour laptop run).
@@ -44,7 +43,10 @@ What is still open after 2.0. Finished work is in [CHANGELOG.md](CHANGELOG.md).
 - [ ] The official client's `mount`, `map`, `catalog shell`, `benchmark` and `key paperkey` are not in `salvanza-cli` (the app browses snapshots, `attach-nbd` attaches images and the app prints paper keys).
 - [ ] An app package for Alpine. Today Alpine has the service archive and the text window only.
 - [ ] Apple silicon: the macOS service for arm64 is built and expected to work, but has not been tried on a real Apple silicon Mac.
-- [ ] Issues #163, #164, #169 and #170 are still open.
+- [ ] Per-user rights on the service API, from the caller identity the system already provides (#163).
+- [ ] A Docker image of `salvanza-cli` for Synology and QNAP NAS (#164).
+- [ ] Waking from sleep and Modern Standby: known limits, and reports (#169).
+- [ ] Optional password protection for the administrative panel (#170).
 
 ## Bare-metal restore ISO
 
