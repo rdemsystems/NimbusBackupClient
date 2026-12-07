@@ -25,6 +25,7 @@ system.
 | Devuan 5 and 6 (sysvinit, amd64) | .deb | Tested: the service, and on Devuan 6 the app with Xfce, including Run as Service |
 | Alpine 3.23 (OpenRC, x86_64, aarch64) | .apk | Tested: the service under OpenRC, the command line, the text window and the app (musl, webkit2gtk-4.1); install, removal. On aarch64: build, install, command line, app libraries, removal (Raspberry Pi 5) |
 | Slackware 15 (x86_64) | Service archive | The service and the command line tested; no app package |
+| Synology, QNAP and other Docker hosts (amd64, arm64) | Docker image, `ghcr.io/salvanza/salvanza` | The service and the text window checked in CI on both processors; on a NAS expected to work, first test pending on a Synology DS1522+ ([DOCKER.md](manual/DOCKER.md)) |
 
 The legacy builds, `windows7-x64` for Windows 7, 8 and 8.1 and Server 2008 R2
 and 2012, and `windows7-x86` for 32-bit Windows 7 to 10, are in every release
