@@ -1,0 +1,6 @@
+# The Docker build context (packaging/docker/Dockerfile): the Go sources are
+# needed, the rest only slows the build down.
+.git
+**/node_modules
+/dist
+docs/screenshots

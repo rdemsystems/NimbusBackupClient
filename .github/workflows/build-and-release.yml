@@ -644,6 +644,104 @@ jobs:
           name: macos-service-${{ matrix.arch }}
           path: dist/*
 
+  # The container image for NAS and other Docker hosts (packaging/docker,
+  # docs/manual/DOCKER.md): the background service, with the text window to
+  # manage it, through docker exec or, with a password, in a web browser.
+  # Built for amd64 and arm64 on every run, both started and checked, and
+  # published to GHCR for a v* tag only.
+  docker-image:
+    name: Docker image
+    needs: [security, test]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@v5
+
+      # The programs are cross-compiled; emulation runs the arm64 image's
+      # apk step and the arm64 checks below.
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Version and image name
+        id: meta
+        run: |
+          if [ "${{ github.ref_type }}" = tag ]; then
+            version=${GITHUB_REF_NAME#v}
+          else
+            version=dev-${GITHUB_SHA::7}
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/salvanza" >> "$GITHUB_OUTPUT"
+
+      # For each processor: the service alone answers the text window
+      # (salvanza-cli tui -check) and stops on docker stop; with a password,
+      # the web window asks for the login, lets it in, and the login stays
+      # out of the container log.
+      - name: Build and check (amd64, arm64)
+        run: |
+          set -eu
+          wait_check() {
+            for _ in $(seq 1 90); do
+              if docker exec salvanza-check salvanza-cli tui -check >/dev/null 2>&1; then return 0; fi
+              sleep 2
+            done
+            docker logs salvanza-check; return 1
+          }
+          for platform in linux/amd64 linux/arm64; do
+            tag=salvanza-check:${platform#linux/}
+            docker buildx build -f packaging/docker/Dockerfile --platform "$platform" \
+              --build-arg VERSION=${{ steps.meta.outputs.version }} --load -t "$tag" .
+
+            docker run -d --platform "$platform" --name salvanza-check --hostname ci-nas "$tag"
+            wait_check || { echo "::error::$platform: the service did not answer"; exit 1; }
+            docker exec salvanza-check salvanza-cli tui -check
+            start=$(date +%s)
+            docker stop -t 90 salvanza-check
+            echo "$platform: stopped in $(( $(date +%s) - start ))s, exit code $(docker inspect -f '{{.State.ExitCode}}' salvanza-check)"
+            docker rm salvanza-check
+
+            docker run -d --platform "$platform" --name salvanza-check --hostname ci-nas \
+              -e UI_PASSWORD=ci-secret -p 7681:7681 "$tag"
+            wait_check || { echo "::error::$platform: the service did not answer (web window on)"; exit 1; }
+            code=
+            for _ in $(seq 1 30); do
+              code=$(curl -s -o /dev/null -w '%{http_code}' -u admin:ci-secret http://127.0.0.1:7681/ || true)
+              [ "$code" = 200 ] && break
+              sleep 2
+            done
+            [ "$code" = 200 ] || { docker logs salvanza-check; echo "::error::$platform: web window not answering (HTTP $code)"; exit 1; }
+            [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:7681/)" = 401 ] \
+              || { echo "::error::$platform: the web window answers without a login"; exit 1; }
+            if docker logs salvanza-check 2>&1 | grep -q -e "$(printf 'admin:ci-secret' | base64)" -e ci-secret; then
+              echo "::error::$platform: the web login appears in the container log"; exit 1
+            fi
+            docker stop -t 90 salvanza-check
+            docker rm salvanza-check
+          done
+
+      - name: Log in to GHCR
+        if: github.ref_type == 'tag'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # A release candidate (v2.2.0-rc.1) gets its version only; a release
+      # also moves latest.
+      - name: Publish
+        if: github.ref_type == 'tag'
+        run: |
+          image=${{ steps.meta.outputs.image }}
+          version=${{ steps.meta.outputs.version }}
+          tags="-t $image:$version"
+          case "$version" in *-*) ;; *) tags="$tags -t $image:latest" ;; esac
+          docker buildx build -f packaging/docker/Dockerfile --platform linux/amd64,linux/arm64 \
+            --build-arg VERSION="$version" $tags --push .
+
   # Decides whether this run builds the bare-metal restore ISO, and its
   # version. The ISO takes 15 minutes or so and changes far less often than the
   # app, so a branch push or pull request builds it only when something that

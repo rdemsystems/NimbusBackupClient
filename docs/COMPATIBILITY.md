@@ -17,6 +17,7 @@ system.
 | Arch Linux (x86_64) | .pkg.tar.zst | Tested |
 | Devuan 5 and 6 (sysvinit, amd64) | .deb | Tested: the service, and on Devuan 6 the app with Xfce, including Run as Service |
 | Alpine 3.23 (OpenRC), Slackware 15 (x86_64) | Service archive | The service and the command line tested; no app package |
+| Synology, QNAP and other Docker hosts (amd64, arm64) | Docker image, `ghcr.io/salvanza/salvanza` | The service and the text window checked in CI on both processors; on a NAS expected to work, first test pending on a Synology DS1522+ ([DOCKER.md](manual/DOCKER.md)) |
 | Windows 7 SP1 (x64) | MSI, `windows7-x64` build | Tested, best effort: a separate build ([Windows 7](manual/GUI.md#windows-7-a-separate-build-best-effort)); the app needs WebView2 Runtime 109 |
 | Windows 8 and 8.1, Server 2008 R2 and 2012 (R2) (x64) | MSI, `windows7-x64` build | Expected to work with the Windows 7 build |
 | Windows 10 (32-bit) | MSI, `windows7-x86` build | Tested, best effort: the separate 32-bit build ([Windows 7](manual/GUI.md#windows-7-a-separate-build-best-effort)) |

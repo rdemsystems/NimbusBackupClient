@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A Docker image for NAS (Synology, QNAP) and other Docker hosts, `ghcr.io/salvanza/salvanza` for amd64 and arm64: the background service runs the Backup Sets in a container and the text window manages it (`docker exec -it salvanza salvanza-cli tui`, or in a web browser behind a login when a password is set). A compose file and the Container Manager and Container Station steps are in the new manual, docs/manual/DOCKER.md.
+
 ## [2.1.0] - 2026-12-06
 
 The headlines of 2.1, each detailed below:
