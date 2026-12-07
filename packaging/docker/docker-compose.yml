@@ -1,0 +1,47 @@
+# Salvanza on a NAS: the background service, managed with the text window.
+#
+#     docker compose up -d
+#     docker exec -it salvanza salvanza-cli tui
+#
+# or, with the optional web window below, http://<nas>:7681.
+#
+# On Synology (Container Manager > Project > Create) and QNAP (Container
+# Station > Applications > Create), paste this file and change the lines
+# marked CHANGE. See docs/manual/DOCKER.md.
+services:
+  salvanza:
+    image: ghcr.io/salvanza/salvanza:latest
+    container_name: salvanza
+    # CHANGE: the name the backups get on the PBS (their backup ID). Without
+    # it, Docker gives the container a random name at every new container,
+    # and each one would start a new backup group.
+    hostname: my-nas
+    restart: unless-stopped
+    # Reaps child processes and passes the stop signal on.
+    init: true
+    # A running backup gets time to finish its chunk and close its snapshot.
+    stop_grace_period: 90s
+    environment:
+      # CHANGE: the NAS's time zone, which the timetables follow.
+      TZ: Europe/Paris
+      # Optional: the text window in a web browser, http://<nas>:7681, behind
+      # this login. It has full control of the backups: put the password in a
+      # file next to this one (chmod 600) and uncomment these lines, the
+      # ui-password volume and the ports below.
+      # UI_USER: admin
+      # UI_PASSWORD_FILE: /run/salvanza-ui-password
+    # ports:
+    #   - "7681:7681"
+    volumes:
+      # Settings, Backup Sets, keys, and the logs. Keep them: without them
+      # the service starts from nothing (and the encryption key is lost if
+      # it was not exported).
+      - ./config:/var/lib/salvanza
+      - ./logs:/var/log/salvanza
+      # CHANGE: what to back up, read-only, at the same path as on the NAS,
+      # so a Backup Set's folders read like the NAS's own (/volume1/photos).
+      # QNAP: /share/CACHEDEV1_DATA:/share/CACHEDEV1_DATA:ro
+      - /volume1:/volume1:ro
+      # Where restores go (the only folder the container may write to).
+      - /volume1/salvanza-restore:/restore
+      # - ./ui-password:/run/salvanza-ui-password:ro
