@@ -1007,7 +1007,7 @@ func backup_real(client *pbscommon.PBSClient, newchunk, reusechunk *atomic.Uint6
 				notice("Metadata change detection: no usable previous snapshot (%v), reading every file", lerr)
 			} else {
 				notice("Metadata change detection: comparing with snapshot %s (%d files)",
-					time.Unix(prevTime, 0).UTC().Format(time.RFC3339), len(prev.Files))
+					time.Unix(prevTime, 0).UTC().Format(time.RFC3339), prev.Len())
 				archive.Reuse = pbscommon.NewPayloadReuse(prev,
 					func() error { return payloadChunk.ForceBoundary(client) },
 					payloadChunk.InjectKnownChunk)
@@ -1125,6 +1125,7 @@ func backup_real(client *pbscommon.PBSClient, newchunk, reusechunk *atomic.Uint6
 		}
 		entries, _, metaErrs := metaCollector.Stats()
 		up, uerr := pbscommon.UploadFileMeta(client, combined, pbscommon.FileMetaBlobLimit())
+		_ = combined.Close() // the temporary file of a large walk's details
 		if up.InStore {
 			notice("File metadata too large for one PBS blob (limit %s): stored as %s (%s) instead, nothing left out",
 				clientcommon.FormatBytes(int64(pbscommon.FileMetaBlobLimit())), pbscommon.FileMetaStoreName, clientcommon.FormatBytes(up.StoreBytes))

@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -162,13 +163,27 @@ func runSplitBackupFailing(t *testing.T, root string, store map[[32]byte][]byte,
 		if err != nil {
 			t.Fatal(err)
 		}
+		// The lookup as a backup makes it (the walk, no listing) must be the
+		// one the listing gives.
+		pa, err := previousSplitArchiveOf(lr, prev.payload.didx())
+		if err != nil {
+			t.Fatal(err)
+		}
 		entries, err := lr.ListEntries()
 		if err != nil {
 			t.Fatal(err)
 		}
-		pa, err := NewPreviousSplitArchive(entries, prev.payload.didx())
+		fromList, err := NewPreviousSplitArchive(entries, prev.payload.didx())
 		if err != nil {
 			t.Fatal(err)
+		}
+		if a, b := prevFilesOf(pa), prevFilesOf(fromList); !reflect.DeepEqual(a, b) || pa.Len() != len(a) {
+			t.Fatalf("lookup from the walk (%d files) differs from the one from the listing (%d files)", len(a), len(b))
+		}
+		for rel, want := range prevFilesOf(fromList) {
+			if got, ok := pa.File(rel); !ok || !reflect.DeepEqual(got, want) {
+				t.Fatalf("lookup of %s: %+v %v, want %+v", rel, got, ok, want)
+			}
 		}
 		r.reuse = NewPayloadReuse(pa, r.payload.force, r.payload.inject)
 		if splitPaddingAllowance > 0 {
@@ -298,7 +313,7 @@ func TestMetadataModeReusesUnchangedFiles(t *testing.T) {
 
 // A planner over a synthetic previous archive: chunks of 100 bytes.
 func synthPrev(files map[string][2]uint64, chunks int) *PreviousSplitArchive {
-	p := &PreviousSplitArchive{Files: map[string]PreviousFile{}}
+	p := &PreviousSplitArchive{}
 	for i := 0; i < chunks; i++ {
 		p.ends = append(p.ends, uint64(i+1)*100)
 		var d [32]byte
@@ -306,9 +321,22 @@ func synthPrev(files map[string][2]uint64, chunks int) *PreviousSplitArchive {
 		p.digests = append(p.digests, d)
 	}
 	for name, r := range files {
-		p.Files[name] = PreviousFile{Offset: r[0], Size: r[1]}
+		p.put(name, PreviousFile{Offset: r[0], Size: r[1]})
 	}
 	return p
+}
+
+// prevFile is the previous file at rel (the zero file when there is none).
+func prevFile(p *PreviousSplitArchive, rel string) PreviousFile {
+	f, _ := p.File(rel)
+	return f
+}
+
+// prevFilesOf lists p's files by path.
+func prevFilesOf(p *PreviousSplitArchive) map[string]PreviousFile {
+	m := map[string]PreviousFile{}
+	p.Each(func(rel string, f PreviousFile) { m[rel] = f })
+	return m
 }
 
 func TestPayloadReuseRuns(t *testing.T) {
@@ -326,17 +354,17 @@ func TestPayloadReuseRuns(t *testing.T) {
 	r.PaddingAllowance = 1000
 
 	pos := uint64(16) // start marker already written
-	off1, inj, ok, err := r.Reuse(prev.Files["f1"], pos)
+	off1, inj, ok, err := r.Reuse(prevFile(prev, "f1"), pos)
 	if err != nil || !ok || off1 != 16+10 || inj != 100 {
 		t.Fatalf("f1: off %d inj %d ok %v err %v", off1, inj, ok, err)
 	}
 	pos += inj
-	off2, inj, ok, _ := r.Reuse(prev.Files["f2"], pos)
+	off2, inj, ok, _ := r.Reuse(prevFile(prev, "f2"), pos)
 	if !ok || off2 != 16+60 || inj != 200 {
 		t.Fatalf("f2 continues the run: off %d inj %d ok %v", off2, inj, ok)
 	}
 	pos += inj
-	off3, inj, ok, _ := r.Reuse(prev.Files["f3"], pos)
+	off3, inj, ok, _ := r.Reuse(prevFile(prev, "f3"), pos)
 	if !ok || off3 != 16+250 || inj != 0 {
 		t.Fatalf("f3 lies in an appended chunk: off %d inj %d ok %v", off3, inj, ok)
 	}
@@ -345,7 +373,7 @@ func TestPayloadReuseRuns(t *testing.T) {
 	}
 
 	// Going backwards (f1 again) starts a new run and appends chunk 0 again.
-	off, inj, ok, _ := r.Reuse(prev.Files["f1"], pos)
+	off, inj, ok, _ := r.Reuse(prevFile(prev, "f1"), pos)
 	if !ok || forced != 2 || inj != 100 || off != pos+10 {
 		t.Fatalf("non-monotonic reuse: off %d inj %d ok %v forced %d", off, inj, ok, forced)
 	}
@@ -365,7 +393,7 @@ func TestPayloadReuseRespectsPaddingBudget(t *testing.T) {
 	prev := synthPrev(map[string][2]uint64{"tiny": {140, 4}}, 3)
 	r := NewPayloadReuse(prev, func() error { return nil }, func([32]byte, uint64) error { return nil })
 	r.PaddingAllowance = 0
-	if _, _, ok, _ := r.Reuse(prev.Files["tiny"], 0); ok {
+	if _, _, ok, _ := r.Reuse(prevFile(prev, "tiny"), 0); ok {
 		t.Fatal("reused a file whose chunk is 80% padding")
 	}
 	if r.Stats.OverPadding != 1 {
@@ -374,9 +402,8 @@ func TestPayloadReuseRespectsPaddingBudget(t *testing.T) {
 }
 
 func TestPayloadReuseLookupNeedsExactMetadata(t *testing.T) {
-	prev := &PreviousSplitArchive{Files: map[string]PreviousFile{
-		"a": {Mode: 0o100644, UID: 1, GID: 2, Secs: 100, Nanos: 5, Size: 10},
-	}}
+	prev := &PreviousSplitArchive{}
+	prev.put("a", PreviousFile{Mode: 0o100644, UID: 1, GID: 2, Secs: 100, Nanos: 5, Size: 10})
 	r := NewPayloadReuse(prev, nil, nil)
 	if _, ok := r.Lookup("a", 0o100644, 1, 2, 100, 5, 10, nil); !ok {
 		t.Fatal("identical metadata not matched")
@@ -387,7 +414,7 @@ func TestPayloadReuseLookupNeedsExactMetadata(t *testing.T) {
 	if _, ok := r.Lookup("a", 0o100644, 1, 2, 100, 5, 10, changed); ok {
 		t.Error("a new extended attribute matched")
 	}
-	prev.Files["c"] = PreviousFile{Mode: 0o100644, UID: 1, GID: 2, Secs: 100, Nanos: 5, Size: 10, Meta: changed}
+	prev.put("c", PreviousFile{Mode: 0o100644, UID: 1, GID: 2, Secs: 100, Nanos: 5, Size: 10, Meta: changed})
 	if _, ok := r.Lookup("c", 0o100644, 1, 2, 100, 5, 10, nil); ok {
 		t.Error("a removed extended attribute matched")
 	}

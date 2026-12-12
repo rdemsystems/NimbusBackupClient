@@ -57,10 +57,10 @@ func TestReuseRefusesAChunkOfDeadBytes(t *testing.T) {
 	prev := synthPrev(map[string][2]uint64{"f1": {0, 4}, "f2": {100, 84}}, 3)
 	r := NewPayloadReuse(prev, func() error { return nil }, func([32]byte, uint64) error { return nil })
 	r.PaddingAllowance = 50
-	if _, _, ok, err := r.Reuse(prev.Files["f1"], 0); err != nil || ok {
+	if _, _, ok, err := r.Reuse(prevFile(prev, "f1"), 0); err != nil || ok {
 		t.Fatalf("f1 in a mostly dead chunk: ok=%v err=%v, want it read", ok, err)
 	}
-	if _, _, ok, err := r.Reuse(prev.Files["f2"], 0); err != nil || !ok {
+	if _, _, ok, err := r.Reuse(prevFile(prev, "f2"), 0); err != nil || !ok {
 		t.Fatalf("f2 in a full chunk: ok=%v err=%v, want it reused", ok, err)
 	}
 	if r.Stats.OverPadding != 1 || r.Stats.Files != 1 {

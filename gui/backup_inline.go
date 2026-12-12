@@ -1681,6 +1681,7 @@ func runBackupInlineInternal(opts BackupOptions) (returnErr error) {
 
 		if len(combinedACLs.Archives) > 0 {
 			up, aclErr := pbscommon.UploadFileMeta(client, combinedACLs, pbscommon.FileMetaBlobLimit())
+			_ = combinedACLs.Close() // the temporary files of large walks' details
 			if up.InStore {
 				runLog(opts.Ctx, fmt.Sprintf("File metadata too large for one PBS blob (limit %s): stored as %s (%s) instead, nothing left out", formatByteSize(uint64(pbscommon.FileMetaBlobLimit())), pbscommon.FileMetaStoreName, formatByteSize(uint64(up.StoreBytes))))
 			}
@@ -2606,17 +2607,13 @@ func backupReal(ctx context.Context, client *pbscommon.PBSClient, newchunk, reus
 				}
 			} else {
 				runLog(ctx, fmt.Sprintf("Metadata change detection: comparing with snapshot %s (%d files)",
-					time.Unix(prevTime, 0).UTC().Format(time.RFC3339), len(prev.Files)))
+					time.Unix(prevTime, 0).UTC().Format(time.RFC3339), prev.Len()))
 				jobProg.anyReuse.Store(true)
 				jobProg.readReason.Store("")
 				// The previous snapshot's totals: the card's total until
 				// the background scans finish (jobProgress.totals).
-				var prevBytes uint64
-				for _, f := range prev.Files {
-					prevBytes += f.Size
-				}
-				jobProg.prevBytes.Add(prevBytes)
-				jobProg.prevFiles.Add(uint64(len(prev.Files)))
+				jobProg.prevBytes.Add(prev.TotalSize())
+				jobProg.prevFiles.Add(uint64(prev.Len()))
 				archive.Reuse = pbscommon.NewPayloadReuse(prev,
 					func() error { return payloadChunk.ForceBoundary(client) },
 					payloadChunk.InjectKnownChunk)
@@ -2722,7 +2719,7 @@ func backupReal(ctx context.Context, client *pbscommon.PBSClient, newchunk, reus
 	}
 	if m, aclErr := ntfsCollector.FinalizeRaw(); aclErr != nil {
 		runLog(ctx, fmt.Sprintf("WARNING: failed to finalize NTFS metadata: %v", aclErr))
-	} else if m != nil && len(m.Entries) > 0 {
+	} else if m != nil && m.EntryCount() > 0 {
 		entries, uniqueSDDLs, metaErrs := ntfsCollector.Stats()
 		runLog(ctx, fmt.Sprintf("NTFS metadata: %d entries, %d unique SDDLs, %d errors", entries, uniqueSDDLs, metaErrs))
 		if streams, skipped, eas := ntfsCollector.StreamStats(); streams+skipped+eas > 0 {

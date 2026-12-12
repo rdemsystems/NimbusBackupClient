@@ -258,7 +258,11 @@ func (c *NTFSMetaCollector) Collect(absPath string, info os.FileInfo, isDir bool
 		c.sddlIdx[sddl] = idx
 	}
 
-	c.meta.Entries = append(c.meta.Entries, FileMetaEntry{
+	// Past CollectorSpillAt entries they are moved to a temporary file, all
+	// but those with a large stream still to store (StoreStreams completes
+	// them through c.pending). An error there leaves the details incomplete:
+	// FinalizeRaw reports it.
+	_ = c.meta.addCollected(FileMetaEntry{
 		Path:    rel,
 		IsDir:   isDir,
 		SDDLIdx: idx,
@@ -274,11 +278,22 @@ func (c *NTFSMetaCollector) Collect(absPath string, info os.FileInfo, isDir bool
 		ShortName:     det.short,
 		CaseSensitive: det.caseSens,
 		ObjectID:      det.objectID,
-	})
+	}, hasPendingStream)
 	if efs {
 		c.efsFiles++
 	}
 	return nil
+}
+
+// hasPendingStream reports whether e has a stream the backup stores at the
+// end (StoreStreams): such an entry stays in memory until then.
+func hasPendingStream(e *FileMetaEntry) bool {
+	for i := range e.Streams {
+		if e.Streams[i].pending {
+			return true
+		}
+	}
+	return false
 }
 
 // NoteEFS says that the file at absPath is archived as its raw EFS export,
@@ -381,10 +396,13 @@ func (c *NTFSMetaCollector) Finalize() ([]byte, error) {
 	c.mu.Lock()
 	c.dropUnstored()
 	// Update finalized counters before releasing the lock on meta
-	c.meta.Collected = len(c.meta.Entries)
+	c.meta.Collected = c.meta.EntryCount()
 	c.meta.Errors = c.errors
+	err := c.meta.finishCollected()
 	c.mu.Unlock()
-
+	if err != nil {
+		return nil, err
+	}
 	return SerializeFileMeta(c.meta)
 }
 
@@ -392,14 +410,19 @@ func (c *NTFSMetaCollector) Finalize() ([]byte, error) {
 // ungzipped *BackupFileMeta instead of a serialized blob. Used by the
 // multi-archive backup path, which aggregates every directory's metadata into
 // ONE combined blob per snapshot rather than uploading one blob per directory
-// (see CombinedBackupFileMeta). Returns nil if nothing was collected.
+// (see CombinedBackupFileMeta). Returns nil if nothing was collected. Entries
+// of a large walk may be kept on disk (BackupFileMeta.EntriesOnDisk): read
+// them with EachEntry, and Close the result once it is stored.
 func (c *NTFSMetaCollector) FinalizeRaw() (*BackupFileMeta, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.dropUnstored()
-	c.meta.Collected = len(c.meta.Entries)
+	c.meta.Collected = c.meta.EntryCount()
 	c.meta.Errors = c.errors
-	if len(c.meta.Entries) == 0 {
+	if err := c.meta.finishCollected(); err != nil {
+		return nil, err
+	}
+	if c.meta.Collected == 0 {
 		return nil, nil
 	}
 	return c.meta, nil
@@ -409,5 +432,5 @@ func (c *NTFSMetaCollector) FinalizeRaw() (*BackupFileMeta, error) {
 func (c *NTFSMetaCollector) Stats() (entries, uniqueSDDLs, errors int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return len(c.meta.Entries), len(c.meta.SDDLs), c.errors
+	return c.meta.EntryCount(), len(c.meta.SDDLs), c.errors
 }

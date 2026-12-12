@@ -1,6 +1,7 @@
 package pbscommon
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
@@ -198,14 +199,18 @@ func (m *CombinedBackupFileMeta) SerializeCapped(limit int) (blob []byte, droppe
 			continue
 		}
 		for i := range a.Entries {
-			for j := range a.Entries[i].Streams {
-				s := &a.Entries[i].Streams[j]
-				if s.Skipped == "" {
-					s.Data, s.Skipped = nil, "metadata record too large"
-					dropped++
-				}
-			}
+			dropped += dropInlineStreams(&a.Entries[i])
 		}
+	}
+	if m.onDisk() {
+		// The entries on disk lose their streams' content as they are written.
+		var d int
+		blob, err = gzipWith(func(w io.Writer) error {
+			var werr error
+			d, werr = writeFileMetaJSON(w, m, true)
+			return werr
+		})
+		return blob, dropped + d, err
 	}
 	if dropped == 0 {
 		return blob, 0, nil
@@ -231,8 +236,15 @@ type BackupFileMeta struct {
 
 	// store holds the entries instead of Entries when a restore decoded more
 	// of them than it keeps in memory (filemeta_disk.go): read them through
-	// EachEntry.
+	// EachEntry. For a backup's collector it holds the entries moved to disk,
+	// and Entries the rest (addCollected).
 	store *entryStore
+	// held is how many of Entries a backup's collector keeps in memory at the
+	// front (addCollected); spillOff stops moving entries to disk, after
+	// spillErr if writing failed.
+	held     int
+	spillOff bool
+	spillErr error
 }
 
 // CombinedBackupFileMeta aggregates one BackupFileMeta per archive into a
@@ -253,6 +265,15 @@ func SerializeFileMeta(meta *BackupFileMeta) ([]byte, error) {
 	if meta == nil {
 		return nil, nil
 	}
+	if meta.store != nil {
+		return gzipWith(func(w io.Writer) error {
+			bw := bufio.NewWriterSize(w, 1<<20)
+			if _, err := writeArchiveMetaJSON(bw, meta, false); err != nil {
+				return err
+			}
+			return bw.Flush()
+		})
+	}
 	return gzipJSON(meta)
 }
 
@@ -261,13 +282,31 @@ func (m *CombinedBackupFileMeta) Serialize() ([]byte, error) {
 	if m == nil {
 		return nil, nil
 	}
+	if m.onDisk() {
+		return gzipWith(func(w io.Writer) error { return WriteFileMetaJSON(w, m) })
+	}
 	return gzipJSON(m)
 }
 
+// onDisk reports whether some of m's entries are kept on disk (a large
+// backup's, addCollected), so that only WriteFileMetaJSON writes all of them.
+func (m *CombinedBackupFileMeta) onDisk() bool {
+	for _, a := range m.Archives {
+		if a != nil && a.store != nil {
+			return true
+		}
+	}
+	return false
+}
+
 func gzipJSON(v interface{}) ([]byte, error) {
+	return gzipWith(func(w io.Writer) error { return json.NewEncoder(w).Encode(v) })
+}
+
+func gzipWith(write func(w io.Writer) error) ([]byte, error) {
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
-	if err := json.NewEncoder(gz).Encode(v); err != nil {
+	if err := write(gz); err != nil {
 		_ = gz.Close()
 		return nil, err
 	}

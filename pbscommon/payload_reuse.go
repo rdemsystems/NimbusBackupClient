@@ -35,25 +35,27 @@ import (
 //   - chunks are identified by their position in the previous index, never
 //     by digest alone, so a repeated chunk is not mistaken for the last one.
 
-// PreviousFile is a regular file of the previous snapshot's split archive.
+// PreviousFile is a regular file of the previous snapshot's split archive
+// (kept in a smaller form, payload_reuse_files.go).
 type PreviousFile struct {
 	Mode   uint32
 	UID    uint32
 	GID    uint32
-	Secs   int64
 	Nanos  uint32
+	Secs   int64
 	Size   uint64
 	Offset uint64 // position of its PXAR_PAYLOAD header in the previous payload stream
-	// Meta is EntryMeta.Key of the previous entry: flags and metadata records.
+	// Meta is EntryMeta.ReuseKey of the previous entry: flags and metadata
+	// records; nil for most files.
 	Meta []byte
 }
 
 // PreviousSplitArchive is what metadata change detection knows about the
-// previous snapshot of one split archive: its files, keyed by archive path
-// ("dir/file.txt"), and its payload index.
+// previous snapshot of one split archive: its files, looked up by archive
+// path ("dir/file.txt", File), and its payload index.
 type PreviousSplitArchive struct {
-	Files   map[string]PreviousFile
-	ends    []uint64 // payload chunk end offsets
+	files   prevFiles // payload_reuse_files.go
+	ends    []uint64  // payload chunk end offsets
 	digests [][32]byte
 	dead    []uint64 // per chunk: bytes no file of this snapshot refers to (deadBytes)
 }
@@ -72,23 +74,30 @@ func (p *PreviousSplitArchive) deadBytes() []uint64 {
 		dead[i] = e - start
 		start = e
 	}
-	for _, f := range p.Files {
-		s, e := f.Offset, f.Offset+16+f.Size
-		i := sort.Search(len(p.ends), func(i int) bool { return p.ends[i] > s })
-		for ; i < len(p.ends) && s < e; i++ {
-			cs := uint64(0)
-			if i > 0 {
-				cs = p.ends[i-1]
-			}
-			lo, hi := max(s, cs), min(e, p.ends[i])
-			if hi > lo {
-				dead[i] -= min(dead[i], hi-lo)
-			}
-			s = hi
+	for _, b := range p.files.recs {
+		for k := range b {
+			p.addLive(dead, b[k].offset, b[k].offset+16+b[k].size)
 		}
 	}
 	p.dead = dead
 	return dead
+}
+
+// addLive takes the bytes [s, e) of the payload stream, which a file of the
+// previous snapshot refers to, off the dead bytes of the chunks holding them.
+func (p *PreviousSplitArchive) addLive(dead []uint64, s, e uint64) {
+	i := sort.Search(len(p.ends), func(i int) bool { return p.ends[i] > s })
+	for ; i < len(p.ends) && s < e; i++ {
+		cs := uint64(0)
+		if i > 0 {
+			cs = p.ends[i-1]
+		}
+		lo, hi := max(s, cs), min(e, p.ends[i])
+		if hi > lo {
+			dead[i] -= min(dead[i], hi-lo)
+		}
+		s = hi
+	}
 }
 
 // PayloadSize is the length of the previous payload stream.
@@ -130,25 +139,56 @@ func parseDIDX(b []byte) ([]uint64, [][32]byte, error) {
 // index body. Files whose reference falls outside the payload stream are left
 // out, so they are simply read again.
 func NewPreviousSplitArchive(entries []PXARTreeEntry, payloadIndex []byte) (*PreviousSplitArchive, error) {
+	p, err := newPreviousSplitArchive(payloadIndex)
+	if err != nil {
+		return nil, err
+	}
+	for i := range entries {
+		p.add(&entries[i])
+	}
+	return p, nil
+}
+
+// previousSplitArchiveOf is NewPreviousSplitArchive for the previous metadata
+// stream itself: it records each file as the walk meets it, so the listing of
+// every entry (about 300 bytes a file with its flags, issue #180) is never
+// made, only the lookup.
+func previousSplitArchiveOf(reader *PXARReader, payloadIndex []byte) (*PreviousSplitArchive, error) {
+	p, err := newPreviousSplitArchive(payloadIndex)
+	if err != nil {
+		return nil, err
+	}
+	err = reader.walk(func(e PXARTreeEntry, _ *io.SectionReader) error {
+		p.add(&e)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+func newPreviousSplitArchive(payloadIndex []byte) (*PreviousSplitArchive, error) {
 	ends, digests, err := parseDIDX(payloadIndex)
 	if err != nil {
 		return nil, fmt.Errorf("previous payload index: %w", err)
 	}
-	p := &PreviousSplitArchive{Files: make(map[string]PreviousFile), ends: ends, digests: digests}
-	total := p.PayloadSize()
-	for _, e := range entries {
-		if e.IsDir || e.IsSymlink || !e.HasPayloadRef {
-			continue
-		}
-		if e.Size > total || e.PayloadOffset > total || e.PayloadOffset+16+e.Size > total {
-			continue
-		}
-		p.Files[e.Path] = PreviousFile{
-			Mode: e.Mode, UID: e.UID, GID: e.GID, Secs: e.ModTime, Nanos: e.ModNanos,
-			Size: e.Size, Offset: e.PayloadOffset, Meta: e.Meta.ReuseKey(),
-		}
+	return &PreviousSplitArchive{ends: ends, digests: digests}, nil
+}
+
+// add records e if it is a file whose content can be reused.
+func (p *PreviousSplitArchive) add(e *PXARTreeEntry) {
+	if e.IsDir || e.IsSymlink || !e.HasPayloadRef {
+		return
 	}
-	return p, nil
+	total := p.PayloadSize()
+	if e.Size > total || e.PayloadOffset > total || e.PayloadOffset+16+e.Size > total {
+		return
+	}
+	p.files.put(e.Path, PreviousFile{
+		Mode: e.Mode, UID: e.UID, GID: e.GID, Secs: e.ModTime, Nanos: e.ModNanos,
+		Size: e.Size, Offset: e.PayloadOffset, Meta: e.Meta.ReuseKey(),
+	})
 }
 
 // ReuseStats counts what metadata change detection did for one archive.
@@ -220,7 +260,7 @@ func (r *PayloadReuse) Lookup(rel string, mode uint32, uid, gid uint32, secs int
 }
 
 func (r *PayloadReuse) lookup(rel string, mode uint32, uid, gid uint32, secs int64, nanos uint32, size uint64, metaKey []byte, checkMeta bool) (PreviousFile, bool) {
-	pf, ok := r.prev.Files[rel]
+	pf, ok := r.prev.File(rel)
 	switch {
 	case !ok:
 		r.Stats.MissNew++
@@ -453,18 +493,25 @@ func (pbs *PBSClient) LoadPreviousSplitArchive(metaName, payloadName string, pay
 		}
 	}
 
-	ra, size, err := rc.NewDIDXReaderAt(metaName, 64, nil)
+	// The metadata stream is read once, from start to end: a few chunks in
+	// the cache are enough. With 64 (and 32 read ahead) the decoded chunks
+	// took 260 MB for 2 million files (issue #180).
+	ra, size, err := rc.NewDIDXReaderAt(metaName, prevMetaCacheChunks, nil)
 	if err != nil {
 		return nil, prevTime, fmt.Errorf("open previous %s: %w", metaName, err)
 	}
+	ra.SetPrefetchWindow(prevMetaCacheChunks / 2)
 	reader, err := NewSplitMetadataReaderAt(ra, size)
 	if err != nil {
 		return nil, prevTime, fmt.Errorf("previous %s: %w", metaName, err)
 	}
-	entries, err := reader.ListEntries()
+	prev, err := previousSplitArchiveOf(reader, payloadIndex)
 	if err != nil {
 		return nil, prevTime, fmt.Errorf("list previous %s: %w", metaName, err)
 	}
-	prev, err := NewPreviousSplitArchive(entries, payloadIndex)
-	return prev, prevTime, err
+	return prev, prevTime, nil
 }
+
+// prevMetaCacheChunks is how many chunks of the previous metadata stream
+// LoadPreviousSplitArchive keeps decoded; half of them are read ahead.
+const prevMetaCacheChunks = 16

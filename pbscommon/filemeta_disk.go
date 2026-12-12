@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/maphash"
 	"io"
@@ -106,15 +107,43 @@ func (s *entryStore) add(e *FileMetaEntry) error {
 	if err != nil {
 		return err
 	}
-	s.idx.add(e.Path, off)
+	if s.idx != nil {
+		s.idx.add(e.Path, off)
+	}
 	s.n++
 	return nil
 }
 
 // done makes the store readable once every entry is in.
 func (s *entryStore) done() error {
-	s.idx.sort()
+	if s.idx != nil {
+		s.idx.sort()
+	}
 	return s.file.flush()
+}
+
+// eachRaw calls fn with each entry's JSON, as it was written, in order. The
+// slice is only valid during the call.
+func (s *entryStore) eachRaw(fn func(raw []byte) error) error {
+	r := bufio.NewReaderSize(s.file.section(), 256<<10)
+	var body []byte
+	for i := 0; i < s.n; i++ {
+		n, err := binary.ReadUvarint(r)
+		if err != nil {
+			return fmt.Errorf("file details kept on disk, entry %d: %w", i+1, err)
+		}
+		if uint64(cap(body)) < n {
+			body = make([]byte, n)
+		}
+		body = body[:n]
+		if _, err := io.ReadFull(r, body); err != nil {
+			return fmt.Errorf("file details kept on disk, entry %d: %w", i+1, err)
+		}
+		if err := fn(body); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // readAt decodes the entry that starts at off.
@@ -145,29 +174,23 @@ func (s *entryStore) readAt(off int64, e *FileMetaEntry) error {
 
 // each decodes the entries in order.
 func (s *entryStore) each(fn func(e *FileMetaEntry) bool) error {
-	r := bufio.NewReaderSize(s.file.section(), 256<<10)
-	var body []byte
-	for i := 0; i < s.n; i++ {
-		n, err := binary.ReadUvarint(r)
-		if err != nil {
-			return fmt.Errorf("file details kept on disk, entry %d: %w", i+1, err)
-		}
-		if uint64(cap(body)) < n {
-			body = make([]byte, n)
-		}
-		body = body[:n]
-		if _, err := io.ReadFull(r, body); err != nil {
-			return fmt.Errorf("file details kept on disk, entry %d: %w", i+1, err)
-		}
+	errStop := errors.New("stop")
+	i := 0
+	err := s.eachRaw(func(body []byte) error {
+		i++
 		var e FileMetaEntry
 		if err := json.Unmarshal(body, &e); err != nil {
-			return fmt.Errorf("file details kept on disk, entry %d: %w", i+1, err)
+			return fmt.Errorf("file details kept on disk, entry %d: %w", i, err)
 		}
 		if !fn(&e) {
-			break
+			return errStop
 		}
+		return nil
+	})
+	if errors.Is(err, errStop) {
+		return nil
 	}
-	return nil
+	return err
 }
 
 func (s *entryStore) close() error {
@@ -181,31 +204,109 @@ func (s *entryStore) close() error {
 // rather than in Entries.
 func (m *BackupFileMeta) EntriesOnDisk() bool { return m != nil && m.store != nil }
 
-// EntryCount is the number of m's entries, in memory or on disk.
+// EntryCount is the number of m's entries, in memory and on disk.
 func (m *BackupFileMeta) EntryCount() int {
 	switch {
 	case m == nil:
 		return 0
 	case m.store != nil:
-		return m.store.n
+		return m.store.n + len(m.Entries)
 	}
 	return len(m.Entries)
 }
 
-// EachEntry calls fn with each of m's entries in order, until fn returns
-// false. An entry kept on disk is decoded for the call: fn may keep it (it is
-// its own copy) but changing it changes nothing in m.
+// EachEntry calls fn with each of m's entries in order, those on disk first,
+// until fn returns false. An entry kept on disk is decoded for the call: fn
+// may keep it (it is its own copy) but changing it changes nothing in m.
 func (m *BackupFileMeta) EachEntry(fn func(e *FileMetaEntry) bool) error {
 	if m == nil {
 		return nil
 	}
 	if m.store != nil {
-		return m.store.each(fn)
+		more := true
+		if err := m.store.each(func(e *FileMetaEntry) bool {
+			more = fn(e)
+			return more
+		}); err != nil || !more {
+			return err
+		}
 	}
 	for i := range m.Entries {
 		if !fn(&m.Entries[i]) {
 			break
 		}
+	}
+	return nil
+}
+
+// The details a backup collects, kept on disk.
+//
+// A backup's collector records one entry for every file and folder, about
+// 300 bytes each in memory, and kept them all until the details were stored
+// at the end: 600 MB for 2 million files and about 4 GB for the 12.9 million
+// of issue #180, on top of what the backup itself needs. Past
+// CollectorSpillAt entries in memory the collector moves them to a temporary
+// file (spill_file.go), as the JSON they are stored as, and the details are
+// written from there (WriteFileMetaJSON). Entries the backup still completes
+// after the walk (a large stream it stores at the end, StoreStreams) stay in
+// memory; they are written after those on disk. A reader finds the entries by
+// path, so their order does not matter.
+
+// CollectorSpillAt is how many entries a backup's collector keeps in memory
+// before it moves them to disk. Tests set it lower.
+var CollectorSpillAt = 50000
+
+// addCollected appends e to m, the details a backup's collector is making.
+// Past CollectorSpillAt entries in memory it moves them to m's temporary
+// file, all but those held says the backup still completes. When no temporary
+// file can be made the entries stay in memory, as before; an error writing
+// to it is returned, and the details are then incomplete.
+func (m *BackupFileMeta) addCollected(e FileMetaEntry, held func(*FileMetaEntry) bool) error {
+	m.Entries = append(m.Entries, e)
+	// The first m.held entries were held at an earlier move and stay.
+	if len(m.Entries)-m.held <= CollectorSpillAt || m.spillOff {
+		return nil
+	}
+	if m.store == nil {
+		f, err := newSpillFile()
+		if err != nil {
+			m.spillOff = true
+			return nil
+		}
+		m.store = &entryStore{file: f} // no index: a backup does not look entries up
+	}
+	kept := m.Entries[:m.held]
+	for i := m.held; i < len(m.Entries); i++ {
+		if held != nil && held(&m.Entries[i]) {
+			kept = append(kept, m.Entries[i])
+			continue
+		}
+		if err := m.store.add(&m.Entries[i]); err != nil {
+			// The entries are kept in memory from here on; those already
+			// written may not have reached the file.
+			m.spillOff, m.spillErr = true, fmt.Errorf("file details kept on disk: %w", err)
+			return m.spillErr
+		}
+	}
+	// What moved to disk is no longer referred to from the array, so it can
+	// be freed; the array is used again for the next entries.
+	clear(m.Entries[len(kept):])
+	m.Entries = kept
+	m.held = len(kept)
+	return nil
+}
+
+// finishCollected makes the entries on disk readable, once the collector has
+// recorded the last one.
+func (m *BackupFileMeta) finishCollected() error {
+	if m == nil || m.store == nil {
+		return nil
+	}
+	if m.spillErr != nil {
+		return m.spillErr
+	}
+	if err := m.store.done(); err != nil {
+		return fmt.Errorf("file details kept on disk: %w", err)
 	}
 	return nil
 }

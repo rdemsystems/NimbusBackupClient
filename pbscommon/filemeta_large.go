@@ -60,17 +60,25 @@ func FileMetaBlobLimit() int {
 // in memory (for 12.9 million entries it is several GB). Archives are in name
 // order, so the same details always make the same bytes.
 func WriteFileMetaJSON(w io.Writer, m *CombinedBackupFileMeta) error {
+	_, err := writeFileMetaJSON(w, m, false)
+	return err
+}
+
+// writeFileMetaJSON is WriteFileMetaJSON; with dropInline the content of the
+// streams kept inside the details is left out (SerializeCapped), and dropped
+// says of how many.
+func writeFileMetaJSON(w io.Writer, m *CombinedBackupFileMeta, dropInline bool) (dropped int, err error) {
 	bw := bufio.NewWriterSize(w, 1<<20)
 	head := *m
 	head.Archives = nil
 	hb, err := json.Marshal(&head)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	// head ends with `"archives":null}`.
 	const tail = `"archives":null}`
 	if !bytes.HasSuffix(hb, []byte(tail)) {
-		return errors.New("unexpected layout of the file details")
+		return 0, errors.New("unexpected layout of the file details")
 	}
 	bw.Write(hb[:len(hb)-len(tail)])
 	bw.WriteString(`"archives":{`)
@@ -91,49 +99,95 @@ func WriteFileMetaJSON(w io.Writer, m *CombinedBackupFileMeta) error {
 			bw.WriteString("null")
 			continue
 		}
-		if err := writeArchiveMetaJSON(bw, a); err != nil {
-			return err
+		d, err := writeArchiveMetaJSON(bw, a, dropInline)
+		dropped += d
+		if err != nil {
+			return dropped, err
 		}
 	}
 	bw.WriteString("}}")
-	return bw.Flush()
+	return dropped, bw.Flush()
 }
 
-func writeArchiveMetaJSON(bw *bufio.Writer, a *BackupFileMeta) error {
-	if a.Entries == nil {
+func writeArchiveMetaJSON(bw *bufio.Writer, a *BackupFileMeta, dropInline bool) (dropped int, err error) {
+	if a.Entries == nil && a.store == nil {
 		hb, err := json.Marshal(a) // `"entries":null`, as encoding/json writes it
 		if err != nil {
-			return err
+			return 0, err
 		}
 		_, err = bw.Write(hb)
-		return err
+		return 0, err
 	}
 	c := *a
 	c.Entries = []FileMetaEntry{}
+	c.store = nil
 	hb, err := json.Marshal(&c)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	// c ends with `"entries":[]}` (entries is the last field).
 	const tail = `"entries":[]}`
 	if !bytes.HasSuffix(hb, []byte(tail)) {
-		return errors.New("unexpected layout of the archive file details")
+		return 0, errors.New("unexpected layout of the archive file details")
 	}
 	bw.Write(hb[:len(hb)-2]) // keep `"entries":[`
-	for i := range a.Entries {
-		if i > 0 {
+	first := true
+	put := func(eb []byte) error {
+		if !first {
 			bw.WriteByte(',')
 		}
+		first = false
+		_, err := bw.Write(eb)
+		return err
+	}
+	// Entries a backup's collector moved to disk (addCollected), as they
+	// were written; decoded again only to leave out the content of their
+	// streams (SerializeCapped).
+	if a.store != nil {
+		err := a.store.eachRaw(func(raw []byte) error {
+			if !dropInline || !bytes.Contains(raw, []byte(`"t":[`)) {
+				return put(raw)
+			}
+			var e FileMetaEntry
+			if err := json.Unmarshal(raw, &e); err != nil {
+				return err
+			}
+			dropped += dropInlineStreams(&e)
+			eb, err := json.Marshal(&e)
+			if err != nil {
+				return err
+			}
+			return put(eb)
+		})
+		if err != nil {
+			return dropped, err
+		}
+	}
+	for i := range a.Entries {
 		eb, err := json.Marshal(&a.Entries[i])
 		if err != nil {
-			return err
+			return dropped, err
 		}
-		if _, err := bw.Write(eb); err != nil {
-			return err
+		if err := put(eb); err != nil {
+			return dropped, err
 		}
 	}
 	bw.WriteString("]}")
-	return nil
+	return dropped, nil
+}
+
+// dropInlineStreams leaves out the content of e's streams kept inside the
+// details (each marked Skipped), and returns how many it dropped.
+func dropInlineStreams(e *FileMetaEntry) int {
+	n := 0
+	for j := range e.Streams {
+		s := &e.Streams[j]
+		if s.Skipped == "" {
+			s.Data, s.Skipped = nil, "metadata record too large"
+			n++
+		}
+	}
+	return n
 }
 
 // errBlobTooLarge stops the serializing of details that already passed the
