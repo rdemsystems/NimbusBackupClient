@@ -443,11 +443,34 @@ func applyFileMeta(items fileMetaItems, opt FileMetaApplyOptions) (FileMetaApply
 		}
 	}
 	// Each pass reads the items once, in order (the list may be on disk).
+	// What only another system puts back is counted in the first pass too: a
+	// pass of its own each read every item's details again, a lookup in the
+	// details file for each (issue #180: an hour each for 5 million files).
+	countMac := opt.security() && runtime.GOOS != "darwin"
+	var macLines, otherLines []string
+	systems := map[string]bool{}
 	stopped := false
 	err := items.each(func(n int, it FileMetaItem) bool {
 		if cancelled() {
 			stopped = true
 			return false
+		}
+		if countMac {
+			if d := MacOnlyDetails(it.Entry); d != "" {
+				res.MacOnly++
+				if res.MacOnly <= fileMetaLogLimit {
+					macLines = append(macLines, fmt.Sprintf("Not restored on %s, macOS only: %s of %s", runtime.GOOS, d, it.Path))
+				}
+			}
+		}
+		if opt.Attrs {
+			if sys, d := OtherSystemDetails(it.Entry, runtime.GOOS); d != "" {
+				res.OtherSystemOnly++
+				systems[sys] = true
+				if res.OtherSystemOnly <= fileMetaLogLimit {
+					otherLines = append(otherLines, fmt.Sprintf("Not restored on %s, %s only: %s of %s", runtime.GOOS, sys, d, it.Path))
+				}
+			}
 		}
 		// Alternate data streams and extended attributes first, while the
 		// file is still writable (the attributes and ACL come after).
@@ -587,18 +610,11 @@ func applyFileMeta(items fileMetaItems, opt FileMetaApplyOptions) (FileMetaApply
 		logf("Alternate data streams: %d restored, %d recorded by name only (not restored); extended attributes restored on %d files; %d files failed",
 			res.StreamsWritten, res.StreamsSkipped, res.EAFiles, res.StreamsFailed)
 	}
-	if opt.security() && runtime.GOOS != "darwin" {
-		// What a macOS backup recorded that only macOS can put back.
-		if err := items.each(func(_ int, it FileMetaItem) bool {
-			if d := MacOnlyDetails(it.Entry); d != "" {
-				res.MacOnly++
-				if res.MacOnly <= fileMetaLogLimit {
-					logf("Not restored on %s, macOS only: %s of %s", runtime.GOOS, d, it.Path)
-				}
-			}
-			return true
-		}); err != nil {
-			return res, err
+	if countMac {
+		// What a macOS backup recorded that only macOS can put back
+		// (counted in the first pass).
+		for _, l := range macLines {
+			logf("%s", l)
 		}
 		if res.MacOnly > 0 {
 			logf("macOS details (ACLs, file flags, extended attributes kept in the metadata) left out on %d files: only a restore on macOS puts them back", res.MacOnly)
@@ -606,19 +622,10 @@ func applyFileMeta(items fileMetaItems, opt FileMetaApplyOptions) (FileMetaApply
 	}
 	if opt.Attrs {
 		// The file flags of a FreeBSD or NetBSD backup, and the system
-		// attributes of a Solaris one, restored on another kind of system.
-		systems := map[string]bool{}
-		if err := items.each(func(_ int, it FileMetaItem) bool {
-			if sys, d := OtherSystemDetails(it.Entry, runtime.GOOS); d != "" {
-				res.OtherSystemOnly++
-				systems[sys] = true
-				if res.OtherSystemOnly <= fileMetaLogLimit {
-					logf("Not restored on %s, %s only: %s of %s", runtime.GOOS, sys, d, it.Path)
-				}
-			}
-			return true
-		}); err != nil {
-			return res, err
+		// attributes of a Solaris one, restored on another kind of system
+		// (counted in the first pass).
+		for _, l := range otherLines {
+			logf("%s", l)
 		}
 		if res.OtherSystemOnly > 0 {
 			names := make([]string, 0, len(systems))
