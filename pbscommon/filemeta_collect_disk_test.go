@@ -270,6 +270,50 @@ func TestCollectedSpillWriteFails(t *testing.T) {
 	}
 }
 
+// TestEntryFinderCollected: a backup's collector's details, on disk without
+// an index and the rest in memory, are found by path, the later of two.
+func TestEntryFinderCollected(t *testing.T) {
+	collectAt(t, 20)
+	const n = 200
+	m := &BackupFileMeta{}
+	defer m.Close()
+	for i := 0; i < n; i++ {
+		if err := m.addCollected(collectedEntry(i), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A path again, in memory, after its entry on disk.
+	again := collectedEntry(5)
+	again.Attrs = 0x99
+	if err := m.addCollected(again, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.finishCollected(); err != nil {
+		t.Fatal(err)
+	}
+	if !m.EntriesOnDisk() || m.store.idx != nil || len(m.Entries) == 0 {
+		t.Fatalf("on disk %v, indexed %v, %d in memory", m.EntriesOnDisk(), m.store.idx != nil, len(m.Entries))
+	}
+	f := newEntryFinder(m)
+	for i := 0; i < n; i++ {
+		p := collectedEntry(i).Path
+		attrs := uint32(0x20)
+		if i == 5 {
+			attrs = 0x99
+		}
+		if !f.maybe(p) {
+			t.Fatalf("%s: not maybe", p)
+		}
+		e, ok, err := f.find(p)
+		if err != nil || !ok || e.Path != p || e.Attrs != attrs || e.Created != int64(1000+i) {
+			t.Fatalf("%s: found %v %v %+v", p, ok, err, e)
+		}
+	}
+	if _, ok, err := f.find("no/such file"); ok || err != nil {
+		t.Fatalf("a path not recorded: found %v, %v", ok, err)
+	}
+}
+
 // TestCollectedNoTempFile: with no temporary folder the entries stay in
 // memory, as before.
 func TestCollectedNoTempFile(t *testing.T) {

@@ -167,8 +167,14 @@ func (s *entryStore) done() error {
 // eachRaw calls fn with each entry's JSON, as it was written, in order. The
 // slice is only valid during the call.
 func (s *entryStore) eachRaw(fn func(raw []byte) error) error {
+	return s.eachRawAt(func(_ int64, raw []byte) error { return fn(raw) })
+}
+
+// eachRawAt is eachRaw, with where each entry starts in the file.
+func (s *entryStore) eachRawAt(fn func(off int64, raw []byte) error) error {
 	r := bufio.NewReaderSize(s.file.section(), 256<<10)
 	var body []byte
+	var off int64
 	for i := 0; i < s.n; i++ {
 		n, err := binary.ReadUvarint(r)
 		if err != nil {
@@ -181,11 +187,39 @@ func (s *entryStore) eachRaw(fn func(raw []byte) error) error {
 		if _, err := io.ReadFull(r, body); err != nil {
 			return fmt.Errorf("file details kept on disk, entry %d: %w", i+1, err)
 		}
-		if err := fn(body); err != nil {
+		if err := fn(off, body); err != nil {
 			return err
 		}
+		off += int64(uvarintLen(n)) + int64(n)
 	}
 	return nil
+}
+
+// uvarintLen is how many bytes binary.AppendUvarint writes for x.
+func uvarintLen(x uint64) int {
+	n := 1
+	for ; x >= 0x80; x >>= 7 {
+		n++
+	}
+	return n
+}
+
+// buildIndex makes the index of a store written without one (a backup's
+// collector's), from the file.
+func (s *entryStore) buildIndex() (*entryIndex, error) {
+	idx := newEntryIndex(s.n)
+	err := s.eachRawAt(func(off int64, raw []byte) error {
+		var p struct {
+			Path string `json:"p"`
+		}
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return fmt.Errorf("file details kept on disk: %w", err)
+		}
+		idx.add(p.Path, off)
+		return nil
+	})
+	idx.sort()
+	return idx, err
 }
 
 // readAt decodes the entry that starts at off.
@@ -461,23 +495,53 @@ func (m *CombinedBackupFileMeta) Close() error {
 // its files in, so most lookups read on from the last instead of going to a
 // random place in a file larger than the memory (issue #180: about a
 // thousand lookups a second for 5 million files, read four times over).
+//
+// A backup's collector keeps some entries on disk, without an index, and the
+// rest in Entries (addCollected): for those the index of the file is made
+// here, and Entries, which come after the entries on disk, have their own.
 type entryFinder struct {
 	meta *BackupFileMeta
-	idx  *entryIndex
-	next int64 // on disk: where the entry after the last one found starts, -1 when none
-	seq  int   // lookups the entry after the last one answered (tests)
+	idx  *entryIndex // the store's, or of Entries when there is no store
+	mem  *entryIndex // with a store, of Entries when there are any
+	err  error       // the store's index could not be made
+	next int64       // on disk: where the entry after the last one found starts, -1 when none
+	seq  int         // lookups the entry after the last one answered (tests)
 }
 
 func newEntryFinder(meta *BackupFileMeta) *entryFinder {
-	if meta.store != nil {
-		return &entryFinder{meta: meta, idx: meta.store.idx, next: -1}
+	if meta.store == nil {
+		return &entryFinder{meta: meta, idx: memIndex(meta.Entries)}
 	}
-	idx := newEntryIndex(len(meta.Entries))
-	for i := range meta.Entries {
-		idx.add(meta.Entries[i].Path, int64(i))
+	f := &entryFinder{meta: meta, idx: meta.store.idx, next: -1}
+	if f.idx == nil {
+		f.idx, f.err = meta.store.buildIndex()
+	}
+	if len(meta.Entries) > 0 {
+		f.mem = memIndex(meta.Entries)
+	}
+	return f
+}
+
+// memIndex indexes entries in memory by their position.
+func memIndex(entries []FileMetaEntry) *entryIndex {
+	idx := newEntryIndex(len(entries))
+	for i := range entries {
+		idx.add(entries[i].Path, int64(i))
 	}
 	idx.sort()
-	return &entryFinder{meta: meta, idx: idx}
+	return idx
+}
+
+// findInMemory is find for entries in memory indexed by idx.
+func findInMemory(idx *entryIndex, entries []FileMetaEntry, path string) (e FileMetaEntry, ok bool) {
+	idx.candidates(path, func(off int64) bool {
+		if entries[off].Path == path {
+			e, ok = entries[off], true
+			return true
+		}
+		return false
+	})
+	return e, ok
 }
 
 // lastOfPath reports whether no entry with path's hash starts after off, so
@@ -494,10 +558,22 @@ func (f *entryFinder) lastOfPath(path string, off int64) bool {
 // entries in memory, by the hash of the path for entries on disk (which are
 // not read for it).
 func (f *entryFinder) maybe(path string) bool {
+	if f.meta.store == nil {
+		_, ok := findInMemory(f.idx, f.meta.Entries, path)
+		return ok
+	}
+	if f.err != nil {
+		return true // find reports it
+	}
+	if f.mem != nil {
+		if _, ok := findInMemory(f.mem, f.meta.Entries, path); ok {
+			return true
+		}
+	}
 	found := false
-	f.idx.candidates(path, func(off int64) bool {
-		found = f.meta.store != nil || f.meta.Entries[off].Path == path
-		return found
+	f.idx.candidates(path, func(int64) bool {
+		found = true
+		return true
 	})
 	return found
 }
@@ -505,7 +581,20 @@ func (f *entryFinder) maybe(path string) bool {
 // find returns the entry recorded for path (the last one, when there are
 // several), and whether there is one. An entry in memory is a copy of m's.
 func (f *entryFinder) find(path string) (e FileMetaEntry, ok bool, err error) {
-	if s := f.meta.store; s != nil && f.next >= 0 && f.next < s.file.size {
+	if f.meta.store == nil {
+		e, ok = findInMemory(f.idx, f.meta.Entries, path)
+		return e, ok, nil
+	}
+	if f.mem != nil {
+		// Entries in memory come after those on disk: of two, theirs is later.
+		if e, ok = findInMemory(f.mem, f.meta.Entries, path); ok {
+			return e, true, nil
+		}
+	}
+	if f.err != nil {
+		return e, false, f.err
+	}
+	if s := f.meta.store; f.next >= 0 && f.next < s.file.size {
 		// The entry after the last one found, when it is path's (and the
 		// later one of two with that path, as below: no other has its hash
 		// further on).
@@ -518,21 +607,14 @@ func (f *entryFinder) find(path string) (e FileMetaEntry, ok bool, err error) {
 		e = FileMetaEntry{}
 	}
 	f.idx.candidates(path, func(off int64) bool {
-		if f.meta.store != nil {
-			var got FileMetaEntry
-			var end int64
-			if end, _, err = f.meta.store.readEntry(off, nil, &got); err != nil {
-				return true
-			}
-			if got.Path == path {
-				e, ok = got, true
-				f.next = end
-				return true
-			}
-			return false
+		var got FileMetaEntry
+		var end int64
+		if end, _, err = f.meta.store.readEntry(off, nil, &got); err != nil {
+			return true
 		}
-		if f.meta.Entries[off].Path == path {
-			e, ok = f.meta.Entries[off], true
+		if got.Path == path {
+			e, ok = got, true
+			f.next = end
 			return true
 		}
 		return false
