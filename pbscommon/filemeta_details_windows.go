@@ -156,6 +156,12 @@ func applyShortName(path, short string) error {
 	if err != nil {
 		return err
 	}
+	// Most restored files get the same short name back by themselves: read
+	// it before opening the file for the change (an open with DELETE access
+	// for each of millions of files, issue #180).
+	if shortNameOf(OSPath(path)) == short {
+		return nil
+	}
 	h, err := windows.CreateFile(p, windows.DELETE|windows.SYNCHRONIZE,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING,
 		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
@@ -163,9 +169,6 @@ func applyShortName(path, short string) error {
 		return err
 	}
 	defer windows.CloseHandle(h)
-	if shortNameOf(OSPath(path)) == short {
-		return nil
-	}
 	r, _, e := procSetFileShortNameW.Call(uintptr(h), uintptr(unsafe.Pointer(s)))
 	if r == 0 {
 		return e

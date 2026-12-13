@@ -92,7 +92,10 @@ func ApplyFileAttributes(path string, attrs uint32) {
 		a = 0x80 // FILE_ATTRIBUTE_NORMAL
 	}
 	if p, err := windows.UTF16PtrFromString(OSPath(path)); err == nil {
-		_ = windows.SetFileAttributes(p, a)
+		// Only when they differ: most restored files have them already (the
+		// archive attribute a new file gets), and a set is a write to the file
+		// system's records for each of millions of files.
+		reapplyFileAttributes(p, a)
 	}
 }
 
@@ -129,6 +132,13 @@ func ApplySidecarSecurity(destPath string, entry FileMetaEntry, sddls []string, 
 	// recorded no link details (an older one), which would otherwise be
 	// followed to the target.
 	isLink := entry.Link != nil || isLinkPath(destPath)
+	sddl := ""
+	if opt.ACLs && entry.SDDLIdx >= 0 && entry.SDDLIdx < len(sddls) {
+		sddl = sddls[entry.SDDLIdx]
+	}
+	if sddl != "" && !isLink && securityAsRecorded(destPath, sddl) {
+		sddl = "" // nothing to set
+	}
 	if opt.Attrs && entry.Attrs != 0 {
 		if isLink {
 			// The link's own attributes (Windows' built-in junctions are
@@ -141,20 +151,19 @@ func ApplySidecarSecurity(destPath string, entry FileMetaEntry, sddls []string, 
 			if a == 0 {
 				a = windows.FILE_ATTRIBUTE_NORMAL
 			}
-			_ = windows.SetFileAttributes(pathW, a)
-			// Changing the permissions below sets the archive attribute again;
-			// the recorded attributes are put back once more after it.
-			defer reapplyFileAttributes(pathW, a)
+			if sddl == "" {
+				// No descriptor to set: the attributes only when they differ
+				// (the first pass has mostly put them back already).
+				reapplyFileAttributes(pathW, a)
+			} else {
+				_ = windows.SetFileAttributes(pathW, a)
+				// Changing the permissions below sets the archive attribute
+				// again; the recorded attributes are put back once more after it.
+				defer reapplyFileAttributes(pathW, a)
+			}
 		}
 	}
-	if !opt.ACLs || entry.SDDLIdx < 0 || entry.SDDLIdx >= len(sddls) {
-		return nil
-	}
-	sddl := sddls[entry.SDDLIdx]
 	if sddl == "" {
-		return nil
-	}
-	if !isLink && securityAsRecorded(destPath, sddl) {
 		return nil
 	}
 	sd, err := windows.SecurityDescriptorFromString(sddl)
