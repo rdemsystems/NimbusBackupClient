@@ -2,6 +2,7 @@ package pbscommon
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -155,28 +156,62 @@ func (s *entryStore) eachRaw(fn func(raw []byte) error) error {
 
 // readAt decodes the entry that starts at off.
 func (s *entryStore) readAt(off int64, e *FileMetaEntry) error {
+	_, _, err := s.readEntry(off, nil, e)
+	return err
+}
+
+// readEntry decodes the entry that starts at off into e, and returns where
+// the next one starts. With want set (the JSON an entry of the path wanted
+// starts with, entryPrefix) an entry that does not start so is not decoded,
+// and ok is false.
+func (s *entryStore) readEntry(off int64, want []byte, e *FileMetaEntry) (end int64, ok bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if off < 0 || off >= s.file.size {
+		return 0, false, errBadRecord
+	}
 	if cap(s.buf) < 1024 {
 		s.buf = make([]byte, 1024)
 	}
 	head := s.buf[:min(int64(cap(s.buf)), s.file.size-off)]
 	if _, err := s.file.f.ReadAt(head, off); err != nil && err != io.EOF {
-		return err
+		return 0, false, err
 	}
 	n, k := binary.Uvarint(head)
 	if k <= 0 || off+int64(k)+int64(n) > s.file.size {
-		return errBadRecord
+		return 0, false, errBadRecord
+	}
+	end = off + int64(k) + int64(n)
+	if want != nil {
+		avail := head[k:min(int64(len(head)), int64(k)+int64(n))]
+		if n < uint64(len(want)) || len(avail) >= len(want) && !bytes.HasPrefix(avail, want) {
+			return end, false, nil // not decoded, nor read whole
+		}
 	}
 	if int64(len(head)) < int64(k)+int64(n) {
 		s.buf = make([]byte, int64(k)+int64(n))
 		head = s.buf
 		if _, err := s.file.f.ReadAt(head, off); err != nil && err != io.EOF {
-			return err
+			return 0, false, err
 		}
 	}
+	body := head[k : int64(k)+int64(n)]
+	if want != nil && !bytes.HasPrefix(body, want) {
+		return end, false, nil
+	}
 	*e = FileMetaEntry{}
-	return json.Unmarshal(head[k:int64(k)+int64(n)], e)
+	return end, true, json.Unmarshal(body, e)
+}
+
+// entryPrefix is how the JSON of path's entry starts ({"p":"path", and the
+// comma or brace after it): its path is the first field, and an entry that
+// starts so is that path's.
+func entryPrefix(path string) []byte {
+	q, err := json.Marshal(path)
+	if err != nil {
+		return nil
+	}
+	return append(append([]byte(`{"p":`), q...), ',')
 }
 
 // each decodes the entries in order.
@@ -347,14 +382,22 @@ func (m *CombinedBackupFileMeta) Close() error {
 // entryFinder looks up an archive's entries by path. For entries in memory it
 // is an index made for the purpose (16 bytes an entry, where a map of the
 // paths took about 100); entries on disk have theirs.
+//
+// On disk, the entry after the last one found is tried first: the details are
+// in the order the backup walked, which is nearly the order a restore lists
+// its files in, so most lookups read on from the last instead of going to a
+// random place in a file larger than the memory (issue #180: about a
+// thousand lookups a second for 5 million files, read four times over).
 type entryFinder struct {
 	meta *BackupFileMeta
 	idx  *entryIndex
+	next int64 // on disk: where the entry after the last one found starts, -1 when none
+	seq  int   // lookups the entry after the last one answered (tests)
 }
 
 func newEntryFinder(meta *BackupFileMeta) *entryFinder {
 	if meta.store != nil {
-		return &entryFinder{meta: meta, idx: meta.store.idx}
+		return &entryFinder{meta: meta, idx: meta.store.idx, next: -1}
 	}
 	idx := newEntryIndex(len(meta.Entries))
 	for i := range meta.Entries {
@@ -362,6 +405,16 @@ func newEntryFinder(meta *BackupFileMeta) *entryFinder {
 	}
 	idx.sort()
 	return &entryFinder{meta: meta, idx: idx}
+}
+
+// lastOfPath reports whether no entry with path's hash starts after off, so
+// that the entry at off, of path, is the one find gives (of two with the same
+// path, the later). Read from the index only.
+func (f *entryFinder) lastOfPath(path string, off int64) bool {
+	h := f.idx.hash(path)
+	refs := f.idx.refs
+	i := sort.Search(len(refs), func(i int) bool { return refs[i].h > h })
+	return i > 0 && refs[i-1].h == h && refs[i-1].off == off
 }
 
 // maybe reports whether an entry may be recorded for path: certainly for
@@ -379,14 +432,28 @@ func (f *entryFinder) maybe(path string) bool {
 // find returns the entry recorded for path (the last one, when there are
 // several), and whether there is one. An entry in memory is a copy of m's.
 func (f *entryFinder) find(path string) (e FileMetaEntry, ok bool, err error) {
+	if s := f.meta.store; s != nil && f.next >= 0 && f.next < s.file.size {
+		// The entry after the last one found, when it is path's (and the
+		// later one of two with that path, as below: no other has its hash
+		// further on).
+		end, hit, rerr := s.readEntry(f.next, entryPrefix(path), &e)
+		if rerr == nil && hit && e.Path == path && f.lastOfPath(path, f.next) {
+			f.next = end
+			f.seq++
+			return e, true, nil
+		}
+		e = FileMetaEntry{}
+	}
 	f.idx.candidates(path, func(off int64) bool {
 		if f.meta.store != nil {
 			var got FileMetaEntry
-			if err = f.meta.store.readAt(off, &got); err != nil {
+			var end int64
+			if end, _, err = f.meta.store.readEntry(off, nil, &got); err != nil {
 				return true
 			}
 			if got.Path == path {
 				e, ok = got, true
+				f.next = end
 				return true
 			}
 			return false
