@@ -217,7 +217,10 @@ func (c *XattrCollector) Collect(absPath string, info os.FileInfo, isDir bool) e
 	}
 	c.mu.Lock()
 	collectMacSidecarXattrs(&e, xs, &c.xattrBudget)
-	c.meta.Entries = append(c.meta.Entries, e)
+	// One for every file and folder: past CollectorSpillAt they go to a
+	// temporary file (filemeta_disk.go); a failed write is reported by
+	// Finalize.
+	_ = c.meta.addCollected(e, nil)
 	c.mu.Unlock()
 	return nil
 }
@@ -231,19 +234,28 @@ func (c *XattrCollector) incErr() {
 // Finalize serializes the collected metadata to gzipped JSON.
 func (c *XattrCollector) Finalize() ([]byte, error) {
 	c.mu.Lock()
-	c.meta.Collected = len(c.meta.Entries)
+	c.meta.Collected = c.meta.EntryCount()
 	c.meta.Errors = c.errors
+	err := c.meta.finishCollected()
 	c.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
 	return SerializeFileMeta(c.meta)
 }
 
 // FinalizeRaw returns the raw metadata, or nil if nothing was collected.
+// Entries of a large walk may be kept on disk (BackupFileMeta.EntriesOnDisk):
+// read them with EachEntry, and Close the result once it is stored.
 func (c *XattrCollector) FinalizeRaw() (*BackupFileMeta, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.meta.Collected = len(c.meta.Entries)
+	c.meta.Collected = c.meta.EntryCount()
 	c.meta.Errors = c.errors
-	if len(c.meta.Entries) == 0 {
+	if err := c.meta.finishCollected(); err != nil {
+		return nil, err
+	}
+	if c.meta.Collected == 0 {
 		return nil, nil
 	}
 	return c.meta, nil
@@ -256,5 +268,5 @@ func (c *XattrCollector) StreamStats() (streams, skipped, eas int) { return 0, 0
 func (c *XattrCollector) Stats() (entries, uniqueSDDLs, errors int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return len(c.meta.Entries), 0, c.errors
+	return c.meta.EntryCount(), 0, c.errors
 }
