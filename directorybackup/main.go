@@ -918,6 +918,9 @@ func backup_real(client *pbscommon.PBSClient, newchunk, reusechunk *atomic.Uint6
 	hostname, _ := os.Hostname()
 	metaCollector := pbscommon.NewFileMetaCollector(backupdir, hostname)
 	archive.MetaCollector = metaCollector
+	// The temporary file of a large walk's details goes on every return; after
+	// the upload below it is already closed, and closing again does nothing.
+	defer func() { _ = pbscommon.CloseCollector(metaCollector) }()
 
 	// Same root-level meta file the GUI injects: lets the GUI offer "restore to
 	// original path" for CLI snapshots.

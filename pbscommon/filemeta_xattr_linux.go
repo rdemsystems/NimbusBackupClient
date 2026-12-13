@@ -117,6 +117,13 @@ func (c *XattrCollector) spillNote() string {
 	return c.meta.SpillNote()
 }
 
+// closeDetails frees the temporary file of the details (CloseCollector).
+func (c *XattrCollector) closeDetails() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.meta.Close()
+}
+
 func (c *XattrCollector) incErr() {
 	c.mu.Lock()
 	c.errors++

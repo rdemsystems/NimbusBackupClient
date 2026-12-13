@@ -91,6 +91,13 @@ func (c *NTFSMetaCollector) spillNote() string {
 	return c.meta.SpillNote()
 }
 
+// closeDetails frees the temporary file of the details (CloseCollector).
+func (c *NTFSMetaCollector) closeDetails() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.meta.Close()
+}
+
 // NewNTFSMetaCollector creates a collector rooted at the given filesystem path.
 // Paths passed to Collect must live under this root; the collector records them
 // as relative paths (forward slashes) in the output.

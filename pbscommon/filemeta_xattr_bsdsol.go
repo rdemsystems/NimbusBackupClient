@@ -87,6 +87,13 @@ func (c *XattrCollector) spillNote() string {
 	return c.meta.SpillNote()
 }
 
+// closeDetails frees the temporary file of the details (CloseCollector).
+func (c *XattrCollector) closeDetails() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.meta.Close()
+}
+
 // addOSSidecarXattr keeps one attribute in the side-car if it fits the
 // budget; it reports whether it did.
 func addOSSidecarXattr(e *FileMetaEntry, name string, value []byte, budget *int64) bool {

@@ -1447,9 +1447,17 @@ func runBackupInlineInternal(opts BackupOptions) (returnErr error) {
 	const maxJobAttempts = retry.FolderRerunAttempts
 	const sessionLostRetryWait = retry.FolderRerunWait
 
+	// The details of the attempt under way: their temporary files (large
+	// walks) are freed when the next attempt starts and on every return,
+	// whatever ends the run (a Stop, a catalog failure, the session lost).
+	// Closing again after the upload below is harmless.
+	var attemptACLs *CombinedBackupFileMeta
+	defer func() { _ = attemptACLs.Close() }()
+
 	for jobAttempt := 1; jobAttempt <= maxJobAttempts; jobAttempt++ {
 		// A retried attempt redoes every directory from scratch (see decision
 		// above), so only the LAST attempt's results should be reported.
+		_ = attemptACLs.Close()
 		dirErrors = nil
 		dirResults = nil
 		allReadErrors = nil
@@ -1464,6 +1472,7 @@ func runBackupInlineInternal(opts BackupOptions) (returnErr error) {
 			MachineID: pbscommon.MachineID(),
 			Archives:  make(map[string]*BackupFileMeta),
 		}
+		attemptACLs = combinedACLs
 
 		// Launch every directory's background size scan CONCURRENTLY, right
 		// now, rather than each directory only starting its own scan once its
@@ -2521,6 +2530,15 @@ func backupReal(ctx context.Context, client *pbscommon.PBSClient, newchunk, reus
 	// instead of uploading one blob per directory.
 	ntfsCollector := NewNTFSMetaCollector(backupdir, hostname)
 	archive.MetaCollector = ntfsCollector
+	// The temporary file of a large walk's details goes with every return
+	// that does not hand them on (an error, a Stop); handed on, the caller's
+	// CombinedBackupFileMeta closes it.
+	metaHandedOn := false
+	defer func() {
+		if !metaHandedOn {
+			_ = pbscommon.CloseCollector(ntfsCollector)
+		}
+	}()
 
 	previousDidx, err := client.DownloadPreviousToBytes(archive.ArchiveName)
 	if err != nil {
@@ -2727,7 +2745,7 @@ func backupReal(ctx context.Context, client *pbscommon.PBSClient, newchunk, reus
 		if streams, skipped, eas := ntfsCollector.StreamStats(); streams+skipped+eas > 0 {
 			runLog(ctx, fmt.Sprintf("Alternate data streams: %d recorded, %d by name only (too large or unreadable); extended attributes: %d", streams, skipped, eas))
 		}
-		aclMeta = m
+		aclMeta, metaHandedOn = m, true
 	}
 
 	// pxarChunk.pos is the true archived byte count for this directory (more

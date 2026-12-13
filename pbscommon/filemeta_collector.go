@@ -37,3 +37,14 @@ func CollectorNotes(c FileMetaCollector) []string {
 	}
 	return notes
 }
+
+// CloseCollector frees the temporary file of the details c kept on disk, for
+// a backup that ends without storing them (an error, a Stop). Not to be
+// called once FinalizeRaw handed the details on: they are the same, and
+// whoever has them closes them. Closing twice is harmless.
+func CloseCollector(c FileMetaCollector) error {
+	if p, ok := c.(interface{ closeDetails() error }); ok {
+		return p.closeDetails()
+	}
+	return nil
+}
