@@ -379,12 +379,29 @@ func (pr *PXARReader) SetHashFiles(on bool) { pr.hashFiles = on }
 // is enabled (nil otherwise).
 func (pr *PXARReader) copyPayload(out io.Writer, payload io.Reader) ([]byte, error) {
 	if !pr.hashFiles {
-		_, err := io.Copy(out, payload)
+		_, err := copyPooled(out, payload)
 		return nil, err
 	}
 	h := sha256.New()
-	_, err := io.Copy(io.MultiWriter(out, h), payload)
+	_, err := copyPooled(io.MultiWriter(out, h), payload)
 	return h.Sum(nil), err
+}
+
+// copyBufs are the blocks copyPooled copies through, shared by the
+// extraction's workers.
+var copyBufs = sync.Pool{New: func() any { b := make([]byte, 32<<10); return &b }}
+
+// copyPooled is io.Copy through a block used again for the next file. io.Copy
+// made a new 32 KiB block for each file (and so did os.File's ReadFrom, which
+// copies through one of its own unless the source is a file or connection):
+// 32 KiB allocated for every file restored, 160 GB for 5 million files.
+func copyPooled(dst io.Writer, src io.Reader) (int64, error) {
+	if f, ok := dst.(*os.File); ok {
+		dst = struct{ io.Writer }{f} // its ReadFrom would use its own block
+	}
+	bp := copyBufs.Get().(*[]byte)
+	defer copyBufs.Put(bp)
+	return io.CopyBuffer(dst, src, *bp)
 }
 
 // SetFileCallback registers fn to be called with the archive path of each
