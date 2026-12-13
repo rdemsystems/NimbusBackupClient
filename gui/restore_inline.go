@@ -1836,6 +1836,10 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 				writeBackupLog(fmt.Sprintf("PXAR extraction failed for %s: %v", archiveName, eerr))
 				return fmt.Errorf("failed to extract archive %s: %v", archiveName, eerr)
 			}
+			// Every file of this archive is written: the chunks its readers
+			// hold, and their read-ahead, are not needed by the passes that
+			// follow (as in salvanza-cli restore).
+			reader.DropCache()
 			// Extraction returned, so this archive's last file is on disk.
 			uiMu.Lock()
 			uiPct = 0.05 + extractSpan*plan.fraction(i, 1)

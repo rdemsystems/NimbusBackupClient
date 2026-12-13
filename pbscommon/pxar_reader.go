@@ -371,6 +371,17 @@ func (pr *PXARReader) extractSymlink(e PXARTreeEntry, fullPath string, overwrite
 	}
 }
 
+// DropCache frees the chunks the reader's streams hold and stops their
+// read-ahead (DIDXReaderAt.DropCache), once every file is written: the passes
+// after the extraction need none of them. Reads still work afterwards.
+func (pr *PXARReader) DropCache() {
+	for _, ra := range []io.ReaderAt{pr.ra, pr.payloadRA} {
+		if d, ok := ra.(interface{ DropCache() }); ok {
+			d.DropCache()
+		}
+	}
+}
+
 // SetHashFiles turns per-file SHA-256 of the extracted payloads on or off.
 // Call before Extract*.
 func (pr *PXARReader) SetHashFiles(on bool) { pr.hashFiles = on }

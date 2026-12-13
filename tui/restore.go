@@ -551,6 +551,10 @@ func restoreFilesWith(a Access, s SnapshotInfo, job RestoreJob, progress func(fi
 			}
 			return res, err
 		}
+		// Every file is written: the chunks the reader holds (up to 64 of
+		// each stream) are not needed by the passes that follow, as in
+		// salvanza-cli restore.
+		reader.DropCache()
 		if err := finishArchive(files, func() error {
 			if !job.InPlace && !job.Flat {
 				_ = os.MkdirAll(archRoot, 0o755) // an archive with nothing selected
