@@ -1,42 +1,50 @@
 package pbscommon
 
-import "hash/maphash"
+import (
+	"hash/maphash"
+	"strings"
+)
 
 // The previous snapshot's files, as metadata change detection looks them up.
 //
 // There is one for every file of the previous snapshot, kept for the whole
 // backup (issue #180: 12.9 million). A map from the path to a PreviousFile
 // took about 190 bytes a file plus the path as its own string (430 MB for 2
-// million files). Here each file is a record of 56 bytes in blocks, its path
-// is packed with the others in blocks of bytes, and a map from a hash of the
-// path to the record takes about 30 bytes: roughly 90 bytes and the path. A
-// lookup compares the whole path, so two paths with the same hash are told
-// apart (the second goes in a small map of its own).
+// million files). Here each file is a record of 64 bytes in blocks, with its
+// folder as a number (each folder's path is kept once) and its name packed
+// with the others in blocks of bytes; a map from a hash of the folder and
+// name to the record takes about 30 bytes more. Keeping whole paths instead
+// of names took 676 MB of the 1.1 GB for 5 million files with long paths. A
+// lookup compares the folder and the name, so two files with the same hash
+// are told apart (the second goes in a small map of its own).
 
 const (
 	prevRecBlock  = 1 << 16 // records in a block
-	prevNameBlock = 4 << 20 // bytes of paths in a block (a longer path has a block of its own)
+	prevNameBlock = 4 << 20 // bytes of names in a block (a longer name has a block of its own)
 )
 
 type prevRec struct {
 	size, offset uint64
 	secs         int64
-	name         uint64 // block << 32 | offset of the path in prevFiles.names
+	name         uint64 // block << 32 | offset of the name in prevFiles.names
 	mode, uid    uint32
 	gid, nanos   uint32
 	nameLen      uint32
+	dir          uint32 // prevFiles.dirNames index of the folder
 	meta         uint32 // 0: no reuse key, else prevFiles.metas[meta-1]
 }
 
 type prevFiles struct {
-	seed   maphash.Seed
-	byHash map[uint64]uint32 // hash of the path -> record
-	more   map[string]uint32 // a path whose hash an earlier path has -> record
-	recs   [][]prevRec
-	names  [][]byte
-	metas  [][]byte          // distinct reuse keys
-	metaOf map[string]uint32 // reuse key -> its index + 1
-	n      int
+	seed     maphash.Seed
+	byHash   map[uint64]uint32 // hash of the folder and name -> record
+	more     map[string]uint32 // a path whose hash an earlier file has -> record
+	recs     [][]prevRec
+	names    [][]byte
+	dirs     map[string]uint32 // folder path ("" for the top) -> its number
+	dirNames []string
+	metas    [][]byte          // distinct reuse keys
+	metaOf   map[string]uint32 // reuse key -> its index + 1
+	n        int
 }
 
 func (f *prevFiles) init() {
@@ -44,7 +52,20 @@ func (f *prevFiles) init() {
 		f.seed = maphash.MakeSeed()
 		f.byHash = map[uint64]uint32{}
 		f.metaOf = map[string]uint32{}
+		f.dirs = map[string]uint32{}
 	}
+}
+
+// splitRel splits an archive path into its folder ("" at the top) and name.
+func splitRel(rel string) (dir, name string) {
+	if i := strings.LastIndexByte(rel, '/'); i >= 0 {
+		return rel[:i], rel[i+1:]
+	}
+	return "", rel
+}
+
+func (f *prevFiles) hash(dir uint32, name string) uint64 {
+	return maphash.String(f.seed, name) ^ (uint64(dir)+1)*0x9e3779b97f4a7c15
 }
 
 func (f *prevFiles) rec(i uint32) *prevRec {
@@ -57,36 +78,48 @@ func (f *prevFiles) nameOf(r *prevRec) []byte {
 	return b[off : off+r.nameLen]
 }
 
-func (f *prevFiles) addName(path string) uint64 {
+func (f *prevFiles) relOf(r *prevRec) string {
+	if d := f.dirNames[r.dir]; d != "" {
+		return d + "/" + string(f.nameOf(r))
+	}
+	return string(f.nameOf(r))
+}
+
+func (f *prevFiles) addName(name string) uint64 {
 	last := len(f.names) - 1
-	if last < 0 || len(f.names[last])+len(path) > cap(f.names[last]) {
-		f.names = append(f.names, make([]byte, 0, max(prevNameBlock, len(path))))
+	if last < 0 || len(f.names[last])+len(name) > cap(f.names[last]) {
+		f.names = append(f.names, make([]byte, 0, max(prevNameBlock, len(name))))
 		last++
 	}
 	off := len(f.names[last])
-	f.names[last] = append(f.names[last], path...)
+	f.names[last] = append(f.names[last], name...)
 	return uint64(last)<<32 | uint64(off)
 }
 
-// find returns the record of path, if there is one.
-func (f *prevFiles) find(path string) (uint32, bool) {
+// find returns the record of the archive path rel, if there is one.
+func (f *prevFiles) find(rel string) (uint32, bool) {
 	if f.byHash == nil {
 		return 0, false
 	}
-	i, ok := f.byHash[maphash.String(f.seed, path)]
+	dirPath, name := splitRel(rel)
+	dir, ok := f.dirs[dirPath]
 	if !ok {
 		return 0, false
 	}
-	if string(f.nameOf(f.rec(i))) == path {
+	i, ok := f.byHash[f.hash(dir, name)]
+	if !ok {
+		return 0, false
+	}
+	if r := f.rec(i); r.dir == dir && string(f.nameOf(r)) == name {
 		return i, true
 	}
-	i, ok = f.more[path]
+	i, ok = f.more[rel]
 	return i, ok
 }
 
-// put records pf under path; a path recorded before is replaced (as a map
-// keeps the last value).
-func (f *prevFiles) put(path string, pf PreviousFile) {
+// put records pf under the archive path rel; a path recorded before is
+// replaced (as a map keeps the last value).
+func (f *prevFiles) put(rel string, pf PreviousFile) {
 	f.init()
 	var meta uint32
 	if pf.Meta != nil {
@@ -98,13 +131,20 @@ func (f *prevFiles) put(path string, pf PreviousFile) {
 		}
 	}
 	r := prevRec{size: pf.Size, offset: pf.Offset, secs: pf.Secs, mode: pf.Mode, uid: pf.UID, gid: pf.GID, nanos: pf.Nanos, meta: meta}
-	if i, ok := f.find(path); ok {
+	if i, ok := f.find(rel); ok {
 		old := f.rec(i)
-		r.name, r.nameLen = old.name, old.nameLen
+		r.name, r.nameLen, r.dir = old.name, old.nameLen, old.dir
 		*old = r
 		return
 	}
-	r.name, r.nameLen = f.addName(path), uint32(len(path))
+	dirPath, name := splitRel(rel)
+	dir, ok := f.dirs[dirPath]
+	if !ok {
+		dir = uint32(len(f.dirNames))
+		f.dirNames = append(f.dirNames, dirPath)
+		f.dirs[dirPath] = dir
+	}
+	r.name, r.nameLen, r.dir = f.addName(name), uint32(len(name)), dir
 	if f.n%prevRecBlock == 0 {
 		f.recs = append(f.recs, make([]prevRec, 0, prevRecBlock))
 	}
@@ -112,12 +152,12 @@ func (f *prevFiles) put(path string, pf PreviousFile) {
 	f.recs[b] = append(f.recs[b], r)
 	i := uint32(f.n)
 	f.n++
-	h := maphash.String(f.seed, path)
+	h := f.hash(dir, name)
 	if _, taken := f.byHash[h]; taken {
 		if f.more == nil {
 			f.more = map[string]uint32{}
 		}
-		f.more[path] = i
+		f.more[rel] = i
 		return
 	}
 	f.byHash[h] = i
@@ -159,7 +199,7 @@ func (p *PreviousSplitArchive) TotalSize() uint64 {
 func (p *PreviousSplitArchive) Each(fn func(rel string, pf PreviousFile)) {
 	for _, b := range p.files.recs {
 		for i := range b {
-			fn(string(p.files.nameOf(&b[i])), p.files.file(&b[i]))
+			fn(p.files.relOf(&b[i]), p.files.file(&b[i]))
 		}
 	}
 }

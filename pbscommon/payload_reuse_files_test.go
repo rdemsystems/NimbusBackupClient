@@ -2,7 +2,6 @@ package pbscommon
 
 import (
 	"fmt"
-	"hash/maphash"
 	"strings"
 	"testing"
 )
@@ -25,7 +24,8 @@ func TestPrevFilesLookup(t *testing.T) {
 	for i := 0; i < n; i++ {
 		p.put(name(i), want(i))
 	}
-	long := strings.Repeat("long folder name/", prevNameBlock/16) + "file"
+	// A long folder path, and a name longer than a block of names.
+	long := strings.Repeat("long folder name/", 300) + strings.Repeat("n", prevNameBlock+10)
 	p.put(long, want(1))
 	if p.Len() != n+1 || len(p.files.metas) != 1 {
 		t.Fatalf("Len %d, %d reuse keys", p.Len(), len(p.files.metas))
@@ -47,8 +47,34 @@ func TestPrevFilesLookup(t *testing.T) {
 	if got, _ := p.File(name(3)); got.Size != 99 || p.Len() != n+1 {
 		t.Fatalf("replaced: %+v, Len %d", got, p.Len())
 	}
+	// The same name in other folders, at the top and in a folder not seen:
+	// each its own file, none found by another's path.
+	p.put("same.txt", PreviousFile{Size: 1})
+	p.put("dir 0/same.txt", PreviousFile{Size: 2})
+	p.put("dir 1/same.txt", PreviousFile{Size: 3})
+	for rel, size := range map[string]uint64{"same.txt": 1, "dir 0/same.txt": 2, "dir 1/same.txt": 3} {
+		if got, ok := p.File(rel); !ok || got.Size != size {
+			t.Fatalf("%s: %+v %v, want size %d", rel, got, ok, size)
+		}
+	}
+	for _, rel := range []string{"dir 2/same.txt", "nowhere/same.txt", "dir 0/sub", "dir 0"} {
+		if _, ok := p.File(rel); ok {
+			t.Fatalf("%s found", rel)
+		}
+	}
 	var total, count uint64
-	p.Each(func(string, PreviousFile) { count++ })
+	seen := map[string]bool{}
+	p.Each(func(rel string, f PreviousFile) {
+		count++
+		if g, ok := p.File(rel); !ok || g.Size != f.Size || g.Offset != f.Offset || g.UID != f.UID {
+			t.Fatalf("Each gave %s, not found again", rel)
+		}
+		seen[rel] = true
+	})
+	if len(seen) != n+4 || !seen[long] || !seen["same.txt"] || !seen[name(n-1)] {
+		t.Fatalf("Each: %d paths", len(seen))
+	}
+	count -= 3
 	if total = p.TotalSize(); count != uint64(n+1) || total == 0 {
 		t.Fatalf("Each saw %d, TotalSize %d", count, total)
 	}
@@ -59,8 +85,8 @@ func TestPrevFilesSameHash(t *testing.T) {
 	p := &PreviousSplitArchive{}
 	p.put("a", PreviousFile{Size: 1})
 	// Make "b" hash like "a": the slot of b's hash already holds a's record.
-	ia := p.files.byHash[maphash.String(p.files.seed, "a")]
-	p.files.byHash[maphash.String(p.files.seed, "b")] = ia
+	ia := p.files.byHash[p.files.hash(0, "a")]
+	p.files.byHash[p.files.hash(0, "b")] = ia
 	p.put("b", PreviousFile{Size: 2}) // b's slot is a's: b goes to the second map
 	if a, ok := p.File("a"); !ok || a.Size != 1 {
 		t.Fatalf("a: %+v %v", a, ok)
