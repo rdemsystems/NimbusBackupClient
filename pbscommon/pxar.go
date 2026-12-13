@@ -408,6 +408,9 @@ func ca_make_bst(input []GoodByeItem, output *[]GoodByeItem) {
 	make_bst_inner(input, n, log_of_2(n)+1, output, 0)
 }
 
+// PXAROutCB receives the next bytes of an archive stream. The slice is part of
+// the archive's own buffer and is only valid during the call: a callback that
+// keeps the bytes must copy them (the chunkers append them to their chunk).
 type PXAROutCB func([]byte) error
 
 // ErrWriteCancelled is returned by WriteDir and WriteFile once
@@ -636,18 +639,20 @@ func (a *PXARArchive) writeCancelled() error {
 }
 
 // flushPayload hands the pending payload-stream bytes to PayloadWriteCB.
+// Each block is handed on straight from the buffer (PXAROutCB): a new 64 KiB
+// block for every flush was 64 KiB allocated for every file of a backup.
 func (a *PXARArchive) flushPayload() error {
-	b := make([]byte, 64*1024)
 	wrote := false
 	for {
 		if err := a.writeCancelled(); err != nil {
 			return err
 		}
-		count, _ := a.payloadBuffer.Read(b)
+		b := a.payloadBuffer.Next(64 * 1024)
+		count := len(b)
 		if count <= 0 {
 			break
 		}
-		if err := a.PayloadWriteCB(b[:count]); err != nil {
+		if err := a.PayloadWriteCB(b); err != nil {
 			return fmt.Errorf("failed to write PXAR payload data: %w", err)
 		}
 		a.payloadPos += uint64(count)
@@ -841,16 +846,17 @@ func (a *PXARArchive) CatalogPos() uint64 {
 //It is useful when we building a data structure and we need to keep a specific offset and output it only at the end
 
 func (a *PXARArchive) Flush() error {
-	b := make([]byte, 64*1024)
 	for {
 		if err := a.writeCancelled(); err != nil {
 			return err
 		}
-		count, _ := a.buffer.Read(b)
+		// Straight from the buffer, as in flushPayload.
+		b := a.buffer.Next(64 * 1024)
+		count := len(b)
 		if count <= 0 {
 			break
 		}
-		if err := a.WriteCB(b[:count]); err != nil {
+		if err := a.WriteCB(b); err != nil {
 			return fmt.Errorf("failed to write PXAR data: %w", err)
 		}
 		a.pos = a.pos + uint64(count)
