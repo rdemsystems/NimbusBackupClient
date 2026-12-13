@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"golang.org/x/sys/windows"
 )
@@ -153,6 +154,9 @@ func ApplySidecarSecurity(destPath string, entry FileMetaEntry, sddls []string, 
 	if sddl == "" {
 		return nil
 	}
+	if !isLink && securityAsRecorded(destPath, sddl) {
+		return nil
+	}
 	sd, err := windows.SecurityDescriptorFromString(sddl)
 	if err != nil {
 		return fmt.Errorf("parse SDDL: %w", err)
@@ -219,6 +223,7 @@ func ApplySidecarSecurity(destPath string, entry FileMetaEntry, sddls []string, 
 	}
 
 	set := func(si windows.SECURITY_INFORMATION, o *windows.SID) error {
+		securitySets.Add(1)
 		if isLink {
 			return setLinkSecurity(destPath, si, o, group, dacl, sacl)
 		}
@@ -284,6 +289,39 @@ func ApplySidecarSecurity(destPath string, entry FileMetaEntry, sddls []string, 
 	saclDone()
 	labelDone()
 	return nil
+}
+
+// securitySets counts the descriptors ApplySidecarSecurity sets (tests).
+var securitySets atomic.Int64
+
+// securityAsRecorded reports whether path already has the owner, group and
+// access list sddl records, and sddl records no audit entries or integrity
+// label (those are always put back): then there is nothing to set.
+//
+// A restore into a new folder gives most files and folders the permissions
+// they had, as they inherit them, and SetNamedSecurityInfo on a folder makes
+// Windows go through everything inside it to pass on what it inherits, even
+// when nothing changes. With the folders set first, each file was gone
+// through once for every folder above it: the pass took over an hour for 5
+// million files four folders deep (issue #180). Reading a descriptor is one
+// open of the file.
+func securityAsRecorded(path, sddl string) bool {
+	want := sddl
+	if i := strings.Index(sddl, "S:"); i >= 0 {
+		if label, audit := splitSACL(sddl); label != "" || audit != "" {
+			return false
+		}
+		want = sddl[:i]
+	}
+	if !strings.HasPrefix(want, "O:") || !strings.Contains(want, "G:") || !strings.Contains(want, "D:") {
+		return false
+	}
+	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
+		windows.OWNER_SECURITY_INFORMATION|windows.GROUP_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	if err != nil || sd == nil {
+		return false
+	}
+	return sd.String() == want
 }
 
 // setLinkSecurity puts a security descriptor on a link itself, through a
