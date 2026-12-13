@@ -301,8 +301,11 @@ var CollectorSpillAt = 50000
 // addCollected appends e to m, the details a backup's collector is making.
 // Past CollectorSpillAt entries in memory it moves them to m's temporary
 // file, all but those held says the backup still completes. When no temporary
-// file can be made the entries stay in memory, as before; an error writing
-// to it is returned, and the details are then incomplete.
+// file can be made the entries stay in memory, as before. When writing to it
+// fails (the temporary folder is full, say) the file keeps the moves that
+// were written whole, the entries of the failed one stay in memory with all
+// later ones, and the error is returned and kept for SpillNote: no entry is
+// left out.
 func (m *BackupFileMeta) addCollected(e FileMetaEntry, held func(*FileMetaEntry) bool) error {
 	m.Entries = append(m.Entries, e)
 	// The first m.held entries were held at an earlier move and stay.
@@ -317,17 +320,26 @@ func (m *BackupFileMeta) addCollected(e FileMetaEntry, held func(*FileMetaEntry)
 		}
 		m.store = &entryStore{file: f} // no index: a backup does not look entries up
 	}
+	// Each move is written and flushed whole before its entries leave
+	// memory, so that a failed write loses none of them.
+	goodOff, goodN := m.store.file.size, m.store.n
+	var werr error
+	for i := m.held; i < len(m.Entries) && werr == nil; i++ {
+		if held == nil || !held(&m.Entries[i]) {
+			werr = m.store.add(&m.Entries[i])
+		}
+	}
+	if werr == nil {
+		werr = m.store.file.flush()
+	}
+	if werr != nil {
+		m.spillFailed(goodOff, goodN, werr)
+		return m.spillErr
+	}
 	kept := m.Entries[:m.held]
 	for i := m.held; i < len(m.Entries); i++ {
 		if held != nil && held(&m.Entries[i]) {
 			kept = append(kept, m.Entries[i])
-			continue
-		}
-		if err := m.store.add(&m.Entries[i]); err != nil {
-			// The entries are kept in memory from here on; those already
-			// written may not have reached the file.
-			m.spillOff, m.spillErr = true, fmt.Errorf("file details kept on disk: %w", err)
-			return m.spillErr
 		}
 	}
 	// What moved to disk is no longer referred to from the array, so it can
@@ -338,14 +350,41 @@ func (m *BackupFileMeta) addCollected(e FileMetaEntry, held func(*FileMetaEntry)
 	return nil
 }
 
+// spillFailed undoes a move to disk that could not be written: the file goes
+// back to the goodN entries (goodOff bytes) of the moves before, which were
+// flushed whole, or is closed when there were none, and no more entries are
+// moved to it.
+func (m *BackupFileMeta) spillFailed(goodOff int64, goodN int, err error) {
+	m.spillOff, m.spillErr = true, err
+	s := m.store
+	if goodN == 0 {
+		_ = s.close()
+		m.store = nil
+		return
+	}
+	s.n = goodN
+	s.file.size = goodOff
+	// The writer keeps its error and what it had not written; nothing more
+	// is written, but done flushes it.
+	s.file.w.Reset(io.NewOffsetWriter(s.file.f, goodOff))
+	_ = s.file.f.Truncate(goodOff) // what follows goodOff is never read in any case
+}
+
+// SpillNote is the warning for the backup's log when m's entries could not
+// all be moved to the temporary file ("" when they could): they were kept in
+// memory instead, none left out.
+func (m *BackupFileMeta) SpillNote() string {
+	if m == nil || m.spillErr == nil {
+		return ""
+	}
+	return fmt.Sprintf("WARNING: the temporary file for the file details (permissions, attributes, streams) could not be written (%v): the details from there on were kept in memory instead, none are left out, but the backup needs more memory", m.spillErr)
+}
+
 // finishCollected makes the entries on disk readable, once the collector has
 // recorded the last one.
 func (m *BackupFileMeta) finishCollected() error {
 	if m == nil || m.store == nil {
 		return nil
-	}
-	if m.spillErr != nil {
-		return m.spillErr
 	}
 	if err := m.store.done(); err != nil {
 		return fmt.Errorf("file details kept on disk: %w", err)

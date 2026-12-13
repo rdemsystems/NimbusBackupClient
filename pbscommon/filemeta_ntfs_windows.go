@@ -83,6 +83,14 @@ func (c *NTFSMetaCollector) Notes() []string {
 	return []string{"Audit lists (SACL) were not read: this account does not hold the Security privilege (run the backup as an administrator or as the SYSTEM account to keep them)"}
 }
 
+// spillNote is the warning for the log when the temporary file of the details
+// could not be written (CollectorNotes).
+func (c *NTFSMetaCollector) spillNote() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.meta.SpillNote()
+}
+
 // NewNTFSMetaCollector creates a collector rooted at the given filesystem path.
 // Paths passed to Collect must live under this root; the collector records them
 // as relative paths (forward slashes) in the output.
@@ -260,8 +268,8 @@ func (c *NTFSMetaCollector) Collect(absPath string, info os.FileInfo, isDir bool
 
 	// Past CollectorSpillAt entries they are moved to a temporary file, all
 	// but those with a large stream still to store (StoreStreams completes
-	// them through c.pending). An error there leaves the details incomplete:
-	// FinalizeRaw reports it.
+	// them through c.pending). An error writing there keeps them in memory
+	// from then on (spillNote).
 	_ = c.meta.addCollected(FileMetaEntry{
 		Path:    rel,
 		IsDir:   isDir,

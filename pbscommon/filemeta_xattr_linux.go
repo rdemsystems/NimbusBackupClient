@@ -105,8 +105,16 @@ func (c *XattrCollector) Collect(absPath string, info os.FileInfo, isDir bool) e
 // (filemeta_disk.go), as on Windows: there is one for every file and folder.
 func (c *XattrCollector) add(e FileMetaEntry) {
 	c.mu.Lock()
-	_ = c.meta.addCollected(e, nil) // a failed write is reported by Finalize
+	_ = c.meta.addCollected(e, nil) // a failed write keeps them in memory, see spillNote
 	c.mu.Unlock()
+}
+
+// spillNote is the warning for the log when the temporary file of the details
+// could not be written (CollectorNotes).
+func (c *XattrCollector) spillNote() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.meta.SpillNote()
 }
 
 func (c *XattrCollector) incErr() {

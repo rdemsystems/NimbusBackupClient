@@ -218,11 +218,19 @@ func (c *XattrCollector) Collect(absPath string, info os.FileInfo, isDir bool) e
 	c.mu.Lock()
 	collectMacSidecarXattrs(&e, xs, &c.xattrBudget)
 	// One for every file and folder: past CollectorSpillAt they go to a
-	// temporary file (filemeta_disk.go); a failed write is reported by
-	// Finalize.
+	// temporary file (filemeta_disk.go); a failed write keeps them in
+	// memory (spillNote).
 	_ = c.meta.addCollected(e, nil)
 	c.mu.Unlock()
 	return nil
+}
+
+// spillNote is the warning for the log when the temporary file of the details
+// could not be written (CollectorNotes).
+func (c *XattrCollector) spillNote() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.meta.SpillNote()
 }
 
 func (c *XattrCollector) incErr() {

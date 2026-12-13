@@ -23,10 +23,17 @@ func PendingStreamsOf(c FileMetaCollector) []PendingStream {
 }
 
 // CollectorNotes returns the lines c wants in the backup's log once, such as
-// what the account could not capture (none for most collectors).
+// what the account could not capture, or that its temporary file of details
+// could not be written (BackupFileMeta.SpillNote); none for most collectors.
 func CollectorNotes(c FileMetaCollector) []string {
+	var notes []string
 	if p, ok := c.(interface{ Notes() []string }); ok {
-		return p.Notes()
+		notes = p.Notes()
 	}
-	return nil
+	if p, ok := c.(interface{ spillNote() string }); ok {
+		if n := p.spillNote(); n != "" {
+			notes = append(notes, n)
+		}
+	}
+	return notes
 }

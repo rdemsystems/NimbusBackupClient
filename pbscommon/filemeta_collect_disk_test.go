@@ -1,9 +1,11 @@
 package pbscommon
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"reflect"
@@ -160,6 +162,112 @@ func hasPendingTestStream(e *FileMetaEntry) bool {
 		}
 	}
 	return false
+}
+
+// writeFailsAfter writes to w until left bytes are written, then fails (a full
+// temporary folder): the write that crosses the limit is written in part.
+type writeFailsAfter struct {
+	w    io.Writer
+	left int
+}
+
+func (f *writeFailsAfter) Write(p []byte) (int, error) {
+	if len(p) <= f.left {
+		f.left -= len(p)
+		return f.w.Write(p)
+	}
+	n, _ := f.w.Write(p[:f.left])
+	f.left = 0
+	return n, errors.New("disk full")
+}
+
+// TestCollectedSpillWriteFails: a temporary file that fails mid-run keeps the
+// moves written whole, the rest stays in memory, and the details written hold
+// every entry once, as with everything in memory.
+func TestCollectedSpillWriteFails(t *testing.T) {
+	const n = 300
+	wrap := func(a *BackupFileMeta) *CombinedBackupFileMeta {
+		return &CombinedBackupFileMeta{Version: FileMetaVersion, Host: "h", Archives: map[string]*BackupFileMeta{"backup": a}}
+	}
+	collect := func(failAt int) (*BackupFileMeta, *spillFile, int) {
+		collectAt(t, 10)
+		m := &BackupFileMeta{Version: FileMetaVersion, Root: "/data", SDDLs: []string{"a", "b", "c"}}
+		var f *spillFile
+		if failAt >= 0 {
+			var err error
+			if f, err = newSpillFile(); err != nil {
+				t.Fatal(err)
+			}
+			// A small buffer, so that the failure lands inside a move.
+			f.w = bufio.NewWriterSize(&writeFailsAfter{w: io.NewOffsetWriter(f.f, 0), left: failAt}, 256)
+			m.store = &entryStore{file: f}
+		}
+		errs := 0
+		for i := 0; i < n; i++ {
+			if m.addCollected(collectedEntry(i), nil) != nil {
+				errs++
+			}
+		}
+		m.Collected = m.EntryCount()
+		if err := m.finishCollected(); err != nil {
+			t.Fatalf("finishCollected after a failed write: %v", err)
+		}
+		return m, f, errs
+	}
+	mem, _, _ := collect(-1)
+	var memJSON bytes.Buffer
+	if err := WriteFileMetaJSON(&memJSON, wrap(mem)); err != nil {
+		t.Fatal(err)
+	}
+	want := byPath(decodedEntries(t, memJSON.Bytes(), false))
+
+	for _, tc := range []struct {
+		name   string
+		failAt int
+		onDisk bool
+	}{
+		{"later move", 3000, true},
+		{"first move", 100, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, f, errs := collect(tc.failAt)
+			defer m.Close()
+			if errs != 1 {
+				t.Fatalf("%d errors from addCollected, want 1", errs)
+			}
+			if m.EntriesOnDisk() != tc.onDisk || m.EntryCount() != n {
+				t.Fatalf("on disk %v (want %v), %d entries", m.EntriesOnDisk(), tc.onDisk, m.EntryCount())
+			}
+			if m.SpillNote() == "" {
+				t.Fatal("no note of the failed write")
+			}
+			if tc.onDisk {
+				st, err := f.f.Stat()
+				if err != nil || st.Size() != f.size || m.store.n == 0 {
+					t.Fatalf("file %v %v, kept %d bytes, %d entries", st, err, f.size, m.store.n)
+				}
+			} else if f.f != nil {
+				t.Fatal("the temporary file was left open with nothing in it")
+			}
+			var got bytes.Buffer
+			if err := WriteFileMetaJSON(&got, wrap(m)); err != nil {
+				t.Fatal(err)
+			}
+			if es := byPath(decodedEntries(t, got.Bytes(), false)); !reflect.DeepEqual(es, want) {
+				t.Fatalf("details after a failed write: %d entries, want %d the same", len(es), len(want))
+			}
+			seen := map[string]bool{}
+			if err := m.EachEntry(func(e *FileMetaEntry) bool {
+				if seen[e.Path] {
+					t.Errorf("%s twice", e.Path)
+				}
+				seen[e.Path] = true
+				return true
+			}); err != nil || len(seen) != n {
+				t.Fatalf("EachEntry: %d entries, %v", len(seen), err)
+			}
+		})
+	}
 }
 
 // TestCollectedNoTempFile: with no temporary folder the entries stay in
