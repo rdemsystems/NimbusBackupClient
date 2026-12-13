@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/rand"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -118,6 +119,7 @@ type fakeWriterPBS struct {
 	files       map[string][]byte // name -> download body
 	chunks      map[string][]byte // digest -> stored chunk (a DataBlob)
 	refuseIndex bool
+	refuseName  string // a dynamic index of this name is refused
 	blobMax     int
 }
 
@@ -138,6 +140,10 @@ func newFakeWriterPBS(t *testing.T) (*fakeWriterPBS, *PBSClient) {
 			}
 			var req map[string]string
 			_ = json.Unmarshal(body, &req)
+			if f.refuseName != "" && req["archive-name"] == f.refuseName {
+				http.Error(w, "refused", http.StatusInternalServerError)
+				return
+			}
 			f.nextWID++
 			f.names[f.nextWID] = req["archive-name"]
 			fmt.Fprintf(w, `{"data":%d}`, f.nextWID)
@@ -310,6 +316,80 @@ func TestUploadFileMetaStoreFailureFallsBackToCappedBlob(t *testing.T) {
 	}
 	if hasFile(c, FileMetaStoreName) {
 		t.Error("a store that was not written must not be in the manifest")
+	}
+}
+
+// TestUploadFileMetaFallbackSpillsStreamsOnDisk: when the details store cannot
+// be written, the streams of entries a backup's collector keeps on disk go to
+// the spill store as those in memory do, none dropped.
+func TestUploadFileMetaFallbackSpillsStreamsOnDisk(t *testing.T) {
+	f, c := newFakeWriterPBS(t)
+	f.refuseName = FileMetaStoreName
+	collectAt(t, 50)
+	a := &BackupFileMeta{Version: FileMetaVersion, Root: "C:\\a", Captured: "2026-12-10T10:00:00Z", Host: "h", SDDLs: []string{"D:(A;;FA;;;WD)"}}
+	rnd := rand.New(rand.NewSource(1))
+	want := map[string][]byte{}
+	for i := 0; i < 1000; i++ {
+		e := FileMetaEntry{Path: fmt.Sprintf("d%d/f%d.txt", i%7, i)}
+		if i%2 == 0 {
+			d := make([]byte, 200) // random, so the details stay large compressed
+			rnd.Read(d)
+			e.Streams = []StreamEntry{{Name: ":Zone.Identifier:$DATA", Size: int64(len(d)), Data: d}}
+			want[e.Path] = d
+		}
+		if err := a.addCollected(e, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.Collected = a.EntryCount()
+	if err := a.finishCollected(); err != nil || !a.EntriesOnDisk() {
+		t.Fatalf("finish: %v, on disk %v", err, a.EntriesOnDisk())
+	}
+	m := &CombinedBackupFileMeta{Version: FileMetaVersion, Captured: a.Captured, Host: "h", Archives: map[string]*BackupFileMeta{"backup": a}}
+	defer m.Close()
+	up, err := UploadFileMeta(c, m, 60000)
+	if err != nil || !up.Fallback || up.Spilled != len(want) || up.Dropped != 0 {
+		t.Fatalf("up=%+v err=%v: want the fallback with %d streams spilled, none dropped", up, err, len(want))
+	}
+	if !a.EntriesOnDisk() || a.EntryCount() != 1000 {
+		t.Fatalf("after the spill: on disk %v, %d entries", a.EntriesOnDisk(), a.EntryCount())
+	}
+	got, err := c.DownloadFileMeta()
+	if err != nil || got == nil || got.Archives["backup"] == nil {
+		t.Fatalf("read back: %v", err)
+	}
+	ga := got.Archives["backup"]
+	if len(ga.Entries) != 1000 || ga.OpenStore == nil {
+		t.Fatalf("read back %d entries, OpenStore set %v", len(ga.Entries), ga.OpenStore != nil)
+	}
+	ra, err := ga.OpenStore(SpillStoreName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, e := range ga.Entries {
+		d, ok := want[e.Path]
+		if !ok {
+			continue
+		}
+		if len(e.Streams) != 1 {
+			t.Fatalf("%s: %d streams", e.Path, len(e.Streams))
+		}
+		s := e.Streams[0]
+		if s.Ref != SpillStoreName || s.Skipped != "" || len(s.Data) != 0 {
+			t.Fatalf("%s: stream %+v, want it in the spill store", e.Path, s)
+		}
+		buf := make([]byte, s.Size)
+		if _, err := ra.ReadAt(buf, s.Off); err != nil && err != io.EOF {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(buf, d) {
+			t.Fatalf("%s: content in the spill store differs", e.Path)
+		}
+		seen++
+	}
+	if seen != len(want) {
+		t.Fatalf("%d streams read back, want %d", seen, len(want))
 	}
 }
 

@@ -110,16 +110,50 @@ func (s *entryStore) add(e *FileMetaEntry) error {
 	if err != nil {
 		return err
 	}
+	return s.addRaw(e.Path, b)
+}
+
+// addRaw adds the entry of path whose JSON is b.
+func (s *entryStore) addRaw(path string, b []byte) error {
 	rec := binary.AppendUvarint(make([]byte, 0, len(b)+binary.MaxVarintLen64), uint64(len(b)))
 	off, err := s.file.write(append(rec, b...))
 	if err != nil {
 		return err
 	}
 	if s.idx != nil {
-		s.idx.add(e.Path, off)
+		s.idx.add(path, off)
 	}
 	s.n++
 	return nil
+}
+
+// rewrite makes a new store of s's entries in order, each as fn returns its
+// JSON (fn may return raw itself), and leaves s as it was. A store with an
+// index is not rewritten: only a backup's collector's are (SpillStreams).
+func (s *entryStore) rewrite(fn func(raw []byte) ([]byte, error)) (*entryStore, error) {
+	if s.idx != nil {
+		return nil, errors.New("file details kept on disk: an indexed store is not rewritten")
+	}
+	f, err := newSpillFile()
+	if err != nil {
+		return nil, err
+	}
+	ns := &entryStore{file: f}
+	err = s.eachRaw(func(raw []byte) error {
+		b, err := fn(raw)
+		if err != nil {
+			return err
+		}
+		return ns.addRaw("", b)
+	})
+	if err == nil {
+		err = ns.done()
+	}
+	if err != nil {
+		_ = ns.close()
+		return nil, err
+	}
+	return ns, nil
 }
 
 // done makes the store readable once every entry is in.

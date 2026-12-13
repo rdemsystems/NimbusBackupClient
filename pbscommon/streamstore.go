@@ -1,12 +1,15 @@
 package pbscommon
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -332,56 +335,157 @@ func StoreStreams(client *PBSClient, name string, pending []PendingStream) (Stre
 	return res, cerr
 }
 
+// spillable reports whether s is a stream kept inside the details that
+// SpillStreams moves.
+func spillable(s *StreamEntry) bool {
+	return s.Skipped == "" && s.Ref == "" && len(s.Data) > 0
+}
+
 // SpillStreams moves the content of the small streams kept inside the
 // details file into the spill store, for when the details file would
 // otherwise be too large for one PBS blob. It returns how many it moved.
+// Entries a backup's collector keeps on disk (addCollected) are read for
+// their streams, and written to a new temporary file with the streams moved;
+// when that file cannot be written their streams stay inside.
 func SpillStreams(client *PBSClient, m *CombinedBackupFileMeta) (int, error) {
 	if m == nil {
 		return 0, nil
 	}
-	var todo []*StreamEntry
-	for _, a := range m.Archives {
-		if a == nil {
-			continue
+	names := make([]string, 0, len(m.Archives))
+	for name, a := range m.Archives {
+		if a != nil {
+			names = append(names, name)
 		}
+	}
+	sort.Strings(names)
+	var w *StreamStoreWriter
+	var werr error
+	// add writes data to the spill store, made at the first stream; ok is
+	// false once a write failed (the streams from there on stay inside).
+	add := func(data []byte) (off int64, ok bool) {
+		if werr != nil {
+			return 0, false
+		}
+		if w == nil {
+			if w, werr = NewStreamStoreWriter(client, SpillStoreName); werr != nil {
+				w = nil
+				return 0, false
+			}
+		}
+		if off, _, werr = w.AddReader(bytesReader(data), false); werr != nil {
+			return 0, false
+		}
+		return off, true
+	}
+	type moved struct {
+		s   *StreamEntry
+		off int64
+		n   int64
+	}
+	var mv []moved
+	for _, name := range names {
+		a := m.Archives[name]
 		for i := range a.Entries {
 			for j := range a.Entries[i].Streams {
 				s := &a.Entries[i].Streams[j]
-				if s.Skipped == "" && s.Ref == "" && len(s.Data) > 0 {
-					todo = append(todo, s)
+				if !spillable(s) {
+					continue
 				}
+				off, ok := add(s.Data)
+				if !ok {
+					break
+				}
+				mv = append(mv, moved{s, off, int64(len(s.Data))})
 			}
 		}
 	}
-	if len(todo) == 0 {
-		return 0, nil
-	}
-	w, err := NewStreamStoreWriter(client, SpillStoreName)
-	if err != nil {
-		return 0, err
-	}
-	type moved struct {
-		s    *StreamEntry
-		data []byte
-		off  int64
-	}
-	var mv []moved
-	for _, s := range todo {
-		off, _, werr := w.AddReader(bytesReader(s.Data), false)
-		if werr != nil {
-			break
+	// The streams of the entries on disk, in the order they are there: where
+	// each went in the store, for the rewrite below.
+	diskMoves := map[string][]moved{}
+	errStop := errors.New("stop")
+	for _, name := range names {
+		a := m.Archives[name]
+		if a.store == nil || werr != nil {
+			continue
 		}
-		mv = append(mv, moved{s, s.Data, off})
+		var list []moved
+		_ = a.store.eachRaw(func(raw []byte) error {
+			if !bytes.Contains(raw, []byte(`"t":[`)) {
+				return nil
+			}
+			var e FileMetaEntry
+			if err := json.Unmarshal(raw, &e); err != nil {
+				return err
+			}
+			for j := range e.Streams {
+				if !spillable(&e.Streams[j]) {
+					continue
+				}
+				off, ok := add(e.Streams[j].Data)
+				if !ok {
+					return errStop
+				}
+				list = append(list, moved{nil, off, int64(len(e.Streams[j].Data))})
+			}
+			return nil
+		})
+		if len(list) > 0 {
+			diskMoves[name] = list
+		}
+	}
+	if w == nil {
+		return 0, werr
 	}
 	stored, cerr := w.Close()
 	n := 0
 	for _, x := range mv {
-		if x.off+int64(len(x.data)) <= stored {
+		if x.off+x.n <= stored {
 			x.s.Ref, x.s.Off, x.s.Data = SpillStoreName, x.off, nil
 			n++
 		}
 	}
-	return n, cerr
+	for _, name := range names {
+		list := diskMoves[name]
+		if len(list) == 0 {
+			continue
+		}
+		a := m.Archives[name]
+		k, done := 0, 0
+		ns, err := a.store.rewrite(func(raw []byte) ([]byte, error) {
+			if k >= len(list) || !bytes.Contains(raw, []byte(`"t":[`)) {
+				return raw, nil
+			}
+			var e FileMetaEntry
+			if err := json.Unmarshal(raw, &e); err != nil {
+				return nil, err
+			}
+			changed := false
+			for j := range e.Streams {
+				s := &e.Streams[j]
+				if !spillable(s) || k >= len(list) {
+					continue
+				}
+				x := list[k]
+				k++
+				if x.off+x.n <= stored {
+					s.Ref, s.Off, s.Data = SpillStoreName, x.off, nil
+					done++
+					changed = true
+				}
+			}
+			if !changed {
+				return raw, nil
+			}
+			return json.Marshal(&e)
+		})
+		if err != nil {
+			continue // the streams stay inside the entries on disk
+		}
+		_ = a.store.close()
+		a.store = ns
+		n += done
+	}
+	return n, errors.Join(werr, cerr)
 }
 
 type sliceReader struct {
