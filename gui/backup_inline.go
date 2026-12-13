@@ -2606,6 +2606,8 @@ func backupReal(ctx context.Context, client *pbscommon.PBSClient, newchunk, reus
 					jobProg.readReason.Store("no_previous")
 				}
 			} else {
+				// Its temporary file goes when this archive is done, however it ends.
+				defer func() { _ = prev.Close() }()
 				runLog(ctx, fmt.Sprintf("Metadata change detection: comparing with snapshot %s (%d files)",
 					time.Unix(prevTime, 0).UTC().Format(time.RFC3339), prev.Len()))
 				jobProg.anyReuse.Store(true)

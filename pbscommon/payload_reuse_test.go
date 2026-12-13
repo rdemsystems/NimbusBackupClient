@@ -177,6 +177,7 @@ func runSplitBackupFailing(t *testing.T, root string, store map[[32]byte][]byte,
 		if err != nil {
 			t.Fatal(err)
 		}
+		t.Cleanup(func() { _ = pa.Close(); _ = fromList.Close() })
 		if a, b := prevFilesOf(pa), prevFilesOf(fromList); !reflect.DeepEqual(a, b) || pa.Len() != len(a) {
 			t.Fatalf("lookup from the walk (%d files) differs from the one from the listing (%d files)", len(a), len(b))
 		}
@@ -335,7 +336,9 @@ func prevFile(p *PreviousSplitArchive, rel string) PreviousFile {
 // prevFilesOf lists p's files by path.
 func prevFilesOf(p *PreviousSplitArchive) map[string]PreviousFile {
 	m := map[string]PreviousFile{}
-	p.Each(func(rel string, f PreviousFile) { m[rel] = f })
+	if err := p.Each(func(rel string, f PreviousFile) { m[rel] = f }); err != nil {
+		panic(err)
+	}
 	return m
 }
 

@@ -1006,6 +1006,8 @@ func backup_real(client *pbscommon.PBSClient, newchunk, reusechunk *atomic.Uint6
 			if lerr != nil {
 				notice("Metadata change detection: no usable previous snapshot (%v), reading every file", lerr)
 			} else {
+				// Its temporary file goes when the backup ends, however it ends.
+				defer func() { _ = prev.Close() }()
 				notice("Metadata change detection: comparing with snapshot %s (%d files)",
 					time.Unix(prevTime, 0).UTC().Format(time.RFC3339), prev.Len())
 				archive.Reuse = pbscommon.NewPayloadReuse(prev,

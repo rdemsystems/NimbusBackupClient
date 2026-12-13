@@ -46,13 +46,20 @@ type entryRef struct {
 type entryIndex struct {
 	seed maphash.Seed
 	refs []entryRef
+	// testHash, when set, replaces the hash (tests make paths share one).
+	testHash func(string) uint64
 }
 
 func newEntryIndex(n int) *entryIndex {
 	return &entryIndex{seed: maphash.MakeSeed(), refs: make([]entryRef, 0, n)}
 }
 
-func (x *entryIndex) hash(path string) uint64 { return maphash.String(x.seed, path) }
+func (x *entryIndex) hash(path string) uint64 {
+	if x.testHash != nil {
+		return x.testHash(path)
+	}
+	return maphash.String(x.seed, path)
+}
 
 func (x *entryIndex) add(path string, off int64) {
 	x.refs = append(x.refs, entryRef{h: x.hash(path), off: off})

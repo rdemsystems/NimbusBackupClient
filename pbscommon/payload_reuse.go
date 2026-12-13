@@ -64,23 +64,51 @@ type PreviousSplitArchive struct {
 // no file of that snapshot refers to: what an earlier reuse left in a chunk
 // that held other files, or files since deleted or changed. Reusing the chunk
 // again costs all of them as padding, however the files are walked.
+// A backup works them out when it loads the previous snapshot (prepare); a
+// snapshot that tests make with put has them worked out on first use.
 func (p *PreviousSplitArchive) deadBytes() []uint64 {
 	if p.dead != nil || len(p.ends) == 0 {
 		return p.dead
 	}
+	dead, err := p.countDead()
+	if err != nil {
+		return nil
+	}
+	p.dead = dead
+	return dead
+}
+
+func (p *PreviousSplitArchive) countDead() ([]uint64, error) {
 	dead := make([]uint64, len(p.ends))
 	start := uint64(0)
 	for i, e := range p.ends {
 		dead[i] = e - start
 		start = e
 	}
-	for _, b := range p.files.recs {
-		for k := range b {
-			p.addLive(dead, b[k].offset, b[k].offset+16+b[k].size)
-		}
+	err := p.files.each(func(r *prevRec, _ []byte) {
+		p.addLive(dead, r.offset, r.offset+16+r.size)
+	})
+	return dead, err
+}
+
+// prepare makes the lookup ready once the last previous file is recorded,
+// and works out the dead bytes (they need every file's range, which is on
+// disk for a large snapshot).
+func (p *PreviousSplitArchive) prepare() error {
+	p.files.mu.Lock()
+	err := p.files.finish()
+	p.files.mu.Unlock()
+	if err != nil {
+		return err
 	}
-	p.dead = dead
-	return dead
+	if len(p.ends) > 0 {
+		dead, err := p.countDead()
+		if err != nil {
+			return err
+		}
+		p.dead = dead
+	}
+	return nil
 }
 
 // addLive takes the bytes [s, e) of the payload stream, which a file of the
@@ -144,7 +172,14 @@ func NewPreviousSplitArchive(entries []PXARTreeEntry, payloadIndex []byte) (*Pre
 		return nil, err
 	}
 	for i := range entries {
-		p.add(&entries[i])
+		if err := p.add(&entries[i]); err != nil {
+			_ = p.Close()
+			return nil, err
+		}
+	}
+	if err := p.prepare(); err != nil {
+		_ = p.Close()
+		return nil, err
 	}
 	return p, nil
 }
@@ -152,17 +187,20 @@ func NewPreviousSplitArchive(entries []PXARTreeEntry, payloadIndex []byte) (*Pre
 // previousSplitArchiveOf is NewPreviousSplitArchive for the previous metadata
 // stream itself: it records each file as the walk meets it, so the listing of
 // every entry (about 300 bytes a file with its flags, issue #180) is never
-// made, only the lookup.
+// made, only the lookup. The caller closes it (its temporary file).
 func previousSplitArchiveOf(reader *PXARReader, payloadIndex []byte) (*PreviousSplitArchive, error) {
 	p, err := newPreviousSplitArchive(payloadIndex)
 	if err != nil {
 		return nil, err
 	}
 	err = reader.walk(func(e PXARTreeEntry, _ *io.SectionReader) error {
-		p.add(&e)
-		return nil
+		return p.add(&e)
 	})
+	if err == nil {
+		err = p.prepare()
+	}
 	if err != nil {
+		_ = p.Close()
 		return nil, err
 	}
 	return p, nil
@@ -177,15 +215,15 @@ func newPreviousSplitArchive(payloadIndex []byte) (*PreviousSplitArchive, error)
 }
 
 // add records e if it is a file whose content can be reused.
-func (p *PreviousSplitArchive) add(e *PXARTreeEntry) {
+func (p *PreviousSplitArchive) add(e *PXARTreeEntry) error {
 	if e.IsDir || e.IsSymlink || !e.HasPayloadRef {
-		return
+		return nil
 	}
 	total := p.PayloadSize()
 	if e.Size > total || e.PayloadOffset > total || e.PayloadOffset+16+e.Size > total {
-		return
+		return nil
 	}
-	p.files.put(e.Path, PreviousFile{
+	return p.files.put(e.Path, PreviousFile{
 		Mode: e.Mode, UID: e.UID, GID: e.GID, Secs: e.ModTime, Nanos: e.ModNanos,
 		Size: e.Size, Offset: e.PayloadOffset, Meta: e.Meta.ReuseKey(),
 	})

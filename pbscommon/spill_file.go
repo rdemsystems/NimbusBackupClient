@@ -8,7 +8,8 @@ import (
 
 // Temporary files a large restore keeps its lists in (extracted_list.go,
 // filemeta_disk.go) instead of memory: a restore of millions of files needed
-// gigabytes for them (issue #180).
+// gigabytes for them (issue #180). A large backup keeps its details there
+// too, and the previous snapshot's files (payload_reuse_files.go).
 //
 // The file is gone as soon as nothing has it open, whatever ends the
 // restore: on Unix it is removed right after it is made, and on Windows it is
