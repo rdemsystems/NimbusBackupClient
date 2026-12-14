@@ -101,10 +101,16 @@ func shortNameOf(path string) string {
 
 // hasShortName reports whether a long name can have a short name of its own:
 // a name that already fits 8.3 (8 characters, a dot, 3 characters, no spaces)
-// is its own short name.
+// is its own short name. Letters outside ASCII are not used in short names
+// (unless Windows is set to), so a name with one has a short name too.
 func hasShortName(name string) bool {
 	if len(name) > 12 || strings.ContainsAny(name, " +,;=[]") {
 		return true
+	}
+	for i := 0; i < len(name); i++ {
+		if name[i] >= 0x80 {
+			return true
+		}
 	}
 	base, ext, dot := name, "", strings.LastIndexByte(name, '.')
 	if dot >= 0 {
@@ -142,39 +148,6 @@ func (g *shortNameGuard) note(found bool) {
 }
 
 // ---- restore ----
-
-func applyShortName(path, short string) error {
-	if err := procSetFileShortNameW.Find(); err != nil {
-		return err
-	}
-	restorePrivileges()
-	p, err := windows.UTF16PtrFromString(OSPath(path))
-	if err != nil {
-		return err
-	}
-	s, err := windows.UTF16PtrFromString(short)
-	if err != nil {
-		return err
-	}
-	// Most restored files get the same short name back by themselves: read
-	// it before opening the file for the change (an open with DELETE access
-	// for each of millions of files, issue #180).
-	if shortNameOf(OSPath(path)) == short {
-		return nil
-	}
-	h, err := windows.CreateFile(p, windows.DELETE|windows.SYNCHRONIZE,
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING,
-		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
-	if err != nil {
-		return err
-	}
-	defer windows.CloseHandle(h)
-	r, _, e := procSetFileShortNameW.Call(uintptr(h), uintptr(unsafe.Pointer(s)))
-	if r == 0 {
-		return e
-	}
-	return nil
-}
 
 func applyObjectID(path string, id []byte) error {
 	if len(id) != 16 && len(id) != objectIDBufferSize {
@@ -289,25 +262,22 @@ func encryptDir(path string) error {
 
 // applyDetails puts back, in the first pass and before the attributes (a
 // read-only or system folder could not be changed after them), the details of
-// one file or folder that need the file in place: the short name, the object
-// ID and a folder's encrypted flag. Counts and failures go to res; the first
-// failure of each kind is kept for the summary line.
-func applyDetails(it FileMetaItem, opt FileMetaApplyOptions, res *FileMetaApplyResult) {
-	if !opt.Attrs || it.IsLink() {
+// one file or folder that need the file in place: the object ID and a folder's
+// encrypted flag, and the short name, which names puts right with those of the
+// other files in the folder. Counts and failures go to res; the first failure
+// of each kind is kept for the summary line.
+func applyDetails(it FileMetaItem, opt FileMetaApplyOptions, res *FileMetaApplyResult, names *shortNames) {
+	if !opt.Attrs {
 		return
 	}
 	e := it.Entry
 	top := it.File.ArchivePath == ArchiveTopPath
 	restorePrivileges()
-	if e.ShortName != "" && !top {
-		if err := applyShortName(it.Path, e.ShortName); err != nil {
-			res.ShortNamesFailed++
-			if res.ShortNameErr == "" {
-				res.ShortNameErr = it.Path + ": " + err.Error()
-			}
-		} else {
-			res.ShortNames++
-		}
+	if !top {
+		names.add(&it)
+	}
+	if it.IsLink() {
+		return
 	}
 	if len(e.ObjectID) > 0 && !top {
 		if err := applyObjectID(it.Path, e.ObjectID); err != nil {

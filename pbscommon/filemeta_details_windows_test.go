@@ -24,6 +24,7 @@ func TestHasShortName(t *testing.T) {
 		"has space.c":          true,
 		"two.dots.txt":         true,
 		".gitignore":           true,
+		"café.txt":             true,
 	} {
 		if got := hasShortName(name); got != want {
 			t.Errorf("hasShortName(%q) = %v, want %v", name, got, want)

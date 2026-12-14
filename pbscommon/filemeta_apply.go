@@ -449,6 +449,7 @@ func applyFileMeta(items fileMetaItems, opt FileMetaApplyOptions) (FileMetaApply
 	countMac := opt.security() && runtime.GOOS != "darwin"
 	var macLines, otherLines []string
 	systems := map[string]bool{}
+	names := newShortNames(&res)
 	stopped := false
 	err := items.each(func(n int, it FileMetaItem) bool {
 		if cancelled() {
@@ -501,8 +502,9 @@ func applyFileMeta(items fileMetaItems, opt FileMetaApplyOptions) (FileMetaApply
 			}
 		}
 		// The short name, object ID and encrypted flag of a folder: the file
-		// is in place, and nothing has yet made it read-only.
-		applyDetails(it, opt, &res)
+		// is in place, and nothing has yet made it read-only. A short name that
+		// is not right by itself is set once the pass has left the folder.
+		applyDetails(it, opt, &res, names)
 		// Creation and last access time next: the ACL applied after may take
 		// away the right to change them.
 		if opt.Created && (it.Entry.Created > 0 || it.Entry.Accessed > 0) {
@@ -560,6 +562,9 @@ func applyFileMeta(items fileMetaItems, opt FileMetaApplyOptions) (FileMetaApply
 	if err != nil {
 		return res, err
 	}
+	// Before the second pass: setting a short name can set a file's archive
+	// attribute, which that pass puts back as recorded.
+	names.finish()
 	if opt.security() {
 		err := items.each(func(n int, it FileMetaItem) bool {
 			if cancelled() {
@@ -665,7 +670,7 @@ func (r FileMetaApplyResult) DetailLines() []string {
 	if r.ShortNames+r.ShortNamesFailed > 0 {
 		s := fmt.Sprintf("Short (8.3) names: put back on %d", r.ShortNames)
 		if r.ShortNamesFailed > 0 {
-			s += fmt.Sprintf(", not on %d (%s; a volume with 8.3 names switched off, or a restore without the Restore privilege, cannot hold them)", r.ShortNamesFailed, r.ShortNameErr)
+			s += fmt.Sprintf(", not on %d (%s; a file that is not part of the restore keeps its short name, a volume with 8.3 names switched off is left without, and setting them needs the Restore privilege)", r.ShortNamesFailed, r.ShortNameErr)
 		}
 		out = append(out, s)
 	}
