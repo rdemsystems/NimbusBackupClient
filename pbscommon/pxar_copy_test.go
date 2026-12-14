@@ -37,7 +37,10 @@ func TestCopyPooledUsesNoNewBlock(t *testing.T) {
 	}
 	copyOnce(true)
 
-	const runs = 50
+	// Under the race detector a sync.Pool drops one block in four on purpose,
+	// so about 8 KiB a file is normal there. A new block for each file is
+	// 32 KiB: the limit is half of that, over enough files to even out.
+	const runs = 400
 	var before, after runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&before)
@@ -45,7 +48,7 @@ func TestCopyPooledUsesNoNewBlock(t *testing.T) {
 		copyOnce(false)
 	}
 	runtime.ReadMemStats(&after)
-	if per := (after.TotalAlloc - before.TotalAlloc) / runs; per >= 8<<10 {
+	if per := (after.TotalAlloc - before.TotalAlloc) / runs; per >= 16<<10 {
 		t.Fatalf("%d bytes allocated a file copied", per)
 	}
 }
