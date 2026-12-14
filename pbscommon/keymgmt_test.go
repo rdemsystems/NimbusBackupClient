@@ -70,7 +70,9 @@ func TestPKCS8EncryptedRoundTripAndRSAKeyCopy(t *testing.T) {
 	if err != nil || !bytes.Equal(plain, der) {
 		t.Fatalf("decrypt: %v", err)
 	}
-	if _, err := decryptPKCS8(enc, []byte("wrong")); err == nil {
+	// One wrong password in 256 leaves padding that looks right; what comes out
+	// is never the key.
+	if p, err := decryptPKCS8(enc, []byte("wrong")); err == nil && bytes.Equal(p, der) {
 		t.Fatal("a wrong password decrypted")
 	}
 
