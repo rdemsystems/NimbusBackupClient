@@ -225,7 +225,8 @@ func ApplyEntryFlags(extracted []PXARExtractedFile) []string {
 	return notes
 }
 
-// ApplyEntryFlagsOf is ApplyEntryFlags for any list.
+// ApplyEntryFlagsOf is ApplyEntryFlags for any list. A file the details pass
+// left with these very attributes (flagMarks) is not looked at again.
 func ApplyEntryFlagsOf(extracted RestoredFiles) ([]string, error) {
 	var notes []string
 	supported := uint64(0)
@@ -236,13 +237,13 @@ func ApplyEntryFlagsOf(extracted RestoredFiles) ([]string, error) {
 	// immutable on Windows) is one note for the whole restore, not one per
 	// file.
 	var lacking, lackingFlags uint64
-	apply := func(path string, recorded uint64) {
+	apply := func(path string, recorded uint64, done bool) {
 		if left := recorded &^ supported; left != 0 {
 			lacking++
 			lackingFlags |= left
 		}
 		flags := recorded & supported
-		if flags == 0 {
+		if flags == 0 || done {
 			return
 		}
 		if err := applyFlagsOS(OSPath(path), flags); err != nil {
@@ -259,13 +260,14 @@ func ApplyEntryFlagsOf(extracted RestoredFiles) ([]string, error) {
 		flags uint64
 	}
 	var dirs []dirFlags
-	err := extracted.Each(func(_ int, f *PXARExtractedFile) bool {
+	marked := flagsMarked(extracted)
+	err := extracted.Each(func(i int, f *PXARExtractedFile) bool {
 		if f.Skipped || f.Meta == nil || f.Meta.Flags == 0 || !f.MetaOpts.Attributes {
 			return true
 		}
 		switch {
 		case !f.IsDir:
-			apply(f.Path, f.Meta.Flags)
+			apply(f.Path, f.Meta.Flags, marked(i))
 		case !(f.Existed && f.KeepOwnTime || f.FixedPerms):
 			dirs = append(dirs, dirFlags{f.Path, f.Meta.Flags})
 		}
@@ -276,7 +278,7 @@ func ApplyEntryFlagsOf(extracted RestoredFiles) ([]string, error) {
 	}
 	sort.SliceStable(dirs, func(i, j int) bool { return len(dirs[i].path) > len(dirs[j].path) })
 	for _, d := range dirs {
-		apply(d.path, d.flags)
+		apply(d.path, d.flags, false)
 	}
 	if lacking > 0 {
 		notes = append(notes, fmt.Sprintf("File attributes (%s) of %d files and folders cannot be restored on %s",

@@ -108,6 +108,8 @@ type ExtractedList struct {
 	// cleared to write into them, with what it cleared (settleFlagUnlocks),
 	// until RelockFolderFlags or Close puts them back. Never on disk.
 	relocks map[string]uint64
+	// flags says which files have the attributes the archive records already.
+	flags flagMarks
 }
 
 // NewExtractedList returns an empty list.
@@ -239,7 +241,7 @@ func (l *ExtractedList) Slice() ([]PXARExtractedFile, error) {
 
 // Reset empties the list for a new start (an extraction that starts over).
 func (l *ExtractedList) Reset() {
-	l.n, l.err, l.patch = 0, nil, nil
+	l.n, l.err, l.patch, l.flags = 0, nil, nil, flagMarks{}
 	l.mem = l.mem[:0]
 	if l.disk != nil {
 		if err := l.disk.truncate(); err != nil {
@@ -258,7 +260,7 @@ func (l *ExtractedList) Close() error {
 	}
 	l.relockFolders()
 	err := l.disk.close()
-	l.disk, l.mem, l.patch, l.n = nil, nil, nil, 0
+	l.disk, l.mem, l.patch, l.n, l.flags = nil, nil, nil, 0, flagMarks{}
 	return err
 }
 

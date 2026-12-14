@@ -119,6 +119,8 @@ func FileMetaItems(meta *BackupFileMeta, files []PXARExtractedFile) []FileMetaIt
 type FileMetaList struct {
 	parts []fileMetaPart
 	n     int
+
+	at recordPlace // of the item each is at
 }
 
 // fileMetaPart is one archive's part of a FileMetaList.
@@ -201,7 +203,8 @@ func (l *FileMetaList) each(fn func(n int, it FileMetaItem) bool) error {
 		p := &l.parts[pi]
 		stop := false
 		var ferr error
-		yield := func(f *PXARExtractedFile) bool {
+		list, _ := p.files.(*ExtractedList)
+		yield := func(i int, f *PXARExtractedFile) bool {
 			it, ok, err := p.item(f)
 			if err != nil {
 				ferr = err
@@ -209,6 +212,10 @@ func (l *FileMetaList) each(fn func(n int, it FileMetaItem) bool) error {
 			}
 			if !ok {
 				return true
+			}
+			l.at = recordPlace{}
+			if i >= 0 {
+				l.at = recordPlace{list, i}
 			}
 			if !fn(n, it) {
 				stop = true
@@ -218,18 +225,18 @@ func (l *FileMetaList) each(fn func(n int, it FileMetaItem) bool) error {
 			return true
 		}
 		for i := range p.top {
-			if !yield(&p.top[i]) {
+			if !yield(-1, &p.top[i]) {
 				break
 			}
 		}
 		if ferr != nil || stop {
 			return ferr
 		}
-		err := p.files.Each(func(_ int, f *PXARExtractedFile) bool {
+		err := p.files.Each(func(i int, f *PXARExtractedFile) bool {
 			if !getsDetails(f) || f.ArchivePath == ArchiveTopPath {
 				return true
 			}
-			return yield(f)
+			return yield(i, f)
 		})
 		if ferr != nil {
 			return ferr
@@ -240,6 +247,8 @@ func (l *FileMetaList) each(fn func(n int, it FileMetaItem) bool) error {
 	}
 	return nil
 }
+
+func (l *FileMetaList) place() recordPlace { return l.at }
 
 // item makes the item of the restored file f, ok false when the details
 // record nothing for it.
@@ -269,11 +278,15 @@ func (p *fileMetaPart) item(f *PXARExtractedFile) (FileMetaItem, bool, error) {
 type fileMetaItems interface {
 	Len() int
 	each(fn func(n int, it FileMetaItem) bool) error
+	// place is where the record of the item each is at can be marked.
+	place() recordPlace
 }
 
 type itemSlice []FileMetaItem
 
 func (s itemSlice) Len() int { return len(s) }
+
+func (s itemSlice) place() recordPlace { return recordPlace{} }
 
 func (s itemSlice) each(fn func(n int, it FileMetaItem) bool) error {
 	for i := range s {
@@ -367,6 +380,13 @@ type applyNotes struct {
 	saclErr                              atomic.Value // string: the first failure
 	labelApplied, labelFailed            atomic.Int64
 	labelErr                             atomic.Value // string: the first failure
+
+	// Of the item at hand: the attributes it has now, when they were read or
+	// set after everything else done to it, and whether its permissions were
+	// set.
+	attrsNow    uint32
+	attrsKnown  bool
+	securitySet bool
 }
 
 func (r *FileMetaApplyResult) fail(path string, err error) {
@@ -566,12 +586,15 @@ func applyFileMeta(items fileMetaItems, opt FileMetaApplyOptions) (FileMetaApply
 	// attribute, which that pass puts back as recorded.
 	names.finish()
 	if opt.security() {
+		var marked []*ExtractedList // lists with marks of files done already
 		err := items.each(func(n int, it FileMetaItem) bool {
 			if cancelled() {
 				stopped = true
 				return false
 			}
+			opt.notes.attrsKnown, opt.notes.securitySet = false, false
 			err := ApplySidecarSecurity(it.Path, it.Entry, it.SDDLs, opt)
+			marked = noteFlagsSet(marked, &it, items.place(), opt.notes)
 			switch {
 			case errors.Is(err, ErrFileMetaOwnerKept):
 				res.Applied++

@@ -100,16 +100,14 @@ func ApplyFileAttributes(path string, attrs uint32) {
 }
 
 // reapplyFileAttributes sets the attributes again when they no longer are what
-// was put back (a change of permissions marks the file as changed: archive).
-func reapplyFileAttributes(p *uint16, want uint32) {
+// was put back (a change of permissions marks the file as changed: archive). It
+// reports whether they are as wanted now.
+func reapplyFileAttributes(p *uint16, want uint32) bool {
 	cur, err := windows.GetFileAttributes(p)
 	if err != nil {
-		return
+		return false
 	}
-	if settableAttrs(cur) == settableAttrs(want) {
-		return
-	}
-	_ = windows.SetFileAttributes(p, want)
+	return settableAttrs(cur) == settableAttrs(want) || windows.SetFileAttributes(p, want) == nil
 }
 
 // ApplyLinkAttributes sets the attributes of a link itself, not its target.
@@ -151,15 +149,20 @@ func ApplySidecarSecurity(destPath string, entry FileMetaEntry, sddls []string, 
 			if a == 0 {
 				a = windows.FILE_ATTRIBUTE_NORMAL
 			}
+			reapply := func() {
+				if ok := reapplyFileAttributes(pathW, a); opt.notes != nil {
+					opt.notes.attrsNow, opt.notes.attrsKnown = a, ok
+				}
+			}
 			if sddl == "" {
 				// No descriptor to set: the attributes only when they differ
 				// (the first pass has mostly put them back already).
-				reapplyFileAttributes(pathW, a)
+				reapply()
 			} else {
 				_ = windows.SetFileAttributes(pathW, a)
 				// Changing the permissions below sets the archive attribute
 				// again; the recorded attributes are put back once more after it.
-				defer reapplyFileAttributes(pathW, a)
+				defer reapply()
 			}
 		}
 	}
@@ -233,6 +236,9 @@ func ApplySidecarSecurity(destPath string, entry FileMetaEntry, sddls []string, 
 
 	set := func(si windows.SECURITY_INFORMATION, o *windows.SID) error {
 		securitySets.Add(1)
+		if opt.notes != nil {
+			opt.notes.securitySet = true
+		}
 		if isLink {
 			return setLinkSecurity(destPath, si, o, group, dacl, sacl)
 		}
@@ -251,6 +257,9 @@ func ApplySidecarSecurity(destPath string, entry FileMetaEntry, sddls []string, 
 			return
 		}
 		var lerr error
+		if opt.notes != nil {
+			opt.notes.securitySet = true
+		}
 		if isLink {
 			lerr = setLinkSecurity(destPath, labelSecurityInformation, nil, nil, nil, labelACL)
 		} else {

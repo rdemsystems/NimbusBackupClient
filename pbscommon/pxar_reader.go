@@ -2135,9 +2135,12 @@ func (pr *PXARReader) makeHardlinks(links []pendingHardlink, extracted *Extracte
 		targets[l.e.HardlinkTarget] = true
 	}
 	written := make(map[string]PXARExtractedFile)
-	readErr := extracted.Each(func(_ int, f *PXARExtractedFile) bool {
+	readErr := extracted.Each(func(i int, f *PXARExtractedFile) bool {
 		if targets[f.ArchivePath] && !f.Skipped && !f.IsDir && f.ArchivePath != "" && f.Mode&os.ModeSymlink == 0 && f.HardlinkTo() == "" && f.RawMode&uint32(IFMT) != uint32(IFIFO) {
 			written[f.ArchivePath] = *f
+			// What is done to a folder its other name is in reaches the file
+			// too, so its attributes are always looked at in the last pass.
+			extracted.flags.never(i)
 		}
 		return true
 	})
