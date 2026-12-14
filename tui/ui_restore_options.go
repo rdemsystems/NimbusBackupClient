@@ -216,32 +216,30 @@ func restoreSummary(res RestoreResult, job RestoreJob) string {
 	return b.String()
 }
 
-// catalogEntries lists every item of the snapshot's file list, each folder
-// before what is in it (catalog paths: the archive's name first).
-func (r *restoreView) catalogEntries() []pbscommon.RestoreEntry {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	var out []pbscommon.RestoreEntry
-	queue := []string{""}
-	for len(queue) > 0 {
-		dir := queue[0]
-		queue = queue[1:]
-		for _, it := range r.children[dir] {
-			out = append(out, pbscommon.RestoreEntry{Path: it.Path, IsDir: it.Dir})
-			if it.Dir {
-				queue = append(queue, it.Path)
+// eachItem hands every item of a snapshot's file list (folder to what is
+// directly in it; catalog paths, the archive's name first) to add, each folder
+// followed by what is in it (pbscommon.SelectInArchives). A list of them all
+// for the selection took gigabytes more (issue #180).
+func eachItem(children map[string][]CatalogItem, add func(path string, isDir bool)) {
+	var walk func(dir string)
+	walk = func(dir string) {
+		items := children[dir]
+		for i := range items {
+			add(items[i].Path, items[i].Dir)
+			if items[i].Dir {
+				walk(items[i].Path)
 			}
 		}
 	}
-	return out
+	walk("")
 }
 
 // tickByPatterns replaces the ticks with what the patterns match, each
 // backed-up folder (archive) matched from its own root. It returns how many
 // items were ticked.
 func (r *restoreView) tickByPatterns(patterns []string) int {
-	paths := pbscommon.SelectInArchives(r.catalogEntries(), patterns)
 	r.mu.Lock()
+	paths := pbscommon.SelectInArchives(func(add func(string, bool)) { eachItem(r.children, add) }, patterns)
 	r.selected = map[string]bool{}
 	for _, p := range paths {
 		r.selected[p] = true

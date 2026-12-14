@@ -334,12 +334,14 @@ func extractPxar(o *pbsOpts, rc *pbscommon.PBSClient, m *pbscommon.BackupManifes
 	}
 	var reader *pbscommon.PXARReader
 	var pra *pbscommon.DIDXReaderAt
+	var payload io.ReaderAt // pra, nil without one
+	var psize int64
 	if payloadName != "" {
-		var psize int64
 		pra, psize, err = rc.NewDIDXReaderAt(payloadName, 64, nil)
 		if err != nil {
 			return fmt.Errorf("opening the payload %s: %w", payloadName, err)
 		}
+		payload = pra
 		if reader, err = pbscommon.NewSplitPXARReaderAt(metaRA, metaSize, pra, psize); err != nil {
 			return err
 		}
@@ -358,7 +360,7 @@ func extractPxar(o *pbsOpts, rc *pbscommon.PBSClient, m *pbscommon.BackupManifes
 	}
 	// What is restored, worked out before the details are read, so that only
 	// the details of those files are kept.
-	includes, err := restoreSelection(rc, m, reader, name, r.patterns)
+	includes, err := restoreSelection(rc, m, name, payload, psize, r.patterns)
 	if err != nil {
 		return err
 	}
@@ -526,45 +528,67 @@ func extractPxar(o *pbsOpts, rc *pbscommon.PBSClient, m *pbscommon.BackupManifes
 
 // restoreSelection turns -pattern into the archive paths to extract (nil:
 // all). Plain paths are used as they are; patterns are matched against the
-// snapshot's catalog, or the archive's own listing when it has none.
-func restoreSelection(rc *pbscommon.PBSClient, m *pbscommon.BackupManifest, reader *pbscommon.PXARReader, name string, patterns []string) ([]string, error) {
-	return pbscommon.RestoreSelection(patterns, func() ([]pbscommon.RestoreEntry, error) {
-		entries, err := archiveEntries(rc, m, reader, name)
-		return restoreEntries(entries), err
-	})
-}
-
-// archiveEntries lists an archive's entries, parents first: from the
-// snapshot's catalog when there is one (quick), else from the archive.
-func archiveEntries(rc *pbscommon.PBSClient, m *pbscommon.BackupManifest, reader *pbscommon.PXARReader, name string) ([]selectEntry, error) {
+// snapshot's catalog when it has one (quick), or the archive's own listing.
+// Either is read through once without keeping the entries, so the memory it
+// takes goes by what is selected, not by the files in the archive (issue #180).
+func restoreSelection(rc *pbscommon.PBSClient, m *pbscommon.BackupManifest, name string, payload io.ReaderAt, payloadSize int64, patterns []string) ([]string, error) {
 	for _, f := range m.Files {
 		if f.Filename != catalogFile {
 			continue
 		}
-		items, err := readCatalogEntries(rc)
-		if err != nil {
-			break
+		includes, err := pbscommon.RestoreSelection(patterns, func(add func(string, bool)) error {
+			return catalogEntries(rc, name, add)
+		})
+		if err == nil {
+			return includes, nil
 		}
-		prefix := name + "/"
-		var out []selectEntry
-		for _, it := range items {
-			if strings.HasPrefix(it.Path, prefix) {
-				out = append(out, selectEntry{path: strings.TrimPrefix(it.Path, prefix), isDir: it.IsDir})
-			}
-		}
-		if len(out) > 0 {
-			return out, nil
-		}
+		break // no use: the archive lists its files itself
 	}
-	list, err := reader.ListEntriesLazy()
+	return pbscommon.RestoreSelection(patterns, func(add func(string, bool)) error {
+		if err := archiveEntries(rc, name, payload, payloadSize, add); err != nil {
+			return fmt.Errorf("listing %s: %w", name, err)
+		}
+		return nil
+	})
+}
+
+// catalogEntries hands the entries of the archive name to add, from the
+// snapshot's catalog. One that holds nothing of the archive is an error.
+func catalogEntries(rc *pbscommon.PBSClient, name string, add func(path string, isDir bool)) error {
+	found := false
+	err := rc.WalkSnapshotCatalog(name, func(e pbscommon.CatalogEntry) error {
+		if p, ok := strings.CutPrefix(e.Path, name+"/"); ok {
+			found = true
+			add(p, e.IsDir)
+		}
+		return nil
+	})
+	if err == nil && !found {
+		return fmt.Errorf("the catalog holds nothing of %s", name)
+	}
+	return err
+}
+
+// archiveEntries hands the entries of the archive name to add, from the
+// archive itself (payload is a split archive's payload, else nil). It has its
+// own reader with fewer chunks than the extraction's: a listing reads the
+// archive once, in order.
+func archiveEntries(rc *pbscommon.PBSClient, name string, payload io.ReaderAt, payloadSize int64, add func(path string, isDir bool)) error {
+	ra, size, err := rc.NewDIDXReaderAt(name, 16, nil)
 	if err != nil {
-		return nil, fmt.Errorf("listing %s: %w", name, err)
+		return err
 	}
-	out := make([]selectEntry, 0, len(list))
-	for _, e := range list {
-		out = append(out, selectEntry{path: e.Path, isDir: e.IsDir})
+	defer ra.DropCache()
+	reader := pbscommon.NewPXARReaderAt(ra, size)
+	if payload != nil {
+		if reader, err = pbscommon.NewSplitPXARReaderAt(ra, size, payload, payloadSize); err != nil {
+			return err
+		}
 	}
-	return out, nil
+	return reader.EachEntryLazy(func(e pbscommon.PXARTreeEntry) error {
+		add(e.Path, e.IsDir)
+		return nil
+	})
 }
 
 // writePrelude writes the PRELUDE record of a split archive's metadata

@@ -76,7 +76,10 @@ func TestServerArchiveName(t *testing.T) {
 }
 
 func TestPatternSelection(t *testing.T) {
-	entries := []selectEntry{
+	entries := []struct {
+		path  string
+		isDir bool
+	}{
 		{"etc", true}, {"etc/hosts", false}, {"etc/app", true}, {"etc/app/a.conf", false}, {"etc/app/b.txt", false},
 		{"home", true}, {"home/u", true}, {"home/u/.ssh", true}, {"home/u/.ssh/id", false}, {"home/u/x.conf", false},
 		{"cache", true}, {"cache/c1", false},
@@ -95,13 +98,19 @@ func TestPatternSelection(t *testing.T) {
 		{[]string{"**/id"}, []string{"home/u/.ssh/id"}},
 	}
 	for _, c := range cases {
-		got := selectByPatterns(entries, parsePatterns(c.pats))
-		if !reflect.DeepEqual(got, c.want) {
+		got, err := pbscommon.SelectByRestorePatterns(func(add func(string, bool)) error {
+			for _, e := range entries {
+				add(e.path, e.isDir)
+			}
+			return nil
+		}, pbscommon.ParseRestorePatterns(c.pats))
+		if err != nil || !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%q: got %q, want %q", c.pats, got, c.want)
 		}
 	}
-	if !isLiteralPattern("etc/hosts") || isLiteralPattern("*.conf") || isLiteralPattern("!x") {
-		t.Error("isLiteralPattern")
+	literal := pbscommon.IsLiteralRestorePattern
+	if !literal("etc/hosts") || literal("*.conf") || literal("!x") {
+		t.Error("IsLiteralRestorePattern")
 	}
 }
 

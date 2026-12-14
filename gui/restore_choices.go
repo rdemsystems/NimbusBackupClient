@@ -125,7 +125,7 @@ func (a *App) SelectSnapshotByPatterns(pbsID, backupID string, snapshotUnix int6
 		return nil, err
 	}
 	start := time.Now()
-	out := pbscommon.SelectInArchives(idx.entriesParentsFirst(), pats)
+	out := pbscommon.SelectInArchives(idx.eachEntry, pats)
 	writeDebugLog(fmt.Sprintf("SelectSnapshotByPatterns(%s@%d, %d patterns): %d paths in %v", backupID, snapshotUnix, len(pats), len(out), time.Since(start).Round(time.Millisecond)))
 	if out == nil {
 		out = []string{}
@@ -133,20 +133,19 @@ func (a *App) SelectSnapshotByPatterns(pbsID, backupID string, snapshotUnix int6
 	return out, nil
 }
 
-// entriesParentsFirst lists every entry of the index, each folder before
-// what is in it.
-func (idx *snapshotTreeIndex) entriesParentsFirst() []pbscommon.RestoreEntry {
-	out := make([]pbscommon.RestoreEntry, 0, idx.count)
-	queue := []string{""}
-	for len(queue) > 0 {
-		dir := queue[0]
-		queue = queue[1:]
-		for _, e := range idx.children[dir] {
-			out = append(out, pbscommon.RestoreEntry{Path: e.Path, IsDir: e.IsDir})
-			if e.IsDir {
-				queue = append(queue, e.Path)
+// eachEntry hands every entry of the index to add, each folder followed by
+// what is in it (pbscommon.SelectInArchives). The index already holds them
+// all: a list of them for the selection took gigabytes more (issue #180).
+func (idx *snapshotTreeIndex) eachEntry(add func(path string, isDir bool)) {
+	var walk func(dir string)
+	walk = func(dir string) {
+		kids := idx.children[dir]
+		for i := range kids {
+			add(kids[i].Path, kids[i].IsDir)
+			if kids[i].IsDir {
+				walk(kids[i].Path)
 			}
 		}
 	}
-	return out
+	walk("")
 }

@@ -122,7 +122,7 @@ func TestRestoreChoicesLive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	picked := pbscommon.SelectInArchives(idx.entriesParentsFirst(), []string{"*.conf"})
+	picked := pbscommon.SelectInArchives(idx.eachEntry, []string{"*.conf"})
 	if want := []string{"src/sub/b.conf"}; !reflect.DeepEqual(picked, want) {
 		t.Fatalf("pattern picked %q, want %q", picked, want)
 	}

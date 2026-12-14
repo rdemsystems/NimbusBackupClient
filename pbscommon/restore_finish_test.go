@@ -117,15 +117,15 @@ func TestCheckRestoreTarget(t *testing.T) {
 }
 
 func TestRestoreSelectionAndArchives(t *testing.T) {
-	got, err := RestoreSelection([]string{"etc/hosts", "/var/"}, func() ([]RestoreEntry, error) {
+	got, err := RestoreSelection([]string{"etc/hosts", "/var/"}, func(func(string, bool)) error {
 		t.Fatal("plain paths listed the archive")
-		return nil, nil
+		return nil
 	})
 	if err != nil || !reflect.DeepEqual(got, []string{"etc/hosts", "var"}) {
 		t.Fatalf("plain: %q %v", got, err)
 	}
-	list := []RestoreEntry{{"etc", true}, {"etc/a.conf", false}, {"etc/b.txt", false}, {"x.conf", false}}
-	got, _ = RestoreSelection([]string{"*.conf"}, func() ([]RestoreEntry, error) { return list, nil })
+	list := entryList{{"etc", true}, {"etc/a.conf", false}, {"etc/b.txt", false}, {"x.conf", false}}
+	got, _ = RestoreSelection([]string{"*.conf"}, list.walk)
 	if !reflect.DeepEqual(got, []string{"etc/a.conf", "x.conf"}) {
 		t.Fatalf("pattern: %q", got)
 	}
@@ -134,19 +134,19 @@ func TestRestoreSelectionAndArchives(t *testing.T) {
 	}
 	// Two folders of one snapshot, each its own archive root: an anchored
 	// pattern matches from each folder's own root.
-	tree := []RestoreEntry{
+	tree := entryList{
 		{"Docs", true}, {"Docs/etc", true}, {"Docs/etc/a.conf", false}, {"Docs/b.txt", false},
 		{"Home", true}, {"Home/etc", true}, {"Home/etc/c.conf", false},
 	}
-	got = SelectInArchives(tree, []string{"etc/*.conf"})
+	got = SelectInArchives(tree.each, []string{"etc/*.conf"})
 	if !reflect.DeepEqual(got, []string{"Docs/etc/a.conf", "Home/etc/c.conf"}) {
 		t.Fatalf("per folder: %q", got)
 	}
-	got = SelectInArchives(tree, []string{"*.txt", "!b.txt"})
+	got = SelectInArchives(tree.each, []string{"*.txt", "!b.txt"})
 	if len(got) != 0 {
 		t.Fatalf("excluded again: %q", got)
 	}
-	if SelectInArchives(tree, []string{" "}) != nil {
+	if SelectInArchives(tree.each, []string{" "}) != nil {
 		t.Fatal("a blank pattern selected something")
 	}
 }

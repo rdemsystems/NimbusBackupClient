@@ -70,15 +70,21 @@ func TestSnapshotTreePatternSelection(t *testing.T) {
 		{Path: "Photos/etc", IsDir: true},
 		{Path: "Photos/etc/x.conf", Size: 1},
 	})
-	list := idx.entriesParentsFirst()
-	if len(list) != 8 || list[0].Path != "Docs" || list[1].Path != "Photos" {
-		t.Fatalf("order %+v", list)
+	var list []string
+	idx.eachEntry(func(p string, isDir bool) {
+		if isDir {
+			p += "/"
+		}
+		list = append(list, p)
+	})
+	if want := []string{"Docs/", "Docs/etc/", "Docs/etc/app.conf", "Docs/notes.txt", "Photos/", "Photos/a.jpg", "Photos/etc/", "Photos/etc/x.conf"}; !reflect.DeepEqual(list, want) {
+		t.Fatalf("order %q, want %q", list, want)
 	}
-	got := pbscommon.SelectInArchives(list, []string{"*.conf"})
+	got := pbscommon.SelectInArchives(idx.eachEntry, []string{"*.conf"})
 	if want := []string{"Docs/etc/app.conf", "Photos/etc/x.conf"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %q, want %q", got, want)
 	}
-	got = pbscommon.SelectInArchives(list, []string{"**", "!*.jpg"})
+	got = pbscommon.SelectInArchives(idx.eachEntry, []string{"**", "!*.jpg"})
 	if want := []string{"Docs/etc", "Docs/notes.txt", "Photos/etc"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %q, want %q", got, want)
 	}

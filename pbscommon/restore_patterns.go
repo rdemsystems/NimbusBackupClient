@@ -16,6 +16,7 @@ package pbscommon
 
 import (
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -66,13 +67,12 @@ func IsLiteralRestorePattern(p string) bool {
 	return !strings.ContainsAny(p, "*?[!")
 }
 
-// matches reports whether the entry at p (archive path, forward slashes, no
-// leading /) is matched.
-func (m RestorePattern) matches(p string, isDir bool) bool {
+// matches reports whether the entry whose archive path has the names segs
+// (the path split at /) is matched.
+func (m *RestorePattern) matches(segs []string, isDir bool) bool {
 	if m.dirOnly && !isDir {
 		return false
 	}
-	segs := strings.Split(p, "/")
 	if m.anchored {
 		return matchPatternSegs(m.parts, segs)
 	}
@@ -107,79 +107,134 @@ func matchPatternSegs(pat, segs []string) bool {
 	return len(segs) == 0
 }
 
-// RestoreEntry is one archive entry for SelectByRestorePatterns.
-type RestoreEntry struct {
-	Path  string
-	IsDir bool
-}
+// EntryWalk hands every entry of an archive to add, each folder followed by
+// everything in it before the next entry beside it (the order of an archive
+// and of its catalog).
+type EntryWalk func(add func(path string, isDir bool)) error
 
 // SelectByRestorePatterns returns the archive paths to restore for the
 // patterns, as few as possible: a folder taken in whole stands for
-// everything below it. entries must list every entry of the archive,
-// parents before children.
-func SelectByRestorePatterns(entries []RestoreEntry, pats []RestorePattern) []string {
-	state := map[string]bool{"": false}
-	full := map[string]bool{}
-	var order []RestoreEntry
-	for _, e := range entries {
-		p := strings.Trim(e.Path, "/")
-		if p == "" {
-			continue
-		}
-		parent := ""
-		if i := strings.LastIndex(p, "/"); i >= 0 {
-			parent = p[:i]
-		}
-		in := state[parent]
-		for _, m := range pats {
-			if m.matches(p, e.IsDir) {
-				in = !m.exclude
-			}
-		}
-		state[p] = in
-		order = append(order, RestoreEntry{Path: p, IsDir: e.IsDir})
+// everything below it. The entries are looked at as walk hands them over and
+// not kept, so the memory needed is that of the paths selected and of the
+// folders above the current entry, however many files the archive holds.
+func SelectByRestorePatterns(walk EntryWalk, pats []RestorePattern) ([]string, error) {
+	s := newPatternSelector(pats)
+	if err := walk(s.add); err != nil {
+		return nil, err
 	}
-	// A folder is whole when it and everything below it is taken in.
-	for i := len(order) - 1; i >= 0; i-- {
-		full[order[i].Path] = state[order[i].Path]
+	return s.finish(), nil
+}
+
+// patternSelector works out the selection from the entries of one archive,
+// handed over in the order of EntryWalk.
+type patternSelector struct {
+	pats     []RestorePattern
+	excludes bool // a pattern leaves out again, so a folder taken in may not be whole
+	open     []selectFolder
+	segs     []string
+	out      []string
+	gaps     bool // out has folders that turned out not to be whole, as ""
+}
+
+// selectFolder is a folder the current entry is in.
+type selectFolder struct {
+	path  string
+	in    bool // taken in
+	whole bool // it and everything in it so far is taken in
+	at    int  // where its own path is in out, when taken in
+}
+
+func newPatternSelector(pats []RestorePattern) *patternSelector {
+	s := &patternSelector{pats: pats}
+	for i := range pats {
+		s.excludes = s.excludes || pats[i].exclude
 	}
-	for _, e := range order {
-		if !state[e.Path] {
-			for p := e.Path; ; {
-				i := strings.LastIndex(p, "/")
-				if i < 0 {
-					break
-				}
-				p = p[:i]
-				full[p] = false
-			}
+	return s
+}
+
+func (s *patternSelector) add(path string, isDir bool) {
+	p := strings.Trim(path, "/")
+	if p == "" {
+		return
+	}
+	for n := len(s.open); n > 0 && !isBelow(p, s.open[n-1].path); n-- {
+		s.closeFolder()
+	}
+	in := false
+	var above *selectFolder
+	if n := len(s.open); n > 0 {
+		above = &s.open[n-1]
+		in = above.in
+		if in && !s.excludes {
+			return // nothing can take it out of its folder's selection
 		}
 	}
-	var out []string
-	for _, e := range order {
-		if !state[e.Path] {
-			continue
-		}
-		parent := ""
-		if i := strings.LastIndex(e.Path, "/"); i >= 0 {
-			parent = e.Path[:i]
-		}
-		if parent != "" && full[parent] {
-			continue
-		}
-		if e.IsDir && !full[e.Path] {
-			continue // its taken in parts are listed one by one
-		}
-		out = append(out, e.Path)
+	s.segs = s.segs[:0]
+	for rest, more := p, true; more; {
+		var seg string
+		seg, rest, more = strings.Cut(rest, "/")
+		s.segs = append(s.segs, seg)
 	}
-	return out
+	for i := range s.pats {
+		if s.pats[i].matches(s.segs, isDir) {
+			in = !s.pats[i].exclude
+		}
+	}
+	if !in && above != nil {
+		above.whole = false
+	}
+	if isDir {
+		s.open = append(s.open, selectFolder{path: p, in: in, whole: in, at: len(s.out)})
+	}
+	if in {
+		s.out = append(s.out, p)
+	}
+}
+
+// closeFolder ends the innermost folder: taken in whole, its path stands for
+// everything in it; otherwise the parts taken in stay listed one by one, and
+// the folder above it is not whole either.
+func (s *patternSelector) closeFolder() {
+	n := len(s.open) - 1
+	f := s.open[n]
+	s.open = s.open[:n]
+	if f.whole {
+		clear(s.out[f.at+1:])
+		s.out = s.out[:f.at+1]
+		return
+	}
+	if f.in {
+		s.out[f.at] = ""
+		s.gaps = true
+	}
+	if n > 0 {
+		s.open[n-1].whole = false
+	}
+}
+
+func (s *patternSelector) finish() []string {
+	for len(s.open) > 0 {
+		s.closeFolder()
+	}
+	if s.gaps {
+		s.out = slices.DeleteFunc(s.out, func(p string) bool { return p == "" })
+	}
+	if len(s.out) == 0 {
+		return nil
+	}
+	return s.out
+}
+
+// isBelow reports whether p is inside the folder dir.
+func isBelow(p, dir string) bool {
+	return len(p) > len(dir) && p[len(dir)] == '/' && p[:len(dir)] == dir
 }
 
 // RestoreSelection turns restore patterns into the archive paths to
 // restore. Plain paths (no wildcard, no !) are used as they are, without
-// listing the archive; otherwise list gives every entry (parents first) and
-// the patterns are matched against it. No patterns gives nil (everything).
-func RestoreSelection(patterns []string, list func() ([]RestoreEntry, error)) ([]string, error) {
+// listing the archive; otherwise walk gives every entry and the patterns are
+// matched against it. No patterns gives nil (everything).
+func RestoreSelection(patterns []string, walk EntryWalk) ([]string, error) {
 	if len(patterns) == 0 {
 		return nil, nil
 	}
@@ -196,41 +251,50 @@ func RestoreSelection(patterns []string, list func() ([]RestoreEntry, error)) ([
 		}
 		return out, nil
 	}
-	entries, err := list()
-	if err != nil {
-		return nil, err
-	}
-	return SelectByRestorePatterns(entries, ParseRestorePatterns(patterns)), nil
+	return SelectByRestorePatterns(walk, ParseRestorePatterns(patterns))
 }
 
-// SelectInArchives matches patterns per archive in a listing whose paths
-// start with the archive's own folder ("docs/a/b.txt" with top "docs"): each
-// top folder is matched as its own archive root, and the result keeps the
-// prefix. This is how the app's and the text window's trees show several
-// folders of one snapshot. Plain paths match too, but only when they exist.
-func SelectInArchives(entries []RestoreEntry, patterns []string) []string {
+// SelectInArchives matches patterns per archive in a tree whose paths start
+// with the archive's own folder ("docs/a/b.txt" with top "docs"): each top
+// folder is matched as its own archive root, and the result keeps the prefix,
+// with the paths nearest the root first. This is how the app's and the text
+// window's trees show several folders of one snapshot. walk hands over the
+// tree's entries in the order of EntryWalk. Plain paths match too, but only
+// when they exist.
+func SelectInArchives(walk func(add func(path string, isDir bool)), patterns []string) []string {
 	pats := ParseRestorePatterns(patterns)
 	if len(pats) == 0 {
 		return nil
 	}
-	byTop := map[string][]RestoreEntry{}
-	var tops []string
-	for _, e := range entries {
-		p := strings.Trim(e.Path, "/")
-		top, rest, _ := strings.Cut(p, "/")
-		if _, ok := byTop[top]; !ok {
-			byTop[top] = nil
-			tops = append(tops, top)
-		}
-		if rest != "" {
-			byTop[top] = append(byTop[top], RestoreEntry{Path: rest, IsDir: e.IsDir})
-		}
-	}
 	var out []string
-	for _, top := range tops {
-		for _, p := range SelectByRestorePatterns(byTop[top], pats) {
+	top, sel := "", newPatternSelector(pats)
+	endTop := func() {
+		for _, p := range nearestFirst(sel.finish()) {
 			out = append(out, top+"/"+p)
 		}
 	}
+	walk(func(path string, isDir bool) {
+		t, rest, _ := strings.Cut(strings.Trim(path, "/"), "/")
+		if t != top {
+			endTop()
+			top, sel = t, newPatternSelector(pats)
+		}
+		sel.add(rest, isDir)
+	})
+	endTop()
 	return out
+}
+
+// nearestFirst orders paths by how deep they are, keeping the order of those
+// equally deep.
+func nearestFirst(paths []string) []string {
+	var byDepth [][]string
+	for _, p := range paths {
+		d := strings.Count(p, "/")
+		for len(byDepth) <= d {
+			byDepth = append(byDepth, nil)
+		}
+		byDepth[d] = append(byDepth[d], p)
+	}
+	return slices.Concat(byDepth...)
 }

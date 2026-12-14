@@ -78,11 +78,11 @@ func TestRestoreOptionsLive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var entries []pbscommon.RestoreEntry
+	children := map[string][]CatalogItem{}
 	for _, c := range cat {
-		entries = append(entries, pbscommon.RestoreEntry{Path: c.Path, IsDir: c.Dir})
+		children[parentOf(c.Path)] = append(children[parentOf(c.Path)], c)
 	}
-	picked := pbscommon.SelectInArchives(entries, []string{"*.conf", "!**/deep/**"})
+	picked := pbscommon.SelectInArchives(func(add func(string, bool)) { eachItem(children, add) }, []string{"*.conf", "!**/deep/**"})
 	if want := []string{arch + "/docs/b.conf"}; !reflect.DeepEqual(picked, want) {
 		t.Fatalf("pattern picked %q, want %q", picked, want)
 	}
