@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 )
 
 // ErrNotCatalog is returned by ParseCatalog when the buffer does not start with
@@ -31,7 +32,7 @@ const (
 	catalogMaxEntries = 50_000_000
 )
 
-// catalogDirRef points at a child directory's table within the catalog buffer.
+// catalogDirRef points at a child directory's table within the catalog.
 type catalogDirRef struct {
 	name  string
 	start uint64
@@ -46,21 +47,174 @@ type catalogFileRef struct {
 	link  bool
 }
 
-// readVarint decodes one unsigned LEB128 value (the append_u64_7bit encoding the
-// catalog writer uses) from data[pos:end], returning the value and the offset
-// just past it. Bounding reads to end keeps a truncated table from consuming
-// bytes that belong to the next table or the trailing pointer.
-func readVarint(data []byte, pos, end uint64) (uint64, uint64, error) {
-	if end > uint64(len(data)) {
-		end = uint64(len(data))
+// ParseCatalog decodes a fully-buffered pcat1 catalog stream into the flat list
+// of every file and directory it contains (WalkCatalog, which keeps no list).
+//
+// Listing a snapshot this way fetches only the few MB of the catalog instead of
+// re-reading the whole (potentially multi-hundred-GB) data archive.
+func ParseCatalog(data []byte) ([]CatalogEntry, error) {
+	entries := make([]CatalogEntry, 0, 256)
+	err := WalkCatalog(bytes.NewReader(data), int64(len(data)), "", func(e CatalogEntry) error {
+		entries = append(entries, e)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
+	return entries, nil
+}
+
+// WalkCatalog hands every file and directory of a pcat1 catalog to fn, each
+// directory followed by what is in it: its files, then its subdirectories one
+// after the other. archive limits it to the archive of that name ("" = all of
+// them). Only the names of the subdirectories still to visit are kept, so the
+// memory it needs does not grow with the number of files. An error, also one of
+// fn's, stops the walk: what fn was given before a damaged table is then not
+// the whole catalog.
+//
+// ra holds the reconstructed contents of catalog.pcat1.didx (size bytes): an
+// 8-byte magic, then per-directory tables written leaves-first, then a trailing
+// table whose entries reference the archives' top directories, then an 8-byte
+// little-endian pointer to that trailing table.
+func WalkCatalog(ra io.ReaderAt, size int64, archive string, fn func(CatalogEntry) error) error {
+	if size < 16 {
+		return fmt.Errorf("catalog too short: %d bytes", size)
+	}
+	w := &catalogWalker{ra: ra, size: uint64(size), fn: fn}
+	var fixed [8]byte
+	if err := w.readFull(fixed[:], 0); err != nil {
+		return err
+	}
+	if !bytes.Equal(fixed[:], catalog_magic) {
+		return ErrNotCatalog
+	}
+	if err := w.readFull(fixed[:], w.size-8); err != nil {
+		return err
+	}
+	rootPtr := binary.LittleEndian.Uint64(fixed[:])
+	if rootPtr < 8 || rootPtr > w.size-8 {
+		return fmt.Errorf("catalog root pointer %d out of range (len %d)", rootPtr, size)
+	}
+
+	// The trailing table holds one 'd' entry per archive in the snapshot: one
+	// entry for a standalone (single-archive) catalog, matching the block
+	// PXARArchive.WriteDir itself writes on a toplevel call, or several for a
+	// shared multi-archive catalog written by WriteSharedCatalogRoot (see that
+	// function's doc comment: "same encoding, N entries instead of 1"). A
+	// hard `len(dirs) != 1` check here used to reject every real multi-archive
+	// snapshot outright (falling back to a walk of a hardcoded archive name
+	// that doesn't exist for a multi-folder job); any count >= 1 is accepted.
+	files := 0
+	dirs, err := w.table(rootPtr, func(catalogFileRef) error { files++; return nil })
+	if err != nil {
+		return fmt.Errorf("trailer table: %w", err)
+	}
+	if files != 0 || len(dirs) < 1 {
+		return fmt.Errorf("catalog trailer malformed: %d dirs, %d files (expected at least 1 dir)", len(dirs), files)
+	}
+
+	// Each trailer dir's own name IS its archive's name (see WriteDir's
+	// toplevel doc comment: it returns a.ArchiveName for exactly this
+	// purpose). It is handed over as its own top-level directory entry, so
+	// every archive in the snapshot gets a real, selectable wrapper node
+	// instead of its contents unlabelled at the tree root. Callers that want a
+	// human-readable name instead of the raw archive filename remap these
+	// paths afterward (see resolveArchiveDisplayNames in gui/restore_inline.go).
+	for _, d := range dirs {
+		if archive != "" && d.name != archive {
+			continue
+		}
+		w.n++
+		if err := fn(CatalogEntry{Path: d.name, IsDir: true}); err != nil {
+			return err
+		}
+		if err := w.dir(d.start, d.name, 0); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// catalogWalker reads a catalog's tables through a small window, whatever
+// their size: the table of a folder holding a million files is tens of MB.
+type catalogWalker struct {
+	ra   io.ReaderAt
+	size uint64
+	fn   func(CatalogEntry) error
+	n    int // entries handed over
+
+	buf [8 << 10]byte
+	at  uint64 // where buf starts in the catalog
+	has uint64 // how much of buf is filled
+}
+
+// readFull reads len(p) bytes at pos, which must lie inside the catalog.
+func (w *catalogWalker) readFull(p []byte, pos uint64) error {
+	n, err := w.ra.ReadAt(p, int64(pos))
+	if n == len(p) {
+		return nil
+	}
+	if err == nil || err == io.EOF {
+		err = io.ErrUnexpectedEOF
+	}
+	return fmt.Errorf("reading the catalog at %d: %w", pos, err)
+}
+
+// fill moves the window to pos.
+func (w *catalogWalker) fill(pos uint64) error {
+	n := min(uint64(len(w.buf)), w.size-pos)
+	w.at, w.has = pos, 0
+	if err := w.readFull(w.buf[:n], pos); err != nil {
+		return err
+	}
+	w.has = n
+	return nil
+}
+
+// byteAt is the byte at pos, which must lie inside the catalog.
+func (w *catalogWalker) byteAt(pos uint64) (byte, error) {
+	if pos < w.at || pos >= w.at+w.has {
+		if err := w.fill(pos); err != nil {
+			return 0, err
+		}
+	}
+	return w.buf[pos-w.at], nil
+}
+
+// text is the n bytes at pos, which must lie inside the catalog.
+func (w *catalogWalker) text(pos, n uint64) (string, error) {
+	if n == 0 {
+		return "", nil
+	}
+	if pos < w.at || pos+n > w.at+w.has {
+		if n > uint64(len(w.buf)) {
+			p := make([]byte, n)
+			err := w.readFull(p, pos)
+			return string(p), err
+		}
+		if err := w.fill(pos); err != nil {
+			return "", err
+		}
+	}
+	return string(w.buf[pos-w.at : pos-w.at+n]), nil
+}
+
+// varint decodes one unsigned LEB128 value (the append_u64_7bit encoding the
+// catalog writer uses) from [pos, end), returning the value and the offset just
+// past it. Bounding reads to end keeps a truncated table from consuming bytes
+// that belong to the next table or the trailing pointer.
+func (w *catalogWalker) varint(pos, end uint64) (uint64, uint64, error) {
+	end = min(end, w.size)
 	var v uint64
 	var shift uint
 	for {
 		if pos >= end {
 			return 0, 0, fmt.Errorf("varint truncated at offset %d", pos)
 		}
-		b := data[pos]
+		b, err := w.byteAt(pos)
+		if err != nil {
+			return 0, 0, err
+		}
 		pos++
 		// The 10th byte (shift 63) may only contribute bit 0; anything more
 		// would silently truncate when shifted into the uint64.
@@ -79,183 +233,137 @@ func readVarint(data []byte, pos, end uint64) (uint64, uint64, error) {
 	return v, pos, nil
 }
 
-// ParseCatalog decodes a fully-buffered pcat1 catalog stream into the flat list
-// of every file and directory it contains. The buffer is the reconstructed
-// contents of catalog.pcat1.didx: an 8-byte magic, then per-directory tables
-// written leaves-first, then a trailing table whose single entry references the
-// root directory, then an 8-byte little-endian pointer to that trailing table.
-//
-// Listing a snapshot this way fetches only the few MB of the catalog instead of
-// re-reading the whole (potentially multi-hundred-GB) data archive.
-func ParseCatalog(data []byte) ([]CatalogEntry, error) {
-	if len(data) < 16 {
-		return nil, fmt.Errorf("catalog too short: %d bytes", len(data))
-	}
-	if !bytes.Equal(data[:8], catalog_magic) {
-		return nil, ErrNotCatalog
-	}
-	rootPtr := binary.LittleEndian.Uint64(data[len(data)-8:])
-	if rootPtr < 8 || rootPtr > uint64(len(data))-8 {
-		return nil, fmt.Errorf("catalog root pointer %d out of range (len %d)", rootPtr, len(data))
-	}
-
-	// The trailing table holds one 'd' entry per archive in the snapshot — one
-	// entry for a standalone (single-archive) catalog, matching the block
-	// PXARArchive.WriteDir itself writes on a toplevel call, or several for a
-	// shared multi-archive catalog written by WriteSharedCatalogRoot (see that
-	// function's doc comment: "same encoding, N entries instead of 1"). A
-	// hard `len(dirs) != 1` check here used to reject every real multi-archive
-	// snapshot outright (falling back to a walk of a hardcoded archive name
-	// that doesn't exist for a multi-folder job) — fixed to accept any count
-	// >= 1.
-	dirs, files, err := parseCatalogTable(data, rootPtr)
-	if err != nil {
-		return nil, fmt.Errorf("trailer table: %w", err)
-	}
-	if len(files) != 0 || len(dirs) < 1 {
-		return nil, fmt.Errorf("catalog trailer malformed: %d dirs, %d files (expected at least 1 dir)", len(dirs), len(files))
-	}
-
-	// Each trailer dir's own name IS its archive's name (see WriteDir's
-	// toplevel doc comment: it returns a.ArchiveName for exactly this
-	// purpose). Emit it as its own top-level directory entry — rather than
-	// silently discarding it as the old single-dir path did — so every
-	// archive in the snapshot gets a real, selectable wrapper node instead of
-	// dumping its contents unlabelled at the tree root. Callers that want a
-	// human-readable name instead of the raw archive filename remap these
-	// paths afterward (see resolveArchiveDisplayNames in gui/restore_inline.go).
-	entries := make([]CatalogEntry, 0, 256)
-	for _, d := range dirs {
-		entries = append(entries, CatalogEntry{Path: d.name, IsDir: true})
-		if err := walkCatalog(data, d.start, d.name, 0, &entries); err != nil {
-			return nil, err
-		}
-	}
-	return entries, nil
-}
-
-// parseCatalogTable parses the directory table whose length prefix begins at
-// tableStart, returning its subdirectory references and file entries. Child
-// directory offsets are stored relative to tableStart and point backwards
-// (children are written before their parent), which the caller relies on to
-// guarantee termination.
-func parseCatalogTable(data []byte, tableStart uint64) ([]catalogDirRef, []catalogFileRef, error) {
+// table reads the directory table whose length prefix begins at start, hands
+// its files to onFile and returns its subdirectory references. Child directory
+// offsets are stored relative to start and point backwards (children are
+// written before their parent), which the caller relies on to guarantee
+// termination.
+func (w *catalogWalker) table(start uint64, onFile func(catalogFileRef) error) ([]catalogDirRef, error) {
 	// The length prefix itself is not table-bounded yet, so read it against the
-	// whole buffer; everything after is bounded to this table's [pos, end).
-	tableLen, pos, err := readVarint(data, tableStart, uint64(len(data)))
+	// whole catalog; everything after is bounded to this table's [pos, end).
+	tableLen, pos, err := w.varint(start, w.size)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	end := pos + tableLen
 	// Bound to the region before the trailing 8-byte root pointer so a table can
-	// never overlap (and thus alias) the root pointer. len(data) >= 16 is checked
-	// by the only caller chain (ParseCatalog), so len-8 cannot underflow here.
-	if end < pos || end > uint64(len(data))-8 {
-		return nil, nil, fmt.Errorf("table at %d overruns buffer (len %d)", tableStart, tableLen)
+	// never overlap (and thus alias) the root pointer. size >= 16 is checked by
+	// WalkCatalog, so size-8 cannot underflow here.
+	if end < pos || end > w.size-8 {
+		return nil, fmt.Errorf("table at %d overruns buffer (len %d)", start, tableLen)
 	}
 
-	count, pos, err := readVarint(data, pos, end)
+	count, pos, err := w.varint(pos, end)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	// Do NOT preallocate by count: count is read from the (possibly hostile)
 	// stream, so a huge value would panic make before the per-entry bounds
-	// checks below ever run. append grows the slices safely instead.
+	// checks below ever run. append grows the slice safely instead.
 	var dirs []catalogDirRef
-	var files []catalogFileRef
 	for i := uint64(0); i < count; i++ {
 		if pos >= end {
-			return nil, nil, fmt.Errorf("table at %d: ran out of bytes after %d/%d entries", tableStart, i, count)
+			return nil, fmt.Errorf("table at %d: ran out of bytes after %d/%d entries", start, i, count)
 		}
-		typ := data[pos]
+		typ, err := w.byteAt(pos)
+		if err != nil {
+			return nil, err
+		}
 		pos++
 
-		nameLen, np, err := readVarint(data, pos, end)
+		nameLen, np, err := w.varint(pos, end)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		pos = np
 		if pos+nameLen > end || pos+nameLen < pos {
-			return nil, nil, fmt.Errorf("table at %d: name length %d overruns table", tableStart, nameLen)
+			return nil, fmt.Errorf("table at %d: name length %d overruns table", start, nameLen)
 		}
-		name := string(data[pos : pos+nameLen])
+		name, err := w.text(pos, nameLen)
+		if err != nil {
+			return nil, err
+		}
 		pos += nameLen
 
 		switch typ {
 		case 'd':
-			delta, np, err := readVarint(data, pos, end)
+			delta, np, err := w.varint(pos, end)
 			if err != nil {
-				return nil, nil, err
+				return nil, err
 			}
 			pos = np
-			if delta > tableStart {
-				return nil, nil, fmt.Errorf("dir %q backward offset %d underflows table start %d", name, delta, tableStart)
+			if delta > start {
+				return nil, fmt.Errorf("dir %q backward offset %d underflows table start %d", name, delta, start)
 			}
-			dirs = append(dirs, catalogDirRef{name: name, start: tableStart - delta})
+			dirs = append(dirs, catalogDirRef{name: name, start: start - delta})
 		case 'f':
-			size, np, err := readVarint(data, pos, end)
+			size, np, err := w.varint(pos, end)
 			if err != nil {
-				return nil, nil, err
+				return nil, err
+			}
+			mtime, np, err := w.varint(np, end)
+			if err != nil {
+				return nil, err
 			}
 			pos = np
-			mtime, np, err := readVarint(data, pos, end)
-			if err != nil {
-				return nil, nil, err
+			if err := onFile(catalogFileRef{name: name, size: size, mtime: mtime}); err != nil {
+				return nil, err
 			}
-			pos = np
-			files = append(files, catalogFileRef{name: name, size: size, mtime: mtime})
 		case 'l', 'h', 'b', 'c', 'p', 's':
 			// Symlink, hardlink, block/char device, fifo, socket: recorded by
 			// name only. Listed as zero-size entries, a symlink marked as one.
-			files = append(files, catalogFileRef{name: name, link: typ == 'l'})
+			if err := onFile(catalogFileRef{name: name, link: typ == 'l'}); err != nil {
+				return nil, err
+			}
 		default:
-			return nil, nil, fmt.Errorf("table at %d: unknown entry type %q", tableStart, typ)
+			return nil, fmt.Errorf("table at %d: unknown entry type %q", start, typ)
 		}
 	}
 	if pos != end {
-		return nil, nil, fmt.Errorf("table at %d: %d trailing bytes after %d entries", tableStart, end-pos, count)
+		return nil, fmt.Errorf("table at %d: %d trailing bytes after %d entries", start, end-pos, count)
 	}
-	return dirs, files, nil
+	return dirs, nil
 }
 
-// walkCatalog recursively emits the entries of the directory whose table starts
-// at dirStart, prefixing each with the directory's archive-relative path.
-func walkCatalog(data []byte, dirStart uint64, prefix string, depth int, entries *[]CatalogEntry) error {
+// emit hands one entry over, up to the limit.
+func (w *catalogWalker) emit(e CatalogEntry) error {
+	if w.n >= catalogMaxEntries {
+		return fmt.Errorf("catalog exceeds %d entries", catalogMaxEntries)
+	}
+	w.n++
+	return w.fn(e)
+}
+
+// dir recursively hands over the entries of the directory whose table starts
+// at start, prefixing each with the directory's archive-relative path.
+func (w *catalogWalker) dir(start uint64, prefix string, depth int) error {
 	if depth > catalogMaxDepth {
 		return fmt.Errorf("catalog nesting exceeds %d levels", catalogMaxDepth)
 	}
-	dirs, files, err := parseCatalogTable(data, dirStart)
-	if err != nil {
-		return err
-	}
-
-	for _, f := range files {
-		if len(*entries) >= catalogMaxEntries {
-			return fmt.Errorf("catalog exceeds %d entries", catalogMaxEntries)
-		}
-		*entries = append(*entries, CatalogEntry{
+	dirs, err := w.table(start, func(f catalogFileRef) error {
+		return w.emit(CatalogEntry{
 			Path:      joinArchivePath(prefix, f.name),
-			IsDir:     false,
 			Size:      f.size,
 			ModTime:   int64(f.mtime),
 			IsSymlink: f.link,
 		})
+	})
+	if err != nil {
+		return err
 	}
-
 	for _, d := range dirs {
 		// Children are written before their parents, so a child table must start
 		// strictly before this one. Anything else is a malformed back-reference
 		// that could otherwise loop forever.
-		if d.start >= dirStart {
-			return fmt.Errorf("catalog dir %q at %d does not precede parent at %d", d.name, d.start, dirStart)
-		}
-		if len(*entries) >= catalogMaxEntries {
-			return fmt.Errorf("catalog exceeds %d entries", catalogMaxEntries)
+		if d.start >= start {
+			return fmt.Errorf("catalog dir %q at %d does not precede parent at %d", d.name, d.start, start)
 		}
 		p := joinArchivePath(prefix, d.name)
-		*entries = append(*entries, CatalogEntry{Path: p, IsDir: true})
-		if err := walkCatalog(data, d.start, p, depth+1, entries); err != nil {
+		if err := w.emit(CatalogEntry{Path: p, IsDir: true}); err != nil {
+			return err
+		}
+		if err := w.dir(d.start, p, depth+1); err != nil {
 			return err
 		}
 	}

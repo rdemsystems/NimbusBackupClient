@@ -1762,10 +1762,22 @@ func (pr *PXARReader) ListEntries() ([]PXARTreeEntry, error) {
 // file is read, never returning wrong bytes. Same as ListEntries for a
 // classic archive.
 func (pr *PXARReader) ListEntriesLazy() ([]PXARTreeEntry, error) {
+	entries := make([]PXARTreeEntry, 0, 256)
+	err := pr.EachEntryLazy(func(e PXARTreeEntry) error {
+		entries = append(entries, e)
+		return nil
+	})
+	return entries, err
+}
+
+// EachEntryLazy hands the entries of ListEntriesLazy to fn one at a time, each
+// folder followed by what is in it, without keeping them: a list of millions
+// takes gigabytes (issue #180). An error of fn's stops it and is returned.
+func (pr *PXARReader) EachEntryLazy(fn func(PXARTreeEntry) error) error {
 	prevLazy := pr.lazyPayload
 	pr.lazyPayload = true
 	defer func() { pr.lazyPayload = prevLazy }()
-	return pr.ListEntries()
+	return pr.walk(func(e PXARTreeEntry, _ *io.SectionReader) error { return fn(e) })
 }
 
 // PathRewriter maps an archive-relative path (forward slash) to a filesystem
