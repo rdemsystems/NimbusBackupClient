@@ -407,6 +407,7 @@ func openArchiveReader(c *pbscommon.PBSClient, arch string) (*pbscommon.PXARRead
 		if perr != nil {
 			return nil, fmt.Errorf("opening the payload of %s: %w", arch, perr)
 		}
+		pbscommon.ShareChunkCache(ra, pra)
 		return pbscommon.NewSplitPXARReaderAt(ra, size, pra, psize)
 	}
 	return pbscommon.NewPXARReaderAt(ra, size), nil
@@ -551,9 +552,8 @@ func restoreFilesWith(a Access, s SnapshotInfo, job RestoreJob, progress func(fi
 			}
 			return res, err
 		}
-		// Every file is written: the chunks the reader holds (up to 64 of
-		// each stream) are not needed by the passes that follow, as in
-		// salvanza-cli restore.
+		// Every file is written: the chunks the reader holds are not needed
+		// by the passes that follow, as in salvanza-cli restore.
 		reader.DropCache()
 		if err := finishArchive(files, func() error {
 			if !job.InPlace && !job.Flat {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/bits"
 	"sort"
 	"sync"
@@ -81,8 +82,13 @@ type DIDXReaderAt struct {
 	// NewDIDXReaderAt still prefetches.
 	prefetchOff   bool
 	prefetchLimit int
+	// paused counts the pausePrefetch calls not yet ended.
+	paused int
 	// prefetchWindow is how many chunks ahead to read (0 = chunkPrefetchWindow).
 	prefetchWindow int
+	// readers is how many goroutines read at places of their own (0 = 1): each
+	// reads ahead within its part of the cache's bytes, see SetReaders.
+	readers int
 	// seen marks every chunk index fetched at least once, so a second fetch
 	// of the same chunk (it fell out of the cache before it was used again)
 	// is counted as a refetch.
@@ -155,6 +161,16 @@ func (r *DIDXReaderAt) SetPrefetchWindow(n int) {
 	r.mu.Unlock()
 }
 
+// SetReaders says that n goroutines read through this reader at places of
+// their own (a parallel extraction's workers and its walker). Each then reads
+// ahead within an n-th of the cache's bytes, so they do not push each other's
+// chunks out before they are used.
+func (r *DIDXReaderAt) SetReaders(n int) {
+	r.mu.Lock()
+	r.readers = n
+	r.mu.Unlock()
+}
+
 // SetCancelCheck installs a predicate polled before each read and chunk fetch;
 // once it returns true the reader aborts with ErrReadCancelled. Pass nil to
 // disable. Set it immediately after construction and before the first read —
@@ -175,7 +191,8 @@ func (r *DIDXReaderAt) SetContext(ctx context.Context) {
 // NewDIDXReaderAt downloads and parses the .didx index for archiveName and
 // returns a lazy reader over the reconstructed stream plus its total size. The
 // PBSClient must stay Connected (reader session) for the lifetime of the reader,
-// since chunks are fetched as the caller reads. cacheChunks defaults to 32.
+// since chunks are fetched as the caller reads. cacheChunks defaults to 32; the
+// chunks kept are also held to ChunkCacheBytes.
 // progress (optional) is called with (chunksFetchedSoFar, totalChunks) each time
 // a NEW chunk is fetched from the server (cache hits do not advance it).
 // An encrypted archive and a key that cannot read it are refused first, with
@@ -191,10 +208,12 @@ func (pbs *PBSClient) NewDIDXReaderAt(archiveName string, cacheChunks int, progr
 	if err != nil {
 		return nil, 0, err
 	}
+	cache := newChunkCache(cacheChunks)
+	cache.maxBytes = ChunkCacheBytes
 	return &DIDXReaderAt{
 		pbs:         pbs,
 		idx:         idx,
-		cache:       newChunkCache(cacheChunks),
+		cache:       cache,
 		progress:    progress,
 		ctx:         context.Background(),
 		inflight:    make(map[int]chan struct{}),
@@ -212,6 +231,21 @@ func (r *DIDXReaderAt) SetPrefetchEnabled(enabled bool) {
 	r.prefetchLimit = 0
 	r.prefetchAllowed = nil
 	r.mu.Unlock()
+}
+
+// pausePrefetch stops read-ahead until the function it returns is called,
+// whatever limits are set meanwhile or were set before: for lookups that jump
+// about the archive, whose read-ahead is of no use and pushes the chunks they
+// come back to out of the cache.
+func (r *DIDXReaderAt) pausePrefetch() (resume func()) {
+	r.mu.Lock()
+	r.paused++
+	r.mu.Unlock()
+	return func() {
+		r.mu.Lock()
+		r.paused--
+		r.mu.Unlock()
+	}
 }
 
 // LimitPrefetchToRanges restricts background read-ahead to chunks that
@@ -479,7 +513,7 @@ func (r *DIDXReaderAt) fetchOnce(ci int) ([]byte, error) {
 func (r *DIDXReaderAt) triggerPrefetch(ci int) {
 	total := len(r.idx.digests)
 	r.mu.Lock()
-	off, limit, allowed, window := r.prefetchOff, r.prefetchLimit, r.prefetchAllowed, r.prefetchWindow
+	off, limit, allowed, window, readers := r.prefetchOff || r.paused > 0, r.prefetchLimit, r.prefetchAllowed, r.prefetchWindow, r.readers
 	r.mu.Unlock()
 	if off {
 		return
@@ -494,8 +528,15 @@ func (r *DIDXReaderAt) triggerPrefetch(ci int) {
 	// read: the later prefetches would evict the earlier ones before they
 	// are used, and those chunks would be fetched twice (a reader with a
 	// 1-chunk cache fetched the next chunk again about 1 run in 50).
-	if room := r.cache.cap - 1; window > room {
+	if room := r.cache.cap - 1; r.cache.cap > 0 && window > room {
 		window = room
+	}
+	// The same in bytes: the chunk just read and those ahead of it fit in
+	// this reader's part of the cache.
+	room := int64(math.MaxInt64)
+	if r.cache.maxBytes > 0 {
+		start, end := r.idx.chunkRange(ci)
+		room = r.cache.maxBytes/int64(max(readers, 1)) - int64(end-start)
 	}
 	for offset := 1; offset <= window; offset++ {
 		next := ci + offset
@@ -504,6 +545,10 @@ func (r *DIDXReaderAt) triggerPrefetch(ci int) {
 		}
 		if allowed != nil && !prefetchAllowedAt(allowed, next) {
 			continue
+		}
+		start, end := r.idx.chunkRange(next)
+		if room -= int64(end - start); room < 0 {
+			break
 		}
 		if _, ok := r.cache.get(next); ok {
 			continue
@@ -578,9 +623,10 @@ func (r *DIDXReaderAt) ReadAt(p []byte, off int64) (int, error) {
 // stored is always kept, even when it alone is over maxBytes.
 type chunkCache struct {
 	mu       sync.Mutex
-	cap      int   // most chunks held, 0 = no count limit
-	maxBytes int64 // most bytes held, 0 = no byte limit
-	bytes    int64 // bytes held now
+	cap      int         // most chunks held, 0 = no count limit
+	maxBytes int64       // most bytes held, 0 = no byte limit; in a group, its part
+	bytes    int64       // bytes held now
+	group    *cacheGroup // shares its byte limit with other caches, nil = none
 	ll       *list.List
 	items    map[int]*list.Element
 }
@@ -606,6 +652,70 @@ func newByteChunkCache(maxBytes int64) *chunkCache {
 		maxBytes: maxBytes,
 		ll:       list.New(),
 		items:    make(map[int]*list.Element),
+	}
+}
+
+// ChunkCacheBytes is how much decompressed chunk data one restore keeps, both
+// streams of a split archive together, and any other reader of a dynamic
+// index. A chunk is 1 to 4 MiB on average and 16 MiB at most. Counted in chunks
+// (64 for each stream) a restore kept about 340 MB, most of it the metadata of
+// files long restored (issue #180).
+const ChunkCacheBytes = 128 << 20
+
+// metaCacheBytes is the part of ChunkCacheBytes that is the metadata stream's
+// when the payload stream needs the rest: a 4 MiB chunk of it describes tens of
+// thousands of files, so little of it is needed ahead.
+const metaCacheBytes = ChunkCacheBytes / 4
+
+// ShareChunkCache puts the two readers of a split archive, its metadata and its
+// payload, under one limit of ChunkCacheBytes. Each is sure of its own part,
+// so a large file's content does not push out the metadata the walk is at, and
+// may use what the other leaves free: finding the selected files, before any
+// content is read, jumps about the metadata. Call it before the first read.
+func ShareChunkCache(meta, payload *DIDXReaderAt) {
+	g := &cacheGroup{max: ChunkCacheBytes}
+	meta.cache = g.newCache(metaCacheBytes)
+	payload.cache = g.newCache(ChunkCacheBytes - metaCacheBytes)
+}
+
+// cacheGroup is a byte limit several caches share.
+type cacheGroup struct {
+	mu      sync.Mutex // held while making room, taken before a member's
+	max     int64
+	members []*chunkCache
+}
+
+// newCache adds a cache to the group that is sure of part bytes. The parts add
+// up to the limit.
+func (g *cacheGroup) newCache(part int64) *chunkCache {
+	c := newByteChunkCache(part)
+	c.group = g
+	g.members = append(g.members, c)
+	return c
+}
+
+// makeRoom evicts until the members are within the limit together: each time
+// the oldest chunk of the one furthest over its own part.
+func (g *cacheGroup) makeRoom() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for {
+		var total, most int64
+		var from *chunkCache
+		for _, c := range g.members {
+			c.mu.Lock()
+			total += c.bytes
+			if over := c.bytes - c.maxBytes; over > most && c.ll.Len() > 1 {
+				most, from = over, c
+			}
+			c.mu.Unlock()
+		}
+		if total <= g.max || from == nil {
+			return
+		}
+		from.mu.Lock()
+		from.evictOldest()
+		from.mu.Unlock()
 	}
 }
 
@@ -639,9 +749,8 @@ func (r *DIDXReaderAt) SetBlobCacheBytes(n int64) {
 
 // DropCache frees the chunks the reader holds and stops its read-ahead, for
 // a reader whose walk is over (a restore once every file is written: the
-// passes after it took an hour on 2 million files, with up to 64 chunks of
-// each archive, 336 MB, kept for nothing). Reads still work afterwards; they
-// fetch what they need again.
+// passes after it took an hour on 2 million files, with the chunks kept for
+// nothing). Reads still work afterwards; they fetch what they need again.
 func (r *DIDXReaderAt) DropCache() {
 	r.SetPrefetchEnabled(false)
 	r.cache.clear()
@@ -669,6 +778,13 @@ func (c *chunkCache) get(idx int) ([]byte, bool) {
 }
 
 func (c *chunkCache) put(idx int, data []byte) {
+	c.store(idx, data)
+	if c.group != nil {
+		c.group.makeRoom()
+	}
+}
+
+func (c *chunkCache) store(idx int, data []byte) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if el, ok := c.items[idx]; ok {
@@ -681,11 +797,19 @@ func (c *chunkCache) put(idx int, data []byte) {
 		c.items[idx] = el
 		c.bytes += int64(len(data))
 	}
-	for c.ll.Len() > 1 && ((c.cap > 0 && c.ll.Len() > c.cap) || (c.maxBytes > 0 && c.bytes > c.maxBytes)) {
-		oldest := c.ll.Back()
-		e := oldest.Value.(*chunkCacheEntry)
-		c.ll.Remove(oldest)
-		delete(c.items, e.idx)
-		c.bytes -= int64(len(e.data))
+	for c.ll.Len() > 1 && ((c.cap > 0 && c.ll.Len() > c.cap) || (c.maxBytes > 0 && c.group == nil && c.bytes > c.maxBytes)) {
+		c.evictOldest()
 	}
+}
+
+// evictOldest drops the least recently used chunk. c.mu is held.
+func (c *chunkCache) evictOldest() {
+	oldest := c.ll.Back()
+	if oldest == nil {
+		return
+	}
+	e := oldest.Value.(*chunkCacheEntry)
+	c.ll.Remove(oldest)
+	delete(c.items, e.idx)
+	c.bytes -= int64(len(e.data))
 }

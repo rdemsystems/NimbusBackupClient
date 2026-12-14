@@ -342,6 +342,7 @@ func extractPxar(o *pbsOpts, rc *pbscommon.PBSClient, m *pbscommon.BackupManifes
 			return fmt.Errorf("opening the payload %s: %w", payloadName, err)
 		}
 		payload = pra
+		pbscommon.ShareChunkCache(metaRA, pra)
 		if reader, err = pbscommon.NewSplitPXARReaderAt(metaRA, metaSize, pra, psize); err != nil {
 			return err
 		}

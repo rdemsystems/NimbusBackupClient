@@ -17,15 +17,8 @@ import (
 	"security"
 )
 
-// restoreChunkCache is how many decompressed chunks a restore keeps (about
-// 4 MiB each). parallelPrefetchWindow is the read-ahead per reader when the
-// parallel extraction's workers (4) and the walker share that cache:
-// 5 readers x (1 + 11) = 60 chunks fit in 64.
-const (
-	restoreChunkCache      = 64
-	parallelPrefetchWindow = restoreChunkCache/(parallelExtractWorkers+1) - 1
-	parallelExtractWorkers = 4
-)
+// parallelExtractWorkers is how many files a parallel extraction writes at once.
+const parallelExtractWorkers = 4
 
 // RestoreMode picks where extracted files land on disk.
 //
@@ -591,7 +584,7 @@ func withSnapshotReader(opts RestoreOptions, archiveName, logTag string, archive
 	if split {
 		dataName = splitPayloadName(archiveName)
 	}
-	ra, size, err := client.NewDIDXReaderAt(dataName, restoreChunkCache, func(fetched, total int) {
+	ra, size, err := client.NewDIDXReaderAt(dataName, 64, func(fetched, total int) {
 		if fetched == total || fetched%32 == 0 {
 			writeBackupLog(fmt.Sprintf("%s: fetched %d/%d chunks of %s", logTag, fetched, total, dataName))
 		}
@@ -632,11 +625,11 @@ func withSnapshotReader(opts RestoreOptions, archiveName, logTag string, archive
 	// (SetContext falls back to context.Background()).
 	ra.SetContext(opts.Ctx)
 	// Parallel extraction: the workers and the walker each read ahead
-	// through the one cache, and with the default 32-chunk window they
+	// through the one cache, and each with the whole read-ahead they
 	// evicted each other's chunks before use (3,744 fetched for 3,620 needed
 	// on a file server). Share the cache out between them instead.
 	if opts.ParallelExtraction {
-		ra.SetPrefetchWindow(parallelPrefetchWindow)
+		ra.SetReaders(parallelExtractWorkers + 1)
 	}
 	// Combine the caller's own cancel predicate (if any, e.g. a cross-snapshot
 	// search's own stop button) with the restore context so EITHER aborts
@@ -658,6 +651,7 @@ func withSnapshotReader(opts RestoreOptions, archiveName, logTag string, archive
 			writeBackupLog(fmt.Sprintf("Failed to open metadata stream (%s): %v", logTag, merr))
 			return fmt.Errorf("failed to open snapshot archive metadata: %w", merr)
 		}
+		pbscommon.ShareChunkCache(metaRA, ra)
 		metaRA.SetContext(opts.Ctx)
 		metaRA.SetCancelCheck(func() bool {
 			if cancel != nil && cancel() {

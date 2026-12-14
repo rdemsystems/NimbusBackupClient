@@ -1545,6 +1545,13 @@ func (pr *PXARReader) resolveIncludeSpans(includes []string) (spans []includeSpa
 	if len(includes) == 0 {
 		return nil, false
 	}
+	// Each lookup goes from the archive's end down through the tables of the
+	// folders on the way, with all the files' content between them, unless
+	// that is in a payload stream of its own: the few chunks of metadata are
+	// then read in order on the whole.
+	if r, can := pr.ra.(interface{ pausePrefetch() func() }); can && !pr.IsSplit() {
+		defer r.pausePrefetch()()
+	}
 	top := make([]string, 0, len(includes))
 	for _, inc := range includes {
 		nested := false
