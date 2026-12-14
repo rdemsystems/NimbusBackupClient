@@ -393,6 +393,53 @@ func TestUploadFileMetaFallbackSpillsStreamsOnDisk(t *testing.T) {
 	}
 }
 
+// Cutting the details down leaves out only content kept inside them: a stream
+// already in a stream store keeps its place there, or a restore skips it.
+func TestSerializeCappedKeepsStoredStreams(t *testing.T) {
+	for _, onDisk := range []bool{false, true} {
+		const n = 300
+		if onDisk {
+			collectAt(t, 50)
+		} else {
+			collectAt(t, 2*n)
+		}
+		a := &BackupFileMeta{Version: FileMetaVersion, Root: "C:\\a", Host: "h"}
+		for i := 0; i < n; i++ {
+			e := FileMetaEntry{Path: fmt.Sprintf("f%d.txt", i), Streams: []StreamEntry{
+				{Name: ":small:$DATA", Size: 3, Data: []byte("abc")},
+				{Name: ":large:$DATA", Size: 5 << 20, Ref: SpillStoreName, Off: int64(i) << 20},
+				{Name: ":empty:$DATA"},
+			}}
+			if err := a.addCollected(e, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := a.finishCollected(); err != nil || a.EntriesOnDisk() != onDisk {
+			t.Fatalf("finish: %v, on disk %v, want %v", err, a.EntriesOnDisk(), onDisk)
+		}
+		a.Collected = a.EntryCount()
+		m := &CombinedBackupFileMeta{Version: FileMetaVersion, Host: "h", Archives: map[string]*BackupFileMeta{"backup": a}}
+		blob, dropped, err := m.SerializeCapped(10)
+		if err != nil || dropped != n {
+			t.Fatalf("on disk %v: dropped %d (%v), want the %d small ones", onDisk, dropped, err, n)
+		}
+		got := decodedEntries(t, blob, true)
+		if len(got) != n {
+			t.Fatalf("on disk %v: %d entries, want %d", onDisk, len(got), n)
+		}
+		for _, e := range got {
+			s := e.Streams
+			if len(s) != 3 || s[0].Skipped == "" || len(s[0].Data) != 0 {
+				t.Fatalf("on disk %v: %s: %+v, want the small stream's content left out", onDisk, e.Path, s)
+			}
+			if s[1].Skipped != "" || s[1].Ref != SpillStoreName || s[2].Skipped != "" {
+				t.Fatalf("on disk %v: %s: %+v, want the stored and the empty stream kept", onDisk, e.Path, s)
+			}
+		}
+		m.Close()
+	}
+}
+
 func TestUploadFileMetaTooLargeForAnyBlobIsAnError(t *testing.T) {
 	f, c := newFakeWriterPBS(t)
 	f.refuseIndex = true

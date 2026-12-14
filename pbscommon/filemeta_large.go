@@ -177,12 +177,14 @@ func writeArchiveMetaJSON(bw *bufio.Writer, a *BackupFileMeta, dropInline bool) 
 }
 
 // dropInlineStreams leaves out the content of e's streams kept inside the
-// details (each marked Skipped), and returns how many it dropped.
+// details (each marked Skipped), and returns how many it dropped. A stream
+// whose content is in a stream store stays as it is: it takes next to no room
+// here, and a restore does not put back a stream marked Skipped.
 func dropInlineStreams(e *FileMetaEntry) int {
 	n := 0
 	for j := range e.Streams {
 		s := &e.Streams[j]
-		if s.Skipped == "" {
+		if spillable(s) {
 			s.Data, s.Skipped = nil, "metadata record too large"
 			n++
 		}
