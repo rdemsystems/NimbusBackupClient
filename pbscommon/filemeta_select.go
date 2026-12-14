@@ -1,7 +1,5 @@
 package pbscommon
 
-import "strings"
-
 // Keeping only the details a partial restore uses.
 //
 // A restore of a few folders from the backup of a large volume needs the
@@ -13,7 +11,7 @@ import "strings"
 // Everything the restore looks details up by (links, encrypted and sparse
 // files, case sensitive folders, the pass that puts the details back) goes by
 // the archive path of an entry it writes, and the extraction writes exactly
-// the entries pathMatches lets through, plus the archive's top folder. The
+// the entries pathSelection lets through, plus the archive's top folder. The
 // selection keeps the same ones, so nothing a restore needs is left out.
 
 // FileMetaSelection is, for each archive a restore takes files from (the bare
@@ -63,32 +61,14 @@ func (sel FileMetaSelection) keepFor(name string) func(path string) bool {
 	return selectionKeep(NormalizeIncludes(incs))
 }
 
-// selectionKeep is pathMatches for many entries and many includes: an entry
-// is kept when it is an include, below one, or above one (a folder the
-// extraction makes to reach it), and always the archive's top folder. Sets
-// make each test as long as the path is deep, not as long as the list of
-// includes. nil when there are no includes: everything is kept.
+// selectionKeep is the test of an extraction of includes (pathSelection): an
+// entry is kept when it is an include, below one, or above one (a folder the
+// extraction makes to reach it), and always the archive's top folder. nil when
+// there are no includes: everything is kept.
 func selectionKeep(includes []string) func(path string) bool {
 	if len(includes) == 0 {
 		return nil
 	}
-	inc := make(map[string]bool, len(includes))
-	above := map[string]bool{}
-	for _, p := range includes {
-		inc[p] = true
-		for i := strings.LastIndexByte(p, '/'); i > 0; i = strings.LastIndexByte(p[:i], '/') {
-			above[p[:i]] = true
-		}
-	}
-	return func(path string) bool {
-		if path == ArchiveTopPath || inc[path] || above[path] {
-			return true
-		}
-		for i := strings.LastIndexByte(path, '/'); i > 0; i = strings.LastIndexByte(path[:i], '/') {
-			if inc[path[:i]] {
-				return true
-			}
-		}
-		return false
-	}
+	s := newPathSelection(includes)
+	return func(path string) bool { return path == ArchiveTopPath || s.matches(path) }
 }

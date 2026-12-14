@@ -16,7 +16,7 @@ func restoreWith(t *testing.T, archive []byte, dest string, c RestoreChoices) []
 	t.Helper()
 	reader := NewPXARReader(archive)
 	c.PrepareReader(reader, nil, nil)
-	rw, err := c.OverwriteRewriter(reader, func(p string) string { return filepath.Join(dest, filepath.FromSlash(p)) })
+	rw, err := c.OverwriteRewriter(reader, nil, func(p string) string { return filepath.Join(dest, filepath.FromSlash(p)) })
 	if err != nil {
 		t.Fatal(err)
 	}

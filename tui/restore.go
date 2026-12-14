@@ -537,7 +537,7 @@ func restoreFilesWith(a Access, s SnapshotInfo, job RestoreJob, progress func(fi
 			reader.SetOwnerMap(restoreOwnerMap.Load())
 		}
 		reader.SetHashFiles(job.Verify)
-		rewriter, err := ch.OverwriteRewriter(reader, pbscommon.SkipBackupMeta(base))
+		rewriter, err := ch.OverwriteRewriter(reader, mine, pbscommon.SkipBackupMeta(base))
 		if err != nil {
 			return res, fmt.Errorf("listing %s: %w", arch, err)
 		}

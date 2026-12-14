@@ -6,6 +6,30 @@ import (
 	"testing"
 )
 
+// pathMatches is the rule of a selection written out, for the tests: path is
+// one of the includes, below one, or above one.
+func pathMatches(path string, includes []string) bool {
+	for _, inc := range includes {
+		if strings.HasPrefix(inc, path+"/") {
+			return true
+		}
+	}
+	return pathSelected(path, includes)
+}
+
+// pathSelected is pathMatches without the folders above an include.
+func pathSelected(path string, includes []string) bool {
+	if len(includes) == 0 {
+		return true
+	}
+	for _, inc := range includes {
+		if path == inc || strings.HasPrefix(path, inc+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 // selectionKeep must keep exactly the entries the extraction writes
 // (pathMatches), plus the archive's top folder.
 func TestSelectionKeepMatchesExtraction(t *testing.T) {

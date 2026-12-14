@@ -81,6 +81,9 @@ func (idx *snapshotTreeIndex) selectionBytes(paths []string) uint64 {
 		selected[p] = struct{}{}
 	}
 	var sum uint64
+	// The folders selected files are in, each looked through once: a pattern
+	// may tick most of a folder of 100,000 files.
+	filesIn := map[string]struct{}{}
 	for p := range selected {
 		covered := false
 		for a := snapshotParentOf(p); a != ""; a = snapshotParentOf(a) {
@@ -96,10 +99,12 @@ func (idx *snapshotTreeIndex) selectionBytes(paths []string) uint64 {
 			sum += b
 			continue
 		}
-		for _, e := range idx.children[snapshotParentOf(p)] {
-			if e.Path == p && !e.IsDir {
+		filesIn[snapshotParentOf(p)] = struct{}{}
+	}
+	for dir := range filesIn {
+		for _, e := range idx.children[dir] {
+			if _, ok := selected[e.Path]; ok && !e.IsDir {
 				sum += e.Size
-				break
 			}
 		}
 	}

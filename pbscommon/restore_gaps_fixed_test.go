@@ -232,9 +232,13 @@ func TestSelectionAncestors(t *testing.T) {
 		t.Fatal(err)
 	}
 	pxar, _, _ := writePosixArchive(t, src)
-	got, err := NewPXARReader(pxar).selectionAncestors("a/b/c.txt")
-	if err != nil {
-		t.Fatal(err)
+	spans, ok := NewPXARReader(pxar).resolveIncludeSpans([]string{"a/b/c.txt"})
+	if !ok || len(spans) != 1 || spans[0].parent() != "a/b" {
+		t.Fatalf("spans = %+v, %v", spans, ok)
+	}
+	var got []PXARTreeEntry
+	for f := spans[0].in; f != nil; f = f.above {
+		got = append([]PXARTreeEntry{f.entry}, got...)
 	}
 	if len(got) != 2 || got[0].Path != "a" || got[1].Path != "a/b" || !got[0].IsDir {
 		t.Fatalf("ancestors = %+v, want a and a/b", got)
@@ -242,7 +246,9 @@ func TestSelectionAncestors(t *testing.T) {
 	if got[0].Mode&0o777 != 0o711 {
 		t.Errorf("a recorded %04o, want 0711", got[0].Mode&0o777)
 	}
-	if _, err := NewPXARReader(pxar).selectionAncestors("a/missing/c.txt"); err == nil {
-		t.Error("a missing folder on the way resolved")
+	for _, p := range []string{"a/missing/c.txt", "a/b/c.txt/d", "a//b"} {
+		if _, ok := NewPXARReader(pxar).resolveIncludeSpans([]string{p}); ok {
+			t.Errorf("%s resolved", p)
+		}
 	}
 }

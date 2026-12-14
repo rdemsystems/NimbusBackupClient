@@ -663,7 +663,7 @@ func withSnapshotReader(opts RestoreOptions, archiveName, logTag string, archive
 	}
 
 	// A selection is narrowed to the byte ranges of the data stream it will
-	// actually read (PXARReader.SelectionRanges): the selected subtrees' spans
+	// actually read (PXARReader.LimitToSelection): the selected subtrees' spans
 	// for a classic archive, each selected file's payload for a split one
 	// (found by walking the small metadata stream only). Read-ahead is then
 	// held inside those ranges and progress is sized to them. When the
@@ -677,22 +677,20 @@ func withSnapshotReader(opts RestoreOptions, archiveName, logTag string, archive
 	// reported against the whole archive and read ahead without bound.
 	if len(pbscommon.NormalizeIncludes(archiveIncludes)) > 0 {
 		resolvingSpan = true
-		ra.SetPrefetchEnabled(false)
-		ranges, selectedBytes, rerr := reader.SelectionRanges(archiveIncludes)
+		selected, rerr := reader.LimitToSelection(archiveIncludes)
 		resolvingSpan = false
-		ra.SetPrefetchEnabled(true)
 		if rerr != nil {
 			writeBackupLog(fmt.Sprintf("%s: selection not narrowed (%v); progress counts the whole archive", logTag, rerr))
 		} else {
-			effectiveSize = selectedBytes
-			effectiveChunks = ra.LimitPrefetchToRanges(ranges)
+			effectiveSize = selected.Bytes
+			effectiveChunks = selected.Chunks
 			if split {
 				// Progress counts selected files' content, the same bytes
-				// selectedBytes sums.
+				// selected.Bytes sums.
 				reader.SetSelectedProgress(true)
 			}
 			writeBackupLog(fmt.Sprintf("%s: selection is %s in %d chunks (%d ranges) of %s",
-				logTag, formatByteSize(uint64(selectedBytes)), effectiveChunks, len(ranges), dataName))
+				logTag, formatByteSize(uint64(selected.Bytes)), effectiveChunks, selected.Ranges, dataName))
 			if effectiveSize < 1 {
 				// Nothing but empty files and folders: avoid a zero total.
 				effectiveSize = 1
@@ -1802,7 +1800,7 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 			// finer overwrite choice): the others are left out where
 			// something already exists.
 			if opts.Choices != nil {
-				rw, rerr := opts.Choices.OverwriteRewriter(reader, archiveRewriter)
+				rw, rerr := opts.Choices.OverwriteRewriter(reader, archiveIncludes, archiveRewriter)
 				if rerr != nil {
 					return fmt.Errorf("listing %s: %w", archiveName, rerr)
 				}

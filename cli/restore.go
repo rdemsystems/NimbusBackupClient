@@ -414,7 +414,7 @@ func extractPxar(o *pbsOpts, rc *pbscommon.PBSClient, m *pbscommon.BackupManifes
 
 	// The file this program puts at the root of every archive it writes
 	// (the folder's original path) is its own bookkeeping, not restored.
-	rewriter, err := ch.OverwriteRewriter(reader, func(p string) string {
+	rewriter, err := ch.OverwriteRewriter(reader, includes, func(p string) string {
 		if p == pbscommon.BackupMetaFilename {
 			return ""
 		}

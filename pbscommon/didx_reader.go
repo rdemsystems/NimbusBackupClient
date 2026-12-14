@@ -84,6 +84,11 @@ type DIDXReaderAt struct {
 	prefetchLimit int
 	// paused counts the pausePrefetch calls not yet ended.
 	paused int
+	// following makes the read-ahead follow the reads, see followPrefetch.
+	following bool
+	// followed is the chunk the read-ahead was last done for while following:
+	// a listing reads thousands of small records from one chunk.
+	followed int
 	// prefetchWindow is how many chunks ahead to read (0 = chunkPrefetchWindow).
 	prefetchWindow int
 	// readers is how many goroutines read at places of their own now (0 = 1):
@@ -249,6 +254,17 @@ func (r *DIDXReaderAt) pausePrefetch() (resume func()) {
 	}
 }
 
+// followPrefetch makes the read-ahead follow the reads, whatever limits are
+// set, or ends that: nothing after a jump, then twice as many chunks as were
+// read one after another. For a walk over an archive whose content is passed
+// over: past small files it goes straight through the chunks, past large ones
+// it jumps, and what lies between is never read.
+func (r *DIDXReaderAt) followPrefetch(on bool) {
+	r.mu.Lock()
+	r.following, r.followed = on, -1
+	r.mu.Unlock()
+}
+
 // LimitPrefetchToRanges restricts background read-ahead to chunks that
 // overlap one of the byte ranges [start, end), and returns how many distinct
 // chunks those ranges cover. A selective restore passes the ranges it will
@@ -288,17 +304,51 @@ func (r *DIDXReaderAt) LimitPrefetchToRanges(ranges [][2]int64) int {
 		count += run[1] - run[0] + 1
 	}
 	r.mu.Lock()
-	r.prefetchOff = len(runs) == 0
+	r.prefetchOff = false
 	r.prefetchLimit = 0
-	r.prefetchAllowed = runs
+	r.prefetchAllowed = runs // not nil, so no ranges allow nothing
 	r.mu.Unlock()
 	return count
 }
 
-// prefetchAllowedAt reports whether chunk ci lies in one of the allowed runs.
-func prefetchAllowedAt(runs [][2]int, ci int) bool {
-	i := sort.Search(len(runs), func(i int) bool { return runs[i][1] >= ci })
-	return i < len(runs) && runs[i][0] <= ci
+// allowedAfter is the first chunk after ci that lies in one of the runs (nil:
+// any chunk), -1 when there is none.
+func allowedAfter(runs [][2]int, ci int) int {
+	if runs == nil {
+		return ci + 1
+	}
+	i := sort.Search(len(runs), func(i int) bool { return runs[i][1] > ci })
+	if i == len(runs) {
+		return -1
+	}
+	return max(ci+1, runs[i][0])
+}
+
+// allowedBefore is the last chunk before ci that lies in one of the runs (nil:
+// any chunk), -1 when there is none.
+func allowedBefore(runs [][2]int, ci int) int {
+	if runs == nil {
+		return ci - 1
+	}
+	i := sort.Search(len(runs), func(i int) bool { return runs[i][0] >= ci }) - 1
+	if i < 0 {
+		return -1
+	}
+	return min(ci-1, runs[i][1])
+}
+
+// readBefore counts how many of the chunks before ci that lie in the runs are
+// still held, going back from it and at most most: how far the reads have come
+// one after another.
+func (r *DIDXReaderAt) readBefore(runs [][2]int, ci, most int) int {
+	n := 0
+	for n < most {
+		if ci = allowedBefore(runs, ci); ci < 0 || !r.cache.has(ci) {
+			break
+		}
+		n++
+	}
+	return n
 }
 
 // LimitPrefetchTo restricts background read-ahead so it never fetches chunks
@@ -507,17 +557,29 @@ func (r *DIDXReaderAt) fetchOnce(ci int) ([]byte, error) {
 }
 
 // triggerPrefetch schedules background fetches for the chunkPrefetchWindow
-// indices following ci, skipping any already cached or already in flight,
-// bounded by prefetchSem so at most chunkPrefetchConcurrency run at once. A
-// full semaphore just means this call schedules fewer than the full window —
-// the next chunkAt along the walk tries again from its own position.
+// chunks following ci that read-ahead is allowed to fetch, skipping any already
+// cached or already in flight, bounded by prefetchSem so at most
+// chunkPrefetchConcurrency run at once. A full semaphore just means this call
+// schedules fewer than the full window: the next chunkAt along the walk tries
+// again from its own position.
+//
+// With ranges (LimitPrefetchToRanges) the next allowed chunk may be far off:
+// files picked from all over a backup, each in a chunk of its own. Those are
+// read ahead too, or they would come one round trip at a time, but only as the
+// reads prove to go from one to the next: a restore that leaves out the files
+// that are already there needs few of them.
 func (r *DIDXReaderAt) triggerPrefetch(ci int) {
 	total := len(r.idx.digests)
 	r.mu.Lock()
 	off, limit, allowed, window, readers := r.prefetchOff || r.paused > 0, r.prefetchLimit, r.prefetchAllowed, r.prefetchWindow, r.readers
+	follow := r.following
+	done := follow && r.followed == ci
 	r.mu.Unlock()
-	if off {
+	if off || done {
 		return
+	}
+	if follow {
+		limit, allowed = 0, nil
 	}
 	if limit > 0 && limit < total {
 		total = limit
@@ -539,13 +601,23 @@ func (r *DIDXReaderAt) triggerPrefetch(ci int) {
 		start, end := r.idx.chunkRange(ci)
 		room = r.cache.maxBytes/int64(max(readers, 1)) - int64(end-start)
 	}
-	for offset := 1; offset <= window; offset++ {
-		next := ci + offset
-		if next >= total {
+	near := ci + window // up to here without the proof of earlier reads
+	if follow {
+		near = ci
+	}
+	proven := -1 // counted when first needed
+	next := ci
+	for n := 1; n <= window; n++ {
+		if next = allowedAfter(allowed, next); next < 0 || next >= total {
 			break
 		}
-		if allowed != nil && !prefetchAllowedAt(allowed, next) {
-			continue
+		if next > near {
+			if proven < 0 {
+				proven = 2 * r.readBefore(allowed, ci, (window+1)/2)
+			}
+			if n > proven {
+				break
+			}
 		}
 		start, end := r.idx.chunkRange(next)
 		if room -= int64(end - start); room < 0 {
@@ -579,6 +651,11 @@ func (r *DIDXReaderAt) triggerPrefetch(ci int) {
 			}
 			_, _ = r.ensureChunk(idx) // best-effort; the real consumer surfaces any error when it gets here
 		}(next)
+	}
+	if follow {
+		r.mu.Lock()
+		r.followed = ci
+		r.mu.Unlock()
 	}
 }
 
@@ -776,6 +853,14 @@ func (c *chunkCache) get(idx int) ([]byte, bool) {
 		return el.Value.(*chunkCacheEntry).data, true
 	}
 	return nil, false
+}
+
+// has reports whether chunk idx is held, without counting as a use of it.
+func (c *chunkCache) has(idx int) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, ok := c.items[idx]
+	return ok
 }
 
 func (c *chunkCache) put(idx int, data []byte) {

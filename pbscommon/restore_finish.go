@@ -110,21 +110,22 @@ func (c RestoreChoices) PrepareReader(reader *PXARReader, meta *BackupMeta, arch
 
 // OverwriteRewriter wraps base so that, when only some kinds may replace
 // what is there, an entry of another kind is left out where something
-// already exists. It returns base itself when no such check is needed.
-func (c RestoreChoices) OverwriteRewriter(reader *PXARReader, base PathRewriter) (PathRewriter, error) {
+// already exists. It returns base itself when no such check is needed. includes
+// is the selection the extraction gets: only that part of the archive is looked
+// through for its links, and no content is read.
+func (c RestoreChoices) OverwriteRewriter(reader *PXARReader, includes []string, base PathRewriter) (PathRewriter, error) {
 	k := c.Overwrite
 	if !k.Any() || k.Everything() {
 		return base, nil
 	}
-	list, err := reader.ListEntries()
-	if err != nil {
-		return nil, err
-	}
 	links := map[string]bool{}
-	for _, e := range list {
+	if err := reader.eachSelectedLazy(includes, func(e PXARTreeEntry) error {
 		if e.IsSymlink {
 			links[e.Path] = true
 		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 	allowLinks, allowFiles := k.Symlinks, k.Files || k.Hardlinks
 	return func(p string) string {

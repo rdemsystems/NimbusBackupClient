@@ -156,6 +156,13 @@ type PXARReader struct {
 	// nothing), matching a total of SelectionRanges' selected bytes. Off, they
 	// count each entry's Weight against the whole stream (or BST span).
 	selectedProgress bool
+
+	// selection is the set of the paths last selected, found where they are in
+	// the archive, and limitedTo those the read-ahead is held to
+	// (selection.go).
+	selection *pathSelection
+	found     *foundSpans
+	limitedTo []string
 }
 
 // SetSelectedProgress switches extraction progress to "content bytes of
@@ -735,7 +742,9 @@ func NewPXARReader(data []byte) *PXARReader {
 // bytes. The reader never buffers more than one entry header / payload window
 // at a time, so memory stays bounded regardless of archive size.
 func NewPXARReaderAt(ra io.ReaderAt, size int64) *PXARReader {
-	return &PXARReader{ra: ra, size: size}
+	pr := &PXARReader{ra: ra, size: size}
+	pr.followReads(true)
+	return pr
 }
 
 // NewSplitPXARReaderAt creates a reader for a split (format version 2)
@@ -743,6 +752,8 @@ func NewPXARReaderAt(ra io.ReaderAt, size int64) *PXARReader {
 // stream (.ppxar). Both stream headers are checked up front so a mismatched
 // or truncated pair fails here, not halfway through a restore.
 func NewSplitPXARReaderAt(meta io.ReaderAt, metaSize int64, payload io.ReaderAt, payloadSize int64) (*PXARReader, error) {
+	pr := &PXARReader{ra: meta, size: metaSize, payloadRA: payload, payloadSize: payloadSize}
+	pr.followReads(true)
 	var hdr [24]byte
 	if metaSize < 24 {
 		return nil, fmt.Errorf("pxar metadata stream too short (%d bytes)", metaSize)
@@ -765,7 +776,7 @@ func NewSplitPXARReaderAt(meta io.ReaderAt, metaSize int64, payload io.ReaderAt,
 	if binary.LittleEndian.Uint64(hdr[0:8]) != PXAR_PAYLOAD_START_MARKER || binary.LittleEndian.Uint64(hdr[8:16]) != 16 {
 		return nil, fmt.Errorf("pxar payload stream does not start with a payload start marker")
 	}
-	return &PXARReader{ra: meta, size: metaSize, payloadRA: payload, payloadSize: payloadSize}, nil
+	return pr, nil
 }
 
 // NewSplitMetadataReaderAt opens only the metadata stream of a split archive,
@@ -774,6 +785,8 @@ func NewSplitPXARReaderAt(meta io.ReaderAt, metaSize int64, payload io.ReaderAt,
 // the previous snapshot sits in that snapshot's payload stream without
 // downloading the payload.
 func NewSplitMetadataReaderAt(meta io.ReaderAt, metaSize int64) (*PXARReader, error) {
+	pr := &PXARReader{ra: meta, size: metaSize, metaOnly: true}
+	pr.followReads(true)
 	var hdr [24]byte
 	if metaSize < 24 {
 		return nil, fmt.Errorf("pxar metadata stream too short (%d bytes)", metaSize)
@@ -787,7 +800,7 @@ func NewSplitMetadataReaderAt(meta io.ReaderAt, metaSize int64) (*PXARReader, er
 	if v := binary.LittleEndian.Uint64(hdr[16:24]); v != 2 {
 		return nil, fmt.Errorf("unsupported pxar format version %d", v)
 	}
-	return &PXARReader{ra: meta, size: metaSize, metaOnly: true}, nil
+	return pr, nil
 }
 
 // IsSplit reports whether this reader is over a split (format version 2) archive.
@@ -1507,172 +1520,6 @@ func (pr *PXARReader) folderEntryAt(start int64, path string) (PXARTreeEntry, er
 	return PXARTreeEntry{}, errBSTNotFound // unreachable
 }
 
-// includeSpan is one selected path resolved to its byte span in the (metadata)
-// stream, plus the archive path of its parent, ready for walkRange, and the
-// folders on the way to it, shallowest first.
-type includeSpan struct {
-	start, end int64
-	parent     string
-	ancestors  []PXARTreeEntry
-}
-
-// selectionAncestors reads the recorded folders on the way to path (not path
-// itself), shallowest first, through the GOODBYE BST.
-func (pr *PXARReader) selectionAncestors(path string) ([]PXARTreeEntry, error) {
-	components := strings.Split(strings.Trim(path, "/"), "/")
-	var out []PXARTreeEntry
-	spanEnd := pr.size
-	for idx := 0; idx < len(components)-1; idx++ {
-		start, end, err := pr.findChildSpan(spanEnd, components[idx])
-		if err != nil {
-			return nil, err
-		}
-		e, err := pr.folderEntryAt(start, strings.Join(components[:idx+1], "/"))
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, e)
-		spanEnd = end
-	}
-	return out, nil
-}
-
-// resolveIncludeSpans resolves every include through the GOODBYE BST, after
-// dropping includes nested inside another include (their span lies inside
-// the outer one's). Spans come back sorted by start. ok is false when any
-// include does not resolve; callers then fall back to a full walk.
-func (pr *PXARReader) resolveIncludeSpans(includes []string) (spans []includeSpan, ok bool) {
-	if len(includes) == 0 {
-		return nil, false
-	}
-	// Each lookup goes from the archive's end down through the tables of the
-	// folders on the way, with all the files' content between them, unless
-	// that is in a payload stream of its own: the few chunks of metadata are
-	// then read in order on the whole.
-	if r, can := pr.ra.(interface{ pausePrefetch() func() }); can && !pr.IsSplit() {
-		defer r.pausePrefetch()()
-	}
-	top := make([]string, 0, len(includes))
-	for _, inc := range includes {
-		nested := false
-		for _, other := range includes {
-			if other != inc && strings.HasPrefix(inc, other+"/") {
-				nested = true
-				break
-			}
-		}
-		dup := false
-		for _, t := range top {
-			if t == inc {
-				dup = true
-				break
-			}
-		}
-		if !nested && !dup {
-			top = append(top, inc)
-		}
-	}
-	for _, inc := range top {
-		start, end, parent, err := pr.ResolveArchivePathBST(inc)
-		if err != nil {
-			return nil, false
-		}
-		ancestors, err := pr.selectionAncestors(inc)
-		if err != nil {
-			return nil, false
-		}
-		spans = append(spans, includeSpan{start: start, end: end, parent: parent, ancestors: ancestors})
-	}
-	sort.Slice(spans, func(i, j int) bool { return spans[i].start < spans[j].start })
-	return spans, true
-}
-
-// walkIncludes walks just the selected subtrees when every include resolves
-// through the GOODBYE BST, and the whole archive otherwise. reset is called
-// before falling back from a span walk that failed partway, so the caller can
-// drop what that attempt produced.
-func (pr *PXARReader) walkIncludes(cb walkCallback, includes []string, reset func()) error {
-	if spans, ok := pr.resolveIncludeSpans(includes); ok {
-		var werr error
-		// The folders on the way to each selection come first, as the full
-		// walk hands them over, so a folder the restore has to create gets its
-		// recorded permissions too (not 0755: restoring ~/.ssh/id_ed25519 alone
-		// left ~/.ssh open to every account). Each once, shallowest first.
-		seen := map[string]bool{}
-		for _, s := range spans {
-			for _, a := range s.ancestors {
-				if seen[a.Path] {
-					continue
-				}
-				seen[a.Path] = true
-				if werr = cb(a, nil); werr != nil {
-					break
-				}
-			}
-			if werr != nil {
-				break
-			}
-		}
-		for _, s := range spans {
-			if werr != nil {
-				break
-			}
-			if werr = pr.walkRange(cb, s.start, s.end, s.parent, true); werr != nil {
-				break
-			}
-		}
-		if werr == nil {
-			return nil
-		}
-		if reset != nil {
-			reset()
-		}
-	}
-	return pr.walk(cb)
-}
-
-// SelectionRanges returns the byte ranges of the data stream a restore of
-// includePaths will read, merged and sorted, and the number of content bytes
-// they stand for. For a split archive the data stream is the payload stream:
-// one range per selected file (header and content), found by walking the
-// metadata only, without reading any payload. For a classic archive it is the
-// selected subtrees' own spans, which needs every include to resolve through
-// the GOODBYE BST (an error otherwise, since only a full read is then certain).
-// The restore uses the ranges to bound chunk read-ahead and to size progress.
-func (pr *PXARReader) SelectionRanges(includePaths []string) (ranges [][2]int64, selectedBytes int64, err error) {
-	includes := NormalizeIncludes(includePaths)
-	if len(includes) == 0 {
-		return nil, 0, fmt.Errorf("no selection")
-	}
-	if pr.payloadRA == nil {
-		spans, ok := pr.resolveIncludeSpans(includes)
-		if !ok {
-			return nil, 0, fmt.Errorf("selection not resolvable through the archive index")
-		}
-		for _, s := range spans {
-			ranges = append(ranges, [2]int64{s.start, s.end})
-			selectedBytes += s.end - s.start
-		}
-		return mergeRanges(ranges), selectedBytes, nil
-	}
-
-	prevLazy := pr.lazyPayload
-	pr.lazyPayload = true
-	defer func() { pr.lazyPayload = prevLazy }()
-	collect := func(e PXARTreeEntry, _ *io.SectionReader) error {
-		if !e.HasPayloadRef || !pathMatches(e.Path, includes) {
-			return nil
-		}
-		ranges = append(ranges, [2]int64{int64(e.PayloadOffset), int64(e.PayloadOffset) + 16 + int64(e.Size)})
-		selectedBytes += int64(e.Size)
-		return nil
-	}
-	if err := pr.walkIncludes(collect, includes, func() { ranges, selectedBytes = nil, 0 }); err != nil {
-		return nil, 0, err
-	}
-	return mergeRanges(ranges), selectedBytes, nil
-}
-
 // mergeRanges sorts [start,end) ranges and joins overlapping or touching ones.
 func mergeRanges(in [][2]int64) [][2]int64 {
 	if len(in) == 0 {
@@ -1864,11 +1711,13 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 		return nil, fmt.Errorf("path rewriter required")
 	}
 	includes := NormalizeIncludes(includePaths)
+	sel := pr.selectionOf(includes)
+	defer pr.readAheadFor(includes)()
 	extracted := NewExtractedList()
 	var links []pendingHardlink // hard links, made once every file is written
 
 	extractEntry := func(e PXARTreeEntry, payload *io.SectionReader) error {
-		if !pathMatches(e.Path, includes) {
+		if !sel.matches(e.Path) {
 			return nil
 		}
 
@@ -1921,7 +1770,7 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 		osp := OSPath(fullPath)
 
 		if e.IsDir {
-			keepTime := folderKeepsOwnTime(e.Path, fullPath, includes, overwrite)
+			keepTime := folderKeepsOwnTime(e.Path, fullPath, sel, overwrite)
 			_, statErr := os.Lstat(osp)
 			existed := statErr == nil
 			if err := pr.writableDir(osp); err != nil {
@@ -2062,7 +1911,7 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 	// dealt with it (written, created or skipped), so progress reaches 100%
 	// only when the last file is on disk.
 	cb := func(e PXARTreeEntry, payload *io.SectionReader) error {
-		matched := pathMatches(e.Path, includes)
+		matched := sel.matches(e.Path)
 		if pr.onFile != nil && !e.IsDir && matched {
 			pr.onFile(e.Path)
 		}
@@ -2090,7 +1939,7 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 	// optimization, never the only way a restore can succeed. A span walk
 	// that fails partway restarts clean rather than return a partial,
 	// possibly-confusing result.
-	top := pr.noteTopFolder(rewriter, includes, overwrite)
+	top := pr.noteTopFolder(rewriter, sel, overwrite)
 	pr.pendingLinks = nil
 	pr.caseNames = nil
 	err := pr.walkIncludes(cb, includes, func() {
@@ -2105,6 +1954,7 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 		for _, f := range pr.createPendingLinks() {
 			extracted.Append(f)
 		}
+		pr.followReads(true) // one record at the archive's start, nothing after it
 		top.append(pr, extracted)
 	}
 	pr.pendingLinks = nil
@@ -2202,13 +2052,13 @@ type topFolder struct {
 
 // noteTopFolder records, before anything is written, where the archive's
 // root goes and whether that folder was already there.
-func (pr *PXARReader) noteTopFolder(rewriter PathRewriter, includes []string, overwrite bool) topFolder {
+func (pr *PXARReader) noteTopFolder(rewriter PathRewriter, sel *pathSelection, overwrite bool) topFolder {
 	top := rewriter("")
 	if top == "" {
 		return topFolder{}
 	}
 	_, err := os.Lstat(OSPath(top))
-	return topFolder{path: top, existed: err == nil, keepTime: folderKeepsOwnTime("", top, includes, overwrite)}
+	return topFolder{path: top, existed: err == nil, keepTime: folderKeepsOwnTime("", top, sel, overwrite)}
 }
 
 // append adds the top folder to extracted with the archive root's recorded
@@ -2341,6 +2191,8 @@ func (pr *PXARReader) extractWithRewriterParallel(rewriter PathRewriter, include
 		workers = 4
 	}
 	includes := NormalizeIncludes(includePaths)
+	sel := pr.selectionOf(includes)
+	defer pr.readAheadFor(includes)()
 
 	type fileJob struct {
 		entry    PXARTreeEntry
@@ -2420,7 +2272,7 @@ func (pr *PXARReader) extractWithRewriterParallel(rewriter PathRewriter, include
 	var queued bool
 	var links []pendingHardlink // hard links, made once every file is written (all workers done)
 	extractEntry := func(e PXARTreeEntry, payload *io.SectionReader) error {
-		if !pathMatches(e.Path, includes) {
+		if !sel.matches(e.Path) {
 			return nil
 		}
 		if isUnsafeArchivePath(e.Path) {
@@ -2459,7 +2311,7 @@ func (pr *PXARReader) extractWithRewriterParallel(rewriter PathRewriter, include
 		}
 		osp := OSPath(fullPath) // the \\?\ form for a Windows device name (com1, nul.txt)
 		if e.IsDir {
-			keepTime := folderKeepsOwnTime(e.Path, fullPath, includes, overwrite)
+			keepTime := folderKeepsOwnTime(e.Path, fullPath, sel, overwrite)
 			_, statErr := os.Lstat(osp)
 			existed := statErr == nil
 			if err := pr.writableDir(osp); err != nil {
@@ -2516,7 +2368,7 @@ func (pr *PXARReader) extractWithRewriterParallel(rewriter PathRewriter, include
 			return err
 		}
 		if !queued {
-			pr.entryDone(pr.progressWeight(e, pathMatches(e.Path, includes)))
+			pr.entryDone(pr.progressWeight(e, sel.matches(e.Path)))
 		}
 		return nil
 	}
@@ -2530,7 +2382,7 @@ func (pr *PXARReader) extractWithRewriterParallel(rewriter PathRewriter, include
 	// with parallel extraction scanned the ENTIRE archive after the selection
 	// (found live 2026-10-01: 129,662-chunk walk of a 458GB snapshot for a
 	// 1,698-chunk folder). Any failure falls back to the full walk.
-	top := pr.noteTopFolder(rewriter, includes, overwrite)
+	top := pr.noteTopFolder(rewriter, sel, overwrite)
 	pr.pendingLinks = nil
 	pr.caseNames = nil
 	if pr.payloadRA == nil {
@@ -2560,6 +2412,7 @@ func (pr *PXARReader) extractWithRewriterParallel(rewriter PathRewriter, include
 		for _, f := range pr.createPendingLinks() {
 			extracted.Append(f)
 		}
+		pr.followReads(true) // one record at the archive's start, nothing after it
 		top.append(pr, extracted)
 	}
 	pr.pendingLinks = nil
@@ -2702,48 +2555,12 @@ func NormalizeIncludes(in []string) []string {
 	return out
 }
 
-// pathMatches returns true when path should be extracted given the include list.
-// A path matches when it is one of the includes, a descendant of an include, or
-// an ancestor of an include (so parent directories are created as needed).
-func pathMatches(path string, includes []string) bool {
-	if len(includes) == 0 {
-		return true
-	}
-	for _, inc := range includes {
-		if path == inc {
-			return true
-		}
-		if strings.HasPrefix(path, inc+"/") {
-			return true
-		}
-		if strings.HasPrefix(inc, path+"/") {
-			return true
-		}
-	}
-	return false
-}
-
-// pathSelected reports whether path lies inside the selection: an include
-// itself or something below one. Unlike pathMatches it is false for the
-// ancestors of an include, which a restore only creates to reach it.
-func pathSelected(path string, includes []string) bool {
-	if len(includes) == 0 {
-		return true
-	}
-	for _, inc := range includes {
-		if path == inc || strings.HasPrefix(path, inc+"/") {
-			return true
-		}
-	}
-	return false
-}
-
 // folderKeepsOwnTime reports whether a restored folder keeps its own time
 // (see PXARExtractedFile.KeepOwnTime): an ancestor of the selection does, and
 // so does a folder that is already there when the restore may not overwrite.
 // Call it before the folder is created, or every folder looks existing.
-func folderKeepsOwnTime(archivePath, fullPath string, includes []string, overwrite bool) bool {
-	if !pathSelected(archivePath, includes) {
+func folderKeepsOwnTime(archivePath, fullPath string, sel *pathSelection, overwrite bool) bool {
+	if !sel.takes(archivePath) {
 		return true
 	}
 	if overwrite {

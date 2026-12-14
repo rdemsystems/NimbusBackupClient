@@ -299,6 +299,9 @@ func TestPXARPathMatches(t *testing.T) {
 		{"", []string{"a"}, false},
 	}
 	for _, tc := range cases {
+		if got := newPathSelection(tc.includes).matches(tc.path); got != tc.want {
+			t.Errorf("selection %v matches %q = %v, want %v", tc.includes, tc.path, got, tc.want)
+		}
 		if got := pathMatches(tc.path, tc.includes); got != tc.want {
 			t.Errorf("pathMatches(%q, %v) = %v, want %v", tc.path, tc.includes, got, tc.want)
 		}
