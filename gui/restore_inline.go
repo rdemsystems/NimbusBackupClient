@@ -1354,6 +1354,7 @@ func equalHostnames(a, b string) bool {
 // When opts.IncludePaths is non-empty, only the matching files and directories
 // are extracted. Otherwise the whole snapshot is restored.
 func RestoreSnapshotInline(opts RestoreOptions) error {
+	defer pbscommon.SmallerHeap()()
 	// Wire a shared, user-cancellable context for this run (Stop/Cancel
 	// button) — mirrors RunBackupInline's identical setup. Also bounds every
 	// individual chunk fetch (see GetChunkData's doc comment for why that

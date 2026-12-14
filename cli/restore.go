@@ -316,6 +316,7 @@ func copyArchive(target string, src io.Reader, toStdout bool) error {
 }
 
 func extractPxar(o *pbsOpts, rc *pbscommon.PBSClient, m *pbscommon.BackupManifest, r restoreOptions, name, payloadName, target string) error {
+	defer pbscommon.SmallerHeap()()
 	if err := pbscommon.CheckRestoreTarget(target, r.allowExistingDirs); err != nil {
 		if strings.Contains(err.Error(), "is not empty") {
 			return fmt.Errorf("the target folder %s is not empty: add -allow-existing-dirs to restore into it (folders already there are merged into)", target)

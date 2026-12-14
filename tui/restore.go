@@ -419,6 +419,7 @@ func openArchiveReader(c *pbscommon.PBSClient, arch string) (*pbscommon.PXARRead
 // (pbscommon/restore_finish.go). A key the snapshot was not made with, or a
 // signed snapshot whose signature does not match, is refused first.
 func restoreFilesWith(a Access, s SnapshotInfo, job RestoreJob, progress func(file string)) (RestoreResult, error) {
+	defer pbscommon.SmallerHeap()()
 	var res RestoreResult
 	if s.isImage() {
 		return restoreImage(a, s, job, progress) // restore_image.go
