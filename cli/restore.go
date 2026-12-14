@@ -414,7 +414,9 @@ func extractPxar(o *pbsOpts, rc *pbscommon.PBSClient, m *pbscommon.BackupManifes
 
 	// The file this program puts at the root of every archive it writes
 	// (the folder's original path) is its own bookkeeping, not restored.
+	asked := newPlainPaths(r.patterns)
 	rewriter, err := ch.OverwriteRewriter(reader, includes, func(p string) string {
+		asked.met(p)
 		if p == pbscommon.BackupMetaFilename {
 			return ""
 		}
@@ -523,7 +525,69 @@ func extractPxar(o *pbsOpts, rc *pbscommon.PBSClient, m *pbscommon.BackupManifes
 	if failed > 0 {
 		return fmt.Errorf("%d entries could not be restored, for example %s", failed, firstFail)
 	}
-	return nil
+	warning, err := asked.report(name)
+	if warning != "" {
+		fmt.Fprintln(os.Stderr, "Warning: "+warning)
+	}
+	return err
+}
+
+// plainPaths are the -pattern values of a restore that has plain paths only.
+// Those are restored as they are, without looking first whether the archive
+// has them, so the restore itself notes which ones it came across.
+type plainPaths struct {
+	paths   []string
+	missing map[string]bool
+}
+
+// newPlainPaths gives nil when a pattern has a wildcard: what is restored is
+// then matched against the archive first, and nothing found is an error there.
+func newPlainPaths(patterns []string) *plainPaths {
+	for _, p := range patterns {
+		if !pbscommon.IsLiteralRestorePattern(p) {
+			return nil
+		}
+	}
+	a := &plainPaths{paths: pbscommon.NormalizeIncludes(patterns), missing: map[string]bool{}}
+	for _, p := range a.paths {
+		a.missing[p] = true
+	}
+	return a
+}
+
+// met notes an entry of the archive the restore came across.
+func (a *plainPaths) met(path string) {
+	if a != nil {
+		delete(a.missing, path)
+	}
+}
+
+// report says which paths archive does not have: an error when it has none of
+// them, as for a pattern that matches nothing, otherwise a warning.
+func (a *plainPaths) report(archive string) (warning string, err error) {
+	if a == nil || len(a.missing) == 0 {
+		return "", nil
+	}
+	var names []string
+	all, listed := true, map[string]bool{}
+	for _, p := range a.paths {
+		if !a.missing[p] {
+			all = false
+		} else if !listed[p] {
+			listed[p] = true
+			names = append(names, p)
+		}
+	}
+	const most = 10
+	list := strings.Join(names[:min(len(names), most)], ", ")
+	if len(names) > most {
+		list += fmt.Sprintf(" and %d more", len(names)-most)
+	}
+	hint := fmt.Sprintf("a plain path is looked for from the top of the backup; to find it in any folder use -pattern '**/%s'", names[0])
+	if all {
+		return "", fmt.Errorf("nothing in %s matches %s (%s)", archive, list, hint)
+	}
+	return fmt.Sprintf("not in %s, so not restored: %s (%s)", archive, list, hint), nil
 }
 
 // restoreSelection turns -pattern into the archive paths to extract (nil:

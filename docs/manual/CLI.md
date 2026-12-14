@@ -730,7 +730,7 @@ The restore is done by the same code as the app's, so it puts back what the app 
 
 | Option | Meaning |
 |---|---|
-| `-pattern <p>` | Restore only what matches; repeat for several. A plain path (`etc/hosts`, `home/alice`) restores that file or folder. A pattern is matched as by the official client (gitignore style, case sensitive): without a `/` it matches a name at any depth (`*.conf`), with one it starts at the archive's top (`home/*/.ssh`), `**` stands for any number of folders (`var/log/**/*.gz`), a `/` at the end matches folders only and `!` first leaves out again what an earlier pattern took in; the last pattern that matches decides, and a folder that matches brings everything in it. Not with `-` as target |
+| `-pattern <p>` | Restore only what matches; repeat for several. A plain path (`etc/hosts`, `home/alice`) restores that file or folder, looked for from the archive's top; one that is not there is named in a warning, and the restore fails if none of them is (`**/hosts` finds a name in any folder). A pattern is matched as by the official client (gitignore style, case sensitive): without a `/` it matches a name at any depth (`*.conf`), with one it starts at the archive's top (`home/*/.ssh`), `**` stands for any number of folders (`var/log/**/*.gz`), a `/` at the end matches folders only and `!` first leaves out again what an earlier pattern took in; the last pattern that matches decides, and a folder that matches brings everything in it. Not with `-` as target |
 | `-allow-existing-dirs` | Restore into a target folder that already has something in it |
 | `-overwrite` | Replace files and links already there |
 | `-overwrite-files`, `-overwrite-symlinks`, `-overwrite-hardlinks` | Replace only with the archive's files, links or hard links |

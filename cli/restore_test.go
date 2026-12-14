@@ -3,6 +3,9 @@ package main
 import (
 	"bytes"
 	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -111,6 +114,87 @@ func TestPatternSelection(t *testing.T) {
 	literal := pbscommon.IsLiteralRestorePattern
 	if !literal("etc/hosts") || literal("*.conf") || literal("!x") {
 		t.Error("IsLiteralRestorePattern")
+	}
+}
+
+// A plain path that is not in the backup is said so: an error when nothing of
+// what was asked for is there, a warning when some of it is.
+func TestPlainPathNotInTheBackup(t *testing.T) {
+	src := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(src, "docs", "old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"top.txt", "docs/a.txt", "docs/old/b.txt"} {
+		if err := os.WriteFile(filepath.Join(src, filepath.FromSlash(f)), []byte(f), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var archive bytes.Buffer
+	a := &pbscommon.PXARArchive{ArchiveName: "test.pxar.didx"}
+	a.WriteCB = func(b []byte) error { archive.Write(b); return nil }
+	if _, err := a.WriteDir(src, "", true); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		patterns   []string
+		files      int
+		warn, fail string // part of the text, "" for none
+	}{
+		{nil, 3, "", ""},
+		{[]string{"top.txt"}, 1, "", ""},
+		{[]string{"/docs/"}, 2, "", ""},
+		{[]string{`docs\old`, "docs/a.txt"}, 2, "", ""},
+		{[]string{"docs", "docs/old/b.txt"}, 2, "", ""},
+		{[]string{"a.txt"}, 0, "", "matches a.txt ("},
+		{[]string{"docs/no.txt", "no/such"}, 0, "", "matches docs/no.txt, no/such ("},
+		{[]string{"top.txt", "a.txt", "a.txt"}, 1, "not restored: a.txt (", ""},
+		{[]string{"a.txt", "*.none"}, 0, "", ""}, // matched before the restore, not here
+	}
+	for _, c := range cases {
+		dst := t.TempDir()
+		asked := newPlainPaths(c.patterns)
+		reader := pbscommon.NewPXARReaderAt(bytes.NewReader(archive.Bytes()), int64(archive.Len()))
+		list, err := reader.ExtractList(func(p string) string {
+			asked.met(p)
+			return filepath.Join(dst, filepath.FromSlash(p))
+		}, c.patterns, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files := 0
+		if err := list.Each(func(_ int, f *pbscommon.PXARExtractedFile) bool {
+			if !f.IsDir {
+				files++
+			}
+			return true
+		}); err != nil {
+			t.Fatal(err)
+		}
+		_ = list.Close()
+		if files != c.files {
+			t.Errorf("%q: %d files restored, want %d", c.patterns, files, c.files)
+		}
+		warning, err := asked.report("test.pxar.didx")
+		failure := ""
+		if err != nil {
+			failure = err.Error()
+		}
+		if (warning == "") != (c.warn == "") || !strings.Contains(warning, c.warn) {
+			t.Errorf("%q: warning %q, want %q", c.patterns, warning, c.warn)
+		}
+		if (failure == "") != (c.fail == "") || !strings.Contains(failure, c.fail) {
+			t.Errorf("%q: error %q, want %q", c.patterns, failure, c.fail)
+		}
+	}
+
+	many := []string{"top.txt"}
+	for i := range 12 {
+		many = append(many, fmt.Sprintf("no%02d", i))
+	}
+	asked := newPlainPaths(many)
+	asked.met("top.txt")
+	if w, err := asked.report("x"); err != nil || !strings.Contains(w, "no09 and 2 more") || strings.Contains(w, "no10") {
+		t.Errorf("a long list: %q %v", w, err)
 	}
 }
 
