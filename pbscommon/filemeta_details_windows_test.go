@@ -32,6 +32,36 @@ func TestHasShortName(t *testing.T) {
 	}
 }
 
+// Names with letters outside ASCII that fit 8.3 have no short name where
+// Windows is set to use such letters in them: that says nothing about the
+// volume. Names that must have one and do not are what ends the search.
+func TestShortNameGuard(t *testing.T) {
+	var g shortNameGuard
+	for _, name := range []string{"café.txt", "übergröß.öäü", "ééé"} {
+		for i := 0; i < 300; i++ {
+			g.note(name, false)
+		}
+	}
+	if !g.worth() {
+		t.Error("gave up over names that need no short name")
+	}
+	for i, name := range []string{"übergrößen.txt", "é b.txt", "longer file name.txt", "a.html"} {
+		for n := 0; n < 50; n++ {
+			if !g.worth() {
+				t.Fatalf("gave up after %d names", i*50+n)
+			}
+			g.note(name, false)
+		}
+	}
+	if g.worth() {
+		t.Error("still looking after 200 names that must have one and do not")
+	}
+	g.note("longer file name.txt", true)
+	if !g.worth() {
+		t.Error("a short name was found: the volume has them")
+	}
+}
+
 func TestSettableAttrs(t *testing.T) {
 	const (
 		ro, hidden, system, archive = 0x1, 0x2, 0x4, 0x20

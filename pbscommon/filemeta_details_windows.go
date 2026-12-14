@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"sync/atomic"
+	"unicode/utf8"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -104,19 +105,26 @@ func shortNameOf(path string) string {
 // is its own short name. Letters outside ASCII are not used in short names
 // (unless Windows is set to), so a name with one has a short name too.
 func hasShortName(name string) bool {
-	if len(name) > 12 || strings.ContainsAny(name, " +,;=[]") {
-		return true
-	}
 	for i := 0; i < len(name); i++ {
 		if name[i] >= 0x80 {
 			return true
 		}
 	}
+	return needsShortName(name)
+}
+
+// needsShortName reports whether a long name has a short name of its own
+// however Windows is set, on a volume that has them: it does not fit 8.3 even
+// where letters outside ASCII are used in short names.
+func needsShortName(name string) bool {
+	if strings.ContainsAny(name, " +,;=[]") {
+		return true
+	}
 	base, ext, dot := name, "", strings.LastIndexByte(name, '.')
 	if dot >= 0 {
 		base, ext = name[:dot], name[dot+1:]
 	}
-	return len(base) > 8 || len(ext) > 3 || strings.Contains(base, ".") || base == ""
+	return utf8.RuneCountInString(base) > 8 || utf8.RuneCountInString(ext) > 3 || strings.Contains(base, ".") || base == ""
 }
 
 // detailsProbe is what the collector reads of a file beyond the basics.
@@ -139,10 +147,10 @@ func (g *shortNameGuard) worth() bool {
 	return g.hits.Load() > 0 || g.misses.Load() < 200
 }
 
-func (g *shortNameGuard) note(found bool) {
+func (g *shortNameGuard) note(name string, found bool) {
 	if found {
 		g.hits.Add(1)
-	} else {
+	} else if needsShortName(name) {
 		g.misses.Add(1)
 	}
 }

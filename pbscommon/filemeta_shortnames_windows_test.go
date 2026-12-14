@@ -3,6 +3,7 @@
 package pbscommon
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -22,7 +23,7 @@ func shortNameDirs(t *testing.T) (src, dst string) {
 	root := t.TempDir()
 	probe := filepath.Join(root, "a long name to try.txt")
 	writeShortTest(t, probe)
-	if err := newShortNames(nil).volume(root); err != nil {
+	if err := newShortNames(nil, nil).volume(root); err != nil {
 		t.Skip(err)
 	}
 	if shortNameOf(probe) == "" {
@@ -291,6 +292,52 @@ func TestShortNamesAfterAStopAndInUse(t *testing.T) {
 	res = applyShortNameItems(t, items)
 	if a, b := shortNameOf(one), shortNameOf(two); res.ShortNamesFailed != 0 || a != "CHECKL~2.TXT" || b != "CHECKL~1.TXT" {
 		t.Errorf("%q and %q, %d not put back (%s)", a, b, res.ShortNamesFailed, res.ShortNameErr)
+	}
+}
+
+// A restore cancelled while the names of a folder are put right stops there,
+// says it was cancelled and calls no name failed. Every file still has one.
+func TestShortNamesCancelled(t *testing.T) {
+	_, dst := shortNameDirs(t)
+	names := map[string]string{}
+	var paths []string
+	for i := 1; i <= 4; i++ {
+		p := fmt.Sprintf("checklist number %d.txt", i)
+		writeShortTest(t, filepath.Join(dst, p))
+		names[p] = fmt.Sprintf("CHECKL~%d.TXT", i%4+1)
+		paths = append(paths, p)
+	}
+	for _, after := range []int{0, 2} { // names set before the cancel
+		var res FileMetaApplyResult
+		s := newShortNames(&res, func() bool { return res.ShortNames >= after })
+		for _, it := range shortNameItems(dst, paths, names) {
+			s.add(&it)
+		}
+		if s.finish() || res.ShortNames != after || res.ShortNamesFailed != 0 {
+			t.Errorf("cancelled after %d: put back %d, not %d (%s)", after, res.ShortNames, res.ShortNamesFailed, res.ShortNameErr)
+		}
+		for p, short := range shortNamesUnder(t, dst) {
+			if short == "" {
+				t.Errorf("cancelled after %d: %s is left without a short name", after, p)
+			}
+		}
+	}
+
+	// Through the whole apply, cancelled as its first pass ends.
+	for i, p := range paths {
+		names[p] = fmt.Sprintf("CHECKX~%d.TXT", i+1)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	seen := 0
+	res, err := ApplyFileMetaItems(shortNameItems(dst, paths, names), FileMetaApplyOptions{Attrs: true, Ctx: ctx,
+		Progress: func(pass, passes, n, total int) {
+			if seen++; seen == len(paths) {
+				cancel()
+			}
+		}})
+	if !errors.Is(err, ErrFileMetaCancelled) || res.ShortNames != 0 || res.ShortNamesFailed != 0 {
+		t.Errorf("error %v, put back %d, not %d; want cancelled and none", err, res.ShortNames, res.ShortNamesFailed)
 	}
 }
 

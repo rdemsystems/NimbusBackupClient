@@ -167,7 +167,74 @@ func TestSharedCacheFetchesEachChunkOnce(t *testing.T) {
 	}
 }
 
-// Workers that read at places of their own (SetReaders) keep their read-ahead
+// readerCount is an archive in memory that notes the most readers it was told
+// of at once, those left, and the count at each read of file content.
+type readerCount struct {
+	*bytes.Reader
+	mu        sync.Mutex
+	now, most int
+	atRead    map[int]int
+}
+
+func (c *readerCount) addReaders(n int) {
+	c.mu.Lock()
+	c.now += n
+	c.most = max(c.most, c.now)
+	c.mu.Unlock()
+}
+
+func (c *readerCount) ReadAt(p []byte, off int64) (int, error) {
+	if len(p) > 4096 {
+		c.mu.Lock()
+		c.atRead[c.now]++
+		c.mu.Unlock()
+	}
+	return c.Reader.ReadAt(p, off)
+}
+
+// A parallel extraction counts as readers only those at work: one large file
+// alone is read with the whole read-ahead, many files with a part each, and
+// none are left at the end.
+func TestParallelExtractionCountsReadersAtWork(t *testing.T) {
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "big.bin"), bytes.Repeat([]byte("0123456789abcdef"), 1<<18), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 200; i++ {
+		if err := os.WriteFile(filepath.Join(src, fmt.Sprintf("small%03d.bin", i)), bytes.Repeat([]byte{byte(i)}, 20<<10), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var buf bytes.Buffer
+	a := &PXARArchive{ArchiveName: "t.pxar.didx",
+		WriteCB:        func(b []byte) error { buf.Write(b); return nil },
+		CatalogWriteCB: func([]byte) error { return nil }}
+	a.Create()
+	if _, err := a.WriteDir(src, "", true); err != nil {
+		t.Fatal(err)
+	}
+	run := func(includes []string) *readerCount {
+		c := &readerCount{Reader: bytes.NewReader(buf.Bytes()), atRead: map[int]int{}}
+		dst := t.TempDir()
+		_, err := NewPXARReaderAt(c, int64(buf.Len())).ExtractWithRewriterParallel(
+			func(p string) string { return filepath.Join(dst, filepath.FromSlash(p)) }, includes, true, 4)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.now != 0 {
+			t.Errorf("%v: %d readers left at the end", includes, c.now)
+		}
+		return c
+	}
+	if c := run([]string{"big.bin"}); c.most > 2 || len(c.atRead) == 0 {
+		t.Errorf("one file: up to %d readers, reads by count %v; want the worker and at first the walker", c.most, c.atRead)
+	}
+	if c := run(nil); c.most < 2 || c.most > 5 {
+		t.Errorf("all files: up to %d readers, want 2 to 5", c.most)
+	}
+}
+
+// Workers that read at places of their own (addReaders) keep their read-ahead
 // in the cache together; each with the whole of it, they do not.
 func TestSharedCacheReadersFitTogether(t *testing.T) {
 	var chunks [][]byte
@@ -179,7 +246,7 @@ func TestSharedCacheReadersFitTogether(t *testing.T) {
 	run := func(readers int) DIDXReaderAtStats {
 		r := newTestReaderAt(&PBSClient{BaseURL: srv.URL, Client: readerTestClient(srv)}, buildFakeIndex(chunks))
 		r.cache = newByteChunkCache(500) // 25 chunks
-		r.SetReaders(readers)
+		r.addReaders(readers)
 		for step := 0; step < 40; step++ {
 			for w := 0; w < 5; w++ {
 				// 10 chunks between one's last and the next one's first, so

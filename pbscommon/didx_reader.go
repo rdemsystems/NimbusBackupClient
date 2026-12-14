@@ -86,8 +86,8 @@ type DIDXReaderAt struct {
 	paused int
 	// prefetchWindow is how many chunks ahead to read (0 = chunkPrefetchWindow).
 	prefetchWindow int
-	// readers is how many goroutines read at places of their own (0 = 1): each
-	// reads ahead within its part of the cache's bytes, see SetReaders.
+	// readers is how many goroutines read at places of their own now (0 = 1):
+	// each reads ahead within its part of the cache's bytes, see addReaders.
 	readers int
 	// seen marks every chunk index fetched at least once, so a second fetch
 	// of the same chunk (it fell out of the cache before it was used again)
@@ -161,13 +161,14 @@ func (r *DIDXReaderAt) SetPrefetchWindow(n int) {
 	r.mu.Unlock()
 }
 
-// SetReaders says that n goroutines read through this reader at places of
-// their own (a parallel extraction's workers and its walker). Each then reads
-// ahead within an n-th of the cache's bytes, so they do not push each other's
-// chunks out before they are used.
-func (r *DIDXReaderAt) SetReaders(n int) {
+// addReaders says that n more goroutines (fewer, below 0) read through this
+// reader at places of their own: a parallel extraction's workers and its
+// walker. Each reads ahead within its part of the cache's bytes, so they do
+// not push each other's chunks out before they are used (3,744 fetched for
+// 3,620 needed on a file server).
+func (r *DIDXReaderAt) addReaders(n int) {
 	r.mu.Lock()
-	r.readers = n
+	r.readers += n
 	r.mu.Unlock()
 }
 

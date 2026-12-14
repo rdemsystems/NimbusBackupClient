@@ -112,7 +112,8 @@ func shortNameHolder(dir, short string) string {
 
 // shortNames puts back the short names of one apply (applyFileMeta).
 type shortNames struct {
-	res *FileMetaApplyResult
+	res       *FileMetaApplyResult
+	cancelled func() bool // asked before each name: a folder may have a million
 	// open are the folders the pass is in, each inside the one before it.
 	open []*shortNameDir
 	// kept are folders the pass has left with a name still in use: files of
@@ -146,8 +147,8 @@ func shortNameKeyOf(name string) (k shortNameKey) {
 	return k
 }
 
-func newShortNames(res *FileMetaApplyResult) *shortNames {
-	return &shortNames{res: res, kept: map[string]*shortNameDir{}, vols: map[string]error{}}
+func newShortNames(res *FileMetaApplyResult, cancelled func() bool) *shortNames {
+	return &shortNames{res: res, cancelled: cancelled, kept: map[string]*shortNameDir{}, vols: map[string]error{}}
 }
 
 // add takes the next item of the pass: a name that is already right is
@@ -210,8 +211,9 @@ func (s *shortNames) dir(path string) *shortNameDir {
 	return d
 }
 
-// finish puts right what is left once the pass is done.
-func (s *shortNames) finish() {
+// finish puts right what is left once the pass is done. False: it was
+// cancelled first.
+func (s *shortNames) finish() bool {
 	last := s.open
 	for _, d := range s.kept {
 		last = append(last, d)
@@ -221,6 +223,9 @@ func (s *shortNames) finish() {
 	for _, d := range last {
 		s.settle(d)
 		for _, it := range d.todo {
+			if s.cancelled() {
+				return false
+			}
 			by := "another file has it, or it is another file's own name"
 			if h := shortNameHolder(d.path, it.short); h != "" {
 				by = fmt.Sprintf("%s has it and keeps it", h)
@@ -228,6 +233,7 @@ func (s *shortNames) finish() {
 			s.failed(it.path, fmt.Errorf("the short name %s is in use: %s", it.short, by))
 		}
 	}
+	return true
 }
 
 func (s *shortNames) failed(path string, err error) {
@@ -238,14 +244,18 @@ func (s *shortNames) failed(path string, err error) {
 }
 
 // settle puts the names of a folder right and leaves in todo those that are in
-// use by a file that may not give them up.
+// use by a file that may not give them up, and when cancelled the rest.
 func (s *shortNames) settle(d *shortNameDir) {
 	if len(d.todo) == 0 {
 		return
 	}
 	off := s.volume(d.path)
 	left := d.todo[:0]
-	for _, it := range d.todo {
+	for i, it := range d.todo {
+		if s.cancelled() { // between names, so no exchange is left half done
+			left = append(left, d.todo[i:]...)
+			break
+		}
 		err := off
 		if err == nil {
 			err = s.put(d, it)

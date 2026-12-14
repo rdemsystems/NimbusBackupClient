@@ -10,9 +10,9 @@ func DirInitFor(meta *BackupFileMeta) func(archivePath, osPath string) string { 
 
 type shortNames struct{}
 
-func newShortNames(res *FileMetaApplyResult) *shortNames { return nil }
+func newShortNames(res *FileMetaApplyResult, cancelled func() bool) *shortNames { return nil }
 
-func (s *shortNames) finish() {}
+func (s *shortNames) finish() bool { return true }
 
 func applyDetails(it FileMetaItem, opt FileMetaApplyOptions, res *FileMetaApplyResult, names *shortNames) {
 }

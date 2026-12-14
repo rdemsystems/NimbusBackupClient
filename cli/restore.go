@@ -335,14 +335,12 @@ func extractPxar(o *pbsOpts, rc *pbscommon.PBSClient, m *pbscommon.BackupManifes
 	}
 	var reader *pbscommon.PXARReader
 	var pra *pbscommon.DIDXReaderAt
-	var payload io.ReaderAt // pra, nil without one
-	var psize int64
 	if payloadName != "" {
+		var psize int64
 		pra, psize, err = rc.NewDIDXReaderAt(payloadName, 64, nil)
 		if err != nil {
 			return fmt.Errorf("opening the payload %s: %w", payloadName, err)
 		}
-		payload = pra
 		pbscommon.ShareChunkCache(metaRA, pra)
 		if reader, err = pbscommon.NewSplitPXARReaderAt(metaRA, metaSize, pra, psize); err != nil {
 			return err
@@ -362,7 +360,7 @@ func extractPxar(o *pbsOpts, rc *pbscommon.PBSClient, m *pbscommon.BackupManifes
 	}
 	// What is restored, worked out before the details are read, so that only
 	// the details of those files are kept.
-	includes, err := restoreSelection(rc, m, name, payload, psize, r.patterns)
+	includes, err := restoreSelection(rc, m, name, reader, r.patterns)
 	if err != nil {
 		return err
 	}
@@ -533,7 +531,7 @@ func extractPxar(o *pbsOpts, rc *pbscommon.PBSClient, m *pbscommon.BackupManifes
 // snapshot's catalog when it has one (quick), or the archive's own listing.
 // Either is read through once without keeping the entries, so the memory it
 // takes goes by what is selected, not by the files in the archive (issue #180).
-func restoreSelection(rc *pbscommon.PBSClient, m *pbscommon.BackupManifest, name string, payload io.ReaderAt, payloadSize int64, patterns []string) ([]string, error) {
+func restoreSelection(rc *pbscommon.PBSClient, m *pbscommon.BackupManifest, name string, reader *pbscommon.PXARReader, patterns []string) ([]string, error) {
 	for _, f := range m.Files {
 		if f.Filename != catalogFile {
 			continue
@@ -547,7 +545,7 @@ func restoreSelection(rc *pbscommon.PBSClient, m *pbscommon.BackupManifest, name
 		break // no use: the archive lists its files itself
 	}
 	return pbscommon.RestoreSelection(patterns, func(add func(string, bool)) error {
-		if err := archiveEntries(rc, name, payload, payloadSize, add); err != nil {
+		if err := archiveEntries(reader, add); err != nil {
 			return fmt.Errorf("listing %s: %w", name, err)
 		}
 		return nil
@@ -571,22 +569,10 @@ func catalogEntries(rc *pbscommon.PBSClient, name string, add func(path string, 
 	return err
 }
 
-// archiveEntries hands the entries of the archive name to add, from the
-// archive itself (payload is a split archive's payload, else nil). It has its
-// own reader with fewer chunks than the extraction's: a listing reads the
-// archive once, in order.
-func archiveEntries(rc *pbscommon.PBSClient, name string, payload io.ReaderAt, payloadSize int64, add func(path string, isDir bool)) error {
-	ra, size, err := rc.NewDIDXReaderAt(name, 16, nil)
-	if err != nil {
-		return err
-	}
-	defer ra.DropCache()
-	reader := pbscommon.NewPXARReaderAt(ra, size)
-	if payload != nil {
-		if reader, err = pbscommon.NewSplitPXARReaderAt(ra, size, payload, payloadSize); err != nil {
-			return err
-		}
-	}
+// archiveEntries hands the entries of the archive to add, from the archive
+// itself. The reader is the extraction's own, so what the listing fetched and
+// is still held is not fetched again.
+func archiveEntries(reader *pbscommon.PXARReader, add func(path string, isDir bool)) error {
 	return reader.EachEntryLazy(func(e pbscommon.PXARTreeEntry) error {
 		add(e.Path, e.IsDir)
 		return nil

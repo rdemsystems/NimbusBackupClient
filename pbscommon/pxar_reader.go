@@ -2357,6 +2357,18 @@ func (pr *PXARReader) extractWithRewriterParallel(rewriter PathRewriter, include
 		mu.Unlock()
 	}
 
+	// The files' content is read by the workers, and from a classic archive by
+	// the walker too. They share the cache's read-ahead out between those at
+	// work, so that one large file has all of it.
+	content := pr.payloadRA
+	if content == nil {
+		content = pr.ra
+	}
+	addReaders := func(int) {}
+	if r, ok := content.(interface{ addReaders(int) }); ok {
+		addReaders = r.addReaders
+	}
+
 	var jobs chan fileJob
 	var wg sync.WaitGroup
 	startPool := func() {
@@ -2365,7 +2377,31 @@ func (pr *PXARReader) extractWithRewriterParallel(rewriter PathRewriter, include
 		for i := 0; i < workers; i++ {
 			go func(jobs chan fileJob) {
 				defer wg.Done()
-				for j := range jobs {
+				// At work until no file is waiting, not file by file: the
+				// shares would change all the time between small files.
+				atWork := false
+				for {
+					var j fileJob
+					ok := false
+					select {
+					case j, ok = <-jobs:
+					default:
+						if atWork {
+							addReaders(-1)
+							atWork = false
+						}
+						j, ok = <-jobs
+					}
+					if !ok {
+						if atWork {
+							addReaders(-1)
+						}
+						return
+					}
+					if !atWork {
+						addReaders(1)
+						atWork = true
+					}
 					if pr.onFile != nil {
 						pr.onFile(j.entry.Path)
 					}
@@ -2497,6 +2533,9 @@ func (pr *PXARReader) extractWithRewriterParallel(rewriter PathRewriter, include
 	top := pr.noteTopFolder(rewriter, includes, overwrite)
 	pr.pendingLinks = nil
 	pr.caseNames = nil
+	if pr.payloadRA == nil {
+		addReaders(1) // the walker, until it is through
+	}
 	walkErr := pr.walkIncludes(cb, includes, func() {
 		stopPool()
 		mu.Lock()
@@ -2508,6 +2547,9 @@ func (pr *PXARReader) extractWithRewriterParallel(rewriter PathRewriter, include
 		pr.doneBytes.Store(0)
 		startPool()
 	})
+	if pr.payloadRA == nil {
+		addReaders(-1)
+	}
 
 	stopPool()
 

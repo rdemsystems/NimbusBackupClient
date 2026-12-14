@@ -60,9 +60,9 @@ func (c *NTFSMetaCollector) probe(d *detailsProbe, h windows.Handle, absPath, re
 	if isDir && !d.caseSens {
 		d.caseSens = queryCaseSensitive(h)
 	}
-	if d.short == "" && rel != "." && hasShortName(filepath.Base(absPath)) && c.short.worth() {
+	if name := filepath.Base(absPath); d.short == "" && rel != "." && hasShortName(name) && c.short.worth() {
 		d.short = shortNameOf(absPath)
-		c.short.note(d.short != "")
+		c.short.note(name, d.short != "")
 	}
 }
 

@@ -624,13 +624,6 @@ func withSnapshotReader(opts RestoreOptions, archiveName, logTag string, archive
 	// GetChunkData's doc comment. Safe to call even when opts.Ctx is nil
 	// (SetContext falls back to context.Background()).
 	ra.SetContext(opts.Ctx)
-	// Parallel extraction: the workers and the walker each read ahead
-	// through the one cache, and each with the whole read-ahead they
-	// evicted each other's chunks before use (3,744 fetched for 3,620 needed
-	// on a file server). Share the cache out between them instead.
-	if opts.ParallelExtraction {
-		ra.SetReaders(parallelExtractWorkers + 1)
-	}
 	// Combine the caller's own cancel predicate (if any, e.g. a cross-snapshot
 	// search's own stop button) with the restore context so EITHER aborts
 	// between-chunk reads immediately, not just a hung in-flight one.

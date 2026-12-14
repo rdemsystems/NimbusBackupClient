@@ -469,7 +469,7 @@ func applyFileMeta(items fileMetaItems, opt FileMetaApplyOptions) (FileMetaApply
 	countMac := opt.security() && runtime.GOOS != "darwin"
 	var macLines, otherLines []string
 	systems := map[string]bool{}
-	names := newShortNames(&res)
+	names := newShortNames(&res, cancelled)
 	stopped := false
 	err := items.each(func(n int, it FileMetaItem) bool {
 		if cancelled() {
@@ -584,7 +584,9 @@ func applyFileMeta(items fileMetaItems, opt FileMetaApplyOptions) (FileMetaApply
 	}
 	// Before the second pass: setting a short name can set a file's archive
 	// attribute, which that pass puts back as recorded.
-	names.finish()
+	if !names.finish() {
+		return res, ErrFileMetaCancelled
+	}
 	if opt.security() {
 		var marked []*ExtractedList // lists with marks of files done already
 		err := items.each(func(n int, it FileMetaItem) bool {
