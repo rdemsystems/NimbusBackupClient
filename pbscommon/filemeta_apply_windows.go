@@ -370,7 +370,7 @@ func securityAsRecorded(path, sddl string) bool {
 	}
 	const parts = windows.OWNER_SECURITY_INFORMATION | windows.GROUP_SECURITY_INFORMATION | windows.DACL_SECURITY_INFORMATION
 	path = APIPath(path)
-	sd, err := windows.GetNamedSecurityInfo(path,windows.SE_FILE_OBJECT, parts)
+	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, parts)
 	if err != nil || sd == nil {
 		return false
 	}

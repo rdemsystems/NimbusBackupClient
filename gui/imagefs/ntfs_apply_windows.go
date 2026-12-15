@@ -301,7 +301,7 @@ func osSetSecurity(dest string, sd []byte, c MetaChoices, isLink bool) (applied,
 			defer windows.CloseHandle(h)
 			return windows.SetSecurityInfo(h, windows.SE_FILE_OBJECT, si, o, group, dacl, nil)
 		}
-		return windows.SetNamedSecurityInfo(APIPath(dest),windows.SE_FILE_OBJECT, si, o, group, dacl, nil)
+		return windows.SetNamedSecurityInfo(APIPath(dest), windows.SE_FILE_OBJECT, si, o, group, dacl, nil)
 	}
 	err = set(si, owner)
 	if err != nil && si&windows.OWNER_SECURITY_INFORMATION != 0 &&
