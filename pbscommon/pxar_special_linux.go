@@ -27,22 +27,29 @@ func (pr *PXARReader) extractSpecial(e PXARTreeEntry, fullPath string, overwrite
 	if err := pr.writableDir(filepath.Dir(fullPath)); err != nil {
 		return skip(fmt.Sprintf("mkdir parent: %v", err), false)
 	}
+	if !pr.claimEFSName(fullPath) {
+		return skip(efsNameClash(fullPath), false)
+	}
+	replace := false
 	if fi, err := os.Lstat(fullPath); err == nil {
-		if !overwrite {
-			return skip("already exists", true)
+		if why, expected := pr.inTheWay(e.Path, fullPath, overwrite); why != "" {
+			return skip(why, expected)
 		}
 		if fi.IsDir() {
 			return skip("a directory already exists at this path", false)
 		}
-		if err := os.Remove(fullPath); err != nil {
-			return skip(fmt.Sprintf("remove existing: %v", err), false)
-		}
+		replace = true
 	}
 	var dev int
 	if kind == IFCHR || kind == IFBLK {
 		dev = int(e.Rdev)
 	}
-	if err := unix.Mknod(fullPath, uint32(kind)|e.Mode&0o7777, dev); err != nil {
+	mk := func() error { return unix.Mknod(fullPath, uint32(kind)|e.Mode&0o7777, dev) }
+	if replace {
+		node := mk
+		mk = func() error { return ReplaceWith(fullPath, node) }
+	}
+	if err := mk(); err != nil {
 		return skip(fmt.Sprintf("mknod: %v", err), false)
 	}
 	applyModeOwner(fullPath, e.Mode, e.UID, e.GID, pr.restoreOwner && pr.fixedFileMode == 0)

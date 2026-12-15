@@ -234,10 +234,33 @@ func ApplySidecarSecurity(destPath string, entry FileMetaEntry, sddls []string, 
 		secInfo |= windows.PROTECTED_DACL_SECURITY_INFORMATION
 	}
 
+	asStored := secInfo&windows.DACL_SECURITY_INFORMATION != 0 && oldStyleDACL(sddl)
 	set := func(si windows.SECURITY_INFORMATION, o *windows.SID) error {
 		securitySets.Add(1)
 		if opt.notes != nil {
 			opt.notes.securitySet = true
+		}
+		if asStored {
+			// SetNamedSecurityInfo would add what the folder above passes on
+			// here to the recorded entries: more access than the file had. The
+			// handle is opened first, as the owner set next may take away the
+			// right to change the list.
+			h, err := OpenLinkHandle(destPath, windows.READ_CONTROL|windows.WRITE_DAC)
+			if err != nil {
+				return err
+			}
+			defer windows.CloseHandle(h)
+			if rest := si &^ windows.DACL_SECURITY_INFORMATION; rest != 0 {
+				if isLink {
+					err = setLinkSecurity(destPath, rest, o, group, nil, sacl)
+				} else {
+					err = windows.SetNamedSecurityInfo(destPath, windows.SE_FILE_OBJECT, rest, o, group, nil, sacl)
+				}
+				if err != nil {
+					return err
+				}
+			}
+			return windows.SetKernelObjectSecurity(h, windows.DACL_SECURITY_INFORMATION, sd)
 		}
 		if isLink {
 			return setLinkSecurity(destPath, si, o, group, dacl, sacl)
@@ -323,9 +346,17 @@ var securitySets atomic.Int64
 // through once for every folder above it: the pass took over an hour for 5
 // million files four folders deep (issue #180). Reading a descriptor is one
 // open of the file.
+//
+// A list that does not say whether its entries were inherited (no AI flag: made
+// by an older program, or inside a folder that is like that) is described in
+// two ways. Windows works it out from the folder above and returns entries
+// marked as inherited, or the list as protected; asked for the integrity label
+// too, some builds of Windows return the list as it is stored and others still
+// the first. A backup asks for the label, so such a record is compared with
+// both.
 func securityAsRecorded(path, sddl string) bool {
 	want := sddl
-	if i := strings.Index(sddl, "S:"); i >= 0 {
+	if i := saclStart(sddl); i >= 0 {
 		if label, audit := splitSACL(sddl); label != "" || audit != "" {
 			return false
 		}
@@ -334,12 +365,27 @@ func securityAsRecorded(path, sddl string) bool {
 	if !strings.HasPrefix(want, "O:") || !strings.Contains(want, "G:") || !strings.Contains(want, "D:") {
 		return false
 	}
-	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
-		windows.OWNER_SECURITY_INFORMATION|windows.GROUP_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	const parts = windows.OWNER_SECURITY_INFORMATION | windows.GROUP_SECURITY_INFORMATION | windows.DACL_SECURITY_INFORMATION
+	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, parts)
 	if err != nil || sd == nil {
 		return false
 	}
-	return sd.String() == want
+	if sd.String() == want {
+		return true
+	}
+	flags, _, _ := strings.Cut(want[strings.Index(want, "D:")+2:], "(")
+	if strings.Contains(flags, "AI") {
+		return false // only described one way
+	}
+	sd, err = windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, parts|labelSecurityInformation)
+	if err != nil || sd == nil {
+		return false
+	}
+	have := sd.String()
+	if i := saclStart(have); i >= 0 {
+		have = have[:i] // a label it has here: none was recorded to put back
+	}
+	return have == want
 }
 
 // setLinkSecurity puts a security descriptor on a link itself, through a

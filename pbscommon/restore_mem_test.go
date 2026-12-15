@@ -196,7 +196,7 @@ func TestRestoreMemorySplit(t *testing.T) {
 				}},
 				{name: "case names while writing (Windows)", drop: true, run: func() any {
 					if onDisk {
-						// PXARReader.caseNames now: hashes of the names.
+						// restoreNames.caseNames now: hashes of the names.
 						seed := maphash.MakeSeed()
 						m := make(map[uint64]uint64)
 						for i := range gen {

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -401,9 +402,16 @@ func resolveArchiveNames(opts RestoreOptions) ([]string, error) {
 //
 // An archive the selection does not touch must be skipped, not given an empty
 // list: ExtractWithRewriter takes an empty list as "extract everything".
+//
+// The archive's own top folder ("") stands for all of it: what is selected
+// below it as well is left out, or the extraction, which drops the empty path,
+// would restore only that.
 func archiveSelection(opts RestoreOptions, wrapper, archiveName string, includes []string) ([]string, bool) {
 	if opts.ArchiveIncludes != nil {
 		own := opts.ArchiveIncludes[archiveName]
+		if slices.Contains(own, "") {
+			return []string{""}, true
+		}
 		return own, len(own) > 0
 	}
 	referenced := len(includes) == 0
@@ -412,8 +420,7 @@ func archiveSelection(opts RestoreOptions, wrapper, archiveName string, includes
 		norm := strings.ReplaceAll(inc, "\\", "/")
 		switch {
 		case norm == wrapper:
-			own = append(own, "")
-			referenced = true
+			return []string{""}, true
 		case strings.HasPrefix(norm, wrapper+"/"):
 			own = append(own, strings.TrimPrefix(norm, wrapper+"/"))
 			referenced = true
@@ -1263,10 +1270,8 @@ func buildPathRewriter(opts RestoreOptions, meta *BackupMeta) (pbscommon.PathRew
 // this reconstructs the name from there instead of touching the archive
 // format itself.
 //
-// Only applies to alternate_abs. Original mode needs no help — meta.OriginalPath
-// IS already the absolute restore root there. Alternate_flat's entire purpose
-// is to NOT preserve structure, so adding a wrapper back in would fight its
-// own point; it keeps its existing behavior unchanged.
+// Original mode needs no help: meta.OriginalPath IS already the absolute restore
+// root there. For alternate_flat see flatUsesFolderNames.
 //
 // wrapper is the SAME name resolveArchiveDisplayNames computed for this
 // archive (including its collision-disambiguation suffix, e.g. "Data (2)")
@@ -1283,6 +1288,57 @@ func wrapRewriterForArchive(base pbscommon.PathRewriter, wrapper string) pbscomm
 		}
 		return base(wrapper + "/" + archivePath)
 	}
+}
+
+// flatUsesFolderNames reports whether an alternate_flat restore gives its
+// rewriter paths that start with the backed up folder's name, as the selection
+// has them (wrapRewriterForArchive). Without it no selected file had the
+// selection's common path, so none was restored, and equal names out of two
+// folders took each other's place. Only one whole folder goes into the
+// destination without its name.
+func flatUsesFolderNames(selection []string, wrapper string, severalFolders bool) bool {
+	inc := pbscommon.NormalizeIncludes(selection)
+	return severalFolders || len(inc) > 0 && (len(inc) != 1 || inc[0] != wrapper)
+}
+
+// archiveRewriterFor is the rewriter of one archive of an alternate restore of
+// folders archives, from the one of the whole restore (base).
+func archiveRewriterFor(base pbscommon.PathRewriter, mode RestoreMode, selection []string, wrapper string, folders int) pbscommon.PathRewriter {
+	if mode == RestoreModeAlternateAbs || mode == RestoreModeAlternateFlat && flatUsesFolderNames(selection, wrapper, folders > 1) {
+		return wrapRewriterForArchive(base, wrapper)
+	}
+	return base
+}
+
+// ownFolder is the folder an alternate restore makes in dest for one archive,
+// "" when the archive's files go straight into dest.
+func ownFolder(mode RestoreMode, dest, wrapper string, folders int) string {
+	if wrapper == "" || mode != RestoreModeAlternateAbs && (mode != RestoreModeAlternateFlat || folders < 2) {
+		return ""
+	}
+	return filepath.Join(dest, filepath.FromSlash(wrapper))
+}
+
+// selectionMatched reports whether an archive held something of its selection
+// (own, from archiveSelection). whereTo is its rewriter before it leaves out
+// what is kept; kept: something was, which is in no list but was matched.
+func selectionMatched(own []string, whereTo pbscommon.PathRewriter, kept bool, files pbscommon.RestoredFiles) (matched bool, err error) {
+	if kept || slices.Contains(own, "") { // the whole archive, which may be empty
+		return true, nil
+	}
+	for _, inc := range own {
+		want := whereTo(inc)
+		if want == "" {
+			continue
+		}
+		if err := files.Each(func(_ int, f *pbscommon.PXARExtractedFile) bool {
+			matched = f.Path == want || strings.HasPrefix(f.Path, want+string(os.PathSeparator))
+			return !matched
+		}); err != nil || matched {
+			return matched, err
+		}
+	}
+	return false, nil
 }
 
 // commonAncestorDir returns the longest path prefix shared by all includes,
@@ -1557,6 +1613,29 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 		planned = append(planned, plannedArchive{name: archiveName, includes: includes})
 	}
 
+	// Before anything is written: a folder of the backup never goes through a
+	// link that is at the destination under another case. That archive is left
+	// out and reported at the end; the others are restored.
+	var refusedFolders []string
+	// Where each archive goes is decided by how many were asked for, so that
+	// one left out does not move the others out of their own folders.
+	layoutFolders := len(planned)
+	kept := planned[:0]
+	for _, pa := range planned {
+		if f := ownFolder(mode, opts.DestPath, displayNames[pa.name], len(planned)); f != "" {
+			if why := pbscommon.LinkInPlaceOf(f); why != "" {
+				writeBackupLog(fmt.Sprintf("Not restored, archive %s: %s", pa.name, why))
+				refusedFolders = append(refusedFolders, why)
+				continue
+			}
+		}
+		kept = append(kept, pa)
+	}
+	planned = kept
+	if len(planned) == 0 && len(refusedFolders) > 0 {
+		return fmt.Errorf("nothing was restored: %s", strings.Join(refusedFolders, "; "))
+	}
+
 	// The details recorded beside the archives: NTFS permissions and
 	// attributes (applied on Windows when opts.RestoreACLs asks), creation
 	// times (put back on Windows like the modification time, and the birth
@@ -1633,10 +1712,7 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 		// comment). Each archive has its own meta sidecar, so a multi-folder
 		// job wraps each folder under its own name, not just a single global
 		// one.
-		archiveRewriter := rewriter
-		if mode == RestoreModeAlternateAbs {
-			archiveRewriter = wrapRewriterForArchive(rewriter, wrapper)
-		}
+		archiveRewriter := archiveRewriterFor(rewriter, mode, opts.IncludePaths, wrapper, layoutFolders)
 		if mode == RestoreModeOriginal && opts.ArchiveRoots == nil && len(archiveNames) > 1 {
 			// Each folder of a multi-folder snapshot goes back to its own
 			// original path (its own metadata), not the first folder's.
@@ -1660,6 +1736,7 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 		}
 
 		var extractedHere *pbscommon.ExtractedList
+		whereTo, keptThere := archiveRewriter, false // before it leaves out what is kept
 		archiveDetail := ""
 		if len(planned) > 1 {
 			archiveDetail = fmt.Sprintf("%d/%d", i+1, len(planned))
@@ -1826,6 +1903,7 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 			// hold, and their read-ahead, are not needed by the passes that
 			// follow (as in salvanza-cli restore).
 			reader.DropCache()
+			keptThere = reader.KeptThere()
 			// Extraction returned, so this archive's last file is on disk.
 			uiMu.Lock()
 			uiPct = 0.05 + extractSpan*plan.fraction(i, 1)
@@ -1877,23 +1955,8 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 		// stripped includes, so the check has to happen per-archive, right
 		// here, against archiveRewriter + archiveIncludes + extractedHere.
 		if !anyIncludesMatched {
-			for _, inc := range archiveIncludes {
-				want := archiveRewriter(inc)
-				if want == "" {
-					continue
-				}
-				if err := extractedHere.Each(func(_ int, f *pbscommon.PXARExtractedFile) bool {
-					if f.Path == want || strings.HasPrefix(f.Path, want+string(os.PathSeparator)) {
-						anyIncludesMatched = true
-						return false
-					}
-					return true
-				}); err != nil {
-					return err
-				}
-				if anyIncludesMatched {
-					break
-				}
+			if anyIncludesMatched, err = selectionMatched(archiveIncludes, whereTo, keptThere, extractedHere); err != nil {
+				return err
 			}
 		}
 
@@ -2002,6 +2065,9 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 	// alternate_abs restore report "matched no files" (the wrapper folder name
 	// sits between dest and the archive path, so the unwrapped want-path was
 	// never a prefix of the real, wrapped, extracted path).
+	if len(refusedFolders) > 0 {
+		return fmt.Errorf("restore completed, but not into %d folder(s): %s", len(refusedFolders), strings.Join(refusedFolders, "; "))
+	}
 	if len(includesToCheck) > 0 && !anyIncludesMatched {
 		return fmt.Errorf("restore matched no files for the requested path(s): %s",
 			strings.Join(opts.IncludePaths, ", "))

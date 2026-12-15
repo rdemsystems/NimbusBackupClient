@@ -133,9 +133,26 @@ func TestNTFSMetaExtract(t *testing.T) {
 	for _, e := range PickEntries(v.Entries, "meta") {
 		picks = append(picks, Pick{Vol: v, Entry: e, Dest: filepath.Join(dest, filepath.FromSlash(e.Path))})
 	}
+	// A folder gets its permissions before what is in it: they reach that too.
+	var order []string
+	setSecurity = func(dest string, sd []byte, c MetaChoices, isLink bool) (bool, bool, error) {
+		order = append(order, dest)
+		return osSetSecurity(dest, sd, c, isLink)
+	}
+	defer func() { setSecurity = osSetSecurity }()
 	res, err := Extract(picks, ExtractOptions{Overwrite: false, Times: true, Verify: true, Meta: AllMeta()}, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(order) < 8 {
+		t.Errorf("permissions set on %d files and folders only", len(order))
+	}
+	for i, p := range order {
+		for _, later := range order[i+1:] {
+			if strings.HasPrefix(p, later+string(filepath.Separator)) {
+				t.Errorf("permissions set on %s before those of the folder %s", p, later)
+			}
+		}
 	}
 	if len(res.Failed) != 1 || !strings.Contains(res.Failed[0], "secret.txt") || !strings.Contains(res.Failed[0], EFSReason) {
 		t.Errorf("failed: %v", res.Failed)

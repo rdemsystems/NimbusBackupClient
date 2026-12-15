@@ -47,7 +47,7 @@ const (
 var errShortNameInUse = errors.New("the short name is in use")
 
 func openForShortName(path string) (windows.Handle, error) {
-	p, err := windows.UTF16PtrFromString(OSPath(path))
+	p, err := windows.UTF16PtrFromString(LongPath(path))
 	if err != nil {
 		return 0, err
 	}
@@ -94,7 +94,7 @@ func shortNameHolder(dir, short string) string {
 	if strings.ContainsAny(short, `\/:*?"<>|`) {
 		return ""
 	}
-	p, err := windows.UTF16PtrFromString(OSPath(filepath.Join(dir, short)))
+	p, err := windows.UTF16PtrFromString(LongPath(filepath.Join(dir, short)))
 	if err != nil {
 		return ""
 	}

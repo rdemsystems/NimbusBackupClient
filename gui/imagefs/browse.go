@@ -165,7 +165,9 @@ type Pick struct {
 
 // ExtractOptions are the choices of one Extract.
 type ExtractOptions struct {
-	Overwrite bool // replace a file that is already there (else it is kept)
+	Overwrite bool // replace what is already there (else it is kept)
+	KeepFiles bool // with Overwrite: no file replaces anything, only links do
+	KeepLinks bool // with Overwrite: no link replaces anything, only files do
 	Times     bool // set modification times
 	Perms     bool // set the permissions of a Linux volume's files
 	Owners    bool // set owners of a Linux volume's files (only as root)
@@ -203,6 +205,7 @@ func Extract(picks []Pick, o ExtractOptions, cancel func() bool, onFile func(pat
 	var res ExtractResult
 	fail := func(dest string, err error) { res.Failed = append(res.Failed, dest+": "+err.Error()) }
 	rs := NewRestorer(o.Meta, o.Log)
+	names := NewNames()
 	var restored, linkPicks []Pick // for the permissions, last of all; links to make
 	keepDir := map[string]bool{}   // folders that were there already: their permissions stay
 	// Each volume's files in the order the file system keeps them (one read
@@ -233,6 +236,10 @@ func Extract(picks []Pick, o ExtractOptions, cancel func() bool, onFile func(pat
 			// After the folders: making a link makes the folder it is in.
 			linkPicks = append(linkPicks, p)
 		case p.Entry.IsDir:
+			if why := names.Folder(p.Entry.Path, p.Dest); why != "" {
+				fail(p.Dest, errors.New(why))
+				continue
+			}
 			if _, err := os.Lstat(OSPath(p.Dest)); err == nil && !o.Overwrite {
 				keepDir[p.Dest] = true
 			}
@@ -255,7 +262,7 @@ func Extract(picks []Pick, o ExtractOptions, cancel func() bool, onFile func(pat
 				fail(p.Dest, err)
 				continue
 			}
-			kept, ok, err := writeFile(p, f, o, rs, onWrite)
+			kept, ok, err := writeFile(p, f, o, rs, names, onWrite)
 			switch {
 			case err != nil:
 				fail(p.Dest, err)
@@ -270,9 +277,12 @@ func Extract(picks []Pick, o ExtractOptions, cancel func() bool, onFile func(pat
 			}
 		}
 	}
+	// The deepest first: in a damaged or crafted image one may be below another,
+	// and would be made where that one leads.
+	sort.SliceStable(linkPicks, func(i, j int) bool { return len(linkPicks[i].Dest) > len(linkPicks[j].Dest) })
 	for _, p := range linkPicks {
 		if p.Entry.ReparseTag == 0 {
-			kept, err := writeLink(p.Dest, p.Entry.LinkTarget, o.Overwrite)
+			kept, err := writeLink(p, names, o.Overwrite && !o.KeepLinks)
 			switch {
 			case err != nil:
 				fail(p.Dest, err)
@@ -284,7 +294,12 @@ func Extract(picks []Pick, o ExtractOptions, cancel func() bool, onFile func(pat
 			continue
 		}
 		// A symbolic link or junction of an NTFS volume.
-		reason, expected := rs.Link(p.Dest, p.Entry, o.Overwrite)
+		reason, expected := names.Claim(p.Entry.Path, p.Dest, o.Overwrite && !o.KeepLinks)
+		if reason == "" {
+			if reason, expected = rs.Link(p.Dest, p.Entry, o.Overwrite && !o.KeepLinks); reason != "" {
+				names.Drop(p.Dest)
+			}
+		}
 		switch {
 		case reason == "":
 			res.Files++
@@ -305,14 +320,16 @@ func Extract(picks []Pick, o ExtractOptions, cancel func() bool, onFile func(pat
 		applyMeta(d.Dest, d.Entry, o)
 	}
 	// Permissions last, as a folder restore has them: a restrictive DACL must
-	// not stop the writing or the folder times.
-	for _, p := range restored {
-		_, _, _ = rs.Permissions(p.Vol.Vol, p.Dest, p.Entry)
-	}
-	for _, d := range dirs {
-		if !keepDir[d.Dest] {
+	// not stop the writing or the folder times. A folder before what is in it:
+	// setting it passes its entries on to all that does not refuse them, and a
+	// file with an old style list, set already, would gain them.
+	for i := len(dirs) - 1; i >= 0; i-- {
+		if d := dirs[i]; !keepDir[d.Dest] {
 			_, _, _ = rs.Permissions(d.Vol.Vol, d.Dest, d.Entry)
 		}
+	}
+	for _, p := range restored {
+		_, _, _ = rs.Permissions(p.Vol.Vol, p.Dest, p.Entry)
 	}
 	// The attributes after that: changing permissions sets the archive
 	// attribute again, and a folder marked compressed would compress what is
@@ -329,21 +346,18 @@ func Extract(picks []Pick, o ExtractOptions, cancel func() bool, onFile func(pat
 	return res, nil
 }
 
-func writeLink(dest, target string, overwrite bool) (kept bool, err error) {
+func writeLink(p Pick, names Names, overwrite bool) (kept bool, err error) {
+	target := p.Entry.LinkTarget
 	if target == "" {
 		return false, errors.New("symbolic link whose target this file system reader does not give")
 	}
-	osd := OSPath(dest) // the \\?\ form for a name ending in a dot or space
-	if _, err := os.Lstat(osd); err == nil {
-		if !overwrite {
-			return true, nil
-		}
-		_ = os.Remove(osd)
+	if why, expected := names.Claim(p.Entry.Path, p.Dest, overwrite); expected {
+		return true, nil
+	} else if why != "" {
+		return false, errors.New(why)
 	}
-	if err := os.MkdirAll(filepath.Dir(osd), 0o755); err != nil {
-		return false, err
-	}
-	if err := os.Symlink(target, osd); err != nil {
+	if err := MakeLink(p.Dest, func() error { return os.Symlink(target, OSPath(p.Dest)) }); err != nil {
+		names.Drop(p.Dest)
 		return false, fmt.Errorf("symbolic link to %s not created: %w", target, err)
 	}
 	return false, nil
@@ -351,14 +365,19 @@ func writeLink(dest, target string, overwrite bool) (kept bool, err error) {
 
 // writeFile copies one file to p.Dest through a .part file. kept: the file was
 // already there and is left alone. verified: it was read back and matches.
-func writeFile(p Pick, f FileReader, o ExtractOptions, rs *Restorer, onWrite func(int64)) (kept, verified bool, err error) {
+func writeFile(p Pick, f FileReader, o ExtractOptions, rs *Restorer, names Names, onWrite func(int64)) (kept, verified bool, err error) {
 	osd := OSPath(p.Dest) // the \\?\ form for a name ending in a dot or space
-	if _, e := os.Lstat(osd); e == nil && !o.Overwrite {
+	if why, expected := names.Claim(p.Entry.Path, p.Dest, o.Overwrite && !o.KeepFiles); expected {
 		return true, false, nil
+	} else if why != "" {
+		return false, false, errors.New(why)
 	}
-	if err := os.MkdirAll(filepath.Dir(osd), 0o755); err != nil {
-		return false, false, err
-	}
+	placed := false
+	defer func() {
+		if !placed {
+			names.Drop(p.Dest)
+		}
+	}()
 	tmp, err := os.CreateTemp(filepath.Dir(osd), partTempPattern(filepath.Base(p.Dest)))
 	if err != nil {
 		return false, false, err
@@ -378,13 +397,11 @@ func writeFile(p Pick, f FileReader, o ExtractOptions, rs *Restorer, onWrite fun
 		_ = os.Remove(tmp.Name())
 		return false, false, cerr
 	}
-	if o.Overwrite {
-		_ = os.Chmod(osd, 0o644) // a read-only file blocks the rename on Windows
-	}
-	if err := os.Rename(tmp.Name(), osd); err != nil {
+	if err := names.Place(tmp.Name(), p.Dest); err != nil {
 		_ = os.Remove(tmp.Name())
 		return false, false, err
 	}
+	placed = true
 	if o.Verify {
 		back, err := os.Open(osd)
 		if err != nil {

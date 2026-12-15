@@ -87,7 +87,7 @@ func queryReparseTag(h windows.Handle) uint32 {
 
 // shortNameOf returns the 8.3 name of a file or folder, "" if it has none.
 func shortNameOf(path string) string {
-	p, err := windows.UTF16PtrFromString(path)
+	p, err := windows.UTF16PtrFromString(LongPath(path))
 	if err != nil {
 		return ""
 	}

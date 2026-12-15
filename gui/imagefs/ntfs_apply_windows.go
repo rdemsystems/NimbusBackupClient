@@ -243,6 +243,7 @@ func osSetSecurity(dest string, sd []byte, c MetaChoices, isLink bool) (applied,
 	var si windows.SECURITY_INFORMATION
 	var owner, group *windows.SID
 	var dacl *windows.ACL
+	asStored := false
 	if c.Owners {
 		if o, _, err := d.Owner(); err == nil && o != nil {
 			owner, si = o, si|windows.OWNER_SECURITY_INFORMATION
@@ -259,16 +260,35 @@ func osSetSecurity(dest string, sd []byte, c MetaChoices, isLink bool) (applied,
 				// inheriting here.
 				si |= windows.PROTECTED_DACL_SECURITY_INFORMATION
 			}
-			// NTFS keeps no record of which entries a file inherited, so the
-			// whole DACL is put back as the file's own entries; Windows adds
-			// what the new folder passes on beside them.
+			asStored = oldStyleList(sd)
 		}
 	}
 	if si == 0 {
 		return false, false, nil
 	}
 	restorePrivileges()
-	set := func(si windows.SECURITY_INFORMATION, o *windows.SID) error {
+	set := func(si windows.SECURITY_INFORMATION, o *windows.SID) (serr error) {
+		dacl := dacl
+		if asStored {
+			// SetNamedSecurityInfo would add what the folder above passes on
+			// here to the recorded entries: more access than the file had. The
+			// handle is opened first, as the owner set next may take away the
+			// right to change the list.
+			h, err := openOwn(dest, windows.READ_CONTROL|windows.WRITE_DAC)
+			if err != nil {
+				return err
+			}
+			defer windows.CloseHandle(h)
+			defer func() {
+				if serr == nil {
+					serr = windows.SetKernelObjectSecurity(h, windows.DACL_SECURITY_INFORMATION, d)
+				}
+			}()
+			if si &^= windows.DACL_SECURITY_INFORMATION; si == 0 {
+				return nil
+			}
+			dacl = nil
+		}
 		if isLink {
 			access := uint32(windows.READ_CONTROL | windows.WRITE_DAC)
 			if si&(windows.OWNER_SECURITY_INFORMATION|windows.GROUP_SECURITY_INFORMATION) != 0 {
@@ -301,25 +321,39 @@ func osSetSecurity(dest string, sd []byte, c MetaChoices, isLink bool) (applied,
 	return true, false, nil
 }
 
+// oldStyleList reports whether the access list of a self-relative security
+// descriptor says nothing about inheritance: not protected, not marked as
+// inheriting and no entry marked as inherited, as older programs stored them.
+// Such a list is all the access there is (pbscommon.oldStyleDACL).
+func oldStyleList(sd []byte) bool {
+	const inheritance = windows.SE_DACL_PROTECTED | windows.SE_DACL_AUTO_INHERITED | windows.SE_DACL_AUTO_INHERIT_REQ
+	if len(sd) < 20 || binary.LittleEndian.Uint16(sd[2:])&uint16(inheritance) != 0 {
+		return false
+	}
+	at := uint64(binary.LittleEndian.Uint32(sd[16:]))
+	if at == 0 || at+8 > uint64(len(sd)) {
+		return false
+	}
+	acl := sd[at:]
+	entries, p := binary.LittleEndian.Uint16(acl[4:]), 8
+	for ; entries > 0; entries-- {
+		if p+4 > len(acl) || acl[p+1]&windows.INHERITED_ACE != 0 {
+			return false
+		}
+		size := int(binary.LittleEndian.Uint16(acl[p+2:]))
+		if size < 4 {
+			return false
+		}
+		p += size
+	}
+	return p <= len(acl)
+}
+
 // osMakeLink makes the symbolic link or junction of e at dest: a junction as a
 // folder with a mount point reparse point, a symbolic link with
 // CreateSymbolicLink, then given the recorded names exactly.
-func osMakeLink(dest string, e Entry, lk NTFSLink, overwrite bool) (reason string, expected bool) {
+func osMakeLink(dest string, e Entry, lk NTFSLink) (reason string, expected bool) {
 	dest = OSPath(dest) // a name ending in a dot or space needs the \\?\ form
-	if _, err := os.Lstat(dest); err == nil {
-		a, aerr := windowsAttrs(dest)
-		if aerr == nil && a&windows.FILE_ATTRIBUTE_DIRECTORY != 0 && a&windows.FILE_ATTRIBUTE_REPARSE_POINT == 0 {
-			return "a folder already exists at the link path", false
-		}
-		if aerr == nil && a&windows.FILE_ATTRIBUTE_READONLY != 0 {
-			if p, err := windows.UTF16PtrFromString(dest); err == nil {
-				_ = windows.SetFileAttributes(p, a&^windows.FILE_ATTRIBUTE_READONLY)
-			}
-		}
-		if err := os.Remove(dest); err != nil {
-			return fmt.Sprintf("remove existing: %v", err), false
-		}
-	}
 	if lk.Junction {
 		if err := os.Mkdir(dest, 0o755); err != nil {
 			return err.Error(), false

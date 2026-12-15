@@ -34,16 +34,13 @@ func osSetSecurity(dest string, sd []byte, c MetaChoices, isLink bool) (bool, bo
 // osMakeLink makes a link of a Windows volume where it can mean the same: a
 // symbolic link whose target is relative. A junction, and a link to an
 // absolute path of the Windows computer, are left out with the reason.
-func osMakeLink(dest string, e Entry, lk NTFSLink, overwrite bool) (reason string, expected bool) {
+func osMakeLink(dest string, e Entry, lk NTFSLink) (reason string, expected bool) {
 	t := lk.Target()
 	switch {
 	case lk.Junction:
 		return "junction (a Windows folder link) not made on this system", true
 	case !lk.Relative || strings.HasPrefix(t, `\`) || (len(t) > 1 && t[1] == ':'):
 		return "symbolic link to " + t + ", an absolute path of a Windows computer, not made on this system", true
-	}
-	if _, err := os.Lstat(dest); err == nil && overwrite {
-		_ = os.Remove(dest)
 	}
 	if err := os.Symlink(strings.ReplaceAll(t, `\`, "/"), dest); err != nil {
 		return "symbolic link to " + t + " not created: " + err.Error(), false

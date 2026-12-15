@@ -21,6 +21,11 @@ func TestSplitSACL(t *testing.T) {
 		{"audit then label", "D:(A;;FA;;;BA)S:(AU;SA;FA;;;WD)(ML;;NW;;;HI)", "S:(ML;;NW;;;HI)", "S:(AU;SA;FA;;;WD)"},
 		{"protected audit list, no entries", "D:(A;;FA;;;BA)S:PAI", "", "S:PAI"},
 		{"no S section at all", "D:P(A;;FA;;;BA)", "", ""},
+		{"S: in a condition", `D:(XA;;FX;;;WD;(@User.Team == "OPS:PAI"))`, "", ""},
+		{"S: in a condition, and a label", `D:(XA;;FX;;;WD;(@User.Team == "OPS:"))S:(ML;;NW;;;LW)`, "S:(ML;;NW;;;LW)", ""},
+		{"bracket in a condition's text", `D:(XA;;FX;;;WD;(@User.Team == "a("))S:(ML;;NW;;;LW)(AU;SA;FA;;;WD)`, "S:(ML;;NW;;;LW)", "S:(AU;SA;FA;;;WD)"},
+		{"closing bracket in a condition's text", `D:(XA;;FX;;;WD;(@User.Team == "a)S:PAI"))S:(ML;;NW;;;LW)`, "S:(ML;;NW;;;LW)", ""},
+		{"conditional audit entry", `D:(A;;FA;;;BA)S:(XU;SA;FA;;;WD;(@User.Team == "(ML;"))(ML;;NW;;;HI)`, "S:(ML;;NW;;;HI)", `S:(XU;SA;FA;;;WD;(@User.Team == "(ML;"))`},
 	} {
 		label, audit := splitSACL(c.sddl)
 		if label != c.label || audit != c.audit {
@@ -29,15 +34,41 @@ func TestSplitSACL(t *testing.T) {
 	}
 }
 
-func TestCaseDifference(t *testing.T) {
-	for _, c := range []struct{ p, q, dir, a, b string }{
-		{`C:\dest\cs\a.txt`, `C:\dest\cs\A.txt`, `C:\dest\cs`, "a.txt", "A.txt"},
-		{`C:\dest\Dir\x.txt`, `C:\dest\dir\x.txt`, `C:\dest`, "Dir", "dir"},
-		{`/dest/cs/readme`, `/dest/cs/README`, `/dest/cs`, "readme", "README"},
+func TestOldStyleDACL(t *testing.T) {
+	for sddl, want := range map[string]bool{
+		"O:BAG:BAD:(A;;FA;;;SY)(A;OICI;FA;;;BA)":       true,
+		"O:BAG:BAD:(A;OICIIO;FA;;;SY)S:AI":             true,
+		"O:BAG:BAD:(A;;FA;;;SY)S:(ML;;NW;;;LW)":        true,
+		"O:BAG:BAD:":                                   true, // nobody has access
+		"O:BAG:BAD:(A;OICIID;FA;;;SY)":                 false,
+		"O:BAG:BAD:(A;;FA;;;SY)(A;ID;FA;;;BA)":         false,
+		"O:BAG:BAD:AI(A;ID;FA;;;SY)":                   false,
+		"O:BAG:BAD:AI(A;;FA;;;SY)":                     false,
+		"O:BAG:BAD:P(A;;FA;;;SY)":                      false,
+		"O:BAG:BAD:PAI(A;;FA;;;SY)":                    false,
+		"O:BAG:BAD:NO_ACCESS_CONTROL":                  false, // everybody has
+		"O:BAG:BA":                                     false,
+		`D:(XA;;FX;;;WD;(@User.Team == "A;ID;B"))`:     true,
+		`D:(XA;ID;FX;;;WD;(@User.Team == "OPS:"))S:AI`: false,
+
+		`D:(XA;;FX;;;WD;(@User.Team == "("))(A;ID;FA;;;BA)`: false,
 	} {
-		dir, a, b := caseDifference(c.p, c.q)
-		if dir != c.dir || a != c.a || b != c.b {
-			t.Errorf("%s vs %s: %q %q %q, want %q %q %q", c.p, c.q, dir, a, b, c.dir, c.a, c.b)
+		if got := oldStyleDACL(sddl); got != want {
+			t.Errorf("%s: %v, want %v", sddl, got, want)
+		}
+	}
+}
+
+func TestSpelledAs(t *testing.T) {
+	for _, c := range []struct{ dir, onDisk, want string }{
+		{`C:\dest\dir`, `\Device\HarddiskVolume3\dest\Dir`, `C:\dest\Dir`},
+		{`C:\DEST\dir\sub`, `\Device\HarddiskVolume3\Dest\Dir\sub`, `C:\Dest\Dir\sub`},
+		{`C:\ALONGF~1\sub`, `\Device\HarddiskVolume3\a long folder\Sub`, `C:\ALONGF~1\Sub`},
+		{`\\srv\share\dir`, `\Device\Mup\srv\share\Dir`, `\\srv\share\Dir`},
+		{`C:\dir`, "", `C:\dir`},
+	} {
+		if got := spelledAs(c.dir, c.onDisk); got != c.want {
+			t.Errorf("%s on %s: %s, want %s", c.dir, c.onDisk, got, c.want)
 		}
 	}
 }

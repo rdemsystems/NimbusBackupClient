@@ -31,6 +31,8 @@ func replaceFile(tmp, dst string) error {
 	return nil
 }
 
+func removeAside(aside string) error { return os.Remove(aside) }
+
 // createPartFile makes the temporary file a restored file's content goes to,
 // in dir. A folder whose flags stop anything being written into it (an
 // immutable folder from an earlier restore, a protected one restored over,

@@ -312,6 +312,17 @@ func archiveIncludes(arch string, includes []string) (mine []string, use bool) {
 	return mine, len(mine) > 0
 }
 
+// archiveTarget is the folder in dest that one archive's files go to, out of a
+// snapshot of archives folders with something ticked in ticked of them. flat:
+// ticked items without the folders above them, which need a folder of their own
+// when others are ticked elsewhere: equal names would take each other's place.
+func archiveTarget(dest, arch string, flat bool, archives, ticked int) string {
+	if flat && ticked > 1 || !flat && archives > 1 {
+		return filepath.Join(dest, archiveBase(arch))
+	}
+	return dest
+}
+
 // flatRewriter writes the ticked items (includes) straight into dest: the
 // folders above their common parent are left out, as the app's restore
 // without "keep the folder tree".
@@ -476,6 +487,22 @@ func restoreFilesWith(a Access, s SnapshotInfo, job RestoreJob, progress func(fi
 
 	failed, firstFail := 0, ""
 	var notes []string
+	ticked := 0 // folders something is ticked in
+	for _, arch := range s.Archives {
+		if _, use := archiveIncludes(arch, job.Includes); use {
+			ticked++
+		}
+	}
+	// Before anything is written: a folder of the backup never goes through a
+	// link that is at the destination under another case.
+	for _, arch := range s.Archives {
+		mine, use := archiveIncludes(arch, job.Includes)
+		if t := archiveTarget(dest, arch, job.Flat && len(mine) > 0, len(s.Archives), ticked); use && !job.InPlace && t != dest {
+			if why := pbscommon.LinkInPlaceOf(t); why != "" {
+				return res, fmt.Errorf("nothing was restored: %s", why)
+			}
+		}
+	}
 	for _, arch := range s.Archives {
 		mine, use := archiveIncludes(arch, job.Includes)
 		if !use {
@@ -507,12 +534,12 @@ func restoreFilesWith(a Access, s SnapshotInfo, job RestoreJob, progress func(fi
 				return filepath.Join(root, filepath.FromSlash(p))
 			}
 		case job.Flat && len(mine) > 0:
-			res.Targets = append(res.Targets, dest)
-			base = flatRewriter(dest, mine)
+			target := archiveTarget(dest, arch, true, len(s.Archives), ticked)
+			res.Targets = append(res.Targets, target)
+			base = flatRewriter(target, mine)
 		default:
-			target := dest
-			if len(s.Archives) > 1 {
-				target = filepath.Join(dest, archiveBase(arch))
+			target := archiveTarget(dest, arch, false, len(s.Archives), ticked)
+			if target != dest {
 				if err := os.MkdirAll(dest, 0o755); err != nil {
 					return res, err
 				}

@@ -19,7 +19,11 @@ import (
 
 // imagefs cannot import pbscommon, so it is handed the OS path mapping (the
 // \\?\ form for a name ending in a dot or space, or a device name).
-func init() { imagefs.OSPath = pbscommon.OSPath }
+func init() {
+	imagefs.OSPath = pbscommon.OSPath
+	imagefs.NewNames = func() imagefs.Names { return new(pbscommon.RestoreNames) }
+	imagefs.ReplaceWith = pbscommon.ReplaceWith
+}
 
 // Files from a machine (disk image) backup: a snapshot whose only archives
 // are drive-*.img.fidx is browsed and restored by reading the partition
@@ -514,6 +518,7 @@ func restoreImageSnapshot(opts RestoreOptions, mode RestoreMode, progress func(f
 	// attributes, attributes, times).
 	meta := opts.imageMetaChoices()
 	rs := imagefs.NewRestorer(meta, writeBackupLog)
+	names := imagefs.NewNames()
 	var links, linkPicks []job // links made, and links to make
 	for n, p := range picks {
 		if cancelled() {
@@ -578,34 +583,26 @@ func restoreImageSnapshot(opts RestoreOptions, mode RestoreMode, progress func(f
 			dirs[i].keep = true
 		}
 	}
-	for i, d := range dirs {
-		if err := os.MkdirAll(pbscommon.OSPath(d.dest), 0o755); err != nil {
-			dirs[i].keep = true
-			extracted = append(extracted, pbscommon.PXARExtractedFile{Path: d.dest, IsDir: true, Skipped: true, Ext: &pbscommon.PXARFileExtras{SkipReason: err.Error()}})
+	made := dirs[:0]
+	for _, d := range dirs {
+		why := names.Folder(d.entry.Path, d.dest)
+		if why == "" {
+			if err := os.MkdirAll(pbscommon.OSPath(d.dest), 0o755); err != nil {
+				why = err.Error()
+			}
+		}
+		if why != "" {
+			extracted = append(extracted, pbscommon.PXARExtractedFile{Path: d.dest, IsDir: true, Skipped: true, Ext: &pbscommon.PXARFileExtras{SkipReason: why}})
 			continue
 		}
+		made = append(made, d)
 		applyImageOwnerMode(d.dest, d.entry)
 		rs.Data(opened[d.vol.Display], d.dest, d.entry)
 		extracted = append(extracted, pbscommon.PXARExtractedFile{Path: d.dest, ArchivePath: d.vol.Display + "/" + d.entry.Path,
 			IsDir: true, ModTime: imagefs.UnixSeconds(d.entry.MTime), ModNanos: filetimeNanos(d.entry.MTime), ModTimeSet: d.entry.MTime != 0})
 	}
 
-	// Symbolic links and junctions, now that the folders are made.
-	for _, l := range linkPicks {
-		if cancelled() {
-			return fmt.Errorf("restore cancelled")
-		}
-		if l.entry.ReparseTag != 0 {
-			// Of an NTFS volume, made again as a folder restore makes them.
-			ef := restoreImageNTFSLink(opts, rs, l.dest, l.entry, l.vol.Display)
-			extracted = append(extracted, ef)
-			if !ef.Skipped {
-				links = append(links, l)
-			}
-			continue
-		}
-		extracted = append(extracted, restoreImageSymlink(opts, l.dest, l.entry, l.vol.Display))
-	}
+	dirs = made
 
 	var written int64
 	lastEmit := time.Time{}
@@ -616,7 +613,7 @@ func restoreImageSnapshot(opts RestoreOptions, mode RestoreMode, progress func(f
 		if opts.OnFile != nil {
 			opts.OnFile(j.vol.Display + "/" + j.entry.Path)
 		}
-		ef := writeImageFile(opts, rs, opened[j.vol.Display], j.dest, j.f, j.entry, buf, func(n int64) {
+		ef := writeImageFile(opts, rs, names, opened[j.vol.Display], j.dest, j.f, j.entry, buf, func(n int64) {
 			written += n
 			if time.Since(lastEmit) >= 250*time.Millisecond {
 				lastEmit = time.Now()
@@ -634,6 +631,26 @@ func restoreImageSnapshot(opts RestoreOptions, mode RestoreMode, progress func(f
 		jobs[i].keep = ef.Skipped
 		extracted = append(extracted, ef)
 	}
+	// Symbolic links and junctions, now that the folders and files are
+	// made: no file is written through one. The deepest first: in a damaged or
+	// crafted image one may be below another, and would be made where that leads.
+	sort.SliceStable(linkPicks, func(i, k int) bool { return len(linkPicks[i].dest) > len(linkPicks[k].dest) })
+	for _, l := range linkPicks {
+		if cancelled() {
+			return fmt.Errorf("restore cancelled")
+		}
+		if l.entry.ReparseTag != 0 {
+			// Of an NTFS volume, made again as a folder restore makes them.
+			ef := restoreImageNTFSLink(opts, rs, names, l.dest, l.entry, l.vol.Display)
+			extracted = append(extracted, ef)
+			if !ef.Skipped {
+				links = append(links, l)
+			}
+			continue
+		}
+		extracted = append(extracted, restoreImageSymlink(opts, names, l.dest, l.entry, l.vol.Display))
+	}
+
 	if opts.OnStats != nil {
 		opts.OnStats(&RestoreProgressStats{BytesDone: uint64(written), BytesTotal: uint64(total)})
 	}
@@ -665,14 +682,10 @@ func restoreImageSnapshot(opts RestoreOptions, mode RestoreMode, progress func(f
 			}
 			_, _, _ = rs.Permissions(opened[j.vol.Display], j.dest, j.entry)
 		}
-		for _, j := range jobs {
-			apply(j)
-		}
-		for _, j := range links {
-			apply(j)
-		}
-		for i := len(dirs) - 1; i >= 0; i-- {
-			apply(dirs[i])
+		for _, some := range permissionOrder(func(j job) string { return j.dest }, dirs, jobs, links) {
+			for _, j := range some {
+				apply(j)
+			}
 		}
 		if rs.ACLApplied > 0 || rs.ACLFailed > 0 {
 			writeBackupLog(fmt.Sprintf("NTFS permissions from the disk image: applied %d (owner kept as the restoring account on %d), failed %d", rs.ACLApplied, rs.ACLOwnerKept, rs.ACLFailed))
@@ -716,22 +729,23 @@ func restoreImageSnapshot(opts RestoreOptions, mode RestoreMode, progress func(f
 // because writing a stream changes the modification time. A file that
 // exists is left alone unless Overwrite. Errors are reported in the result
 // (Skipped), as the pxar extractor does, so one bad file does not stop the rest.
-func writeImageFile(opts RestoreOptions, rs *imagefs.Restorer, vol imagefs.Volume, dest string, f imagefs.FileReader, e imagefs.Entry, buf []byte, onWrite func(int64)) pbscommon.PXARExtractedFile {
+func writeImageFile(opts RestoreOptions, rs *imagefs.Restorer, names imagefs.Names, vol imagefs.Volume, dest string, f imagefs.FileReader, e imagefs.Entry, buf []byte, onWrite func(int64)) pbscommon.PXARExtractedFile {
 	res := pbscommon.PXARExtractedFile{Path: dest, Size: e.Size, ModTime: imagefs.UnixSeconds(e.MTime), ModNanos: filetimeNanos(e.MTime)}
 	skip := func(expected bool, why string) pbscommon.PXARExtractedFile {
 		res.Skipped, res.Expected, res.Extras().SkipReason = true, expected, why
 		return res
 	}
 	osd := pbscommon.OSPath(dest) // the \\?\ form for a name ending in a dot or space
-	if _, err := os.Lstat(osd); err == nil && !opts.Overwrite {
-		return skip(true, "already exists")
+	if why, expected := names.Claim(e.Path, dest, opts.imageOverwrite(false)); why != "" {
+		return skip(expected, why)
 	}
-	if err := os.MkdirAll(filepath.Dir(osd), 0o755); err != nil {
+	fail := func(err error) pbscommon.PXARExtractedFile {
+		names.Drop(dest)
 		return skip(false, err.Error())
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(osd), pbscommon.PartTempPattern(filepath.Base(dest)))
 	if err != nil {
-		return skip(false, err.Error())
+		return fail(err)
 	}
 	var h hash.Hash
 	// An NTFS file's compression and sparseness are put back on the new file
@@ -750,12 +764,11 @@ func writeImageFile(opts RestoreOptions, rs *imagefs.Restorer, vol imagefs.Volum
 	}
 	if cerr != nil {
 		_ = os.Remove(tmp.Name()) // the copy error is the one to report
-		return skip(false, cerr.Error())
+		return fail(cerr)
 	}
-	clearReadOnly(dest)
-	if err := os.Rename(tmp.Name(), osd); err != nil {
+	if err := names.Place(tmp.Name(), dest); err != nil {
 		_ = os.Remove(tmp.Name())
-		return skip(false, err.Error())
+		return fail(err)
 	}
 	applyImageOwnerMode(osd, e)
 	// Streams and extended attributes first (writing a stream changes the
@@ -779,26 +792,19 @@ func writeImageFile(opts RestoreOptions, rs *imagefs.Restorer, vol imagefs.Volum
 // restoreImageSymlink recreates a symbolic link from a Linux volume. Where
 // links cannot be made (Windows without the privilege, or a target the
 // reader does not give), it is listed as skipped with the reason.
-func restoreImageSymlink(opts RestoreOptions, dest string, e imagefs.Entry, vol string) pbscommon.PXARExtractedFile {
+func restoreImageSymlink(opts RestoreOptions, names imagefs.Names, dest string, e imagefs.Entry, vol string) pbscommon.PXARExtractedFile {
 	res := pbscommon.PXARExtractedFile{Path: dest, ArchivePath: vol + "/" + e.Path, Mode: os.ModeSymlink | 0o777,
 		ModTime: imagefs.UnixSeconds(e.MTime), ModNanos: filetimeNanos(e.MTime), ModTimeSet: e.MTime != 0}
 	if e.LinkTarget == "" {
 		res.Skipped, res.Extras().SkipReason = true, "symbolic link whose target this file system reader does not give"
 		return res
 	}
-	osd := pbscommon.OSPath(dest) // the \\?\ form for a name ending in a dot or space
-	if _, err := os.Lstat(osd); err == nil {
-		if !opts.Overwrite {
-			res.Skipped, res.Expected, res.Extras().SkipReason = true, true, "already exists"
-			return res
-		}
-		_ = os.Remove(osd)
-	}
-	if err := os.MkdirAll(filepath.Dir(osd), 0o755); err != nil {
-		res.Skipped, res.Extras().SkipReason = true, err.Error()
+	if why, expected := names.Claim(e.Path, dest, opts.imageOverwrite(true)); why != "" {
+		res.Skipped, res.Expected, res.Extras().SkipReason = true, expected, why
 		return res
 	}
-	if err := os.Symlink(e.LinkTarget, osd); err != nil {
+	if err := imagefs.MakeLink(dest, func() error { return os.Symlink(e.LinkTarget, pbscommon.OSPath(dest)) }); err != nil {
+		names.Drop(dest)
 		res.Skipped, res.Extras().SkipReason = true, "symbolic link to "+e.LinkTarget+" not created: "+err.Error()
 		return res
 	}
@@ -809,13 +815,31 @@ func restoreImageSymlink(opts RestoreOptions, dest string, e imagefs.Entry, vol 
 // volume as a folder restore does (imagefs.Restorer.Link). Where links cannot
 // be made (no privilege, a Windows link restored on another system) it is
 // listed as skipped with the reason.
-func restoreImageNTFSLink(opts RestoreOptions, rs *imagefs.Restorer, dest string, e imagefs.Entry, vol string) pbscommon.PXARExtractedFile {
+func restoreImageNTFSLink(opts RestoreOptions, rs *imagefs.Restorer, names imagefs.Names, dest string, e imagefs.Entry, vol string) pbscommon.PXARExtractedFile {
 	res := pbscommon.PXARExtractedFile{Path: dest, ArchivePath: vol + "/" + e.Path, Mode: os.ModeSymlink | 0o777,
 		ModTime: imagefs.UnixSeconds(e.MTime), ModNanos: filetimeNanos(e.MTime), Ext: &pbscommon.PXARFileExtras{LinkTarget: e.LinkTarget}}
-	if reason, expected := rs.Link(dest, e, opts.Overwrite); reason != "" {
+	reason, expected := names.Claim(e.Path, dest, opts.imageOverwrite(true))
+	if reason == "" {
+		if reason, expected = rs.Link(dest, e, opts.imageOverwrite(true)); reason != "" {
+			names.Drop(dest)
+		}
+	}
+	if reason != "" {
 		res.Skipped, res.Expected, res.Extras().SkipReason = true, expected, reason
 	}
 	return res
+}
+
+// imageOverwrite says whether a file, or a link, of the image may replace what
+// is there (the choice of kinds, as a folder restore has it).
+func (o RestoreOptions) imageOverwrite(link bool) bool {
+	if !o.Overwrite || o.Choices == nil {
+		return o.Overwrite
+	}
+	if link {
+		return o.Choices.Overwrite.AllowLinks()
+	}
+	return o.Choices.Overwrite.AllowFiles()
 }
 
 // imageMetaChoices is which details of an NTFS file the restore puts back,
@@ -873,4 +897,13 @@ func exactCasePath(entries []imagefs.Entry, sub string) string {
 		}
 	}
 	return sub
+}
+
+// permissionOrder is the order in which the folders, files and links of a disk
+// image get their permissions. A folder before what is in it: setting it passes
+// its entries on to all that does not refuse them, and a file with an old style
+// list, set already, would gain them.
+func permissionOrder[J any](dest func(J) string, dirs, files, links []J) [][]J {
+	sort.SliceStable(dirs, func(i, k int) bool { return len(dest(dirs[i])) < len(dest(dirs[k])) })
+	return [][]J{dirs, files, links}
 }

@@ -30,36 +30,53 @@ func (pr *PXARReader) extractSpecial(e PXARTreeEntry, fullPath string, overwrite
 	if err := pr.writableDir(filepath.Dir(fullPath)); err != nil {
 		return skip(fmt.Sprintf("mkdir parent: %v", err), false)
 	}
+	// Asked whether or not something is there: a worker may still be writing it.
+	if why := pr.caseClash(fullPath); why != "" {
+		return skip(why, false)
+	}
+	if !pr.claimEFSName(fullPath) {
+		return skip(efsNameClash(fullPath), false)
+	}
+	replace := false
 	if fi, err := os.Lstat(fullPath); err == nil {
-		if !overwrite {
-			return skip("already exists", true)
+		if why, expected := pr.inTheWay(e.Path, fullPath, overwrite); why != "" {
+			return skip(why, expected)
 		}
 		if fi.IsDir() {
 			return skip("a directory already exists at this path", false)
 		}
-		if err := os.Remove(fullPath); err != nil {
-			return skip(fmt.Sprintf("remove existing: %v", err), false)
-		}
+		replace = true
 	}
 	perm := uint32(e.Mode & 0o7777)
-	switch kind {
-	case IFIFO:
-		if err := unix.Mkfifo(fullPath, perm); err != nil {
-			return skip(fmt.Sprintf("mkfifo: %v", err), false)
+	mk := func() error {
+		switch kind {
+		case IFIFO:
+			if err := unix.Mkfifo(fullPath, perm); err != nil {
+				return fmt.Errorf("mkfifo: %w", err)
+			}
+		case IFSOCK:
+			l, err := net.ListenUnix("unix", &net.UnixAddr{Name: fullPath, Net: "unix"})
+			if err != nil {
+				return fmt.Errorf("socket not restored on %s: %w", runtime.GOOS, err)
+			}
+			l.SetUnlinkOnClose(false)
+			_ = l.Close()
+		default:
+			major, minor := DevMajorMinor(e.Rdev)
+			if err := mknodDevice(fullPath, uint32(kind)|perm, unix.Mkdev(uint32(major), uint32(minor))); err != nil {
+				return fmt.Errorf("mknod: %w", err)
+			}
 		}
-	case IFSOCK:
-		l, err := net.ListenUnix("unix", &net.UnixAddr{Name: fullPath, Net: "unix"})
-		if err != nil {
-			return skip(fmt.Sprintf("socket not restored on %s: %v", runtime.GOOS, err), false)
-		}
-		l.SetUnlinkOnClose(false)
-		_ = l.Close()
-	default:
-		major, minor := DevMajorMinor(e.Rdev)
-		if err := mknodDevice(fullPath, uint32(kind)|perm, unix.Mkdev(uint32(major), uint32(minor))); err != nil {
-			return skip(fmt.Sprintf("mknod: %v", err), false)
-		}
+		return nil
 	}
+	if replace {
+		node := mk
+		mk = func() error { return ReplaceWith(fullPath, node) }
+	}
+	if err := mk(); err != nil {
+		return skip(err.Error(), false)
+	}
+	pr.noteCaseName(fullPath)
 	applyModeOwner(fullPath, e.Mode, e.UID, e.GID, pr.restoreOwner && pr.fixedFileMode == 0)
 	if !pr.keepNewTimes && (e.ModTimeSet || e.ModTime != 0) {
 		t := time.Unix(e.ModTime, int64(e.ModNanos))

@@ -2,6 +2,75 @@ package pbscommon
 
 import "strings"
 
+// sddlEntryEnd returns where the entry of an SDDL string that starts at i, an
+// opening bracket, ends (the index after its closing bracket; the end of the
+// string when it has none). The condition of a conditional entry has brackets
+// of its own, and text in quotes that may hold any character.
+func sddlEntryEnd(sddl string, i int) int {
+	depth, quoted := 0, false
+	for ; i < len(sddl); i++ {
+		switch c := sddl[i]; {
+		case c == '"':
+			quoted = !quoted
+		case quoted:
+		case c == '(':
+			depth++
+		case c == ')':
+			if depth--; depth == 0 {
+				return i + 1
+			}
+		}
+	}
+	return i
+}
+
+// saclStart returns where the SACL part ("S:") of an SDDL string starts, -1
+// when it has none. An "S:" inside an entry is not it.
+func saclStart(sddl string) int {
+	for i := 0; i < len(sddl); {
+		switch {
+		case sddl[i] == '(':
+			i = sddlEntryEnd(sddl, i)
+		case strings.HasPrefix(sddl[i:], "S:"):
+			return i
+		default:
+			i++
+		}
+	}
+	return -1
+}
+
+// oldStyleDACL reports whether the access list of an SDDL string says nothing
+// about inheritance: no flags (P, AI) and no entry marked as inherited (ID), as
+// older programs stored them. Such a list is all the access there is: nothing
+// comes from the folder above.
+func oldStyleDACL(sddl string) bool {
+	if i := saclStart(sddl); i >= 0 {
+		sddl = sddl[:i]
+	}
+	i := strings.Index(sddl, "D:")
+	if i < 0 {
+		return false
+	}
+	for i += 2; i < len(sddl); {
+		if sddl[i] != '(' {
+			return false
+		}
+		// type;flags;...: the flags are pairs of letters.
+		f := strings.SplitN(sddl[i+1:], ";", 3)
+		if len(f) < 3 {
+			return false
+		}
+		for j := 0; j+1 < len(f[1]); j += 2 {
+			if f[1][j:j+2] == "ID" {
+				return false
+			}
+		}
+		i = sddlEntryEnd(sddl, i)
+	}
+	return true
+}
+
 // splitSACL splits the SACL part of a Windows SDDL string into the mandatory
 // integrity label entries ("S:(ML;;NW;;;LW)") and the audit and alarm entries
 // (with the SACL's flags), each as an SDDL string of its own. Windows reads and
@@ -12,38 +81,26 @@ import "strings"
 // entries and the audit list is not marked protected from inheritance (a bare
 // "S:AI" says nothing to put back).
 func splitSACL(sddl string) (label, audit string) {
-	i := strings.Index(sddl, "S:")
+	i := saclStart(sddl)
 	if i < 0 {
 		return "", ""
 	}
 	s := sddl[i+2:]
 	// The flags (P, AI, AR, NO_ACCESS_CONTROL) come before the first entry.
-	j := strings.IndexByte(s, '(')
-	flags := s
-	if j >= 0 {
-		flags = s[:j]
-	}
+	flags, _, _ := strings.Cut(s, "(")
 	var lab, aud strings.Builder
-	depth, start := 0, -1
-	for k := len(flags); k < len(s); k++ {
-		switch s[k] {
-		case '(':
-			if depth == 0 {
-				start = k
-			}
-			depth++
-		case ')':
-			depth--
-			if depth == 0 && start >= 0 {
-				ace := s[start : k+1]
-				if strings.HasPrefix(ace, "(ML;") {
-					lab.WriteString(ace)
-				} else {
-					aud.WriteString(ace)
-				}
-				start = -1
-			}
+	for k := len(flags); k < len(s); {
+		if s[k] != '(' {
+			k++
+			continue
 		}
+		end := sddlEntryEnd(s, k)
+		if ace := s[k:end]; strings.HasPrefix(ace, "(ML;") {
+			lab.WriteString(ace)
+		} else {
+			aud.WriteString(ace)
+		}
+		k = end
 	}
 	if lab.Len() > 0 {
 		label = "S:" + lab.String()

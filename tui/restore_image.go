@@ -20,6 +20,12 @@ import (
 
 const imageSuffix = ".img.fidx"
 
+func init() {
+	imagefs.OSPath = pbscommon.OSPath
+	imagefs.NewNames = func() imagefs.Names { return new(pbscommon.RestoreNames) }
+	imagefs.ReplaceWith = pbscommon.ReplaceWith
+}
+
 // isImage says whether the snapshot is a machine backup: disk images and no
 // folder archive.
 func (s SnapshotInfo) isImage() bool { return len(s.Images) > 0 && len(s.Archives) == 0 }
@@ -214,7 +220,7 @@ func extractImage(vols []imagefs.ImageVolume, job RestoreJob, progress func(file
 	// times, owners.
 	m := ch.MetaApply()
 	out, err := imagefs.Extract(picks, imagefs.ExtractOptions{
-		Overwrite: ch.Overwrite.Any(), Times: !ch.NoTimes, Perms: !ch.IgnorePermissions, Owners: !ch.IgnoreOwnership, Verify: job.Verify,
+		Overwrite: ch.Overwrite.Any(), KeepFiles: !ch.Overwrite.AllowFiles(), KeepLinks: !ch.Overwrite.AllowLinks(), Times: !ch.NoTimes, Perms: !ch.IgnorePermissions, Owners: !ch.IgnoreOwnership, Verify: job.Verify,
 		Meta: imagefs.MetaChoices{ACLs: m.ACLs, Owners: !ch.IgnoreOwnership, Streams: m.Streams, EAs: m.Xattrs, Attrs: m.Attrs, Times: !ch.NoTimes},
 	}, nil, progress, nil)
 	res.Files, res.Folders, res.Kept, res.Verified = out.Files, out.Folders, out.Kept, out.Verified

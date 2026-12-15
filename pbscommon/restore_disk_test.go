@@ -560,21 +560,3 @@ func TestExtractListOnDiskSameRestore(t *testing.T) {
 		t.Errorf("only %d entries restored", len(memTree))
 	}
 }
-
-// The spelling on disk of a path given in another case.
-func TestOnDiskSpelling(t *testing.T) {
-	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "Dir", "Sub"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "Dir", "Sub", "File.TXT"), nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	got, ok := onDiskSpelling(filepath.Join(root, "dir", "SUB", "file.txt"))
-	if want := filepath.Join(root, "Dir", "Sub", "File.TXT"); !ok || got != want {
-		t.Errorf("got %q %v, want %q", got, ok, want)
-	}
-	if _, ok := onDiskSpelling(filepath.Join(root, "Dir", "none")); ok {
-		t.Error("a missing name was found")
-	}
-}

@@ -59,6 +59,7 @@ func TestImageRestoreExtendedAttributes(t *testing.T) {
 	buf := make([]byte, 1<<20)
 	opts := RestoreOptions{}
 	rs := imagefs.NewRestorer(imagefs.AllMeta(), nil)
+	names := imagefs.NewNames()
 	files, dirs, withStreams := 0, 0, 0
 	for _, e := range entries {
 		if !e.HasEAs && len(e.Streams) == 0 {
@@ -80,7 +81,7 @@ func TestImageRestoreExtendedAttributes(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			res := writeImageFile(opts, rs, vol, dest, fr, e, buf, nil)
+			res := writeImageFile(opts, rs, names, vol, dest, fr, e, buf, nil)
 			if res.Skipped {
 				t.Fatalf("%s: skipped: %s", e.Path, res.SkipReason())
 			}

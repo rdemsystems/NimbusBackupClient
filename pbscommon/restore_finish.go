@@ -38,6 +38,11 @@ func (k OverwriteKinds) Any() bool { return k.Files || k.Symlinks || k.Hardlinks
 // (salvanza-cli: -overwrite-files with -overwrite-symlinks is everything).
 func (k OverwriteKinds) Everything() bool { return k.Files && k.Symlinks }
 
+// AllowFiles and AllowLinks say whether a file (or hard link) and a symbolic
+// link of the backup may replace what is there.
+func (k OverwriteKinds) AllowFiles() bool { return k.Files || k.Hardlinks }
+func (k OverwriteKinds) AllowLinks() bool { return k.Symlinks }
+
 // RestoreChoices are the options of a file restore. The zero value restores
 // everything the backup recorded and keeps what is already there.
 type RestoreChoices struct {
@@ -127,17 +132,23 @@ func (c RestoreChoices) OverwriteRewriter(reader *PXARReader, includes []string,
 	}); err != nil {
 		return nil, err
 	}
-	allowLinks, allowFiles := k.Symlinks, k.Files || k.Hardlinks
+	allowLinks, allowFiles := k.AllowLinks(), k.AllowFiles()
+	reader.keepFiles = !allowFiles
 	return func(p string) string {
 		dst := base(p)
 		if dst == "" {
 			return ""
 		}
 		fi, err := os.Lstat(OSPath(dst))
-		if err != nil || fi.IsDir() {
-			return dst
+		if err != nil || fi.IsDir() || reader.takenByAnother(dst) || reader.underCreatedLink(dst) || reader.placeRefused(p, dst, false) != "" {
+			return dst // the extraction writes or reports it
 		}
 		if links[p] && !allowLinks || !links[p] && !allowFiles {
+			reader.keptThere = true
+			reader.noteCaseKept(dst)
+			if links[p] && !deferWindowsLinks && fi.Mode()&os.ModeSymlink != 0 {
+				reader.noteLink(dst, false)
+			}
 			return ""
 		}
 		return dst

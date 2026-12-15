@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -93,6 +94,163 @@ func TestSecurityAsRecordedSkipsTheSet(t *testing.T) {
 	}
 	if securityAsRecorded(f, "") || securityAsRecorded(f, "D:(A;;FA;;;WD)") {
 		t.Error("an incomplete record taken as recorded")
+	}
+}
+
+// needPermissions skips a test where files have none (FAT32, exFAT).
+func needPermissions(t *testing.T) {
+	t.Helper()
+	p, err := windows.UTF16PtrFromString(filepath.VolumeName(t.TempDir()) + `\`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var flags uint32
+	if err := windows.GetVolumeInformation(p, nil, 0, nil, nil, &flags, nil, 0); err == nil && flags&windows.FILE_PERSISTENT_ACLS == 0 {
+		t.Skip("files have no permissions on this volume")
+	}
+}
+
+// A folder whose entries do not say whether they were inherited, as older
+// programs made them, and what is made inside it: as a backup records them,
+// with the Security privilege or without it, they are as recorded too. Some
+// builds of Windows describe them differently when asked for the label.
+func TestSecurityAsRecordedOldStyleEntries(t *testing.T) {
+	needPermissions(t)
+	dir := filepath.Join(t.TempDir(), "old")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sd, err := windows.SecurityDescriptorFromString("D:(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;WD)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := windows.UTF16PtrFromString(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// SetFileSecurity stores the list as it is; SetNamedSecurityInfo would mark it.
+	set := windows.NewLazySystemDLL("advapi32.dll").NewProc("SetFileSecurityW")
+	if r, _, err := set.Call(uintptr(unsafe.Pointer(p)), uintptr(windows.DACL_SECURITY_INFORMATION), uintptr(unsafe.Pointer(sd))); r == 0 {
+		t.Fatal(err)
+	}
+	sub, f := filepath.Join(dir, "sub"), filepath.Join(dir, "a.txt")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f, []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// As a backup reads them (NTFSMetaCollector): through a handle, with the label,
+	// and with the audit list when the privilege is held.
+	record := func(p string, sacl bool) string {
+		t.Helper()
+		h, err := openMetaHandle(p, sacl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer windows.CloseHandle(h)
+		si := windows.SECURITY_INFORMATION(windows.OWNER_SECURITY_INFORMATION | windows.GROUP_SECURITY_INFORMATION | windows.DACL_SECURITY_INFORMATION | labelSecurityInformation)
+		if sacl {
+			si |= windows.SACL_SECURITY_INFORMATION
+		}
+		sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, si)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sd.String()
+	}
+	for _, sacl := range []bool{false, true} {
+		if sacl && !EnableSecurityPrivilege() {
+			t.Log("no Security privilege: the record with the audit list not tried")
+			continue
+		}
+		for _, p := range []string{dir, sub, f} {
+			sddl := record(p, sacl)
+			if strings.Contains(sddl, "AI(") {
+				t.Fatalf("%s is not an old style list: %s", p, sddl)
+			}
+			before := securitySets.Load()
+			if err := ApplySidecarSecurity(p, FileMetaEntry{SDDLIdx: 0}, []string{sddl}, FileMetaApplyOptions{ACLs: true}); err != nil {
+				t.Fatal(err)
+			}
+			if n := securitySets.Load() - before; n != 0 {
+				t.Fatalf("audit list %v: %s set %d times, though it was as recorded: %s", sacl, p, n, sddl)
+			}
+			if other := strings.Replace(sddl, "FA;;;WD", "FR;;;WD", 1); other == sddl || securityAsRecorded(p, other) {
+				t.Errorf("another access list taken as recorded: %s", other)
+			}
+		}
+	}
+}
+
+// An old style list is put back as it was stored, on a file, a folder and a
+// link, in a folder that passes on more access than it gave: nothing is added to
+// it. A list of entries that were inherited is still inherited from there.
+func TestOldStyleListGainsNothing(t *testing.T) {
+	needPermissions(t)
+	dir := t.TempDir()
+	open, err := windows.SecurityDescriptorFromString("D:(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;WD)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dacl, _, err := open.DACL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil); err != nil {
+		t.Fatal(err)
+	}
+	f, sub, link := filepath.Join(dir, "a.txt"), filepath.Join(dir, "sub"), filepath.Join(dir, "link")
+	inside := filepath.Join(sub, "b.txt")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{f, inside} {
+		if err := os.WriteFile(p, []byte("a"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	paths := []string{f, sub}
+	if err := os.Symlink(inside, link); err != nil {
+		t.Logf("no link tried: %v", err)
+	} else {
+		paths = append(paths, link)
+	}
+	// The list as it is stored, of the link itself.
+	get := windows.NewLazySystemDLL("advapi32.dll").NewProc("GetKernelObjectSecurity")
+	stored := func(p string) string {
+		t.Helper()
+		h, err := OpenLinkHandle(p, windows.READ_CONTROL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer windows.CloseHandle(h)
+		buf := make([]uint64, 1024) // aligned for the descriptor
+		var need uint32
+		if r, _, err := get.Call(uintptr(h), uintptr(windows.DACL_SECURITY_INFORMATION), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)*8), uintptr(unsafe.Pointer(&need))); r == 0 {
+			t.Fatal(err)
+		}
+		return (*windows.SECURITY_DESCRIPTOR)(unsafe.Pointer(&buf[0])).String()
+	}
+	const list = "D:(A;;FA;;;SY)(A;;FA;;;BA)"
+	before := stored(inside)
+	for _, p := range paths {
+		e := FileMetaEntry{SDDLIdx: 0}
+		if err := ApplySidecarSecurity(p, e, []string{"O:BAG:BA" + list}, FileMetaApplyOptions{ACLs: true}); err != nil && !errors.Is(err, ErrFileMetaOwnerKept) {
+			t.Fatal(err)
+		}
+		if got := stored(p); got != list {
+			t.Errorf("%s: %s, recorded %s", p, got, list)
+		}
+	}
+	if got := stored(inside); got != before {
+		t.Errorf("the file inside the folder, and behind the link, changed from %s to %s", before, got)
+	}
+	if err := ApplySidecarSecurity(f, FileMetaEntry{SDDLIdx: 0}, []string{"O:BAG:BAD:AI(A;ID;FA;;;SY)(A;ID;FA;;;BA)"}, FileMetaApplyOptions{ACLs: true}); err != nil && !errors.Is(err, ErrFileMetaOwnerKept) {
+		t.Fatal(err)
+	}
+	if got := stored(f); !strings.HasPrefix(got, "D:AI") || !strings.Contains(got, "(A;ID;FA;;;WD)") {
+		t.Errorf("inherited entries do not come from the folder it is in: %s", got)
 	}
 }
 

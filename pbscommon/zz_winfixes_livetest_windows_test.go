@@ -442,7 +442,16 @@ func TestWinFixesCaseCollision(t *testing.T) {
 					kept++
 				case f.Skipped && !f.Expected:
 					failed++
-					for _, w := range []string{"a.txt", "A.txt", "differ only in case", "fsutil file setCaseSensitiveInfo"} {
+					want := []string{"a.txt", "A.txt", "differ only in case", "fsutil file setCaseSensitiveInfo"}
+					if strings.Contains(f.SkipReason(), "differs only in case") {
+						// The first of the pair was still being written by a
+						// worker, so its name is not known yet.
+						want = []string{filepath.Base(f.Path), "fsutil file setCaseSensitiveInfo"}
+						if !parallel {
+							t.Errorf("the other name is missing: %s", f.SkipReason())
+						}
+					}
+					for _, w := range want {
 						if !strings.Contains(f.SkipReason(), w) {
 							t.Errorf("reason lacks %q: %s", w, f.SkipReason())
 						}

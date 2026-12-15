@@ -326,31 +326,32 @@ func (pr *PXARReader) createWindowsLink(e PXARTreeEntry, fullPath string, overwr
 		return skip(why, true)
 	}
 	osp := OSPath(fullPath)
+	if why := pr.shortNameInWay(e.Path, fullPath); why != "" {
+		return skip(why, false)
+	}
 	if err := pr.writableDir(OSPath(parentOf(fullPath))); err != nil {
 		return skip(fmt.Sprintf("mkdir parent: %v", err), false)
 	}
+	mk, replaced := func() error { return makeWindowsLink(osp, lm) }, false
 	if fi, err := os.Lstat(osp); err == nil {
-		if !overwrite {
-			return skip("already exists", true)
+		// Never in the place of a file or link this restore just made.
+		if why, expected := pr.inTheWay(e.Path, fullPath, overwrite); why != "" {
+			return skip(why, expected)
 		}
 		if fi.IsDir() && !isLinkEntry(fullPath, fi) {
 			return skip("a folder already exists at the link path", false)
 		}
-		clearReadOnlyAttr(osp)
-		if err := os.Remove(osp); err != nil {
-			return skip(fmt.Sprintf("remove existing: %v", err), false)
-		}
+		link := mk
+		mk, replaced = func() error { return ReplaceWith(osp, link) }, true
 	}
-	if err := makeWindowsLink(osp, lm); err != nil {
+	if err := mk(); err != nil {
 		if errors.Is(err, windows.ERROR_PRIVILEGE_NOT_HELD) {
 			return skip("symbolic link not made: Windows allows it only to administrators, or with Developer Mode on", true)
 		}
 		return skip(fmt.Sprintf("link: %v", err), false)
 	}
-	if pr.createdLinks == nil {
-		pr.createdLinks = make(map[string]struct{})
-	}
-	pr.createdLinks[fullPath] = struct{}{}
+	pr.noteLink(fullPath, replaced)
+	pr.noteCaseName(fullPath)
 	if !pr.keepNewTimes && (e.ModTimeSet || e.ModTime != 0) {
 		setWindowsLinkTime(osp, e.ModTime, e.ModNanos)
 	}

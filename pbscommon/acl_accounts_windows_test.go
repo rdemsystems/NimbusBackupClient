@@ -9,7 +9,12 @@ import (
 // On a real Windows: the account running the test is known, a made-up
 // local account is not, and built-in groups never count.
 func TestCheckACLAccountsWindows(t *testing.T) {
-	tok := windows.GetCurrentProcessToken()
+	// Not GetCurrentProcessToken: Windows 7 does not know its pseudo-handle.
+	tok, err := windows.OpenCurrentProcessToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tok.Close()
 	u, err := tok.GetTokenUser()
 	if err != nil {
 		t.Fatal(err)

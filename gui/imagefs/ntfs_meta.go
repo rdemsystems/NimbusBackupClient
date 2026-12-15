@@ -9,6 +9,7 @@ package imagefs
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -355,7 +356,7 @@ func (r *Restorer) Permissions(vol Volume, dest string, e Entry) (applied, owner
 	if !ok || len(sd) < 20 {
 		return false, false, nil
 	}
-	applied, ownerKept, err = osSetSecurity(dest, sd, r.C, e.Symlink)
+	applied, ownerKept, err = setSecurity(dest, sd, r.C, e.Symlink)
 	switch {
 	case err != nil:
 		r.logf(&r.ACLFailed, "Permissions not restored on %s: %v", dest, err)
@@ -367,6 +368,9 @@ func (r *Restorer) Permissions(vol Volume, dest string, e Entry) (applied, owner
 	}
 	return applied, ownerKept, err
 }
+
+// setSecurity is osSetSecurity, but for a test that looks at the order.
+var setSecurity = osSetSecurity
 
 // Link makes the symbolic link or junction of entry e at dest (which may
 // not exist unless overwrite). On Windows it is made as a folder restore
@@ -386,9 +390,14 @@ func (r *Restorer) Link(dest string, e Entry, overwrite bool) (reason string, ex
 	if err := os.MkdirAll(OSPath(parentDir(dest)), 0o755); err != nil {
 		return err.Error(), false
 	}
-	reason, expected = osMakeLink(dest, e, lk, overwrite)
-	if reason != "" {
-		return reason, expected
+	if err := MakeLink(dest, func() error {
+		if reason, expected = osMakeLink(dest, e, lk); reason != "" {
+			return errors.New(reason)
+		}
+		return nil
+	}); err != nil {
+		// A reason of its own (what was there could not be put back) is a failure.
+		return err.Error(), expected && err.Error() == reason
 	}
 	// The link's own times, never its target's. Its attributes follow with
 	// everyone's (Attributes), after the permissions.

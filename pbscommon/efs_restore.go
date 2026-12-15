@@ -1,10 +1,13 @@
 package pbscommon
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
+	"strings"
 )
 
 // Restoring what the metadata record says about how a file was stored:
@@ -44,11 +47,20 @@ func FileMetaInfoFor(meta *BackupFileMeta) func(string) *FileMetaEntry {
 // Extract*.
 func (pr *PXARReader) SetDirInit(fn func(archivePath, osPath string) string) { pr.dirInit = fn }
 
-func (pr *PXARReader) initDir(archivePath, osp string) string {
+// initDir runs SetDirInit's function for the folder just made at fullPath,
+// unless it is, under a name in another case, one this restore has already made
+// (Dir and dir in a destination that does not keep them apart). Changing the
+// case-sensitive flag of that one would change which names are the same among
+// the files already in it.
+func (pr *PXARReader) initDir(archivePath, fullPath string) string {
 	if pr.dirInit == nil {
 		return ""
 	}
-	return pr.dirInit(archivePath, osp)
+	if _, clash := pr.clashes(fullPath); clash {
+		return "another folder of this restore, whose name differs only in case, is the same folder here: it keeps the case-sensitive setting of that one"
+	}
+	pr.noteCaseName(fullPath)
+	return pr.dirInit(archivePath, OSPath(fullPath))
 }
 
 func (pr *PXARReader) recordedFile(archivePath string) *FileMetaEntry {
@@ -110,11 +122,14 @@ type placed struct {
 // never written under the file's own name, as if it were the plain content.
 func (pr *PXARReader) placeFile(rawEFS bool, tmpPath, osp, fullPath string) (placed, error) {
 	if !rawEFS {
-		return placed{path: fullPath, osp: osp}, replaceFile(tmpPath, osp)
+		if strings.EqualFold(filepath.Ext(fullPath), ".efs") {
+			return placed{path: fullPath, osp: osp}, pr.placeNamedEFS(tmpPath, osp, fullPath, false)
+		}
+		return placed{path: fullPath, osp: osp}, pr.putInPlace(tmpPath, osp, fullPath, true)
 	}
 	saveRaw := func(why string) (placed, error) {
 		dst := osp + ".efs"
-		if err := replaceFile(tmpPath, dst); err != nil {
+		if err := pr.placeNamedEFS(tmpPath, dst, fullPath+".efs", true); err != nil {
 			return placed{}, err
 		}
 		return placed{path: fullPath + ".efs", osp: dst, efs: EFSSaved, note: why}, nil
@@ -128,11 +143,78 @@ func (pr *PXARReader) placeFile(rawEFS bool, tmpPath, osp, fullPath string) (pla
 		return saveRaw(err.Error())
 	}
 	_ = os.Remove(tmpPath)
-	if err := replaceFile(staged, osp); err != nil {
+	if err := pr.putInPlace(staged, osp, fullPath, true); err != nil {
 		_ = os.Remove(staged)
 		return placed{}, err
 	}
 	return placed{path: fullPath, osp: osp, efs: EFSRestored, note: efsCertWarning(osp)}, nil
+}
+
+// placeNamedEFS is putInPlace for a file called <name>.efs: one of the archive,
+// or (raw) the export of <name>, a place the walk knows nothing of. The two
+// never replace each other, and an export replaces what was there before only
+// when the restore may overwrite.
+func (pr *PXARReader) placeNamedEFS(tmp, osp, fullPath string, raw bool) error {
+	pr.efsMu.Lock()
+	defer pr.efsMu.Unlock()
+	k := efsNameKey(fullPath)
+	if was, ok := pr.efsNames[k]; ok && was != raw {
+		return errors.New(efsNameClash(fullPath))
+	}
+	if raw && (!pr.replaceThere || pr.keepFiles) && !pr.wroteBefore(fullPath) {
+		if _, err := os.Lstat(osp); err == nil {
+			return fmt.Errorf("%s already exists", fullPath)
+		}
+	}
+	if err := pr.putInPlace(tmp, osp, fullPath, !raw); err != nil {
+		return err
+	}
+	pr.noteEFSName(k, raw)
+	return nil
+}
+
+func (pr *restoreNames) noteEFSName(k string, raw bool) {
+	if pr.efsNames == nil {
+		pr.efsNames = map[string]bool{}
+	}
+	pr.efsNames[k] = raw
+}
+
+// claimEFSName takes fullPath for a link or special file, so that no raw export
+// is put there later; false when one has it.
+func (pr *restoreNames) claimEFSName(fullPath string) bool {
+	if !strings.EqualFold(filepath.Ext(fullPath), ".efs") {
+		return true
+	}
+	pr.efsMu.Lock()
+	defer pr.efsMu.Unlock()
+	k := efsNameKey(fullPath)
+	if pr.efsNames[k] {
+		return false
+	}
+	pr.noteEFSName(k, false)
+	return true
+}
+
+// efsNameTaken reports whether fullPath is now the raw export of another file.
+func (pr *restoreNames) efsNameTaken(fullPath string) bool {
+	if !strings.EqualFold(filepath.Ext(fullPath), ".efs") {
+		return false
+	}
+	pr.efsMu.Lock()
+	defer pr.efsMu.Unlock()
+	return pr.efsNames[efsNameKey(fullPath)]
+}
+
+func efsNameKey(fullPath string) string {
+	if caseFolds {
+		return foldName(fullPath)
+	}
+	return fullPath
+}
+
+func efsNameClash(fullPath string) string {
+	return fmt.Sprintf("%s is also the name this restore gives the encrypted (EFS) file %s, which cannot be recreated here: restore one of them to another folder", filepath.Base(fullPath), strings.TrimSuffix(filepath.Base(fullPath), filepath.Ext(fullPath)))
 }
 
 // EFSBackupWarning is the line a backup that archived n encrypted (EFS) files
