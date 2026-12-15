@@ -891,8 +891,10 @@ func calculateNextRunAt(job ScheduledJob, now time.Time) string {
 // RecalculateNextRuns repairs jobs whose nextRun is MISSING or unparseable by
 // giving them a valid future run time. It deliberately leaves an overdue but
 // valid nextRun in the past: the scheduler now catches missed runs up on its
-// next tick (see checkAndRunScheduledJobs). Pushing overdue runs forward here —
-// as this used to — silently dropped the run a rebooted/off machine had missed.
+// next tick (see checkAndRunScheduledJobs), or skips them when their
+// schedule says so (missed_run.go), and says so in Reports. Pushing
+// overdue runs forward here, as this used to, silently dropped the run a
+// rebooted/off machine had missed.
 func (a *App) RecalculateNextRuns() {
 	writeDebugLog("RecalculateNextRuns called - repairing missing/invalid nextRun values")
 
@@ -1167,7 +1169,8 @@ func (a *App) checkAndRunScheduledJobs(resumed bool) {
 		// 2-minute window meant a missed tick (machine asleep/hibernating, heavy
 		// load, the process not running at NextRun) left now permanently past the
 		// window, so the job never ran again until the next process restart —
-		// silent loss of scheduled protection. A late run is caught up instead.
+		// silent loss of scheduled protection. A late run is caught up instead,
+		// unless its schedule skips missed runs (missed_run.go).
 		// Repeated firing is prevented by the runningJobs guard and by
 		// executeScheduledJob advancing NextRun on completion.
 		shouldRun := now.After(nextRun)
@@ -1178,6 +1181,11 @@ func (a *App) checkAndRunScheduledJobs(resumed bool) {
 		}
 
 		if shouldRun {
+			// A run missed while the computer was off or asleep may be
+			// skipped, as its schedule says (missed_run.go).
+			if !a.dueRunGoesAhead(job, nextRun, now) {
+				continue
+			}
 			// A run held back for the battery is due on every tick until the
 			// computer is plugged in: said once a quarter of an hour, not
 			// every minute.

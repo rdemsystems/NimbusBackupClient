@@ -63,6 +63,7 @@ export function serverSummary(t, language, st) {
 function timesExtra(t, s) {
   const parts = []
   if (s.wake) parts.push(t('trigSumWakes'))
+  if (s.ifMissed === 'skip') parts.push(t('trigSumSkipsMissed'))
   if (s.ifUnreachable === 'wait') parts.push(t('trigSumWaits', { n: s.waitHours > 0 ? s.waitHours : 12, unit: t('schedUnit_hours') }))
   if ((s.networks || []).length) parts.push(t('trigSumNetworks', { names: s.networks.join(', ') }))
   if (s.notMetered) parts.push(t('trigSumNotMetered'))
@@ -115,9 +116,11 @@ const readWakeAlertLeft = () => {
 // stored: every set can be run with Run Now). Then:
 //   - At set times: each of the set's schedules. Editing one shows only the
 //     fields its unit needs, its next 3 runs, whether its runs wake the
-//     computer (schedule.wake, each line its own, #140), what a run does when
-//     the server cannot be reached at its time (fail, or wait up to N
-//     hours), and the networks it may run on;
+//     computer (schedule.wake, each line its own, #140), whether a run missed
+//     while the computer was off or asleep runs late or is skipped
+//     (schedule.ifMissed, #181), what a run does when the server cannot be
+//     reached at its time (fail, or wait up to N hours), and the networks
+//     it may run on;
 //   - When the server can be reached (serverTrigger, null for none): at most
 //     every N hours, on which networks and connections, and a "Right now"
 //     panel from getTriggerStatus(trigger) (App.GetServerTriggerStatus);
@@ -344,7 +347,7 @@ export default function ScheduleEditor({ schedules, setSchedules, computerEvents
               const keepDays = unit === 'weeks' ? ((s.weekdays || []).length ? s.weekdays : fresh.weekdays) : (s.weekdays || [])
               setSchedules(schedules.map(x => x.id === s.id
                 ? { ...fresh, enabled: s.enabled, start: s.start, at: fresh.at && s.at ? s.at : fresh.at, weekdays: keepDays,
-                    ifUnreachable: s.ifUnreachable, waitHours: s.waitHours, networks: s.networks, notMetered: s.notMetered, onlyNets: s.onlyNets }
+                    ifMissed: s.ifMissed, ifUnreachable: s.ifUnreachable, waitHours: s.waitHours, networks: s.networks, notMetered: s.notMetered, onlyNets: s.onlyNets }
                 : x))
             }}>
             {UNITS.map(u => <option key={u} value={u}>{t(`schedUnit_${u}`)}</option>)}
@@ -500,6 +503,28 @@ export default function ScheduleEditor({ schedules, setSchedules, computerEvents
               <div>{t('wakeModernStandby')}</div>
             </div>
           )}
+        </div>
+
+        {/* What a run does when the computer was off or asleep at its time
+            (gui/missed_run.go, #181). It applies to a line that wakes the
+            computer too: the computer may have been off. */}
+        <div className="trig-box" id="sched-missed">
+          <div className="trig-box-title" id="sched-missed-label">{t('schedMissedTitle')}</div>
+          <div role="radiogroup" aria-labelledby="sched-missed-label">
+            <div className="sched-row">
+              <label className="sched-radio">
+                <input type="radio" name="sched-missed" id="sched-missed-run" checked={s.ifMissed !== 'skip'}
+                  onChange={() => update(s.id, { ifMissed: '' })} /> {t('schedMissedRun')}
+              </label>
+            </div>
+            <div className="sched-row">
+              <label className="sched-radio">
+                <input type="radio" name="sched-missed" id="sched-missed-skip" checked={s.ifMissed === 'skip'}
+                  onChange={() => update(s.id, { ifMissed: 'skip' })} /> {t('schedMissedSkip')}
+              </label>
+            </div>
+          </div>
+          <div className="sched-hint">{t('schedMissedHint')}</div>
         </div>
 
         {/* What a run does when the server cannot be reached at its time,

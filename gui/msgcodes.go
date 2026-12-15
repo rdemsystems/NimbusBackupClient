@@ -100,6 +100,11 @@ const (
 	MsgLogNetworkSkipped     MessageKey = "msgNetworkSkipped"     // (none)
 	MsgLogServerTriggerStart MessageKey = "msgServerTriggerStart" // {hours}
 
+	// A missed run its schedule skips (gui/missed_run.go). Reports entry, and
+	// its Message Log line (after the set's name):
+	MsgMissedSkipped    MessageKey = "logMissedSkipped" // {due}
+	MsgLogMissedSkipped MessageKey = "msgMissedSkipped" // {due}
+
 	// What the computer does after a Backup Set's run (gui/after_backup.go).
 	// Message Log lines (after the set's name):
 	MsgLogAfterBackupSleep     MessageKey = "msgAfterBackupSleep"     // (none)

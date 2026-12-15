@@ -64,7 +64,20 @@ type Schedule struct {
 	// follows the set's old WakeToRun, and normalizeJobSchedules gives it its
 	// own (computer_events.go, migrateScheduleWake).
 	Wake *bool `json:"wake,omitempty"`
+
+	// IfMissed is what a run of this schedule does when the computer was off
+	// or asleep at its time (missed_run.go, #181). "" runs it as soon as the
+	// computer is back, as before; "skip" skips it and waits for the next
+	// time. Empty for a schedule saved before it existed, and an older app
+	// reading the file ignores it: the missed run goes ahead.
+	IfMissed string `json:"ifMissed,omitempty"`
 }
+
+// IfMissed values.
+const (
+	ifMissedRun  = ""
+	ifMissedSkip = "skip"
+)
 
 // IfUnreachable values.
 const (
@@ -234,6 +247,9 @@ func validateSchedules(job ScheduledJob) error {
 		}
 		if s.IfUnreachable != ifUnreachableFail && s.IfUnreachable != ifUnreachableWait {
 			return fmt.Errorf("schedule %d: unknown choice %q for a server that cannot be reached", n, s.IfUnreachable)
+		}
+		if s.IfMissed != ifMissedRun && s.IfMissed != ifMissedSkip {
+			return fmt.Errorf("schedule %d: unknown choice %q for a missed run", n, s.IfMissed)
 		}
 		if s.WaitHours < 0 || s.WaitHours > maxWaitHours {
 			return fmt.Errorf("schedule %d: the wait for the server must be 1 to %d hours", n, maxWaitHours)
