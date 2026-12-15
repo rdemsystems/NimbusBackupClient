@@ -38,6 +38,8 @@ type RotatingLogger struct {
 	file        *os.File
 	currentSize int64
 	mu          sync.Mutex
+	// lastPart is the time in the name of the last part rotated out.
+	lastPart time.Time
 }
 
 // NewRotatingLogger creates a new rotating logger
@@ -105,13 +107,41 @@ func (l *RotatingLogger) Write(message string) error {
 // share-violation backoff after Close to cope with antivirus holding
 // transient handles.
 func (l *RotatingLogger) rotate() error {
-	timestamp := time.Now().Format("20060102-150405")
-	rotatedPath := fmt.Sprintf("%s.%s", l.path, timestamp)
+	rotatedPath := l.partName(time.Now())
 
 	if runtime.GOOS == "windows" {
 		return l.rotateWindows(rotatedPath)
 	}
 	return l.rotatePosix(rotatedPath)
+}
+
+// partName is the name a part rotated out at now gets: the log's name and the
+// time to the second. A long list written at the end of a run can fill 10 MB
+// in less than a second, and two parts of the same second had the same name:
+// the second rename replaced the first part, or its .gz replaced the first
+// one's, and some 20,000 lines of a run's log were lost. A part now takes the
+// next second that is free and after the last part's, so the names stay in
+// the order the parts were written and keep the form the log viewer reads.
+func (l *RotatingLogger) partName(now time.Time) string {
+	t := now.Truncate(time.Second)
+	if !t.After(l.lastPart) && !l.lastPart.IsZero() {
+		t = l.lastPart.Add(time.Second)
+	}
+	var p string
+	for try := 0; try < 3600; try++ {
+		p = fmt.Sprintf("%s.%s", l.path, t.Format("20060102-150405"))
+		if !pathExists(p) && !pathExists(p+".gz") {
+			break
+		}
+		t = t.Add(time.Second)
+	}
+	l.lastPart = t
+	return p
+}
+
+func pathExists(p string) bool {
+	_, err := os.Lstat(p)
+	return err == nil
 }
 
 // rotatePosix uses rename (safe on Linux/Mac where open files can be renamed)
@@ -367,27 +397,33 @@ func cleanupOldLogs(basePath string, maxFiles int) error {
 		return fmt.Errorf("failed to read log directory: %w", err)
 	}
 
-	var rotatedLogs []os.DirEntry
+	// A part being compressed is there twice, plain and .gz: it counts once,
+	// so that it does not push an older part out early.
+	files := map[string][]string{}
 	for _, entry := range entries {
 		name := entry.Name()
 		if strings.HasPrefix(name, baseName+".") && name != baseName {
-			rotatedLogs = append(rotatedLogs, entry)
+			part := strings.TrimSuffix(name, ".gz")
+			files[part] = append(files[part], name)
 		}
 	}
 
-	if len(rotatedLogs) <= maxFiles {
+	if len(files) <= maxFiles {
 		return nil
 	}
 
-	sort.Slice(rotatedLogs, func(i, j int) bool {
-		return rotatedLogs[i].Name() < rotatedLogs[j].Name()
-	})
+	parts := make([]string, 0, len(files))
+	for part := range files {
+		parts = append(parts, part)
+	}
+	sort.Strings(parts)
 
-	filesToRemove := len(rotatedLogs) - maxFiles
-	for i := 0; i < filesToRemove; i++ {
-		filePath := filepath.Join(dir, rotatedLogs[i].Name())
-		if err := os.Remove(filePath); err != nil {
-			fmt.Fprintf(os.Stderr, "Failed to remove old log %s: %v\n", filePath, err)
+	for _, part := range parts[:len(parts)-maxFiles] {
+		for _, name := range files[part] {
+			filePath := filepath.Join(dir, name)
+			if err := os.Remove(filePath); err != nil {
+				fmt.Fprintf(os.Stderr, "Failed to remove old log %s: %v\n", filePath, err)
+			}
 		}
 	}
 
