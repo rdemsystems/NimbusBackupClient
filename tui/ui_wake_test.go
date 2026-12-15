@@ -35,10 +35,11 @@ func TestEditorOffersToEnableWakeTimers(t *testing.T) {
 	}
 	h.typ(' ')
 	h.waitFor("This computer's power")
-	// on to the button (the texts are passed over): if unreachable, wait,
-	// starts, wakes, signs in, idle, events at most every, server, at most
-	// every, not metered, battery, start, cancel, below, then the first button
-	for i := 0; i < 15; i++ {
+	// on to the button (the texts are passed over): if missed, if
+	// unreachable, wait, starts, wakes, signs in, idle, events at most every,
+	// server, at most every, not metered, battery, start, cancel, below, then
+	// the first button
+	for i := 0; i < 16; i++ {
 		h.key(tcell.KeyTab, 0)
 	}
 	h.key(tcell.KeyEnter, 0)

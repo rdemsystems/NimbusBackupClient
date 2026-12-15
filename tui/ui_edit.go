@@ -40,6 +40,9 @@ type editor struct {
 	unit                *tview.DropDown
 	every, at, weekdayF *tview.InputField
 	wake                *tview.Checkbox // the first schedule's wake: wake the computer from sleep for its runs (#140)
+	// the first schedule's "If the computer is off or asleep at the time":
+	// run the missed run when it is back, or skip it (#181)
+	missed *tview.DropDown
 	// the first schedule's "If the server cannot be reached at the time":
 	// record the run as failed, or wait up to waitHours for the server
 	unreach   *tview.DropDown
@@ -311,6 +314,13 @@ func (e *editor) build() {
 	if wait <= 0 {
 		wait = 12
 	}
+	e.missed = tview.NewDropDown().SetLabel("If the computer is off or asleep at the time ").
+		SetOptions([]string{"Run it when the computer is back", "Skip it and wait for the next time"}, nil)
+	if str(sc, "ifMissed") == "skip" {
+		e.missed.SetCurrentOption(1)
+	} else {
+		e.missed.SetCurrentOption(0)
+	}
 	e.unreach = tview.NewDropDown().SetLabel("If the server cannot be reached at the time ").
 		SetOptions([]string{"Record the run as failed", "Wait, and run as soon as it can be reached"}, nil)
 	if str(sc, "ifUnreachable") == "wait" {
@@ -375,7 +385,7 @@ func (e *editor) build() {
 	f2 := styleForm(tview.NewForm()).AddFormItem(e.mode).AddFormItem(e.unit).AddFormItem(e.every).AddFormItem(e.at).AddFormItem(e.weekdayF).
 		AddFormItem(e.wake)
 	e.addWakeAlert(f2)
-	f2.AddFormItem(e.unreach).AddFormItem(e.waitHours).
+	f2.AddFormItem(e.missed).AddFormItem(e.unreach).AddFormItem(e.waitHours).
 		AddFormItem(e.startup).AddFormItem(e.evWakes).AddFormItem(e.evSignIn).AddFormItem(e.evIdle).AddFormItem(e.evEvery).
 		AddFormItem(e.serverOn).AddFormItem(e.serverEvery).AddFormItem(e.serverNotMetered).
 		AddFormItem(e.battery).AddFormItem(e.batteryStart).AddFormItem(e.batteryCancel).AddFormItem(e.batteryBelow)
@@ -774,6 +784,11 @@ func (e *editor) document() (map[string]interface{}, error) {
 			delete(sc, "weekdays")
 		}
 		sc["enabled"] = true
+		if mi, _ := e.missed.GetCurrentOption(); mi == 1 {
+			sc["ifMissed"] = "skip"
+		} else {
+			delete(sc, "ifMissed")
+		}
 		if ui, _ := e.unreach.GetCurrentOption(); ui == 1 {
 			h, err := strconv.Atoi(strings.TrimSpace(e.waitHours.GetText()))
 			if err != nil || h < 1 || h > 168 {

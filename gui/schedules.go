@@ -338,9 +338,11 @@ func nextRunFor(job ScheduledJob, now time.Time) (string, string) {
 	return best.Format(time.RFC3339), by
 }
 
-// setNextRun fills a set's NextRun and NextRunBy from now.
+// setNextRun fills a set's NextRun and NextRunBy from now. The run found in
+// time (missed_run.go) was the one before: forgotten.
 func setNextRun(job *ScheduledJob, now time.Time) {
 	job.NextRun, job.NextRunBy = nextRunFor(*job, now)
+	job.FoundInTime = ""
 }
 
 // next returns the schedule's first run strictly after `after`. It walks

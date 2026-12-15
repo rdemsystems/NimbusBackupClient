@@ -232,8 +232,15 @@ func scheduleText(m map[string]interface{}) string {
 				continue
 			}
 			text := oneSchedule(sm)
+			var notes []string
+			if str(sm, "ifMissed") == "skip" {
+				notes = append(notes, "skips missed runs")
+			}
 			if str(sm, "ifUnreachable") == "wait" {
-				text += " (waits for the server)"
+				notes = append(notes, "waits for the server")
+			}
+			if len(notes) > 0 {
+				text += " (" + strings.Join(notes, ", ") + ")"
 			}
 			parts = append(parts, text)
 		}

@@ -148,6 +148,12 @@ type ScheduledJob struct {
 	// that waits for its server began waiting (RFC 3339), "" when none is.
 	// The set's card shows it; the run ends it, however it ends.
 	WaitingForServer string `json:"waitingForServer,omitempty"`
+	// FoundInTime is run state too: the NextRun the scheduler found due in
+	// time and let go ahead (missed_run.go), so a run cut off by a restart,
+	// or still waiting its turn, is not skipped as missed after one. Only
+	// set for a set with a schedule that skips missed runs; cleared when
+	// NextRun moves (setNextRun). An older app reading the file ignores it.
+	FoundInTime string `json:"foundInTime,omitempty"`
 
 	// Sets saved by the project's app before the fork was merged (1.2.0-rc)
 	// keep their server, machine kind and weekly or monthly schedule in these
@@ -924,7 +930,7 @@ func (a *App) RecalculateNextRuns() {
 		newNextRun, by := nextRunFor(job, time.Now())
 		writeDebugLog(fmt.Sprintf("[RecalculateNextRuns] Job %s: nextRun was missing/invalid (%q), set to %s",
 			job.Name, job.NextRun, newNextRun))
-		jobs[i].NextRun, jobs[i].NextRunBy = newNextRun, by
+		jobs[i].NextRun, jobs[i].NextRunBy, jobs[i].FoundInTime = newNextRun, by, ""
 		modified = true
 	}
 
@@ -1192,7 +1198,7 @@ func (a *App) checkAndRunScheduledJobs(resumed bool) {
 			if _, held := batteryHeld(job.ID); (!held && job.WaitingForServer == "") || verbose {
 				writeDebugLog(fmt.Sprintf("[Scheduler] Executing scheduled job: %s", job.Name))
 			}
-			go a.executeScheduledJob(job, "scheduled")
+			startScheduledRun(a, job)
 			continue
 		}
 		a.retryHeldStartupRun(job)
@@ -1202,6 +1208,10 @@ func (a *App) checkAndRunScheduledJobs(resumed bool) {
 	// "When something happens on this computer" (computer_events.go).
 	a.checkComputerEvents(jobs, now, resumed)
 }
+
+// startScheduledRun starts a due scheduled run of job. A variable so the
+// tests can see which runs the scheduler starts.
+var startScheduledRun = func(a *App, job ScheduledJob) { go a.executeScheduledJob(job, "scheduled") }
 
 // retryHeldStartupRun tries a run at startup held back for the battery
 // again, as a due run is on every tick, so it starts when the computer is
@@ -1286,6 +1296,12 @@ func (a *App) executeScheduledJob(job ScheduledJob, trigger string) {
 	var waitedForScreen, expired bool
 	if trigger != "manual" { // Run now leaves the waiting run to the scheduler
 		since, waitedForScreen, expired = takeStandbyWait(job.ID)
+	}
+	// Let go when the screen came on, long after its time: a schedule that
+	// skips missed runs skips it now (missed_run.go).
+	if waitedForScreen && !expired && trigger == "scheduled" && a.skipAfterScreenWait(job, time.Now()) {
+		endAwake()
+		return
 	}
 	if !expired && !a.standbyCheck(job, trigger) {
 		endAwake()

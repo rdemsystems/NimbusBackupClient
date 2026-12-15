@@ -19,7 +19,11 @@ import (
 // late): a few minutes late, it still runs. That is decided once, on the
 // first tick that finds the run due. A run found in time and then held back,
 // for the battery, for its server, or while the set's earlier run is still
-// going, is not skipped later however long it waits. Two schedules due
+// going, is not skipped later however long it waits; that is kept with the
+// set (FoundInTime), so a restart does not change it. The exception is a run
+// waiting for the screen of a Modern Standby computer, where the scheduler
+// ticks on while the computer sleeps: when the screen comes on long after the
+// run's time, it is skipped then (skipAfterScreenWait). Two schedules due
 // together: if either runs its missed runs, the run goes ahead.
 
 // missedRuns remembers, by set ID, the next run (NextRun as stored) that was
@@ -75,7 +79,8 @@ func (a *App) dueRunGoesAhead(job ScheduledJob, due, now time.Time) bool {
 	missedRuns.Lock()
 	decided := missedRuns.letRun[job.ID] == job.NextRun
 	missedRuns.Unlock()
-	if decided {
+	// Found in time before a restart (FoundInTime is kept with the set).
+	if decided || (job.FoundInTime != "" && job.FoundInTime == job.NextRun) {
 		return true
 	}
 	// Already held back for the battery or waiting for its server: the run
@@ -85,10 +90,71 @@ func (a *App) dueRunGoesAhead(job ScheduledJob, due, now time.Time) bool {
 		missedRuns.Lock()
 		missedRuns.letRun[job.ID] = job.NextRun
 		missedRuns.Unlock()
+		if skipsMissedRuns(job) {
+			a.setFoundInTime(job.ID, job.NextRun)
+		}
 		return true
 	}
 	a.skipMissedRun(job, due, now)
 	return false
+}
+
+// skipsMissedRuns reports whether any enabled schedule of the set skips
+// missed runs: only then is a run found in time kept with the set.
+func skipsMissedRuns(job ScheduledJob) bool {
+	_, list := jobSchedules(job)
+	for _, s := range list {
+		if s.Enabled && s.IfMissed == ifMissedSkip {
+			return true
+		}
+	}
+	return false
+}
+
+// setFoundInTime records with the set that its run due at nextRun was
+// found in time, unless its next run has moved meanwhile.
+func (a *App) setFoundInTime(setID, nextRun string) {
+	if a.delegated() {
+		return
+	}
+	jobsFileMu.Lock()
+	defer jobsFileMu.Unlock()
+	jobs, err := a.GetScheduledJobs()
+	if err != nil {
+		writeDebugLog(fmt.Sprintf("Warning: could not record the run found in time: %v", err))
+		return
+	}
+	for i := range jobs {
+		if jobs[i].ID != setID {
+			continue
+		}
+		if jobs[i].NextRun != nextRun || jobs[i].FoundInTime == nextRun {
+			return
+		}
+		jobs[i].FoundInTime = nextRun
+		if err := writeJobs(jobs); err != nil {
+			writeDebugLog(fmt.Sprintf("Warning: could not record the run found in time: %v", err))
+		}
+		return
+	}
+}
+
+// skipAfterScreenWait decides, for a scheduled run let go when the screen of
+// a Modern Standby computer came on (standby_defer.go), whether it is now a
+// missed run its schedule skips. The scheduler kept ticking in standby and
+// found the run in time, but it could not start until someone opened the
+// lid, maybe hours later: that is the run #181 asks to leave out. A run let
+// go because it waited standbyWaitMax is not skipped, or a computer whose
+// screen never comes on would never back up. True when it was skipped (and
+// recorded).
+func (a *App) skipAfterScreenWait(job ScheduledJob, now time.Time) bool {
+	due, err := time.Parse(time.RFC3339, job.NextRun)
+	if err != nil || !missedRunSkipped(job, due, now) {
+		return false
+	}
+	writeDebugLog(fmt.Sprintf("[Wake] Backup Set %s: the screen came on at %s, more than %d minutes after the run due at %s", job.Name, clock(now), int(ranLateAfter/time.Minute), due.Format("Mon 15:04")))
+	a.skipMissedRun(job, due, now)
+	return true
 }
 
 // skipMissedRun records a missed run skipped (a Reports entry, a Message Log

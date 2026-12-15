@@ -14,6 +14,12 @@ func TestScheduleTextTriggers(t *testing.T) {
 	if got, want := scheduleText(m), "daily 22:00 (waits for the server), when the server answers, at most every 12h"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
+	// A schedule that skips missed runs says so (#181).
+	daily["ifMissed"] = "skip"
+	if got, want := scheduleText(m), "daily 22:00 (skips missed runs, waits for the server), when the server answers, at most every 12h"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	delete(daily, "ifMissed")
 	// Only the server trigger on: it alone, not "all schedules off".
 	daily["enabled"] = false
 	if got, want := scheduleText(m), "when the server answers, at most every 12h"; got != want {
