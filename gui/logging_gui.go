@@ -112,7 +112,7 @@ func StartBackupRunLog(backupID string) *RotatingLogger {
 	name := fmt.Sprintf("backup-%s-%s.log", timestamp, sanitizeForFilename(backupID))
 	path := filepath.Join(logDir, name)
 
-	logger, err := NewRotatingLogger(path, MaxLogSize, MaxLogFiles)
+	logger, err := NewRotatingLogger(path, MaxLogSize, runLogParts)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to create per-run backup logger %s: %v\n", path, err)
 		return nil
@@ -129,6 +129,7 @@ func EndBackupRunLog(logger *RotatingLogger) {
 
 	path := logger.path
 	_ = logger.Close()
+	logger.WaitCompressed()
 
 	// Synchronous compression: after a multi-hour backup, an extra second
 	// to flush a gzip footer is acceptable, and it guarantees that a

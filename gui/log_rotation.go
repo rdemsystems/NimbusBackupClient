@@ -20,6 +20,12 @@ const (
 
 	// MaxLogFiles: Keep 5 rotated files (+ 1 current = 6 total)
 	MaxLogFiles = 5
+
+	// runLogParts: a run's own log keeps every part. With 5, a run that
+	// logged more than 60 MB (a long list of files that could not be read)
+	// lost its start, header included. The week's file and the log
+	// retention setting limit what is kept.
+	runLogParts = 0
 )
 
 // testLogDir is where a test binary writes its logs instead of the computer's
@@ -40,6 +46,8 @@ type RotatingLogger struct {
 	mu          sync.Mutex
 	// lastPart is the time in the name of the last part rotated out.
 	lastPart time.Time
+	// compressing counts the parts still being compressed.
+	compressing sync.WaitGroup
 }
 
 // NewRotatingLogger creates a new rotating logger
@@ -156,7 +164,7 @@ func (l *RotatingLogger) rotatePosix(rotatedPath string) error {
 	}
 
 	// Start background compression
-	go l.compressAndCleanup(rotatedPath)
+	l.compressInBackground(rotatedPath)
 
 	// Open new log file — same mode as NewRotatingLogger.
 	file, err := os.OpenFile(l.path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0600)
@@ -218,7 +226,7 @@ func (l *RotatingLogger) rotateWindows(rotatedPath string) error {
 	l.file = file
 	l.currentSize = 0
 
-	go l.compressAndCleanup(rotatedPath)
+	l.compressInBackground(rotatedPath)
 	return nil
 }
 
@@ -236,6 +244,22 @@ func (l *RotatingLogger) reopenOrDie() {
 		l.currentSize = info.Size()
 	}
 }
+
+// compressInBackground compresses a part rotated out without holding up
+// the writer. WaitCompressed waits for every one started.
+func (l *RotatingLogger) compressInBackground(rotatedPath string) {
+	l.compressing.Add(1)
+	go func() {
+		defer l.compressing.Done()
+		l.compressAndCleanup(rotatedPath)
+	}()
+}
+
+// WaitCompressed returns when every part rotated out so far is compressed.
+// The end of a run waits for it before its parts go into the week's file:
+// a part still being compressed was left out, and added at the next start
+// after the rest of the run, out of order.
+func (l *RotatingLogger) WaitCompressed() { l.compressing.Wait() }
 
 // compressAndCleanup compresses a rotated log file and cleans up old logs
 func (l *RotatingLogger) compressAndCleanup(rotatedPath string) {
@@ -388,7 +412,11 @@ func RecoverOrphanLogs(dir string) {
 }
 
 // cleanupOldLogs removes old rotated log files, keeping only maxFiles
+// (0 keeps them all).
 func cleanupOldLogs(basePath string, maxFiles int) error {
+	if maxFiles <= 0 {
+		return nil
+	}
 	dir := filepath.Dir(basePath)
 	baseName := filepath.Base(basePath)
 

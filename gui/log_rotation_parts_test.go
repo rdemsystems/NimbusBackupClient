@@ -19,7 +19,8 @@ import (
 func TestRotatedPartsOfOneSecondAllKept(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "backup-20261215-010000-docs.log")
-	l, err := NewRotatingLogger(path, 2000, 1000)
+	// As a run's own log: every part kept.
+	l, err := NewRotatingLogger(path, 2000, runLogParts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,6 +32,12 @@ func TestRotatedPartsOfOneSecondAllKept(t *testing.T) {
 	}
 	if err := l.Close(); err != nil {
 		t.Fatal(err)
+	}
+	l.WaitCompressed()
+	for _, name := range strings.Fields(dirList(t, dir)) {
+		if strings.HasPrefix(name, filepath.Base(path)+".") && !strings.HasSuffix(name, ".gz") {
+			t.Errorf("%s not compressed yet when WaitCompressed returned", name)
+		}
 	}
 	parts := waitForParts(t, dir, filepath.Base(path))
 	if len(parts) < 100 {
