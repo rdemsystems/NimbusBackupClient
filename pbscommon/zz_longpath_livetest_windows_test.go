@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -203,6 +204,186 @@ func TestLongPathBackupAndRestore(t *testing.T) {
 	root := longPathSetup(t)
 	lt := makeLongTree(t, root)
 	lt.backUpAndRestore(t, lt.src, root)
+}
+
+// efsUsersOn asks QueryUsersOnEncryptedFile (as efsCertWarning does, which
+// says nothing when it fails) for the certificates of the encrypted file p,
+// given in the form p is in: 0 and how many, or the Windows error.
+func efsUsersOn(p string) (int, error) {
+	pp, err := windows.UTF16PtrFromString(p)
+	if err != nil {
+		return 0, err
+	}
+	var list *efsHashList
+	r, _, _ := procQueryUsersOnEncryptedFile.Call(uintptr(unsafe.Pointer(pp)), uintptr(unsafe.Pointer(&list)))
+	if r != 0 {
+		return 0, syscall.Errno(r)
+	}
+	if list == nil {
+		return 0, nil
+	}
+	defer procFreeEncryptionCertificateHashList.Call(uintptr(unsafe.Pointer(list)))
+	return int(list.N), nil
+}
+
+// isEncrypted reports whether p (any length) has the encrypted attribute.
+func isEncrypted(t *testing.T, p string) bool {
+	t.Helper()
+	pp, _ := windows.UTF16PtrFromString(LongPath(p))
+	a, err := windows.GetFileAttributes(pp)
+	if err != nil {
+		t.Errorf("attributes of %s: %v", p, err)
+		return false
+	}
+	return a&attrEncrypted != 0
+}
+
+// An encrypted (EFS) file, and a file in an encrypted folder, at paths well
+// over MAX_PATH: backed up as their raw export (OpenEncryptedFileRaw) and
+// restored encrypted (OpenEncryptedFileRaw for import, EncryptFileW for the
+// folder), with QueryUsersOnEncryptedFile reached for the certificate check.
+// On Windows 7 these calls go through the EFS service. The EFS files are made
+// at a short path and the folder holding them is then moved into the long
+// tree, so making them does not depend on what is under test.
+func TestLongPathEFS(t *testing.T) {
+	root := longPathSetup(t)
+	src := filepath.Join(root, "src")
+	rel := ""
+	for i := 0; i < 5; i++ {
+		rel = filepath.Join(rel, fmt.Sprintf("%02d-%s", i, strings.Repeat("abcdefghij", 6)))
+	}
+	if err := os.MkdirAll(filepath.Join(src, rel), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stage := filepath.Join(root, "e")
+	encDir := filepath.Join(stage, "encrypted folder")
+	if err := os.MkdirAll(encDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	secret := bytes.Repeat([]byte("EFS secret content "), 5000)
+	inner := []byte("made in the encrypted folder")
+	if err := os.WriteFile(filepath.Join(stage, "secret.txt"), secret, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := encryptFile(filepath.Join(stage, "secret.txt")); err != nil {
+		t.Skipf("EFS not available here: %v", err)
+	}
+	if err := encryptFile(encDir); err != nil {
+		t.Fatalf("encrypt a short folder: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(encDir, "inner.txt"), inner, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !isEncrypted(t, filepath.Join(encDir, "inner.txt")) {
+		t.Fatal("a file made in an encrypted folder is not encrypted")
+	}
+	efsRel := filepath.Join(rel, "efs")
+	if err := os.Rename(stage, filepath.Join(src, efsRel)); err != nil {
+		t.Fatalf("move the EFS files into the long tree: %v", err)
+	}
+	want := map[string][]byte{
+		filepath.Join(efsRel, "secret.txt"):                    secret,
+		filepath.Join(efsRel, "encrypted folder", "inner.txt"): inner,
+	}
+	for r := range want {
+		t.Logf("%s: %d characters", r, len(filepath.Join(src, r)))
+	}
+
+	// The certificate query on a long path, in the \\?\ form (what the new
+	// code hands it) and as it is (what the old code did).
+	long := filepath.Join(src, efsRel, "secret.txt")
+	if n, err := efsUsersOn(LongPath(long)); err != nil || n == 0 {
+		t.Errorf("QueryUsersOnEncryptedFile on the \\\\?\\ form: %d users, %v", n, err)
+	} else {
+		t.Logf("QueryUsersOnEncryptedFile on the \\\\?\\ form: %d users", n)
+	}
+	if n, err := efsUsersOn(long); err != nil {
+		t.Logf("QueryUsersOnEncryptedFile on the plain form: %v", err)
+	} else {
+		t.Logf("QueryUsersOnEncryptedFile on the plain form: %d users", n)
+	}
+	t.Logf("efsCertWarning on the long file: %q", efsCertWarning(long))
+
+	// EncryptFileW on a folder at a long path, as a restore marks one.
+	probe := filepath.Join(src, rel, "folder to encrypt")
+	if err := os.Mkdir(probe, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := encryptDir(probe); err != nil {
+		t.Errorf("encryptDir on a long path: %v", err)
+	} else if !isEncrypted(t, probe) {
+		t.Error("encryptDir on a long path gave no error, but the folder is not encrypted")
+	}
+	if err := os.RemoveAll(LongPath(probe)); err != nil {
+		t.Fatal(err)
+	}
+
+	archive, a, meta := backUp(t, src)
+	if n := len(a.ReadErrors); n != 0 {
+		t.Errorf("%d read errors, the first: %q", n, a.ReadErrors[:min(n, 3)])
+	}
+	for _, s := range append(append([]string{}, a.ReadErrors...), a.SkippedFiles...) {
+		if strings.Contains(s, `\\?\`) {
+			t.Errorf("a message shows the \\\\?\\ form: %s", s)
+		}
+	}
+	if a.EFSFiles != len(want) {
+		t.Errorf("%d EFS files backed up, want %d", a.EFSFiles, len(want))
+	}
+	if bytes.Contains(archive, []byte("EFS secret content")) || bytes.Contains(archive, inner) {
+		t.Error("the archive holds an encrypted file decrypted")
+	}
+	if bytes.Contains(archive, []byte(`\\?\`)) {
+		t.Error("the archive holds the \\\\?\\ form of a path")
+	}
+	dirRel := filepath.ToSlash(filepath.Join(efsRel, "encrypted folder"))
+	dirMarked := false
+	_ = meta.EachEntry(func(e *FileMetaEntry) bool {
+		if e.Path == dirRel && e.Attrs&attrEncrypted != 0 {
+			dirMarked = true
+		}
+		return true
+	})
+	if !dirMarked {
+		t.Error("the encrypted folder is not recorded as encrypted")
+	}
+
+	for _, parallel := range []bool{false, true} {
+		how := map[bool]string{false: "restore", true: "parallel restore"}[parallel]
+		dest := filepath.Join(root, map[bool]string{false: "seq", true: "par"}[parallel])
+		fin, ex := restoreWith(t, archive, meta, dest, parallel)
+		if fin.Meta.EncryptedDirsFailed != 0 {
+			t.Errorf("%s: %d encrypted folders not marked: %s", how, fin.Meta.EncryptedDirsFailed, fin.Meta.EncryptedDirErr)
+		}
+		got := map[string]PXARExtractedFile{}
+		for _, f := range ex {
+			got[filepath.FromSlash(f.ArchivePath)] = f
+			if f.Skipped {
+				t.Errorf("%s: %s skipped: %s", how, f.Path, f.SkipReason())
+			}
+			if strings.Contains(f.EFSNote(), `\\?\`) || strings.Contains(f.SkipReason(), `\\?\`) {
+				t.Errorf("%s: %s: a note shows the \\\\?\\ form: %s %s", how, f.Path, f.EFSNote(), f.SkipReason())
+			}
+		}
+		for r, content := range want {
+			if f, ok := got[r]; !ok || f.EFS() != EFSRestored {
+				t.Errorf("%s: %s not restored encrypted: %q %q", how, r, f.EFS(), f.EFSNote())
+			}
+			dp := filepath.Join(dest, r)
+			if !isEncrypted(t, dp) {
+				t.Errorf("%s: %s is not encrypted", how, r)
+			}
+			if b, err := os.ReadFile(dp); err != nil || !bytes.Equal(b, content) {
+				t.Errorf("%s: %s does not open as the same content (%v)", how, r, err)
+			}
+			if _, err := os.Lstat(dp + ".efs"); err == nil {
+				t.Errorf("%s: %s.efs was left", how, r)
+			}
+		}
+		if !isEncrypted(t, filepath.Join(dest, efsRel, "encrypted folder")) {
+			t.Errorf("%s: the folder is not encrypted", how)
+		}
+	}
 }
 
 // The same backup read from a shadow copy through a link of the length the
