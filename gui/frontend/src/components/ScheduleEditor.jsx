@@ -152,6 +152,11 @@ export default function ScheduleEditor({ schedules, setSchedules, computerEvents
   const [wakeError, setWakeError] = useState('')
   // Some line's runs wake the computer: the power plan's alert applies.
   const anyWake = schedules.some(s => s.enabled && s.wake)
+  // What the summary says about runs missed while the computer was off: all
+  // the lines skip them, some do, or none (#181).
+  const skipping = schedules.filter(s => s.enabled && s.ifMissed === 'skip').length
+  const catchUpKey = skipping === 0 ? 'schedCatchUp'
+    : skipping === schedules.filter(s => s.enabled).length ? 'schedCatchUpSkip' : 'schedCatchUpSome'
   const wakeAlert = anyWake && wakeInfo && wakeInfo.alert && wakeInfo.alert !== wakeLeft ? wakeInfo.alert : ''
   const leaveWake = () => {
     try { localStorage.setItem(WAKE_ALERT_LEFT, wakeAlert) } catch { /* shown again next time */ }
@@ -903,7 +908,7 @@ export default function ScheduleEditor({ schedules, setSchedules, computerEvents
               {eventsActive && <>{(setNext || serverOn) && <br />}<span id="schedule-summary-events">{t('trigKindEvents')}: {eventsSummary(t, computerEvents)}</span></>}
               {setNext && anyWake && <><br />{t('andWakes')}</>}
               {batteryLine && <><br /><span id="schedule-summary-battery">{batteryLine}</span></>}
-              {setNext && <><br />{t('schedCatchUp')}</>}
+              {setNext && <><br />{t(catchUpKey)}</>}
             </>}
       </div>
     </div>
