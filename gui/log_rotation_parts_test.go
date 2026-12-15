@@ -129,14 +129,14 @@ func readLogPart(t *testing.T, p string) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	var r io.Reader = f
 	if strings.HasSuffix(p, ".gz") {
 		z, err := gzip.NewReader(f)
 		if err != nil {
 			t.Fatalf("%s: %v", p, err)
 		}
-		defer z.Close()
+		defer func() { _ = z.Close() }()
 		r = z
 	}
 	var lines []string
