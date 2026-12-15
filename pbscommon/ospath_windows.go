@@ -32,6 +32,45 @@ func OSPath(path string) string {
 	return LongPath(path)
 }
 
+// longPathFrom is the length from which APIPath gives the \\?\ form. Windows
+// takes at most MAX_PATH (260) characters, the closing zero included, and a
+// folder to be made at most 248, so that an 8.3 name still fits below it. Go's
+// own os package uses 248 for the same reason. The length is counted in bytes,
+// which is never less than the UTF-16 characters Windows counts.
+const longPathFrom = 248
+
+// APIPath returns the form of path to hand to a Windows function called
+// directly (CreateFile, GetNamedSecurityInfo, FindFirstFile and the like):
+// what OSPath gives, and also the \\?\ form for a path of longPathFrom bytes
+// or more. Windows builds before 1703 (15063: Server 2016, Windows 7 and 8.1)
+// fail a longer plain path with "The system cannot find the path specified";
+// on later ones Go switches long path support on for the process. The os
+// package does this itself (os.Open, os.Lstat), so a path for it needs only
+// OSPath. The result is only for Windows: never store it, show it or compare it.
+func APIPath(path string) string {
+	if p := OSPath(path); p != path || !tooLongForWindows(path) {
+		return p
+	}
+	return LongPath(path)
+}
+
+// tooLongForWindows reports whether path, once made absolute, is longPathFrom
+// bytes or more.
+func tooLongForWindows(path string) bool {
+	n := len(path)
+	if n >= longPathFrom {
+		return true
+	}
+	if filepath.IsAbs(path) {
+		return false
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return false
+	}
+	return n+len(wd)+1 >= longPathFrom
+}
+
 // LongPath always returns the \\?\ (or \\?\UNC\) form of path, made absolute
 // with plain string handling. A walk of a whole tree uses it when any folder
 // below may end in a dot or space (OSPath looks only at the path it is given).
@@ -46,7 +85,21 @@ func LongPath(path string) string {
 		if err != nil {
 			return path
 		}
-		p = filepath.Join(wd, p)
+		switch {
+		case filepath.VolumeName(p) != "":
+			// C:x is relative to that drive's own working folder, which only
+			// Windows knows.
+			abs, err := filepath.Abs(p)
+			if err != nil {
+				return path
+			}
+			p = abs
+		case strings.HasPrefix(p, `\`):
+			// \x starts at the top of the working folder's drive.
+			p = filepath.VolumeName(wd) + p
+		default:
+			p = filepath.Join(wd, p)
+		}
 	}
 	if strings.HasPrefix(p, `\\`) {
 		return `\\?\UNC\` + p[2:]

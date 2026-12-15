@@ -162,7 +162,7 @@ func applyObjectID(path string, id []byte) error {
 		return errors.New("object ID is not 16 or 64 bytes")
 	}
 	restorePrivileges()
-	p, err := windows.UTF16PtrFromString(OSPath(path))
+	p, err := windows.UTF16PtrFromString(APIPath(path))
 	if err != nil {
 		return err
 	}
@@ -197,7 +197,7 @@ func setCaseSensitive(osp string, on bool) error {
 	if err := procNtSetInformationFile.Find(); err != nil {
 		return err
 	}
-	p, err := windows.UTF16PtrFromString(osp)
+	p, err := windows.UTF16PtrFromString(APIPath(osp))
 	if err != nil {
 		return err
 	}
@@ -257,7 +257,7 @@ func encryptDir(path string) error {
 	if err := procEncryptFileW.Find(); err != nil {
 		return err
 	}
-	p, err := windows.UTF16PtrFromString(OSPath(path))
+	p, err := windows.UTF16PtrFromString(APIPath(path))
 	if err != nil {
 		return err
 	}

@@ -18,9 +18,11 @@ import (
 )
 
 // imagefs cannot import pbscommon, so it is handed the OS path mapping (the
-// \\?\ form for a name ending in a dot or space, or a device name).
+// \\?\ form for a name ending in a dot or space, or a device name, and for a
+// long path handed to Windows directly).
 func init() {
 	imagefs.OSPath = pbscommon.OSPath
+	imagefs.APIPath = pbscommon.APIPath
 	imagefs.NewNames = func() imagefs.Names { return new(pbscommon.RestoreNames) }
 	imagefs.ReplaceWith = pbscommon.ReplaceWith
 }

@@ -50,7 +50,7 @@ func applyFileTimes(destPath string, created, accessed int64) error {
 	if created <= 0 && accessed <= 0 {
 		return nil
 	}
-	p, err := windows.UTF16PtrFromString(OSPath(destPath))
+	p, err := windows.UTF16PtrFromString(APIPath(destPath))
 	if err != nil {
 		return err
 	}
@@ -91,7 +91,7 @@ func ApplyFileAttributes(path string, attrs uint32) {
 	if a == 0 {
 		a = 0x80 // FILE_ATTRIBUTE_NORMAL
 	}
-	if p, err := windows.UTF16PtrFromString(OSPath(path)); err == nil {
+	if p, err := windows.UTF16PtrFromString(APIPath(path)); err == nil {
 		// Only when they differ: most restored files have them already (the
 		// archive attribute a new file gets), and a set is a write to the file
 		// system's records for each of millions of files.
@@ -126,6 +126,9 @@ func ApplySidecarSecurity(destPath string, entry FileMetaEntry, sddls []string, 
 	// A name Windows takes for a device (com1, nul.txt) is only reached in
 	// the \\?\ form; every call below hands the path to Windows.
 	destPath = OSPath(destPath)
+	// The form for the Windows functions called directly below: also \\?\
+	// for a long path. Messages keep destPath.
+	apiDest := APIPath(destPath)
 	// A link's own details, never its target's: also for a link whose backup
 	// recorded no link details (an older one), which would otherwise be
 	// followed to the target.
@@ -142,7 +145,7 @@ func ApplySidecarSecurity(destPath string, entry FileMetaEntry, sddls []string, 
 			// The link's own attributes (Windows' built-in junctions are
 			// hidden and system), never its target's.
 			_ = SetLinkAttributes(destPath, entry.Attrs)
-		} else if pathW, err := windows.UTF16PtrFromString(destPath); err == nil {
+		} else if pathW, err := windows.UTF16PtrFromString(apiDest); err == nil {
 			// Compressed, sparse and encrypted describe how NTFS stored the
 			// file and are put back by their own calls, not here.
 			a := settableAttrs(entry.Attrs)
@@ -254,7 +257,7 @@ func ApplySidecarSecurity(destPath string, entry FileMetaEntry, sddls []string, 
 				if isLink {
 					err = setLinkSecurity(destPath, rest, o, group, nil, sacl)
 				} else {
-					err = windows.SetNamedSecurityInfo(destPath, windows.SE_FILE_OBJECT, rest, o, group, nil, sacl)
+					err = windows.SetNamedSecurityInfo(apiDest, windows.SE_FILE_OBJECT, rest, o, group, nil, sacl)
 				}
 				if err != nil {
 					return err
@@ -265,7 +268,7 @@ func ApplySidecarSecurity(destPath string, entry FileMetaEntry, sddls []string, 
 		if isLink {
 			return setLinkSecurity(destPath, si, o, group, dacl, sacl)
 		}
-		return windows.SetNamedSecurityInfo(destPath, windows.SE_FILE_OBJECT, si, o, group, dacl, sacl)
+		return windows.SetNamedSecurityInfo(apiDest, windows.SE_FILE_OBJECT, si, o, group, dacl, sacl)
 	}
 	saclDone := func() {
 		if saclSet && opt.notes != nil {
@@ -286,7 +289,7 @@ func ApplySidecarSecurity(destPath string, entry FileMetaEntry, sddls []string, 
 		if isLink {
 			lerr = setLinkSecurity(destPath, labelSecurityInformation, nil, nil, nil, labelACL)
 		} else {
-			lerr = windows.SetNamedSecurityInfo(destPath, windows.SE_FILE_OBJECT, labelSecurityInformation, nil, nil, nil, labelACL)
+			lerr = windows.SetNamedSecurityInfo(apiDest, windows.SE_FILE_OBJECT, labelSecurityInformation, nil, nil, nil, labelACL)
 		}
 		if opt.notes == nil {
 			return
@@ -366,7 +369,8 @@ func securityAsRecorded(path, sddl string) bool {
 		return false
 	}
 	const parts = windows.OWNER_SECURITY_INFORMATION | windows.GROUP_SECURITY_INFORMATION | windows.DACL_SECURITY_INFORMATION
-	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, parts)
+	path = APIPath(path)
+	sd, err := windows.GetNamedSecurityInfo(path,windows.SE_FILE_OBJECT, parts)
 	if err != nil || sd == nil {
 		return false
 	}

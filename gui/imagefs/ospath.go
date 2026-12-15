@@ -7,3 +7,9 @@ package imagefs
 // nul), which a Linux file system image can hold. Elsewhere, and by default,
 // it is the path itself.
 var OSPath = func(p string) string { return p }
+
+// APIPath is the form of a path to hand to a Windows function called directly
+// (CreateFile, SetNamedSecurityInfo): the app sets it to pbscommon.APIPath,
+// which is OSPath's form and also the \\?\ form for a path too long for older
+// Windows builds. Never stored or shown. By default it is OSPath.
+var APIPath = func(p string) string { return OSPath(p) }

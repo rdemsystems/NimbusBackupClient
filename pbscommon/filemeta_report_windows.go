@@ -25,7 +25,7 @@ import (
 // of a file before a backup and after a restore is equal when nothing was lost.
 func WindowsDetails(path string) map[string]string {
 	out := map[string]string{}
-	p := OSPath(path)
+	p := APIPath(path)
 	sacl := EnableSecurityPrivilege()
 	pp, err := windows.UTF16PtrFromString(p)
 	if err != nil {

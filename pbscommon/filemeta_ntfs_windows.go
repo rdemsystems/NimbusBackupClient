@@ -369,6 +369,7 @@ func (c *NTFSMetaCollector) StreamStats() (streams, skipped, eas int) {
 // securityByPath reads a path's SDDL and attributes by name (following a
 // link to its target).
 func securityByPath(absPath string, secInfo windows.SECURITY_INFORMATION) (sddl string, attrs uint32) {
+	absPath = APIPath(absPath)
 	sd, err := windows.GetNamedSecurityInfo(absPath, windows.SE_FILE_OBJECT, secInfo)
 	if err != nil && secInfo&windows.SACL_SECURITY_INFORMATION != 0 {
 		// The audit list could not be read for this one: keep the rest.

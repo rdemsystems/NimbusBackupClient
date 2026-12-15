@@ -51,7 +51,7 @@ func windowsApplyFlags(path string, flags uint64) error {
 		return nil
 	}
 	const fat = windows.FILE_ATTRIBUTE_HIDDEN | windows.FILE_ATTRIBUTE_SYSTEM | windows.FILE_ATTRIBUTE_ARCHIVE
-	p, err := windows.UTF16PtrFromString(OSPath(path))
+	p, err := windows.UTF16PtrFromString(APIPath(path))
 	if err != nil {
 		return err
 	}

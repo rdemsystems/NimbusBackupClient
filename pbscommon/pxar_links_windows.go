@@ -24,7 +24,7 @@ func hardlinkKey(path string, info os.FileInfo) (devIno, bool) {
 	if !info.Mode().IsRegular() {
 		return devIno{}, false
 	}
-	p, err := windows.UTF16PtrFromString(OSPath(path))
+	p, err := windows.UTF16PtrFromString(APIPath(path))
 	if err != nil {
 		return devIno{}, false
 	}

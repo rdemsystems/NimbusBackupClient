@@ -39,7 +39,7 @@ func readStreamsAndEAs(path string, budget *int64) ([]StreamEntry, []EAEntry, er
 // readStreamsAndEAsP is readStreamsAndEAs with the streams too large for the
 // details file noted in pend (see streamsAndEAsOf).
 func readStreamsAndEAsP(path string, budget *int64, pend *[]PendingStream) ([]StreamEntry, []EAEntry, error) {
-	p, err := windows.UTF16PtrFromString(path)
+	p, err := windows.UTF16PtrFromString(APIPath(path))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -59,7 +59,7 @@ func readStreamsAndEAsP(path string, budget *int64, pend *[]PendingStream) ([]St
 // other programs open too). With sacl the handle can also read the audit list
 // (needs SeSecurityPrivilege switched on). The caller closes the handle.
 func openMetaHandle(path string, sacl bool) (windows.Handle, error) {
-	p, err := windows.UTF16PtrFromString(path)
+	p, err := windows.UTF16PtrFromString(APIPath(path))
 	if err != nil {
 		return 0, err
 	}
@@ -289,7 +289,7 @@ func setEAs(path string, eas []EAEntry) error {
 	}
 	buf := alignedBuffer(len(built))
 	copy(buf, built)
-	p, err := windows.UTF16PtrFromString(path)
+	p, err := windows.UTF16PtrFromString(APIPath(path))
 	if err != nil {
 		return err
 	}

@@ -11,5 +11,8 @@ func OSPath(path string) string { return path }
 // LongPath returns path unchanged off Windows.
 func LongPath(path string) string { return path }
 
+// APIPath returns path unchanged off Windows.
+func APIPath(path string) string { return path }
+
 // AbsPath is filepath.Abs (only Windows tidies names: ospath_windows.go).
 func AbsPath(path string) (string, error) { return filepath.Abs(path) }

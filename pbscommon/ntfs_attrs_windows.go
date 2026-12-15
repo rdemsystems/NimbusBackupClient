@@ -43,7 +43,7 @@ func ClearCompression(path string) (bool, error) {
 }
 
 func setCompression(path string, on bool) (bool, error) {
-	op := OSPath(path)
+	op := APIPath(path)
 	p, err := windows.UTF16PtrFromString(op)
 	if err != nil {
 		return false, err

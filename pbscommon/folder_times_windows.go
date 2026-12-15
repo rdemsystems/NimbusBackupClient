@@ -14,7 +14,7 @@ import (
 // 0 = leave), its creation and last access time, in one call through a handle
 // that opens the folder itself (never a link's target).
 func setFolderTimes(osp string, mod time.Time, created, accessed int64) error {
-	p, err := windows.UTF16PtrFromString(osp)
+	p, err := windows.UTF16PtrFromString(APIPath(osp))
 	if err != nil {
 		return err
 	}

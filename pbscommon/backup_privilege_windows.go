@@ -97,9 +97,15 @@ func enablePrivilege(name string) bool {
 }
 
 // openBackupRead opens a file for reading with backup semantics, sharing it
-// with every other user as a backup read should.
+// with every other user as a backup read should. A long path is opened in its
+// \\?\ form (APIPath); errors and the file's name keep path as given.
 func openBackupRead(path string) (*os.File, error) {
-	p, err := windows.UTF16PtrFromString(path)
+	return openBackupReadAs(path, path)
+}
+
+// openBackupReadAs is openBackupRead with the file named name.
+func openBackupReadAs(path, name string) (*os.File, error) {
+	p, err := windows.UTF16PtrFromString(APIPath(path))
 	if err != nil {
 		return nil, err
 	}
@@ -109,7 +115,7 @@ func openBackupRead(path string) (*os.File, error) {
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: path, Err: err}
 	}
-	return os.NewFile(uintptr(h), path), nil
+	return os.NewFile(uintptr(h), name), nil
 }
 
 // openPlain is os.Open, with backup semantics once the backup privilege is on.
@@ -127,12 +133,23 @@ func readDirSource(path string) ([]os.DirEntry, error) {
 	if !BackupPrivilegeActive() {
 		return os.ReadDir(path)
 	}
-	f, err := openBackupRead(path)
+	return readDirBackup(path)
+}
+
+// readDirBackup lists a folder opened with backup semantics, sorted by name.
+func readDirBackup(path string) ([]os.DirEntry, error) {
+	// Go lists some folders by their name, not the handle (FindFirstFile, for
+	// a share on Windows 7): the file is named in the form that reaches a long
+	// path, and an error keeps path.
+	f, err := openBackupReadAs(path, APIPath(path))
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
 	ents, err := f.ReadDir(-1)
+	if pe, ok := err.(*os.PathError); ok {
+		pe.Path = path
+	}
 	sort.Slice(ents, func(i, j int) bool { return ents[i].Name() < ents[j].Name() })
 	return ents, err
 }

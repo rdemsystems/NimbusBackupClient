@@ -329,7 +329,7 @@ func (s *shortNames) put(d *shortNameDir, it shortNameItem) error {
 // be set one by one, but each makes the folders slower, which is why they were
 // switched off.
 func (s *shortNames) volume(dir string) error {
-	p, err := windows.UTF16PtrFromString(OSPath(dir))
+	p, err := windows.UTF16PtrFromString(APIPath(dir))
 	if err != nil {
 		return nil
 	}

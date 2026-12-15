@@ -123,7 +123,7 @@ func efsImportCallback(pbData, ctx, pLength uintptr) uintptr {
 
 // openEncryptedRaw opens path for raw export (flags 0) or import.
 func openEncryptedRaw(path string, flags uintptr) (uintptr, error) {
-	p, err := windows.UTF16PtrFromString(path)
+	p, err := windows.UTF16PtrFromString(APIPath(path))
 	if err != nil {
 		return 0, err
 	}
@@ -293,7 +293,7 @@ type efsBlob struct {
 // the file's certificates it does not have, or "" when it has one. The file
 // opens only with such a certificate and its private key.
 func efsCertWarning(path string) string {
-	p, err := windows.UTF16PtrFromString(path)
+	p, err := windows.UTF16PtrFromString(APIPath(path))
 	if err != nil {
 		return ""
 	}

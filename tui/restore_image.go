@@ -22,6 +22,7 @@ const imageSuffix = ".img.fidx"
 
 func init() {
 	imagefs.OSPath = pbscommon.OSPath
+	imagefs.APIPath = pbscommon.APIPath
 	imagefs.NewNames = func() imagefs.Names { return new(pbscommon.RestoreNames) }
 	imagefs.ReplaceWith = pbscommon.ReplaceWith
 }

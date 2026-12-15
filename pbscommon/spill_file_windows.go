@@ -25,7 +25,7 @@ func createSpillFile(dir string) (*os.File, error) {
 			return nil, err
 		}
 		name := filepath.Join(dir, "salvanza-restore-"+hex.EncodeToString(rnd[:])+".tmp")
-		p, err := windows.UTF16PtrFromString(name)
+		p, err := windows.UTF16PtrFromString(APIPath(name))
 		if err != nil {
 			return nil, err
 		}

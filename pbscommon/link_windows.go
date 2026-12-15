@@ -50,7 +50,7 @@ func isLinkEntry(path string, fi os.FileInfo) bool {
 // dwReserved0) and reports whether it is a name surrogate (bit 29), as
 // IO_REPARSE_TAG_MOUNT_POINT and IO_REPARSE_TAG_SYMLINK are.
 func reparseNameSurrogate(path string) bool {
-	p, err := syscall.UTF16PtrFromString(OSPath(path))
+	p, err := syscall.UTF16PtrFromString(APIPath(path))
 	if err != nil {
 		return false
 	}
@@ -79,7 +79,7 @@ var errNotALink = errors.New("not a symbolic link or junction")
 // ReadWindowsLink reads the reparse point of the symbolic link or junction at
 // path (never following it) and returns what is needed to make it again.
 func ReadWindowsLink(path string) (*LinkMeta, uint32, error) {
-	p, err := windows.UTF16PtrFromString(OSPath(path))
+	p, err := windows.UTF16PtrFromString(APIPath(path))
 	if err != nil {
 		return nil, 0, err
 	}
@@ -391,7 +391,7 @@ func makeWindowsLink(osp string, lm *LinkMeta) error {
 	if lm.Kind == LinkKindDir {
 		flags |= symbolicLinkFlagDirectory
 	}
-	p, err := windows.UTF16PtrFromString(osp)
+	p, err := windows.UTF16PtrFromString(APIPath(osp))
 	if err != nil {
 		return err
 	}
@@ -420,7 +420,7 @@ func makeWindowsLink(osp string, lm *LinkMeta) error {
 
 // setReparsePoint puts lm's reparse data on the folder or file at osp.
 func setReparsePoint(osp string, lm *LinkMeta) error {
-	p, err := windows.UTF16PtrFromString(osp)
+	p, err := windows.UTF16PtrFromString(APIPath(osp))
 	if err != nil {
 		return err
 	}
@@ -440,7 +440,7 @@ func setReparsePoint(osp string, lm *LinkMeta) error {
 
 // setWindowsLinkTime sets the link's own modification time, not its target's.
 func setWindowsLinkTime(osp string, secs int64, nanos uint32) {
-	p, err := windows.UTF16PtrFromString(osp)
+	p, err := windows.UTF16PtrFromString(APIPath(osp))
 	if err != nil {
 		return
 	}
@@ -457,7 +457,7 @@ func setWindowsLinkTime(osp string, secs int64, nanos uint32) {
 
 // clearReadOnlyAttr lets an existing read-only link be replaced.
 func clearReadOnlyAttr(osp string) {
-	p, err := windows.UTF16PtrFromString(osp)
+	p, err := windows.UTF16PtrFromString(APIPath(osp))
 	if err != nil {
 		return
 	}
@@ -469,7 +469,7 @@ func clearReadOnlyAttr(osp string) {
 // OpenLinkHandle opens the link at path itself (never its target) with the
 // given access, for setting its own permissions, attributes and times.
 func OpenLinkHandle(path string, access uint32) (windows.Handle, error) {
-	p, err := windows.UTF16PtrFromString(OSPath(path))
+	p, err := windows.UTF16PtrFromString(APIPath(path))
 	if err != nil {
 		return windows.InvalidHandle, err
 	}
