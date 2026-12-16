@@ -200,19 +200,49 @@ func synoOnlyInherits(e *FileMetaEntry) bool {
 	return b == 0 || b&SynoBitACLMode != 0 && b&SynoBitInherit != 0 && b&SynoBitHasACL == 0
 }
 
+// What a backup's record says of an entry, for the extraction (synoRecord).
+// The order is from the most open to the most closed: two paths with the
+// same hash count as the more closed of the two.
+const (
+	synoRecOnly  = 0 // in ACL mode, only inherits
+	synoRecPlain = 1 // bits 0 and no Synology ACL (an older backup's: synoRecOnly)
+	synoRecLinux = 2 // Linux mode
+	synoRecMore  = 3 // in ACL mode with more (own ACL, inheritance off), or bits not read
+	synoRecNone  = 4 // no record (synoLookup only)
+)
+
+// synoRecordOf is what e's record says (synoRec*, not synoRecNone).
+func synoRecordOf(e *FileMetaEntry) uint64 {
+	b := e.SynoBits
+	switch {
+	case hasSynoACL(e), b == SynoBitsUnread:
+		return synoRecMore
+	case b == 0:
+		return synoRecPlain
+	case b&SynoBitACLMode == 0:
+		return synoRecLinux
+	case synoOnlyInherits(e):
+		return synoRecOnly
+	}
+	return synoRecMore
+}
+
 // synoRestore is what a restore needs to know to leave entries in Synology
 // ACL mode (PXARReader.SetSynoACL). It reads the details once, when the first
 // entry goes onto a Synology volume with ACLs: whether they come from one,
-// and which entries do more than inherit, as a sorted list of a hash of
-// their path (8 bytes each, so the details of millions of files cost little;
-// two paths with the same hash only make the restore close one more entry at
-// once).
+// whether they recorded the archive bits, and what each entry's record says,
+// as a sorted list of a hash of its path with the low two bits replaced by
+// that (synoRec*, 8 bytes an entry, so the details of millions of files cost
+// little; two paths with the same hash count as the more closed of the two).
 type synoRestore struct {
 	meta     *BackupFileMeta
 	once     sync.Once
 	readDone atomic.Bool
 	snapshot bool
-	more     []uint64
+	// bits: the backup recorded archive bits (not only ACLs, as before
+	// 2026-12-16), so an entry without a record is not taken to inherit.
+	bits bool
+	recs []uint64
 	// note says why the details could not be read (then nothing is kept in
 	// ACL mode); it goes with the first entry decided (takeNote).
 	note      string
@@ -237,23 +267,24 @@ func (s *synoRestore) read() {
 	s.once.Do(func() {
 		defer s.readDone.Store(true)
 		synoScans.Add(1)
-		var more []uint64
-		snapshot := false
+		var recs []uint64
+		snapshot, bits := false, false
 		err := s.meta.EachEntry(func(e *FileMetaEntry) bool {
+			if e.SynoBits != 0 {
+				bits = true
+			}
 			if e.SynoBits != 0 || hasSynoACL(e) {
 				snapshot = true
 			}
-			if !synoOnlyInherits(e) {
-				more = append(more, synoPathHash(e.Path))
-			}
+			recs = append(recs, synoPathHash(e.Path)&^3|synoRecordOf(e))
 			return true
 		})
 		if err != nil {
 			s.note = fmt.Sprintf("Synology permissions: the backup's details could not be read (%v), so every file and folder was given its recorded mode, which takes it out of Synology ACL mode", err)
 			return
 		}
-		slices.Sort(more)
-		s.more, s.snapshot = more, snapshot
+		slices.Sort(recs)
+		s.recs, s.snapshot, s.bits = recs, snapshot, bits
 	})
 }
 
@@ -262,10 +293,36 @@ func (s *synoRestore) fromSynology() bool {
 	return s.snapshot
 }
 
-func (s *synoRestore) onlyInherits(archivePath string) bool {
+// synoLookup is what the record of the entry at archivePath says
+// (synoRec*): the most closed of those with its hash, synoRecPlain read as
+// synoRecOnly for a backup that recorded no bits (an older one) and as
+// synoRecLinux for one that did, and no record as synoRecOnly for an older
+// backup.
+func (s *synoRestore) synoLookup(archivePath string) uint64 {
 	s.read()
-	_, more := slices.BinarySearch(s.more, synoPathHash(archivePath))
-	return !more
+	h := synoPathHash(archivePath) &^ 3
+	i, _ := slices.BinarySearch(s.recs, h)
+	rec, found := uint64(synoRecOnly), false
+	for ; i < len(s.recs) && s.recs[i]&^3 == h; i++ {
+		r := s.recs[i] & 3
+		if r == synoRecPlain && s.bits {
+			r = synoRecLinux
+		}
+		if r == synoRecPlain {
+			r = synoRecOnly
+		}
+		rec, found = max(rec, r), true
+	}
+	if !found && s.bits {
+		return synoRecNone
+	}
+	return rec
+}
+
+// onlyInherits reports whether the record of the entry at archivePath says it
+// only inherits (synoLookup).
+func (s *synoRestore) onlyInherits(archivePath string) bool {
+	return s.synoLookup(archivePath) == synoRecOnly
 }
 
 // takeNote is the note on the details that could not be read, for the
@@ -362,17 +419,22 @@ func (pr *PXARReader) synoTopFolder(path string, existed bool) {
 // there), on a Synology volume with ACLs where the calls work, from a
 // Synology backup; elsewhere nothing.
 //
-// An entry of mode 000 (as entries in ACL mode show) is kept in ACL mode
+// An entry in ACL mode (mode 000, or with recorded bits that say so any mode:
+// one inheriting from a folder in Linux mode shows 777) is kept in ACL mode
 // (keep: no chmod) when its record says it only inherits and the folder it
 // goes into is in ACL mode and stays so, so it was made in ACL mode,
 // inheriting, which is what it had; a folder that was already there only
 // when it is in ACL mode itself. Any other (inheritance off, an ACL of its
 // own, Linux mode, or a folder to go into that is not in ACL mode) is closed
-// at once (lock, closed): a file gets its mode 000 as it is written, a folder
-// made here 0700 until FinishDirs gives it 000, so that a restore stopped
+// at once (lock, closed): a file gets mode 000 as it is written, a folder
+// made here 0700 until FinishDirs gives it 000 (whatever mode was recorded:
+// synoClosedMode), so that a restore stopped
 // before the side-car pass never leaves it more open than recorded. The
 // side-car pass then sets its recorded bits (synoWanted), and its ACL, unless
 // they turn inheritance on in a folder in Linux mode (linuxApplySyno).
+//
+// In a backup that recorded the bits, an entry of mode 000 with no record is
+// closed too and noted, never taken to inherit.
 //
 // A folder of another mode (Linux mode) made here is closed at once too
 // (0700 until FinishDirs gives it its mode): made in a folder in ACL mode it
@@ -380,21 +442,28 @@ func (pr *PXARReader) synoTopFolder(path string, existed bool) {
 // FinishDirs takes it out of ACL mode. A folder that was already there and is
 // not kept is noted (linuxSoon) for the same reason.
 func (pr *PXARReader) synoDecide(archivePath string, mode uint32, fullPath string, isDir, existed bool) synoKeep {
-	if pr.syno == nil || mode&0o7777 != 0 && !isDir {
+	if pr.syno == nil {
 		return synoKeep{}
 	}
 	if st, _ := synoSys.mountState(fullPath); st != synoOK || !pr.syno.fromSynology() {
 		return synoKeep{}
 	}
+	rec := pr.syno.synoLookup(archivePath)
+	// In ACL mode: mode 000, or any mode (777 under a folder in Linux mode)
+	// when the record's bits say so.
+	inACL := mode&0o7777 == 0 || rec == synoRecOnly && pr.syno.bits || rec == synoRecMore && pr.syno.bits
 	dir := filepath.Dir(fullPath)
-	if mode&0o7777 != 0 {
-		if existed {
+	if !inACL {
+		switch {
+		case !isDir:
+			return synoKeep{}
+		case existed:
 			pr.syno.markLinuxSoon(fullPath)
 			return synoKeep{}
 		}
 		return synoKeep{lock: pr.fixedFileMode == 0}
 	}
-	only := pr.syno.onlyInherits(archivePath)
+	only := rec == synoRecOnly
 	if existed {
 		if only && synoInACLMode(fullPath) && pr.syno.parentInACLMode(dir) {
 			return synoKeep{keep: true}
@@ -405,7 +474,12 @@ func (pr *PXARReader) synoDecide(archivePath string, mode uint32, fullPath strin
 	if only && pr.syno.parentInACLMode(dir) {
 		return synoKeep{keep: true}
 	}
-	return synoKeep{lock: true, closed: true}
+	// One in Linux mode (000) is closed as recorded, not taken out of ACL mode.
+	k := synoKeep{lock: true, closed: rec != synoRecLinux}
+	if rec == synoRecNone {
+		k.notes = []string{"Synology permissions: the backup recorded them for the other files and folders but not for this one, so it is left closed (mode 000)"}
+	}
+	return k
 }
 
 // synoKeep is synoDecide's answer: keep the entry in ACL mode (no chmod), or
@@ -420,7 +494,7 @@ type synoKeep struct {
 // written when not kept).
 func (pr *PXARReader) keepACLMode(archivePath string, mode uint32, fullPath string) synoKeep {
 	k := pr.synoDecide(archivePath, mode, fullPath, false, false)
-	k.notes = pr.syno.takeNote()
+	k.notes = append(k.notes, pr.syno.takeNote()...)
 	return k
 }
 
@@ -431,7 +505,7 @@ func (pr *PXARReader) keepACLDir(archivePath string, mode uint32, fullPath strin
 	if k.lock {
 		_ = os.Chmod(fullPath, 0o700)
 	}
-	k.notes = pr.syno.takeNote()
+	k.notes = append(k.notes, pr.syno.takeNote()...)
 	return k
 }
 
@@ -455,9 +529,10 @@ type synoPlan struct {
 // (SynoBitsUnread) gets its own ACL with inheritance off (synoOwnNoInherit),
 // never more than that ACL, or with no ACL nothing (it stays closed), and
 // is reported either way. Bits that say the entry has its own ACL when the
-// backup has none (it could not be read) set it to inherit instead
-// (synoNewEntry), which never leaves a folder with neither, and that is
-// reported. Nothing for an entry in Linux mode. It reads nothing but the item.
+// backup has none (it could not be read) set it to inherit only
+// (synoNewEntry) when it inherited too, never more than it had; with
+// inheritance off it is left closed. Either is reported. Nothing for an
+// entry in Linux mode. It reads nothing but the item.
 func synoWanted(it FileMetaItem) synoPlan {
 	acl, hasACL := it.Entry.Xattrs[SynoACLXattr]
 	bits := it.Entry.SynoBits
@@ -475,10 +550,19 @@ func synoWanted(it FileMetaItem) synoPlan {
 		return synoPlan{}
 	}
 	if bits&SynoBitHasACL != 0 && !hasACL {
-		return synoPlan{bits: synoNewEntry, missing: "its own Synology ACL is not in the backup (it could not be read), so it inherits instead"}
+		if bits&SynoBitInherit == 0 {
+			return synoPlan{missing: "its own Synology ACL is not in the backup (it could not be read) and it did not inherit, so it is left closed (mode 000)"}
+		}
+		return synoPlan{bits: synoNewEntry, missing: "its own Synology ACL is not in the backup (it could not be read), so it inherits only"}
 	}
 	return synoPlan{bits: bits, acl: acl, writeACL: hasACL}
 }
+
+// synoClosedMode is the mode an entry in ACL mode that a restore closes ends
+// with, whatever its recorded mode (raw): 000. An entry in ACL mode that
+// inherits from a folder in Linux mode shows 777, which given back would take
+// it out of ACL mode and open it to everyone.
+func synoClosedMode(raw uint32) uint32 { return raw &^ 0o7777 }
 
 // synoProbeSane reports whether a first SYNOFStat answer looks like archive
 // bits: something set and nothing above the low 16 bits. (An entry in ACL

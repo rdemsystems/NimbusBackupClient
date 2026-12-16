@@ -137,14 +137,14 @@ func (n *applyNotes) synoDirSet(dir string, in bool) {
 	n.synoMu.Unlock()
 }
 
-// synoLeaveClosed gives an entry that would inherit from a folder in Linux
-// mode its recorded mode, which takes it out of ACL mode (closed), and
-// reports it as not put back.
+// synoLeaveClosed closes an entry that would inherit from a folder in Linux
+// mode: mode 000 (synoClosedMode, whatever its recorded mode, which for an
+// entry in ACL mode can be 777), which takes it out of ACL mode, and reports
+// it as not put back.
 func synoLeaveClosed(it FileMetaItem, opt FileMetaApplyOptions, n *applyNotes) error {
-	mode := posixFileMode(it.File.RawMode)
-	if err := os.Chmod(it.Path, mode); err != nil {
+	if err := os.Chmod(it.Path, posixFileMode(synoClosedMode(it.File.RawMode))); err != nil {
 		n.synoFailed.Add(1)
-		return fmt.Errorf("Synology permissions not put back, and the mode %o not set either: %w", mode, err)
+		return fmt.Errorf("Synology permissions not put back, and it could not be closed (mode 000) either: %w", err)
 	}
 	if it.File.IsDir {
 		n.synoDirSet(it.Path, false)
@@ -152,5 +152,5 @@ func synoLeaveClosed(it FileMetaItem, opt FileMetaApplyOptions, n *applyNotes) e
 	if opt.ACLs {
 		n.synoFailed.Add(1)
 	}
-	return fmt.Errorf("Synology permissions not put back: the folder it is in is in Linux mode, where inheriting would give it access made from that folder's mode, so it has its recorded mode %o instead", mode)
+	return errors.New("Synology permissions not put back: the folder it is in is in Linux mode, where inheriting would give it access made from that folder's mode, so it is closed (mode 000, Linux mode) instead")
 }

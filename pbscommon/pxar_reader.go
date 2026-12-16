@@ -1943,8 +1943,12 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 		syno := pr.keepACLMode(e.Path, e.Mode, fullPath)
 		keepACL := syno.keep
 		notes = append(notes, syno.notes...)
+		placed := e // what it is given: closed, 000 whatever its recorded mode
+		if syno.closed {
+			placed.Mode = synoClosedMode(e.Mode)
+		}
 		if !keepACL {
-			_ = out.Chmod(pr.fileModeFor(e.Mode))
+			_ = out.Chmod(pr.fileModeFor(placed.Mode))
 		}
 		copyStart := time.Now()
 		dst, finish, rawEFS := pr.contentOut(out, e, payload)
@@ -1985,7 +1989,7 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 			return nil
 		}
 		osp = pl.osp
-		pr.placedModeOwner(osp, e, keepACL)
+		pr.placedModeOwner(osp, placed, keepACL)
 		notes = append(notes, applyEntrySecurity(osp, e.Meta, pr.metaOpts)...)
 		if !timed {
 			fsStart = time.Now()
@@ -2559,8 +2563,12 @@ func (pr *PXARReader) extractOneFileParallel(e PXARTreeEntry, fullPath string, p
 	syno := pr.keepACLMode(e.Path, e.Mode, fullPath)
 	keepACL := syno.keep
 	notes = append(notes, syno.notes...)
+	placed := e // what it is given: closed, 000 whatever its recorded mode
+	if syno.closed {
+		placed.Mode = synoClosedMode(e.Mode)
+	}
 	if !keepACL {
-		_ = out.Chmod(pr.fileModeFor(e.Mode))
+		_ = out.Chmod(pr.fileModeFor(placed.Mode))
 	}
 
 	copyStart := time.Now()
@@ -2602,7 +2610,7 @@ func (pr *PXARReader) extractOneFileParallel(e PXARTreeEntry, fullPath string, p
 		}
 	}
 	osp = pl.osp
-	pr.placedModeOwner(osp, e, keepACL)
+	pr.placedModeOwner(osp, placed, keepACL)
 	notes = append(notes, applyEntrySecurity(osp, e.Meta, pr.metaOpts)...)
 	if !timed {
 		fsStart = time.Now()

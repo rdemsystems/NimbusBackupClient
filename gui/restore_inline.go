@@ -1937,12 +1937,10 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 		if combinedACLMeta != nil {
 			bareArchive := archiveBaseOf(archiveName)
 			if archiveMeta, ok := combinedACLMeta.Archives[bareArchive]; ok && archiveMeta != nil {
-				if opts.RestoreACLs || restoreCreated {
+				switch detailsPassFor(opts.RestoreACLs, restoreCreated, synoActive) {
+				case detailsAll:
 					aclJobs = append(aclJobs, aclJob{name: archiveName, meta: archiveMeta, files: extractedHere})
-				} else if synoActive {
-					// On a Synology volume with ACLs, what the extraction kept in
-					// or closed out of ACL mode still gets its Synology part, as
-					// salvanza-cli restore -ignore-acls (pbscommon.ApplySynoList).
+				case detailsSynoOnly:
 					synoJobs = append(synoJobs, aclJob{name: archiveName, meta: archiveMeta, files: extractedHere})
 				}
 				efsMeta = archiveMeta

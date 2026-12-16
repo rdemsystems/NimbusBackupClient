@@ -36,3 +36,23 @@ func TestACLItems(t *testing.T) {
 		t.Errorf("no metadata: %d items, want none", n)
 	}
 }
+
+// With ACLs and the details of created entries off, an archive restored onto
+// a Synology volume with ACLs still gets its Synology part, as
+// salvanza-cli restore -ignore-acls; any other gets nothing.
+func TestRestoreDetailsPassFor(t *testing.T) {
+	for _, c := range []struct {
+		acls, created, syno bool
+		want                detailsPass
+	}{
+		{true, false, false, detailsAll},
+		{false, true, true, detailsAll},
+		{true, true, true, detailsAll},
+		{false, false, true, detailsSynoOnly},
+		{false, false, false, detailsNone},
+	} {
+		if got := detailsPassFor(c.acls, c.created, c.syno); got != c.want {
+			t.Errorf("ACLs %v, created %v, Synology %v: %d, want %d", c.acls, c.created, c.syno, got, c.want)
+		}
+	}
+}

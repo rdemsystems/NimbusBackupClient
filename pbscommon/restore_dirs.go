@@ -204,18 +204,24 @@ func FinishDirsOf(extracted RestoredFiles, owner bool) ([]string, error) {
 		for _, n := range applyEntryXattrs(p, d.Meta, d.MetaOpts) {
 			notes = append(notes, d.Path+": "+n)
 		}
+		raw := d.RawMode
+		if d.KeepACLMode || d.SynoClosed {
+			// In Synology ACL mode: 000 whatever its recorded mode
+			// (synoClosedMode), until the side-car pass sets its bits.
+			raw = synoClosedMode(raw)
+		}
 		switch {
 		case d.KeepACLMode && owner:
 			chownLink(d.Path, d.UID, d.GID) // no chmod: it stays in Synology ACL mode
 		case d.KeepACLMode && d.Unlocked:
-			// Opening it took it out of ACL mode: its recorded mode back, and
-			// the side-car pass sets its archive bits (filemeta_syno_linux.go).
-			applyDirMode(d.Path, d.RawMode, d.PrevMode, true)
+			// Opening it took it out of ACL mode: closed again, and the
+			// side-car pass sets its archive bits (filemeta_syno_linux.go).
+			applyDirMode(d.Path, raw, d.PrevMode, true)
 		case d.KeepACLMode:
 		case owner:
-			ApplyDirMetadata(d.Path, d.RawMode, d.UID, d.GID)
+			ApplyDirMetadata(d.Path, raw, d.UID, d.GID)
 		default:
-			applyDirMode(d.Path, d.RawMode, d.PrevMode, d.Unlocked)
+			applyDirMode(d.Path, raw, d.PrevMode, d.Unlocked)
 		}
 		for _, n := range applyEntrySecurity(p, d.Meta, d.MetaOpts) {
 			notes = append(notes, d.Path+": "+n)

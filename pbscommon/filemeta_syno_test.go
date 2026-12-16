@@ -97,28 +97,38 @@ func TestSynoBitsJSON(t *testing.T) {
 // The details are read once, only for a Synology backup, and an entry that
 // does more than inherit is found by its path among millions in a sorted list.
 func TestSynoRestoreRead(t *testing.T) {
+	acl := map[string][]byte{SynoACLXattr: {1}}
 	for _, c := range []struct {
 		name     string
 		meta     *BackupFileMeta
 		snapshot bool
+		want     map[string]uint64
 	}{
-		{"plain", &BackupFileMeta{Entries: []FileMetaEntry{{Path: "."}, {Path: "a", Xattrs: map[string][]byte{"user.x": {1}}}}}, false},
-		{"bits", &BackupFileMeta{Entries: []FileMetaEntry{{Path: "."}, {Path: "a", SynoBits: 0x313}}}, true},
-		{"older", &BackupFileMeta{Entries: []FileMetaEntry{{Path: "."}, {Path: "a", Xattrs: map[string][]byte{SynoACLXattr: {1}}}}}, true},
+		{"plain", &BackupFileMeta{Entries: []FileMetaEntry{{Path: "."}, {Path: "a", Xattrs: map[string][]byte{"user.x": {1}}}}}, false, nil},
+		// With bits: no record is not taken to inherit, nor are bits 0.
+		{"bits", &BackupFileMeta{Entries: []FileMetaEntry{
+			{Path: ".", SynoBits: 0x253}, {Path: "a", SynoBits: 0x313}, {Path: "l", SynoBits: 0x13},
+			{Path: "z"}, {Path: "u", SynoBits: SynoBitsUnread}, {Path: "o", SynoBits: 0x353, Xattrs: acl},
+		}}, true, map[string]uint64{".": synoRecOnly, "a": synoRecMore, "l": synoRecLinux, "z": synoRecLinux, "u": synoRecMore, "o": synoRecMore, "b": synoRecNone}},
+		// Older: no bits at all; an entry without an ACL, or no record, inherits.
+		{"older", &BackupFileMeta{Entries: []FileMetaEntry{{Path: "."}, {Path: "a", Xattrs: acl}}}, true,
+			map[string]uint64{".": synoRecOnly, "a": synoRecMore, "b": synoRecOnly}},
 	} {
 		s := &synoRestore{meta: c.meta}
 		if s.fromSynology() != c.snapshot {
 			t.Errorf("%s: taken as from Synology %v", c.name, !c.snapshot)
 		}
-		if c.snapshot && (s.onlyInherits("a") || !s.onlyInherits(".") || !s.onlyInherits("b")) {
-			t.Errorf("%s: wrong entries do more than inherit", c.name)
+		for p, want := range c.want {
+			if got := s.synoLookup(p); got != want {
+				t.Errorf("%s: %s is %d, want %d", c.name, p, got, want)
+			}
 		}
 	}
 }
 
-// What reading the details costs in memory for a million entries: a fifth
-// doing more than inherit (an ACL share), and all of them (a share in Linux
-// mode). Set SALVANZA_SYNO_MEM=1 to run it.
+// What reading the details costs in memory for a million entries (8 bytes
+// each, whatever their record): a fifth in Linux mode, and all of them. Set
+// SALVANZA_SYNO_MEM=1 to run it.
 func TestSynoRestoreMemory(t *testing.T) {
 	if os.Getenv("SALVANZA_SYNO_MEM") == "" {
 		t.Skip("set SALVANZA_SYNO_MEM=1 to measure")
@@ -144,7 +154,7 @@ func TestSynoRestoreMemory(t *testing.T) {
 		s := &synoRestore{meta: meta}
 		s.read()
 		held := int64(heap()) - int64(before)
-		t.Logf("%d entries, %d doing more than inherit: %d bytes (%.1f MB) held", n, len(s.more), held, float64(held)/1e6)
+		t.Logf("%d entries (%d in Linux mode): %d bytes (%.1f MB) held", n, n/every, held, float64(held)/1e6)
 		runtime.KeepAlive(s)
 		runtime.KeepAlive(meta)
 	}
@@ -163,7 +173,7 @@ func TestSynoWanted(t *testing.T) {
 		{"own ACL", FileMetaEntry{SynoBits: 0x353, Xattrs: acl}, 0o100000, 0x353, true, false},
 		{"inherits only", FileMetaEntry{SynoBits: 0x253}, 0o100000, 0x253, false, false},
 		{"has_ACL without the ACL", FileMetaEntry{SynoBits: 0x353}, 0o100000, synoNewEntry, false, true},
-		{"inheritance off without the ACL", FileMetaEntry{SynoBits: 0x313}, 0o40000, synoNewEntry, false, true},
+		{"inheritance off without the ACL", FileMetaEntry{SynoBits: 0x313}, 0o40000, 0, false, true},
 		{"Linux mode", FileMetaEntry{SynoBits: 0x13}, 0o100644, 0, false, false},
 		{"no bits, own ACL (older backup, or not read)", FileMetaEntry{Xattrs: acl}, 0o40000, synoOldOwnACL, true, false},
 		{"no bits, inherits only", FileMetaEntry{}, 0o100000, 0, false, false},

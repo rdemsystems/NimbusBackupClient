@@ -12,6 +12,30 @@ import "pbscommon"
 // aclItem is one restored file or folder and the metadata recorded for it.
 type aclItem = pbscommon.FileMetaItem
 
+// detailsPass is what an archive with recorded details gets once extracted.
+type detailsPass int
+
+const (
+	detailsNone     detailsPass = iota
+	detailsAll                  // the details pass (ACLs, or details for what the restore created)
+	detailsSynoOnly             // only the Synology part (pbscommon.ApplySynoList)
+)
+
+// detailsPassFor is the pass an archive with recorded details gets: all of
+// them with ACLs on or for what the restore created; with neither, only the
+// Synology part when the extraction kept entries in or closed them out of
+// Synology ACL mode (synoActive, PXARReader.SynoActive), as salvanza-cli
+// restore -ignore-acls; otherwise none.
+func detailsPassFor(restoreACLs, restoreCreated, synoActive bool) detailsPass {
+	switch {
+	case restoreACLs || restoreCreated:
+		return detailsAll
+	case synoActive:
+		return detailsSynoOnly
+	}
+	return detailsNone
+}
+
 // aclItems lists what one archive's recorded metadata is put back on, the
 // archive's top folder first (pbscommon.FileMetaItems).
 func aclItems(meta *BackupFileMeta, files []pbscommon.PXARExtractedFile) []aclItem {

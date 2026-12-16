@@ -144,11 +144,19 @@ func changes(calls []string) []string {
 	return out
 }
 
+// useFakeSyno puts f in place of the Synology calls for the test, with the
+// umask 022: the fake tells a chmod by a mode other than the one an entry
+// was made with, and under 077 a folder is made 0700, the mode the restore
+// closes one with, so a closed folder would look unchanged.
 func useFakeSyno(t *testing.T, f *fakeSynoSys) {
 	t.Helper()
 	old := synoSys
 	synoSys = f
-	t.Cleanup(func() { synoSys = old })
+	mask := syscall.Umask(0o022)
+	t.Cleanup(func() {
+		synoSys = old
+		syscall.Umask(mask)
+	})
 }
 
 // The real calls are only made where a mount has Synology ACLs: none on a
@@ -474,11 +482,10 @@ func TestSynoRestoreIgnorePermissions(t *testing.T) {
 	if m := permOf(t, filepath.Join(r.dest, "inh.txt")); m != 0o600 {
 		t.Errorf("inh.txt: mode %o, want 600 (no chmod)", m)
 	}
+	// Closed out of ACL mode: no default mode, 000 until their bits are set.
+	checkKeptClosed(t, r.dest, nil, synoClosed)
 	mask := syscall.Umask(0)
 	syscall.Umask(mask)
-	if m, want := permOf(t, filepath.Join(r.dest, "own.txt")), os.FileMode(0o666)&^os.FileMode(mask); m != want {
-		t.Errorf("own.txt: mode %o, want %o", m, want)
-	}
 	if m, want := permOf(t, filepath.Join(r.dest, "linux.txt")), os.FileMode(0o666)&^os.FileMode(mask); m != want {
 		t.Errorf("linux.txt: mode %o, want %o", m, want)
 	}
@@ -487,6 +494,16 @@ func TestSynoRestoreIgnorePermissions(t *testing.T) {
 	}
 	if r.fin.Meta.SynoApplied != 6 {
 		t.Errorf("Synology permissions put back on %d, want 6", r.fin.Meta.SynoApplied)
+	}
+
+	// One whose bits were not read and that has no ACL is reported as left
+	// closed, and is: 000, no default mode.
+	meta := synoMetaNew()
+	meta.Entries[2].SynoBits = SynoBitsUnread // inh.txt
+	r = restoreSyno(t, src, meta, RestoreChoices{IgnorePermissions: true}, true, false)
+	checkKeptClosed(t, r.dest, nil, append([]string{"inh.txt"}, synoClosed...))
+	if r.fin.Meta.SynoApplied != 5 || r.fin.Meta.SynoFailed != 1 {
+		t.Errorf("bits not read: result %+v", r.fin.Meta)
 	}
 }
 
@@ -728,9 +745,13 @@ func TestSynoRestoreACLMissing(t *testing.T) {
 		}
 	}
 	r := restoreSyno(t, src, meta, RestoreChoices{}, true, false)
-	want := map[string]string{".": "0x253", "own.txt": "0x253", "inh.txt": "0x253", "sub": "0x253", "sub/deep": "0x253", "sub/deep/my file.txt": "0x353"}
-	checkSynoCalls(t, r, want, map[string]string{"sub/deep/my file.txt": "A3"})
-	if r.fin.Meta.SynoFailed != 2 || r.fin.Meta.Failed != 2 || r.fin.Meta.SynoApplied != 4 {
+	// own.txt inherited as well as having its ACL: it inherits only. sub had
+	// inheritance off: left closed (Linux mode), so what is in it would
+	// inherit from a folder in Linux mode and is left closed too.
+	want := map[string]string{".": "0x253", "own.txt": "0x253", "inh.txt": "0x253"}
+	checkSynoCalls(t, r, want, nil)
+	checkKeptClosed(t, r.dest, nil, []string{"sub", "sub/deep", "sub/deep/my file.txt"})
+	if r.fin.Meta.SynoFailed != 4 || r.fin.Meta.Failed != 4 || r.fin.Meta.SynoApplied != 2 {
 		t.Errorf("result %+v", r.fin.Meta)
 	}
 	if n := r.fin.MetaNote(); !strings.Contains(n, "not in the backup") {
@@ -974,6 +995,7 @@ func TestSynoDecideExistingFolder(t *testing.T) {
 func TestFakeSynoSysLikeDSM(t *testing.T) {
 	base := t.TempDir()
 	f := &fakeSynoSys{under: base}
+	useFakeSyno(t, f)
 	acl := filepath.Join(base, "acl")
 	if err := os.Mkdir(acl, 0o755); err != nil {
 		t.Fatal(err)
@@ -1099,5 +1121,97 @@ func TestApplySynoList(t *testing.T) {
 	got := changes(f.list())
 	if want := []string{"bits " + files[0].Path + " 0x253"}; strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Errorf("calls %v, want %v", got, want)
+	}
+}
+
+// An entry in ACL mode that inherits from a folder in Linux mode shows 777
+// (x/f.txt, x chmodded 755). Restored, it is closed as it is written (000,
+// never 777 open to everyone) and, its folder being in Linux mode again,
+// left closed and reported. One in ACL mode showing 777 in a folder in ACL
+// mode (g.txt) is made in ACL mode without a chmod. Needs no root.
+func TestSynoRestoreACLModeShowing777(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "share")
+	if err := os.MkdirAll(filepath.Join(src, "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"x/f.txt", "g.txt"} {
+		fp := filepath.Join(src, filepath.FromSlash(p))
+		if err := os.WriteFile(fp, []byte(p), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(fp, 0o777); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, p := range []string{"x", "."} {
+		if err := os.Chmod(filepath.Join(src, p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	meta := &BackupFileMeta{Entries: []FileMetaEntry{
+		{Path: ".", IsDir: true, SynoBits: 0x253},
+		{Path: "g.txt", SynoBits: 0x253},
+		{Path: "x", IsDir: true, SynoBits: 0x13},
+		{Path: "x/f.txt", SynoBits: 0x253},
+	}}
+	pxar, _, _ := writePosixArchive(t, src)
+	base := t.TempDir()
+	f := &fakeSynoSys{under: base}
+	useFakeSyno(t, f)
+	dest := filepath.Join(base, "out")
+	reader := NewPXARReader(pxar)
+	var c RestoreChoices
+	c.PrepareReader(reader, nil, meta)
+	l, err := reader.ExtractList(func(p string) string { return filepath.Join(dest, filepath.FromSlash(p)) }, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	if m := permOf(t, filepath.Join(dest, "x", "f.txt")); m != 0 {
+		t.Errorf("x/f.txt as written: mode %o, want 000 (closed)", m)
+	}
+	if m := permOf(t, filepath.Join(dest, "g.txt")); m == 0o777 {
+		t.Error("g.txt given its mode 777, which takes it out of ACL mode")
+	}
+	fin, err := c.FinishRestoreOf(l, meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := permOf(t, filepath.Join(dest, "x", "f.txt")); m != 0 {
+		t.Errorf("x/f.txt: mode %o, want 000 (closed)", m)
+	}
+	// Its recorded mode, 755 (700 for a restore not run as root, which keeps
+	// group and other out of folders): Linux mode, not closed.
+	if m := permOf(t, filepath.Join(dest, "x")); m != 0o755 && (os.Geteuid() == 0 || m != 0o700) {
+		t.Errorf("x: mode %o, want 755 (Linux mode)", m)
+	}
+	want := []string{"bits " + dest + " 0x253", "bits " + filepath.Join(dest, "g.txt") + " 0x253"}
+	if got := changes(f.list()); strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("calls %v, want %v", got, want)
+	}
+	if fin.Meta.SynoApplied != 2 || fin.Meta.SynoFailed != 1 || fin.Meta.Failed != 1 || !strings.Contains(fin.MetaNote(), "closed (mode 000") {
+		t.Errorf("result %+v, note %q", fin.Meta, fin.MetaNote())
+	}
+}
+
+// In a backup that recorded the bits, an entry of mode 000 it has no record
+// of is closed and noted, never taken to inherit; one of another mode gets
+// its mode as recorded. In an older backup (no bits) one without a record
+// still inherits. Needs no root.
+func TestSynoDecideUnrecorded(t *testing.T) {
+	base := t.TempDir()
+	useFakeSyno(t, &fakeSynoSys{under: base})
+	pr := &PXARReader{}
+	pr.SetSynoACL(&BackupFileMeta{Entries: []FileMetaEntry{{Path: ".", IsDir: true, SynoBits: 0x253}}})
+	k := pr.keepACLMode("gone.txt", 0o100000, filepath.Join(base, "gone.txt"))
+	if k.keep || !k.closed || len(k.notes) != 1 || !strings.Contains(k.notes[0], "not for this one") {
+		t.Errorf("no record, mode 000: %+v", k)
+	}
+	if k = pr.keepACLMode("p.txt", 0o100644, filepath.Join(base, "p.txt")); k.keep || k.lock || k.closed || len(k.notes) != 0 {
+		t.Errorf("no record, mode 644: %+v", k)
+	}
+	pr.SetSynoACL(&BackupFileMeta{Entries: []FileMetaEntry{{Path: "a", Xattrs: map[string][]byte{SynoACLXattr: {1}}}}})
+	if k = pr.keepACLMode("gone.txt", 0o100000, filepath.Join(base, "gone.txt")); !k.keep {
+		t.Errorf("older backup, no record: %+v", k)
 	}
 }
