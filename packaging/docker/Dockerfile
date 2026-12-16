@@ -57,12 +57,19 @@ COPY --from=build /out/salvanza-svc /usr/libexec/salvanza/salvanza-svc
 COPY --from=build /out/salvanza-cli /usr/bin/salvanza-cli
 COPY --chmod=0755 packaging/docker/entrypoint.sh /usr/libexec/salvanza/entrypoint.sh
 
+# Tells Salvanza it runs in a container: new Backup Sets start with snapshots
+# off (no kernel module can be loaded here), and a hostname Docker picked at
+# random brings a warning.
+ENV SALVANZA_CONTAINER=1
+
 # Settings, Backup Sets, keys and the API token (root's alone, 0700), and the
 # logs the text window shows. Both must outlive the container.
 VOLUME ["/var/lib/salvanza", "/var/log/salvanza"]
 
-# The service answers its API (127.0.0.1:18765, inside the container only).
-HEALTHCHECK --interval=5m --timeout=30s --start-period=1m \
+# The service answers its API (127.0.0.1:18765, inside the container only):
+# Container Manager and Container Station show the container as unhealthy
+# when it does not.
+HEALTHCHECK --interval=1m --timeout=20s --start-period=1m --retries=3 \
     CMD ["salvanza-cli", "tui", "-check"]
 
 # The optional web window (only with UI_PASSWORD or UI_PASSWORD_FILE).

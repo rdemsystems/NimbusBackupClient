@@ -2,11 +2,12 @@ package main
 
 import (
 	"fmt"
-	"os"
 	"os/user"
 	"runtime"
 	"sync"
 	"time"
+
+	"pbscommon"
 )
 
 // A log for a run that failed before it started (#142). A run's own log is
@@ -43,13 +44,14 @@ func runLogStartedSince(backupID string, since time.Time) bool {
 }
 
 // runLogIDFor is the backup ID a run's log is named after: the set's, or this
-// computer's name when the set has none, as the run itself uses.
+// computer's name (or SALVANZA_BACKUP_ID) when the set has none, as the run
+// itself uses.
 func runLogIDFor(backupID string) string {
 	if backupID != "" {
 		return backupID
 	}
-	if h, err := os.Hostname(); err == nil {
-		return h
+	if id := pbscommon.DefaultBackupID(); id != "" {
+		return id
 	}
 	return "backup"
 }

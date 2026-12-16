@@ -16,7 +16,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -1729,8 +1728,7 @@ func (pbs *PBSClient) Connect(reader bool, backuptype string) {
 	}
 	pbs.Manifest.BackupType = backuptype
 	if pbs.Manifest.BackupID == "" {
-		hostname, _ := os.Hostname()
-		pbs.Manifest.BackupID = hostname
+		pbs.Manifest.BackupID = DefaultBackupID()
 	}
 
 	// Close any existing HTTP/2 connections from previous backups (successful or failed)
