@@ -66,7 +66,7 @@ func (a *App) buildPrefs() tview.Primitive {
 	f1.SetTitle(" Backup options ")
 	f2 := styleForm(tview.NewForm()).AddFormItem(p.host).AddFormItem(p.port).AddFormItem(p.user).AddFormItem(p.pass).
 		AddFormItem(p.insecure).AddFormItem(p.from).AddFormItem(p.testTo)
-	addHint(f2, tag(colDim)+"Leave the password empty to keep the stored one. Every Backup Set's e-mail setting uses this account.", 2)
+	addHint(f2, tag(colDim)+"Leave the password empty to keep the stored one. Every Backup Set's e-mail settings use this account.", 2)
 	f2.SetTitle(" E-mail ")
 
 	p.shareList = tview.NewTextView().SetDynamicColors(true)

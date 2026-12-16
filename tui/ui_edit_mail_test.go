@@ -25,15 +25,47 @@ func TestEditorMailOnCompletionAndFailure(t *testing.T) {
 		t.Errorf("saved %v", doc)
 	}
 
+	// Unticked, the address is kept for when it is ticked again.
 	e.mailOK.SetChecked(false)
-	if doc, err = e.document(); err != nil || doc["emailOnSuccess"] != false || doc["emailOnFailure"] != true {
+	if doc, err = e.document(); err != nil || doc["emailOnSuccess"] != false || doc["emailOnSuccessTo"] != "ok@example.com" || doc["emailOnFailure"] != true {
 		t.Errorf("completion e-mail turned off: %v, %v", err, doc)
 	}
 
 	e.mailOK.SetChecked(true)
-	e.mailOKTo.SetText("")
-	if _, err := e.document(); err == nil || !strings.Contains(err.Error(), "completion message") {
-		t.Errorf("completion e-mail without an address: %v", err)
+	e.mailOKTo.SetText("  new@example.com ")
+	if doc, err = e.document(); err != nil || doc["emailOnSuccessTo"] != "new@example.com" {
+		t.Errorf("address with spaces: %v, %v", err, doc)
+	}
+
+	for _, bad := range []string{"", " @ ", "nobody"} {
+		e.mailOKTo.SetText(bad)
+		if _, err := e.document(); err == nil || !strings.Contains(err.Error(), "completion message") {
+			t.Errorf("completion e-mail to %q: %v", bad, err)
+		}
+	}
+}
+
+// The app saves a ticked e-mail choice with no address (and sends nothing for
+// it). Such a set still saves here when that is left as it is; ticking a
+// choice anew without an address is refused.
+func TestEditorMailTickedWithoutAddressInTheApp(t *testing.T) {
+	e := folderEditor(t, map[string]interface{}{
+		"emailOnSuccess": true, "emailOnSuccessTo": "",
+		"emailOnFailure": true, "emailOnFailureTo": "",
+	})
+	e.name.SetText("Renamed")
+	doc, err := e.document()
+	if err != nil {
+		t.Fatalf("a set saved so in the app cannot be saved: %v", err)
+	}
+	if doc["emailOnSuccess"] != true || doc["emailOnFailure"] != true || doc["name"] != "Renamed" {
+		t.Errorf("saved %v", doc)
+	}
+
+	e = folderEditor(t, map[string]interface{}{"emailOnFailure": false})
+	e.mailFail.SetChecked(true)
+	if _, err := e.document(); err == nil || !strings.Contains(err.Error(), "failure message") {
+		t.Errorf("failure e-mail newly ticked without an address: %v", err)
 	}
 }
 

@@ -748,15 +748,11 @@ func (e *editor) document() (map[string]interface{}, error) {
 	idx, _ := e.server.GetCurrentOption()
 	doc["pbsServerId"] = e.serverIDs[idx]
 	doc["useVSS"] = e.vss.IsChecked()
-	doc["emailOnSuccess"] = e.mailOK.IsChecked()
-	doc["emailOnSuccessTo"] = strings.TrimSpace(e.mailOKTo.GetText())
-	if e.mailOK.IsChecked() && !strings.Contains(e.mailOKTo.GetText(), "@") {
-		return nil, fmt.Errorf("give an e-mail address to send the completion message to")
+	if err := e.applyMail(doc, "emailOnSuccess", e.mailOK, e.mailOKTo, "completion"); err != nil {
+		return nil, err
 	}
-	doc["emailOnFailure"] = e.mailFail.IsChecked()
-	doc["emailOnFailureTo"] = strings.TrimSpace(e.mailTo.GetText())
-	if e.mailFail.IsChecked() && !strings.Contains(e.mailTo.GetText(), "@") {
-		return nil, fmt.Errorf("give an e-mail address to send the failure message to")
+	if err := e.applyMail(doc, "emailOnFailure", e.mailFail, e.mailTo, "failure"); err != nil {
+		return nil, err
 	}
 	if err := e.applyBattery(doc); err != nil {
 		return nil, err
@@ -879,6 +875,21 @@ func (e *editor) document() (map[string]interface{}, error) {
 		return nil, err
 	}
 	return doc, nil
+}
+
+// applyMail puts one of the set's two e-mail choices in doc (key, and key+"To"
+// for its address). Ticked, it needs an address, unless the set was stored
+// ticked with none and that is unchanged: the app saves that, and the service
+// sends nothing for it, so such a set must still be savable here.
+func (e *editor) applyMail(doc map[string]interface{}, key string, on *tview.Checkbox, to *tview.InputField, what string) error {
+	addr := strings.TrimSpace(to.GetText())
+	doc[key] = on.IsChecked()
+	doc[key+"To"] = addr
+	keptAsStored := boolean(e.orig, key) && strings.TrimSpace(str(e.orig, key+"To")) == "" && addr == ""
+	if on.IsChecked() && !strings.Contains(addr, "@") && !keptAsStored {
+		return fmt.Errorf("give an e-mail address to send the %s message to", what)
+	}
+	return nil
 }
 
 // applyBattery puts the form's On battery rule in doc. It applies to a set
