@@ -875,7 +875,7 @@ func (pbs *PBSClient) CreateFixedIndex(fic FixedIndexCreateReq) (uint64, error) 
 		fmt.Println("Error parsing JSON:", err)
 		return 0, err
 	}
-	fmt.Println("Writer id: ", R.WriterID)
+	tracef("Writer id:  %v\n", R.WriterID)
 	defer resp2.Body.Close()
 	f := File{
 		CryptMode: pbs.defaultCryptMode(),
@@ -992,9 +992,9 @@ func redactBody(body string) string {
 }
 
 func (pbs *PBSClient) CreateDynamicIndex(name string) (uint64, error) {
-	fmt.Printf("=== CreateDynamicIndex START ===\n")
-	fmt.Printf("Archive name: %s\n", name)
-	fmt.Printf("BaseURL: %s\n", pbs.BaseURL)
+	tracef("=== CreateDynamicIndex START ===\n")
+	tracef("Archive name: %s\n", name)
+	tracef("BaseURL: %s\n", pbs.BaseURL)
 
 	// Use json.Marshal to properly escape special characters and ensure valid JSON
 	payload := map[string]string{"archive-name": name}
@@ -1013,8 +1013,8 @@ func (pbs *PBSClient) CreateDynamicIndex(name string) (uint64, error) {
 	pbs.setAuth(req)
 	req.Header.Set("Content-Type", "application/json; charset=UTF-8")
 
-	fmt.Printf("Sending POST request to: %s\n", req.URL.String())
-	fmt.Printf("Headers: %+v\n", redactedHeaders(req.Header))
+	tracef("Sending POST request to: %s\n", req.URL.String())
+	tracef("Headers: %+v\n", redactedHeaders(req.Header))
 
 	resp2, err := pbs.Client.Do(req)
 	if err != nil {
@@ -1024,8 +1024,8 @@ func (pbs *PBSClient) CreateDynamicIndex(name string) (uint64, error) {
 	}
 	defer resp2.Body.Close()
 
-	fmt.Printf("Response status: %d %s\n", resp2.StatusCode, resp2.Status)
-	fmt.Printf("Response proto: %s\n", resp2.Proto)
+	tracef("Response status: %d %s\n", resp2.StatusCode, resp2.Status)
+	tracef("Response proto: %s\n", resp2.Proto)
 
 	if resp2.StatusCode != http.StatusOK {
 		bodyBytes, _ := io.ReadAll(resp2.Body)
@@ -1045,7 +1045,7 @@ func (pbs *PBSClient) CreateDynamicIndex(name string) (uint64, error) {
 		fmt.Println("Error parsing JSON:", err)
 		return 0, err
 	}
-	fmt.Println("Writer id: ", R.WriterID)
+	tracef("Writer id:  %v\n", R.WriterID)
 	defer resp2.Body.Close()
 	f := File{
 		CryptMode: pbs.defaultCryptMode(),
@@ -1869,7 +1869,7 @@ func (pbs *PBSClient) upgrade(network, addr string, reader bool) (_ net.Conn, up
 	}
 
 	q.Add("backup-id", pbs.Manifest.BackupID)
-	fmt.Println(q.Encode())
+	tracef("%s\n", q.Encode())
 	//q.Add("debug", "1")
 
 	// Build and log the full HTTP request
@@ -1892,11 +1892,11 @@ func (pbs *PBSClient) upgrade(network, addr string, reader bool) (_ net.Conn, up
 	// Redact the credential before logging the raw request —
 	// fullRequest carries the API token or the PBSAuthCookie ticket.
 	redactedRequest := pbs.redactRequest(fullRequest)
-	fmt.Printf("=== SENDING HTTP REQUEST TO PBS ===\n%s=== END REQUEST ===\n", redactedRequest)
+	tracef("=== SENDING HTTP REQUEST TO PBS ===\n%s=== END REQUEST ===\n", redactedRequest)
 
 	// Send the request
 	conn.Write([]byte(fullRequest))
-	fmt.Print("Reading response to upgrade...\n")
+	tracef("Reading response to upgrade...\n")
 	buf := make([]byte, 0)
 	for !strings.HasSuffix(string(buf), "\r\n\r\n") && !strings.HasSuffix(string(buf), "\n\n") {
 		//fmt.Println(buf)
@@ -1913,7 +1913,7 @@ func (pbs *PBSClient) upgrade(network, addr string, reader bool) (_ net.Conn, up
 
 		//fmt.Println(string(b2))
 	}
-	fmt.Printf("=== RECEIVED HTTP RESPONSE FROM PBS ===\n%s\n=== END RESPONSE ===\n", string(buf))
+	tracef("=== RECEIVED HTTP RESPONSE FROM PBS ===\n%s\n=== END RESPONSE ===\n", string(buf))
 
 	lines := strings.Split(string(buf), "\n")
 
@@ -1971,8 +1971,8 @@ func (pbs *PBSClient) upgrade(network, addr string, reader bool) (_ net.Conn, up
 		}
 	}
 
-	fmt.Printf("Upgraderesp: %s\n", string(buf))
-	fmt.Println("Successfully upgraded to HTTP/2.")
+	tracef("Upgraderesp: %s\n", string(buf))
+	tracef("Successfully upgraded to HTTP/2.\n")
 	return conn, nil
 }
 

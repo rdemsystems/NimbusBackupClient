@@ -414,6 +414,7 @@ func loadConfig() *Config {
 	skipLostFoundFlag := flag.Bool("skip-lost-and-found", false, "Leave out every file or folder named lost+found (as proxmox-backup-client --skip-lost-and-found)")
 	skipNoDumpFlag := flag.Bool("skip-nodump", false, "Linux: leave out files and folders marked with chattr +d (no dump)")
 	dryRunFlag := flag.Bool("dry-run", false, "Walk the folders and say what would be backed up (files, folders, size, what is left out and why), without connecting to the server or uploading anything")
+	verboseFlag := flag.Bool("verbose", false, "Show the protocol's trace (the HTTP upgrade, index calls, chunker sizes) on standard error. Left out, it is not shown")
 	progressFlag := flag.Bool("progress", false, "Draw a progress bar on standard error while the backup runs. The folder is walked once beforehand to count its files and bytes (-backupstream has no size to count: its bar is indeterminate). The per-chunk lines are left out; other messages go above the bar")
 
 	mailHostFlag := flag.String("mail-host", "", "mail notification system: mail server host(optional)")
@@ -531,6 +532,7 @@ func loadConfig() *Config {
 	if *progressFlag {
 		config.Progress = true
 	}
+	pbscommon.QuietProtocolTrace(*verboseFlag)
 	config.ExcludeList = append(config.ExcludeList, excludeFlags...)
 	if *excludeStyleFlag != "" {
 		config.ExcludeStyle = *excludeStyleFlag

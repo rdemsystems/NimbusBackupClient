@@ -523,6 +523,9 @@ func Main() {
 		if progressBar.Active() {
 			oldLog := log.Writer()
 			log.SetOutput(progressBar.Writer())
+			if pbscommon.ProtocolTrace == io.Writer(os.Stderr) {
+				pbscommon.ProtocolTrace = progressBar.Writer() // -verbose: above the bar
+			}
 			restoreLog = func() { log.SetOutput(oldLog) }
 		}
 	}

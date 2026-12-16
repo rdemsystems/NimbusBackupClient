@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 
 	"machinebackuplib"
@@ -75,6 +76,7 @@ func loadConfig() (*machinebackuplib.Config, clientcommon.SpeedLimits, clientcom
 	liveReadFlag := flag.Bool("liveread", false, "Linux: read mounted partitions live, without a snapshot, so elastio-snap or dattobd is not needed. The image may be inconsistent: files that change during the backup can be caught half written. Windows always reads a volume in use through VSS")
 	compressionFlag := flag.String("compression", "", "How hard chunks are compressed before they go to PBS: none, fastest, default (zstd level 3), better or best (default: default). Has no effect on an encrypted backup with -no-compress-encrypted")
 	readFreeSpaceFlag := flag.Bool("readfreespace", false, "Windows: also read free space and the paging/hibernation files (a forensic copy); by default they go into the image as zeros without being read")
+	verboseFlag := flag.Bool("verbose", false, "Show the protocol's trace (the HTTP upgrade, index calls, chunker sizes) on standard error. Left out, it is not shown")
 	progressFlag := flag.Bool("progress", false, "Draw a progress bar on standard error while the backup runs, with the percentage of the data actually read (free space and partitions left out are counted as done at once, as in the app). Before the size is known the bar is indeterminate. The per-chunk lines are left out; other messages go above the bar")
 	var skipparts arrayFlags
 	flag.Var(&skipparts, "skippartition", "Can be specified multiple times. Leave a partition out of a whole-disk backup: <device>:<partition number>, e.g. \\\\.\\PhysicalDrive0:4 or /dev/sda:3. It is not read or snapshotted and goes into the image as zeros: a restore gives it back empty and unformatted")
@@ -281,6 +283,7 @@ func loadConfig() (*machinebackuplib.Config, clientcommon.SpeedLimits, clientcom
 		}
 	}
 
+	pbscommon.QuietProtocolTrace(*verboseFlag)
 	return config, limits, after, *progressFlag, !(enc.NoCompress || *noCompressEncryptedFlag)
 }
 
@@ -532,6 +535,9 @@ func Main() {
 		if progressBar.Active() {
 			oldLog := log.Writer()
 			log.SetOutput(progressBar.Writer())
+			if pbscommon.ProtocolTrace == io.Writer(os.Stderr) {
+				pbscommon.ProtocolTrace = progressBar.Writer() // -verbose: above the bar
+			}
 			restoreLog = func() { log.SetOutput(oldLog) }
 		}
 		progressBar.StartCopy(0, 0)

@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `backup-folder` and `backup-disk` no longer print the protocol's trace (the HTTP upgrade request and answer, the index calls, the writer id, the chunker's sizes) on standard output; `-verbose`, new for both, shows it on standard error, above the bar with `-progress`, as the other commands' `-verbose` does. The app's and the service's logs keep it as before.
 - A folder backup that stores its snapshot but could not read some files (permission denied, locked, gone during the backup) is now recorded as "Completed with warnings", in amber, instead of failed. The Backup page, Reports, the Message Log, the text window and the notification say so; it is not retried like a failure, and a set's e-mail has "completed with warnings" in the subject. A run is still failed when no snapshot was stored or a whole folder of the set is missing from it. A machine backup with unreadable sectors is shown the same way. Runs saved by earlier versions keep their status, and the command line's exit codes are unchanged (3 for unreadable files).
 
 - Browsing the files of a disk image backup fetches far less from the server. The client kept only 32 decompressed chunks, so the file system's metadata chunks were fetched again and again; it now also keeps up to 192 MiB of chunks as stored (48 MiB on 32-bit systems), filled only as chunks are read, and decodes them from there instead of asking the server again. Listing a 285 MB image used to fetch about 2.5 times the data it needed.
