@@ -602,7 +602,14 @@ func Main() {
 		}
 	}
 
+	var mails []MailSendConfig
 	if cfg.SMTP != nil {
+		mails = cfg.SMTP.wantedMails(&mailCtx)
+		if len(mails) == 0 {
+			fmt.Println(clientcommon.MailNotWantedNote)
+		}
+	}
+	if len(mails) > 0 {
 		var subject string
 
 		mailSubjectTemplate := defaultMailSubjectTemplate
@@ -628,7 +635,7 @@ func Main() {
 			mailSent = false
 		} else {
 			defer func() { _ = client.Quit() }() // the mails are sent or reported by then
-			for _, ccc := range cfg.SMTP.Mails {
+			for _, ccc := range mails {
 				if err := clientcommon.SendMail(ccc.From, ccc.To, subject, msg, client); err != nil {
 					fmt.Fprintln(os.Stderr, "Cannot send the notification e-mail: "+err.Error())
 					mailSent = false

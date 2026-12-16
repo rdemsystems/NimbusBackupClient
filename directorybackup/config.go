@@ -30,6 +30,9 @@ const usageSummary = "Backs up folders, or standard input (-backupstream), to a 
 type MailSendConfig struct {
 	From string `json:"from"`
 	To   string `json:"to"`
+	// On, when set, is which runs this pair is sent a report for, in place
+	// of the smtp block's On (clientcommon.MailOnAlways and the others).
+	On string `json:"on,omitempty"`
 }
 
 type MailTemplate struct {
@@ -45,6 +48,9 @@ type SMTPConfig struct {
 	Insecure bool             `json:"insecure"`
 	Mails    []MailSendConfig `json:"mails"`
 	Template *MailTemplate    `json:"template"`
+	// On is which runs a report is sent for (-mail-on): always (or empty,
+	// as before it existed), failure or success.
+	On string `json:"on,omitempty"`
 }
 
 type Config struct {
@@ -320,6 +326,19 @@ func (c *Config) missing() []string {
 	return m
 }
 
+// wantedMails are the from and to pairs a run with this result is reported
+// to: each pair's own "on", or the block's (-mail-on), says which runs it
+// wants. Without either, every pair is sent every run's report, as before.
+func (s *SMTPConfig) wantedMails(ctx *clientcommon.MailCtx) []MailSendConfig {
+	var out []MailSendConfig
+	for _, m := range s.Mails {
+		if clientcommon.MailWanted(clientcommon.MailOnFor(m.On, s.On), ctx) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
 // problem says what is missing from the mail settings, or "". A relay that
 // takes mail without a login needs no username or password: leave both empty
 // (tizbac/proxmoxbackupclient_go#74, where an empty username only printed
@@ -337,6 +356,14 @@ func (s *SMTPConfig) problem() string {
 	for i, m := range s.Mails {
 		if m.From == "" || m.To == "" {
 			return fmt.Sprintf(`smtp: mails[%d] needs both "from" and "to"`, i)
+		}
+	}
+	if p := clientcommon.MailOnProblem("smtp", s.On); p != "" {
+		return p
+	}
+	for i, m := range s.Mails {
+		if p := clientcommon.MailOnProblem(fmt.Sprintf("smtp: mails[%d]", i), m.On); p != "" {
+			return p
 		}
 	}
 	return ""
@@ -388,6 +415,7 @@ func loadConfig() *Config {
 	mailToFlag := flag.String("mail-to", "", "mail notification system: receiver mail(optional)")
 	mailSubjectTemplateFlag := flag.String("mail-subject-template", "", "mail notification system: mail subject template(optional)")
 	mailBodyTemplateFlag := flag.String("mail-body-template", "", "mail notification system: mail body template(optional)")
+	mailOnFlag := flag.String("mail-on", "", clientcommon.MailOnFlagHelp)
 
 	changeDetectionFlag := flag.String("change-detection-mode", "", "legacy (default), data or metadata: data/metadata write a split archive (backup.mpxar.didx + backup.ppxar.didx)")
 
@@ -576,6 +604,10 @@ func loadConfig() *Config {
 	if *mailBodyTemplateFlag != "" {
 		initTemplateIfNeeded()
 		config.SMTP.Template.Body = *mailBodyTemplateFlag
+	}
+	if *mailOnFlag != "" {
+		initSmtpConfigIfNeeded()
+		config.SMTP.On = *mailOnFlag
 	}
 
 	return config

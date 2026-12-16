@@ -91,6 +91,7 @@ func loadConfig() (*machinebackuplib.Config, clientcommon.SpeedLimits, clientcom
 	mailToFlag := flag.String("mail-to", "", "mail notification system: receiver mail(optional)")
 	mailSubjectTemplateFlag := flag.String("mail-subject-template", "", "mail notification system: mail subject template(optional)")
 	mailBodyTemplateFlag := flag.String("mail-body-template", "", "mail notification system: mail body template(optional)")
+	mailOnFlag := flag.String("mail-on", "", clientcommon.MailOnFlagHelp)
 
 	configFile := flag.String("config", "", "Path to JSON config file. If this flag is provided all the others will override the loaded config file")
 	versionFlag := flag.Bool("version", false, "Print the version and exit")
@@ -270,6 +271,10 @@ func loadConfig() (*machinebackuplib.Config, clientcommon.SpeedLimits, clientcom
 		initTemplateIfNeeded()
 		config.SMTP.Template.Body = *mailBodyTemplateFlag
 	}
+	if *mailOnFlag != "" {
+		initSmtpConfigIfNeeded()
+		config.SMTP.On = *mailOnFlag
+	}
 
 	return config, limits, after, *progressFlag, !(enc.NoCompress || *noCompressEncryptedFlag)
 }
@@ -280,6 +285,11 @@ func loadConfig() (*machinebackuplib.Config, clientcommon.SpeedLimits, clientcom
 // mail could not be sent.
 func sendResultMail(cfg *machinebackuplib.Config, ctx clientcommon.MailCtx) bool {
 	if cfg.SMTP == nil || len(cfg.SMTP.Mails) == 0 {
+		return true
+	}
+	mails := wantedMails(cfg.SMTP, &ctx)
+	if len(mails) == 0 {
+		fmt.Println(clientcommon.MailNotWantedNote)
 		return true
 	}
 	build := func(custom, def string) string {
@@ -306,7 +316,7 @@ func sendResultMail(cfg *machinebackuplib.Config, ctx clientcommon.MailCtx) bool
 	}
 	defer func() { _ = client.Quit() }() // the mails are sent or reported by then
 	sent := true
-	for _, m := range cfg.SMTP.Mails {
+	for _, m := range mails {
 		if err := clientcommon.SendMail(m.From, m.To, subject, body, client); err != nil {
 			fmt.Fprintln(os.Stderr, "Cannot send the notification e-mail: "+err.Error())
 			sent = false
@@ -353,9 +363,38 @@ func problems(cfg *machinebackuplib.Config) []string {
 	if cfg.SMTP != nil {
 		if s := cfg.SMTP.Problem(); s != "" {
 			p = append(p, s)
+		} else if s := mailOnProblem(cfg.SMTP); s != "" {
+			p = append(p, s)
 		}
 	}
 	return p
+}
+
+// mailOnProblem says what is wrong with the "on" values of the mail settings
+// (-mail-on, or "on" in the smtp block or one of its mails), or "".
+func mailOnProblem(s *machinebackuplib.SMTPConfig) string {
+	if p := clientcommon.MailOnProblem("smtp", s.On); p != "" {
+		return p
+	}
+	for i, m := range s.Mails {
+		if p := clientcommon.MailOnProblem(fmt.Sprintf("smtp: mails[%d]", i), m.On); p != "" {
+			return p
+		}
+	}
+	return ""
+}
+
+// wantedMails are the from and to pairs a run with this result is reported
+// to: each pair's own "on", or the block's (-mail-on), says which runs it
+// wants. Without either, every pair is sent every run's report, as before.
+func wantedMails(s *machinebackuplib.SMTPConfig, ctx *clientcommon.MailCtx) []machinebackuplib.MailSendConfig {
+	var out []machinebackuplib.MailSendConfig
+	for _, m := range s.Mails {
+		if clientcommon.MailWanted(clientcommon.MailOnFor(m.On, s.On), ctx) {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 func hostnameOrEmpty() string {

@@ -212,6 +212,56 @@ func (m *MailCtx) Status() string {
 	return "Success"
 }
 
+// The values of -mail-on, and of "on" in a config file's smtp block or in
+// one of its mails: which runs a report is sent for (issue #183). Empty is
+// MailOnAlways, what every version before it did, so a config file or a
+// command line without it works as before.
+const (
+	MailOnAlways  = "always"
+	MailOnFailure = "failure"
+	MailOnSuccess = "success"
+)
+
+// MailNotWantedNote is printed when the mail settings ask for no report of
+// this run's result (-mail-on), so a missing mail is not taken for a fault.
+const MailNotWantedNote = "No notification e-mail: the mail settings (-mail-on) do not ask for one when a run ends like this."
+
+// MailOnFlagHelp is -mail-on's help in both backup commands.
+const MailOnFlagHelp = "mail notification system: which runs a report is sent for: always (the default), failure (failed runs, and runs that could not read everything) or success (runs that saved a snapshot, those that could not read everything included)"
+
+// MailOnProblem says what is wrong with an "on" value, or "". where names
+// it in the message: "smtp" (where -mail-on goes too) or "smtp: mails[1]".
+func MailOnProblem(where, on string) string {
+	switch on {
+	case "", MailOnAlways, MailOnFailure, MailOnSuccess:
+		return ""
+	}
+	return fmt.Sprintf(`%s: "on" is %q: use always, failure or success`, where, on)
+}
+
+// MailOnFor is the "on" that applies to one from and to pair: its own when
+// set, otherwise the smtp block's.
+func MailOnFor(pair, block string) string {
+	if pair != "" {
+		return pair
+	}
+	return block
+}
+
+// MailWanted says whether a run's report goes out under on. A partial run
+// (the snapshot saved, some files or sectors unreadable) goes out under
+// failure and under success alike, as the app sends a set's run with warnings
+// to whichever of its two addresses is on: it is never left out.
+func MailWanted(on string, m *MailCtx) bool {
+	switch on {
+	case MailOnFailure:
+		return !m.Success()
+	case MailOnSuccess:
+		return m.Error == nil
+	}
+	return true
+}
+
 func (m *MailCtx) BuildStr(txt string) (string, error) {
 	tmpl, err := template.New("mail").Parse(txt)
 	if err != nil {

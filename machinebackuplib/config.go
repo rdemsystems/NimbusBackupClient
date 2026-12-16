@@ -8,6 +8,9 @@ import (
 type MailSendConfig struct {
 	From string `json:"from"`
 	To   string `json:"to"`
+	// On, when set, is which runs this pair is sent a report for, in place
+	// of the smtp block's On (always, failure or success; see -mail-on).
+	On string `json:"on,omitempty"`
 }
 
 type MailTemplate struct {
@@ -23,6 +26,9 @@ type SMTPConfig struct {
 	Insecure bool             `json:"insecure"`
 	Mails    []MailSendConfig `json:"mails"`
 	Template *MailTemplate    `json:"template"`
+	// On is which runs a report is sent for (-mail-on): always (or empty,
+	// as before it existed), failure or success. The command checks it.
+	On string `json:"on,omitempty"`
 }
 
 type Config struct {

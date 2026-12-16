@@ -509,7 +509,7 @@ Without the key an encrypted snapshot cannot be restored. Keep a copy away from 
 
 ## 8. Email reports
 
-`backup-folder` and `backup-disk` can email a report at the end of every run, failed runs included. (In version 1.1 and earlier the machine backup tool checked the flags but sent nothing.) A machine backup with unreadable sectors reports `Partial` and lists where they are. If the email cannot be sent, the command prints the problem on standard error and keeps the backup's own exit code ([section 9](#9-exit-codes)). When the backup itself worked, "Error sending notification email, check client mail configuration." is also added to the snapshot's comment on PBS (to each snapshot of a run with several folders), so the problem shows in the PBS web interface.
+`backup-folder` and `backup-disk` can email a report at the end of every run, failed runs included, or only of the runs `-mail-on` picks. (In version 1.1 and earlier the machine backup tool checked the flags but sent nothing.) A machine backup with unreadable sectors reports `Partial` and lists where they are. If the email cannot be sent, the command prints the problem on standard error and keeps the backup's own exit code ([section 9](#9-exit-codes)). When the backup itself worked, "Error sending notification email, check client mail configuration." is also added to the snapshot's comment on PBS (to each snapshot of a run with several folders), so the problem shows in the PBS web interface.
 
 | Flag | Meaning |
 |---|---|
@@ -518,6 +518,32 @@ Without the key an encrypted snapshot cannot be restored. Keep a copy away from 
 | `-mail-insecure` | Allow an unencrypted connection |
 | `-mail-from`, `-mail-to` | Sender and recipient (the config file's `smtp.mails` list allows several pairs) |
 | `-mail-subject-template`, `-mail-body-template` | Go [text/template](https://pkg.go.dev/text/template) templates |
+| `-mail-on <runs>` | Which runs a report is sent for: `always` (the default), `failure` or `success` (version 2.1.1 and later) |
+
+`-mail-on` (`"on"` in the config file's `smtp` block) picks the runs, as the app's **Send an e-mail if the backup fails** and **Send an e-mail when the backup completes** do ([GUI.md](GUI.md)):
+
+| `-mail-on` | Worked | Saved, but not everything could be read (exit code 3) | Failed |
+|---|---|---|---|
+| `always`, or left out | sent | sent | sent |
+| `failure` | not sent | sent | sent |
+| `success` | sent | sent | not sent |
+
+A run that saved its snapshot but could not read everything is reported under both, so it is never missed. When no report is wanted, the command says so ("No notification e-mail: ...") and does not contact the mail server. Left out, every run is reported, as in earlier versions, so existing config files and scripts work as before.
+
+Each entry of `smtp.mails` can have its own `"on"`, which wins over the block's. One address can then hear of every run and another only of problems:
+
+```json
+"smtp": {
+  "host": "mail.example.com", "port": "587", "username": "backup", "password": "...",
+  "on": "failure",
+  "mails": [
+    {"from": "backup@example.com", "to": "admin@example.com"},
+    {"from": "backup@example.com", "to": "log@example.com", "on": "always"}
+  ]
+}
+```
+
+A value other than the three stops the run before it starts, with what is wrong.
 
 For a relay that takes mail without a login, leave out `-mail-username` and `-mail-password` (or `username` and `password` in the `smtp` block). The sender may include a name, for example `-mail-from "Backups <backup@example.com>"`.
 
