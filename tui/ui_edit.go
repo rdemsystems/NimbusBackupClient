@@ -2,7 +2,6 @@ package tui
 
 import (
 	"fmt"
-	"os"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -211,7 +210,7 @@ func (a *App) newSet() {
 func (a *App) newSetDoc(machine bool) map[string]interface{} {
 	raw := map[string]interface{}{
 		"id": strconv.FormatInt(time.Now().UnixMilli(), 10), "backupType": "directory", "enabled": true,
-		"scheduleMode": "scheduled", "useVSS": true, "changeDetectionMode": "legacy", "excludeList": []interface{}{},
+		"scheduleMode": "scheduled", "useVSS": snapshotsByDefault(), "changeDetectionMode": "legacy", "excludeList": []interface{}{},
 		"schedules": []interface{}{map[string]interface{}{"id": "s1", "enabled": true, "unit": "days", "every": 1.0, "at": "02:00"}},
 		// A new set on a laptop's battery waits to be plugged in, and a
 		// running backup is cancelled below 10%, as in the app.
@@ -221,12 +220,18 @@ func (a *App) newSetDoc(machine bool) map[string]interface{} {
 		"walkChosen": true,
 	}
 	if machine {
-		host, _ := os.Hostname()
-		raw["backupType"], raw["backupId"] = "machine", host
+		raw["backupType"], raw["backupId"] = "machine", pbscommon.DefaultBackupID()
 		raw["changeDetectionMode"] = ""
 		raw["driveLetters"], raw["diskIds"], raw["skipPartitions"] = []interface{}{}, []interface{}{}, []interface{}{}
 	}
 	return raw
+}
+
+// snapshotsByDefault is a new set's "use snapshots" setting: on, except in a
+// container that has no snapshot module, where a set with it on could only
+// fail (a container cannot load a kernel module).
+func snapshotsByDefault() bool {
+	return !pbscommon.InContainer() || pbscommon.SnapshotModuleAvailable()
 }
 
 func (a *App) openEditor(s Set, isNew bool) {
@@ -429,7 +434,11 @@ func (e *editor) build() {
 		}
 		f3.AddFormItem(e.imgFolders)
 	}
-	f3.AddFormItem(e.vss).AddFormItem(e.mailOK).AddFormItem(e.mailOKTo).AddFormItem(e.mailFail).AddFormItem(e.mailTo)
+	f3.AddFormItem(e.vss)
+	if !snapshotsByDefault() {
+		addHint(f3, tag(colWarn)+"In this container there is no snapshot module: leave snapshots off (a set with them on fails). Use the NAS's own snapshots for a consistent backup.", 2)
+	}
+	f3.AddFormItem(e.mailOK).AddFormItem(e.mailOKTo).AddFormItem(e.mailFail).AddFormItem(e.mailTo)
 	e.buildAfterBackup(f3)
 	f3.SetTitle(" Options ")
 

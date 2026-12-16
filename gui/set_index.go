@@ -73,14 +73,13 @@ func (a *App) loadSetJob(jobID string) (ScheduledJob, error) {
 	return j, nil
 }
 
-// setBackupID is the backup ID a set's runs write to (the hostname when the
-// set leaves it empty, as a backup run does).
+// setBackupID is the backup ID a set's runs write to (SALVANZA_BACKUP_ID or
+// the hostname when the set leaves it empty, as a backup run does).
 func setBackupID(job ScheduledJob) string {
 	if job.BackupID != "" {
 		return job.BackupID
 	}
-	h, _ := os.Hostname()
-	return h
+	return pbscommon.DefaultBackupID()
 }
 
 // listSetSnapshots returns the snapshots of the set's backup group that hold

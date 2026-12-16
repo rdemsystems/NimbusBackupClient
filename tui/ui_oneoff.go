@@ -2,12 +2,12 @@ package tui
 
 import (
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 	"github.com/salvanza/salvanza_client/gui/api"
+	"pbscommon"
 )
 
 // oneOff asks what to back up now, then opens that form.
@@ -34,7 +34,7 @@ func (a *App) oneOff() {
 // oneOffDisks is the form for a one-off disk image backup, the desktop app's
 // "Back up now" with Machine backup: the disks, backup ID, server and options.
 func (a *App) oneOffDisks() {
-	host, _ := os.Hostname()
+	host := pbscommon.DefaultBackupID()
 	var sel machineSel
 	backupID := tview.NewInputField().SetLabel("Backup ID ").SetText(host).SetFieldWidth(40)
 	a.mu.Lock()
@@ -137,7 +137,7 @@ func (a *App) oneOffDisks() {
 // oneOffFolders is the form for a one-off folder backup, the desktop app's "Back up
 // now" without a Backup Set: folders, backup ID, server and a few options.
 func (a *App) oneOffFolders() {
-	host, _ := os.Hostname()
+	host := pbscommon.DefaultBackupID()
 	folders := tview.NewTextArea().SetLabel("Folders ").SetSize(4, 56)
 	folders.SetBorder(false)
 	backupID := tview.NewInputField().SetLabel("Backup ID ").SetText(host).SetFieldWidth(40)

@@ -18,6 +18,11 @@ log() { printf '%s [salvanza] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >&2; }
 SVC=/usr/libexec/salvanza/salvanza-svc
 
 serve() {
+	# Backup Sets without a backup ID use SALVANZA_BACKUP_ID, else the
+	# hostname: one Docker picked would change with every new container.
+	if [ -z "${SALVANZA_BACKUP_ID:-}" ] && hostname | grep -qx '[0-9a-f]\{12\}'; then
+		log "warning: the hostname $(hostname) looks like one Docker picked at random; set SALVANZA_BACKUP_ID (or hostname:) so the backups keep the same backup group when the container is recreated"
+	fi
 	if [ -n "${UI_PASSWORD_FILE:-}" ]; then
 		[ -r "$UI_PASSWORD_FILE" ] || { log "cannot read UI_PASSWORD_FILE=$UI_PASSWORD_FILE"; exit 1; }
 		UI_PASSWORD=$(cat "$UI_PASSWORD_FILE")

@@ -394,7 +394,7 @@ func loadConfig() *Config {
 	pbsPasswordFlag := flag.String("pbspassword", "", "PBS password for ticket login (with -pbsusername)")
 	datastoreFlag := flag.String("datastore", "", "Datastore name")
 	namespaceFlag := flag.String("namespace", "", "Namespace (optional)")
-	backupIDFlag := flag.String("backup-id", "", "Backup ID (optional - if not specified, the hostname is used as the default)")
+	backupIDFlag := flag.String("backup-id", "", "Backup ID (optional - if not specified, SALVANZA_BACKUP_ID or else the hostname is used as the default)")
 	var backupSourceDirFlags dirListFlag
 	flag.Var(&backupSourceDirFlags, "backupdir", "Backup source directory, must not be symlink. Repeat the flag to back up several directories; each becomes its own backup group (backup-id <base>_<path>)")
 	backupStreamNameFlag := flag.String("backupstream", "", "Filename for stream backup")

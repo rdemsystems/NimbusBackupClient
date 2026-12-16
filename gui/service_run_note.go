@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"os"
 	"time"
 
 	"pbscommon"
@@ -33,7 +32,7 @@ func snapshotGroup(job ScheduledJob) (backupType, backupID string) {
 	}
 	backupID = job.BackupID
 	if backupID == "" {
-		backupID, _ = os.Hostname()
+		backupID = pbscommon.DefaultBackupID()
 	}
 	return backupType, backupID
 }

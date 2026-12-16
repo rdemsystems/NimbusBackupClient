@@ -470,6 +470,8 @@ func CreateVSSSnapshotCtx(ctx context.Context, paths []string, needFiles bool, b
 		return fmt.Errorf("%s: %w, so run the backup as root; and %w, %s", refuse, ErrNeedsRoot, ErrNoSnapshotModule, install)
 	case !isRoot:
 		return fmt.Errorf("%s: %w, so run the backup as root", refuse, ErrNeedsRoot)
+	case !haveModule && inContainer():
+		return fmt.Errorf("%s: %w, and a container cannot load one: turn the set's snapshot option off (\"Use VSS snapshot\" in the text window, -novss for backup-folder), and take a snapshot on the NAS before the backup for a consistent copy", refuse, ErrNoSnapshotModule)
 	case !haveModule:
 		return fmt.Errorf("%s: %w, %s", refuse, ErrNoSnapshotModule, install)
 	}
@@ -559,4 +561,19 @@ func VSSCleanup() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// inContainer reports whether this process runs in a Docker or Podman
+// container, where no kernel module can be loaded (pbscommon.InContainer, kept
+// here as this package does not import pbscommon).
+func inContainer() bool {
+	if os.Getenv("SALVANZA_CONTAINER") == "1" {
+		return true
+	}
+	for _, p := range []string{"/.dockerenv", "/run/.containerenv"} {
+		if _, err := os.Stat(p); err == nil {
+			return true
+		}
+	}
+	return false
 }

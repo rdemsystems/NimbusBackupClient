@@ -41,9 +41,14 @@ docker compose up -d
 
 What to change:
 
-* **`hostname`**: the name your backups get on the PBS (their backup ID, as
-  a computer's name would be). Leave it out and Docker gives every new
-  container a random name, so each update would start a new backup group.
+* **`SALVANZA_BACKUP_ID`**: the name your backups get on the PBS (the
+  backup ID of every Backup Set that leaves its own empty, as a computer's
+  name would be). Keep it the same when you recreate the container.
+* **`hostname`**: the container's name, which the backups and e-mails
+  mention. Without `SALVANZA_BACKUP_ID`, it is also the backup ID. Leave both
+  out and Docker gives every new container a random name, so each update
+  would start a new backup group: the container log and the text window
+  warn about it.
 * **`TZ`**: the NAS's time zone. The timetables follow it.
 * **The data volume**: what to back up, read-only, at the same path as on
   the NAS (`/volume1` on Synology, `/share/CACHEDEV1_DATA` on QNAP), so the
@@ -67,12 +72,18 @@ Then, as on any computer ([TUI.md](TUI.md)):
 1. **Servers** (screen 5): add the PBS, check its certificate fingerprint,
    and make or import an encryption key ([TUI.md, section 6](TUI.md#6-servers-and-encryption-keys)).
 2. **Backup Sets** (screen 2): a folder set with the NAS folders
-   (`/volume1/photos`), a timetable, and the server. Turn its snapshot
-   option (VSS / Linux snapshot) off: the container has no snapshot module,
-   and the NAS's own snapshots do that job ([section 7](#7-consistent-backups-snapshots)).
+   (`/volume1/photos`), a timetable, and the server. In the container, a new
+   set starts with its snapshot option ("Use VSS snapshot") off: there is
+   no snapshot module, and the NAS's own snapshots do that job
+   ([section 7](#7-consistent-backups-snapshots)). A set with it on (one
+   imported from another computer, say) fails and says so.
 3. `r` runs a set now; the Dashboard (screen 1) shows its progress.
 
 `q` leaves the text window. The service keeps running in the container.
+
+The text window is the only way to set it up for now: the server, its key
+and the Backup Sets cannot be given through environment variables or
+`_FILE` secrets yet. They are kept in `./config`, so this is done once.
 
 Over SSH: `sudo docker exec -it salvanza salvanza-cli tui` (on Synology,
 enable SSH in Control Panel, Terminal & SNMP).
@@ -132,6 +143,12 @@ Restore from the text window (screen Restore, [TUI.md](TUI.md#5-restore)),
 into `/restore` in the container, which is the restore folder on the NAS.
 Then move the files where they belong with File Station.
 
+The service runs as root in the container, so a restore puts back the
+files' owners and permissions as they were backed up ("Restore owners", on
+by default), with the same user and group numbers as on the NAS. With it
+off, the files belong to root: change their owner in File Station, or
+with `chown` over SSH.
+
 The data volume is read-only, so a restore cannot overwrite the shares
 by mistake. To restore in place, mount the share read-write, for the time of
 the restore.
@@ -159,9 +176,14 @@ A Linux folder backup: the file contents, Linux permissions, owners and
 groups, times, extended attributes and POSIX ACLs ([CLI.md, Permissions,
 attributes and dates](CLI.md#permissions-attributes-and-dates)).
 
-Synology's Windows-style ACLs (the permissions set in DSM or from Windows on
-an SMB share) are not kept: set them again in DSM after restoring a shared
-folder.
+On a Synology NAS with an x86_64 processor, a shared folder's Synology
+permissions (the Windows-style ACLs set in DSM or from Windows on an SMB
+share) are kept as well, and a restore onto a Synology volume puts them back,
+inherited ones included ([CLI.md, section 12](CLI.md#12-restore-and-the-listings)).
+Restore into a shared folder, as `/restore` is here: a restored file that
+only inherited then takes its permissions from the folder it lands in. On
+models with an ARM processor the backup keeps the ACLs, but a restore cannot
+put them back yet: set them again in DSM.
 
 ## 9. One backup and exit (the NAS's own scheduler)
 
@@ -184,6 +206,12 @@ fails when the backup does, so the NAS reports it.
 
 * **Update**: `docker compose pull && docker compose up -d` (Synology: project,
   **Action**, **Build**). The settings stay in `./config`.
+* **Tags**: `latest` is the newest release, `2.2.0` (say) a given one, and
+  `develop` the development branch, built at each change, to try a fix
+  before its release.
+* **Health**: the container checks every minute that the service answers
+  (`salvanza-cli tui -check`). Container Manager and Container Station show
+  it as unhealthy when it does not.
 * **Logs**: `docker logs salvanza`, the files in `./logs`, and the text
   window's Reports.
 * **Not in the image**: whole-disk backups and the NAS's own system (use
