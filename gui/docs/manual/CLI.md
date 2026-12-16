@@ -518,7 +518,7 @@ Without the key an encrypted snapshot cannot be restored. Keep a copy away from 
 | `-mail-insecure` | Allow an unencrypted connection |
 | `-mail-from`, `-mail-to` | Sender and recipient (the config file's `smtp.mails` list allows several pairs) |
 | `-mail-subject-template`, `-mail-body-template` | Go [text/template](https://pkg.go.dev/text/template) templates |
-| `-mail-on <runs>` | Which runs a report is sent for: `always` (the default), `failure` or `success` (version 2.1.1 and later) |
+| `-mail-on <runs>` | Which runs a report is sent for: `always` (the default), `failure` or `success` |
 
 `-mail-on` (`"on"` in the config file's `smtp` block) picks the runs, as the app's **Send an e-mail if the backup fails** and **Send an e-mail when the backup completes** do ([GUI.md](GUI.md)):
 
@@ -528,9 +528,9 @@ Without the key an encrypted snapshot cannot be restored. Keep a copy away from 
 | `failure` | not sent | sent | sent |
 | `success` | sent | sent | not sent |
 
-A run that saved its snapshot but could not read everything is reported under both, so it is never missed. When no report is wanted, the command says so ("No notification e-mail: ...") and does not contact the mail server. Left out, every run is reported, as in earlier versions, so existing config files and scripts work as before.
+A run that saved its snapshot but could not read everything is reported under both, so it is never missed. A run of several folders where one failed counts as failed, even though the others saved their snapshots. When no report is wanted, the command says so ("No notification e-mail: ...") and does not contact the mail server. Left out, every run is reported, as in earlier versions, so existing config files and scripts work as before. `-mail-on` needs the other mail settings: on its own the run stops with `smtp: "host" and "port" are needed`.
 
-Each entry of `smtp.mails` can have its own `"on"`, which wins over the block's. One address can then hear of every run and another only of problems:
+Each entry of `smtp.mails` can have its own `"on"`, which wins over the block's. One address can then hear of every run and another only of problems. Unlike the app, which sends a run that could not read everything to one of its two addresses, the command sends it to every address that wants it. Given on the command line, `-mail-on` applies to every address, over any `"on"` in the config file.
 
 ```json
 "smtp": {

@@ -227,7 +227,7 @@ const (
 const MailNotWantedNote = "No notification e-mail: the mail settings (-mail-on) do not ask for one when a run ends like this."
 
 // MailOnFlagHelp is -mail-on's help in both backup commands.
-const MailOnFlagHelp = "mail notification system: which runs a report is sent for: always (the default), failure (failed runs, and runs that could not read everything) or success (runs that saved a snapshot, those that could not read everything included)"
+const MailOnFlagHelp = "mail notification system: which runs a report is sent for: always (the default), failure (runs that failed or could not read everything) or success (runs that did not fail, those that could not read everything included). Needs the other mail settings; given here, it applies to every recipient, over any \"on\" in the config file"
 
 // MailOnProblem says what is wrong with an "on" value, or "". where names
 // it in the message: "smtp" (where -mail-on goes too) or "smtp: mails[1]".
@@ -240,7 +240,8 @@ func MailOnProblem(where, on string) string {
 }
 
 // MailOnFor is the "on" that applies to one from and to pair: its own when
-// set, otherwise the smtp block's.
+// set, otherwise the smtp block's. A -mail-on flag clears every pair's own
+// value when the settings are read, so the command line wins.
 func MailOnFor(pair, block string) string {
 	if pair != "" {
 		return pair
@@ -250,8 +251,11 @@ func MailOnFor(pair, block string) string {
 
 // MailWanted says whether a run's report goes out under on. A partial run
 // (the snapshot saved, some files or sectors unreadable) goes out under
-// failure and under success alike, as the app sends a set's run with warnings
-// to whichever of its two addresses is on: it is never left out.
+// failure and under success alike, so it is never left out. Unlike the app,
+// which sends a set's run with warnings to one of its two addresses only,
+// a partial run goes to every pair that wants it. success is a run that did
+// not fail: a run of several folders where one failed has an Error, so it is
+// a failure even though the others saved their snapshots.
 func MailWanted(on string, m *MailCtx) bool {
 	switch on {
 	case MailOnFailure:

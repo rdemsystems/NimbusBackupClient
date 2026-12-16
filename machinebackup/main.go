@@ -272,8 +272,13 @@ func loadConfig() (*machinebackuplib.Config, clientcommon.SpeedLimits, clientcom
 		config.SMTP.Template.Body = *mailBodyTemplateFlag
 	}
 	if *mailOnFlag != "" {
+		// The command line wins, as for every other setting: over the
+		// block's "on" and each pair's own.
 		initSmtpConfigIfNeeded()
 		config.SMTP.On = *mailOnFlag
+		for i := range config.SMTP.Mails {
+			config.SMTP.Mails[i].On = ""
+		}
 	}
 
 	return config, limits, after, *progressFlag, !(enc.NoCompress || *noCompressEncryptedFlag)
@@ -363,7 +368,10 @@ func problems(cfg *machinebackuplib.Config) []string {
 	if cfg.SMTP != nil {
 		if s := cfg.SMTP.Problem(); s != "" {
 			p = append(p, s)
-		} else if s := mailOnProblem(cfg.SMTP); s != "" {
+		}
+		// Beside the one above, so a wrong value is not hidden behind a
+		// missing host.
+		if s := mailOnProblem(cfg.SMTP); s != "" {
 			p = append(p, s)
 		}
 	}

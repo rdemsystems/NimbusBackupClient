@@ -558,7 +558,7 @@ salvanza-cli backup-folder
   -backupstream string       Back up standard input as <name>.didx instead of a directory
   -pxarout string            Also write the archive to a local file (debugging)
   -mail-host, -mail-port, -mail-username, -mail-password, -mail-insecure,
-  -mail-from, -mail-to, -mail-subject-template, -mail-body-template
+  -mail-from, -mail-to, -mail-subject-template, -mail-body-template, -mail-on
                              Email report (optional)
   -config string             JSON config file; flags given on the command line override it
 ```

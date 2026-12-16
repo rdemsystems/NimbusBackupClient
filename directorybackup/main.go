@@ -585,22 +585,7 @@ func Main() {
 		EndTime:      end,
 	}
 
-	mailBodyTemplate := defaultMailBodyTemplate
-	if cfg.SMTP != nil && cfg.SMTP.Template != nil && cfg.SMTP.Template.Body != "" {
-		mailBodyTemplate = cfg.SMTP.Template.Body
-	}
-
 	notice("New %d, Reused %d, backup took %s.", newchunk.Load(), reusechunk.Load(), end.Sub(begin))
-	var msg string
-	msg, err = mailCtx.BuildStr(mailBodyTemplate)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "Cannot use custom mail body: "+err.Error())
-		msg, err = mailCtx.BuildStr(defaultMailBodyTemplate)
-		if err != nil {
-			// this should never happen
-			panic(err)
-		}
-	}
 
 	var mails []MailSendConfig
 	if cfg.SMTP != nil {
@@ -610,6 +595,23 @@ func Main() {
 		}
 	}
 	if len(mails) > 0 {
+		// The text is made only when a mail goes, so a bad template is not
+		// reported for a run nobody is mailed about.
+		mailBodyTemplate := defaultMailBodyTemplate
+		if cfg.SMTP.Template != nil && cfg.SMTP.Template.Body != "" {
+			mailBodyTemplate = cfg.SMTP.Template.Body
+		}
+		var msg string
+		msg, err = mailCtx.BuildStr(mailBodyTemplate)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Cannot use custom mail body: "+err.Error())
+			msg, err = mailCtx.BuildStr(defaultMailBodyTemplate)
+			if err != nil {
+				// this should never happen
+				panic(err)
+			}
+		}
+
 		var subject string
 
 		mailSubjectTemplate := defaultMailSubjectTemplate

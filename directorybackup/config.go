@@ -221,6 +221,9 @@ func (c *Config) problems() []string {
 		if problem := c.SMTP.problem(); problem != "" {
 			p = append(p, problem)
 		}
+		if problem := c.SMTP.onProblem(); problem != "" {
+			p = append(p, problem)
+		}
 	}
 	if problem := c.SpeedLimitProblem(); problem != "" {
 		p = append(p, problem)
@@ -358,6 +361,13 @@ func (s *SMTPConfig) problem() string {
 			return fmt.Sprintf(`smtp: mails[%d] needs both "from" and "to"`, i)
 		}
 	}
+	return ""
+}
+
+// onProblem says what is wrong with the "on" values (-mail-on, or "on" in
+// the block or a pair), or "". It is reported beside problem's, so a wrong
+// value is not hidden behind a missing host.
+func (s *SMTPConfig) onProblem() string {
 	if p := clientcommon.MailOnProblem("smtp", s.On); p != "" {
 		return p
 	}
@@ -606,8 +616,13 @@ func loadConfig() *Config {
 		config.SMTP.Template.Body = *mailBodyTemplateFlag
 	}
 	if *mailOnFlag != "" {
+		// The command line wins, as for every other setting: over the
+		// block's "on" and each pair's own.
 		initSmtpConfigIfNeeded()
 		config.SMTP.On = *mailOnFlag
+		for i := range config.SMTP.Mails {
+			config.SMTP.Mails[i].On = ""
+		}
 	}
 
 	return config
