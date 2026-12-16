@@ -3,6 +3,7 @@
 package pbscommon
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -18,6 +19,10 @@ type XattrCollector struct {
 	mu     sync.Mutex
 	meta   *BackupFileMeta
 	errors int
+	// syno: Synology volumes whose archive bits are not read (any longer),
+	// by mount point, and the lines saying so once (Notes).
+	synoOff   map[string]bool
+	synoNotes []string
 }
 
 func NewXattrCollector(root, hostname string) *XattrCollector {
@@ -79,11 +84,8 @@ func (c *XattrCollector) Collect(absPath string, info os.FileInfo, isDir bool) e
 
 	// On a Synology volume with ACLs, the archive bits (filemeta_syno.go).
 	var synoBits uint32
-	plain := isDir || info == nil || info.Mode().IsRegular()
-	if bits, ok, serr := synoBitsOf(absPath, plain, isDir); serr != nil {
-		c.incErr()
-	} else if ok {
-		synoBits = bits
+	if isDir || info == nil || info.Mode().IsRegular() {
+		synoBits = c.synoBits(absPath, isDir)
 	}
 
 	rawNames, err := listxattrBuf(absPath)
@@ -131,6 +133,58 @@ func (c *XattrCollector) closeDetails() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.meta.Close()
+}
+
+// synoBits reads a file's or folder's Synology archive bits (0 when not on a
+// Synology volume with ACLs, or not read). A volume whose calls cannot be
+// made, or where reading fails, is noted once and not tried again: a failure
+// counts as one error for the whole volume, not one for each file.
+func (c *XattrCollector) synoBits(absPath string, isDir bool) uint32 {
+	st, point := synoSys.mountState(absPath)
+	if st == synoNone {
+		return 0
+	}
+	c.mu.Lock()
+	off := c.synoOff[point]
+	c.mu.Unlock()
+	if off {
+		return 0
+	}
+	var note string
+	switch st {
+	case synoUnsupported:
+		note = fmt.Sprintf("Synology permissions (archive bits) not recorded for %s: its Synology system calls did not answer as expected (a DSM version this was not tested with), so none were made; the Synology ACLs are recorded, and a restore puts them back as for a backup made before archive bits were recorded", point)
+	case synoOtherCPU:
+		note = fmt.Sprintf("Synology permissions (archive bits) not recorded for %s: Synology permissions are not supported on this processor type yet (only x86_64); the Synology ACLs are recorded, and a restore on x86_64 puts them back as for a backup made before archive bits were recorded", point)
+	default:
+		b, err := synoSys.archiveBits(absPath, isDir)
+		if err == nil {
+			return b
+		}
+		note = fmt.Sprintf("Synology permissions (archive bits) could not be read on %s (first at %s: %v), so they were not recorded for the rest of it", point, absPath, err)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.synoOff[point] {
+		return 0
+	}
+	if c.synoOff == nil {
+		c.synoOff = map[string]bool{}
+	}
+	c.synoOff[point] = true
+	c.synoNotes = append(c.synoNotes, note)
+	if st == synoOK {
+		c.errors++
+	}
+	return 0
+}
+
+// Notes are the lines for the backup's log once (CollectorNotes): Synology
+// volumes whose archive bits were not recorded.
+func (c *XattrCollector) Notes() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]string(nil), c.synoNotes...)
 }
 
 func (c *XattrCollector) incErr() {

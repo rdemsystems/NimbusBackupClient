@@ -13,13 +13,15 @@ import (
 )
 
 // fakeSynoSys stands in for Synology's calls: paths inside under are on a
-// volume with Synology ACLs; archiveBits answers from bits by base name
-// (0x253 otherwise); every call is logged.
+// volume with Synology ACLs (state, synoOK when not set); archiveBits answers
+// from bits by base name (0x253 otherwise); every call is logged.
 type fakeSynoSys struct {
 	mu      sync.Mutex
 	under   string
+	state   synoState
 	bits    map[string]uint32
 	failSet string // base name whose bits cannot be set
+	failGet bool   // no bits can be read
 	calls   []string
 }
 
@@ -29,12 +31,21 @@ func (f *fakeSynoSys) log(s string) {
 	f.mu.Unlock()
 }
 
-func (f *fakeSynoSys) aclMount(p string) bool {
-	return f.under != "" && pathWithin(filepath.Clean(p), f.under)
+func (f *fakeSynoSys) mountState(p string) (synoState, string) {
+	if f.under == "" || !pathWithin(filepath.Clean(p), f.under) {
+		return synoNone, "/"
+	}
+	if f.state != synoNone {
+		return f.state, f.under
+	}
+	return synoOK, f.under
 }
 
 func (f *fakeSynoSys) archiveBits(p string, dir bool) (uint32, error) {
 	f.log("get " + p)
+	if f.failGet {
+		return 0, syscall.ENOSYS
+	}
 	if b, ok := f.bits[filepath.Base(p)]; ok {
 		return b, nil
 	}
@@ -60,6 +71,17 @@ func (f *fakeSynoSys) list() []string {
 	return append([]string(nil), f.calls...)
 }
 
+// changes are the calls that set something (bits or ACL), not the reads.
+func changes(calls []string) []string {
+	var out []string
+	for _, c := range calls {
+		if !strings.HasPrefix(c, "get ") {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 func useFakeSyno(t *testing.T, f *fakeSynoSys) {
 	t.Helper()
 	old := synoSys
@@ -70,7 +92,7 @@ func useFakeSyno(t *testing.T, f *fakeSynoSys) {
 // The real calls are only made where a mount has Synology ACLs: none on a
 // test machine.
 func TestSynoRealSysNoSynoMount(t *testing.T) {
-	if newSynoSys().aclMount(t.TempDir()) {
+	if st, _ := newSynoSys().mountState(t.TempDir()); st != synoNone {
 		t.Skip("this machine has a volume with Synology ACLs")
 	}
 }
@@ -200,11 +222,21 @@ type synoRun struct {
 // Synology volume (onSyno) or not.
 func restoreSyno(t *testing.T, src string, meta *BackupFileMeta, c RestoreChoices, onSyno, parallel bool) synoRun {
 	t.Helper()
+	return restoreSynoSetup(t, src, meta, c, onSyno, parallel, nil)
+}
+
+// restoreSynoSetup is restoreSyno with the fake calls set up further (setup
+// gets the folder the restore makes its target in).
+func restoreSynoSetup(t *testing.T, src string, meta *BackupFileMeta, c RestoreChoices, onSyno, parallel bool, setup func(f *fakeSynoSys, base string)) synoRun {
+	t.Helper()
 	pxar, _, _ := writePosixArchive(t, src)
 	base := t.TempDir()
 	f := &fakeSynoSys{}
 	if onSyno {
 		f.under = base
+	}
+	if setup != nil {
+		setup(f, base)
 	}
 	useFakeSyno(t, f)
 	dest := filepath.Join(base, "out")
@@ -312,6 +344,8 @@ func checkSynoCalls(t *testing.T, r synoRun, want, acls map[string]string) {
 			bitsCalls++
 		case strings.HasPrefix(c, "acl "):
 			aclCalls++
+		case strings.HasPrefix(c, "get "):
+			// the reader looks at the folder an entry goes into
 		default:
 			t.Errorf("unexpected call %s", c)
 		}
@@ -337,8 +371,8 @@ func checkSynoCalls(t *testing.T, r synoRun, want, acls map[string]string) {
 func TestSynoRestoreIgnoreACLs(t *testing.T) {
 	src := synoTree(t)
 	r := restoreSyno(t, src, synoMetaNew(), RestoreChoices{IgnoreACLs: true}, true, false)
-	if len(r.calls) != 0 {
-		t.Errorf("Synology calls with ACLs left out: %v", r.calls)
+	if c := changes(r.calls); len(c) != 0 {
+		t.Errorf("Synology calls with ACLs left out: %v", c)
 	}
 	for _, p := range synoACLEntries {
 		if permOf(t, filepath.Join(r.dest, p)) == 0 {
@@ -475,5 +509,212 @@ func TestSynoRestoreFailureCounted(t *testing.T) {
 		if strings.HasPrefix(c, "acl ") && strings.Contains(c, "own.txt") {
 			t.Errorf("ACL written without its bits: %s", c)
 		}
+	}
+}
+
+// An entry restored into a folder in Linux mode is not made in ACL mode, so
+// it gets its mode as recorded (000) and then its recorded bits, which put it
+// in ACL mode after all. Its contents, made in it once it is in ACL mode
+// again, are not involved: here the fake says the restore's own folders are.
+func TestSynoRestoreIntoLinuxModeFolder(t *testing.T) {
+	src := synoTree(t)
+	r := restoreSynoSetup(t, src, synoMetaNew(), RestoreChoices{}, true, false, func(f *fakeSynoSys, base string) {
+		f.bits = map[string]uint32{filepath.Base(base): 0x13}
+	})
+	if m := permOf(t, r.dest); m != 0 {
+		t.Errorf("the restored top folder: mode %o, want 000 as recorded", m)
+	}
+	if m := permOf(t, filepath.Join(r.dest, "own.txt")); m == 0 {
+		t.Error("own.txt, in a folder in ACL mode, was given its mode")
+	}
+	want := map[string]string{
+		".": "0x253", "own.txt": "0x353", "inh.txt": "0x253", "sub": "0x313", "sub/deep": "0x253", "sub/deep/my file.txt": "0x353",
+	}
+	checkSynoCalls(t, r, want, map[string]string{"own.txt": "A1", "sub": "A2", "sub/deep/my file.txt": "A3"})
+	if r.fin.Meta.SynoApplied != 6 || r.fin.Meta.Failed != 0 {
+		t.Errorf("result %+v", r.fin.Meta)
+	}
+}
+
+// A Synology volume whose calls did not answer as expected, or one on a
+// processor whose calls are not known: no call, modes as recorded, and a line
+// that says which.
+func TestSynoRestoreNoCalls(t *testing.T) {
+	src := synoTree(t)
+	for _, c := range []struct {
+		state synoState
+		line  string
+	}{
+		{synoUnsupported, "did not answer as expected"},
+		{synoOtherCPU, "not supported on this processor type yet"},
+	} {
+		r := restoreSynoSetup(t, src, synoMetaNew(), RestoreChoices{}, true, false, func(f *fakeSynoSys, _ string) { f.state = c.state })
+		if len(r.calls) != 0 {
+			t.Errorf("%v: Synology calls: %v", c.state, r.calls)
+		}
+		for _, p := range synoACLEntries {
+			if m := permOf(t, filepath.Join(r.dest, p)); m != 0 {
+				t.Errorf("%v: %s: mode %o, want 000 as recorded", c.state, p, m)
+			}
+		}
+		n := r.fin.Meta.SynoUnsupported + r.fin.Meta.SynoOtherCPU
+		if n != 6 || r.fin.Meta.SynoElsewhere != 0 || r.fin.Meta.Failed != 0 {
+			t.Errorf("%v: result %+v", c.state, r.fin.Meta)
+		}
+		found := false
+		for _, l := range r.fin.Meta.DetailLines() {
+			found = found || strings.Contains(l, c.line)
+		}
+		if !found {
+			t.Errorf("%v: no line saying %q: %v", c.state, c.line, r.fin.Meta.DetailLines())
+		}
+	}
+}
+
+// In a backup that recorded archive bits, an entry without them had them not
+// read: no guess. An entry of mode 000 with its own ACL stays as made (in ACL
+// mode, inheriting) and is reported; one without an ACL is left alone.
+func TestSynoRestoreBitsNotRead(t *testing.T) {
+	src := synoTree(t)
+	meta := synoMetaNew()
+	for i := range meta.Entries {
+		if p := meta.Entries[i].Path; p == "own.txt" || p == "inh.txt" {
+			meta.Entries[i].SynoBits = 0
+		}
+	}
+	r := restoreSyno(t, src, meta, RestoreChoices{}, true, false)
+	want := map[string]string{".": "0x253", "sub": "0x313", "sub/deep": "0x253", "sub/deep/my file.txt": "0x353"}
+	checkSynoCalls(t, r, want, map[string]string{"sub": "A2", "sub/deep/my file.txt": "A3"})
+	for _, p := range []string{"own.txt", "inh.txt"} {
+		if permOf(t, filepath.Join(r.dest, p)) == 0 {
+			t.Errorf("%s: given mode 000", p)
+		}
+	}
+	if r.fin.Meta.SynoFailed != 1 || r.fin.Meta.Failed != 1 || r.fin.Meta.SynoApplied != 4 {
+		t.Errorf("result %+v", r.fin.Meta)
+	}
+	if n := r.fin.MetaNote(); !strings.Contains(n, "own.txt") || !strings.Contains(n, "not read at backup") {
+		t.Errorf("note %q", n)
+	}
+}
+
+// Bits that say the entry has its own ACL, but the backup has none: it is
+// set to inherit (never a folder with neither) and reported.
+func TestSynoRestoreACLMissing(t *testing.T) {
+	src := synoTree(t)
+	meta := synoMetaNew()
+	for i := range meta.Entries {
+		if p := meta.Entries[i].Path; p == "own.txt" || p == "sub" {
+			meta.Entries[i].Xattrs = nil
+		}
+	}
+	r := restoreSyno(t, src, meta, RestoreChoices{}, true, false)
+	want := map[string]string{".": "0x253", "own.txt": "0x253", "inh.txt": "0x253", "sub": "0x253", "sub/deep": "0x253", "sub/deep/my file.txt": "0x353"}
+	checkSynoCalls(t, r, want, map[string]string{"sub/deep/my file.txt": "A3"})
+	if r.fin.Meta.SynoFailed != 2 || r.fin.Meta.Failed != 2 || r.fin.Meta.SynoApplied != 4 {
+		t.Errorf("result %+v", r.fin.Meta)
+	}
+	if n := r.fin.MetaNote(); !strings.Contains(n, "not in the backup") {
+		t.Errorf("note %q", n)
+	}
+}
+
+// A folder kept in ACL mode that a restore not run as root had to open (u+wx,
+// which took it out of ACL mode) gets its recorded mode back, and then its
+// recorded bits, or with ACLs left out or none recorded, the bits of an
+// inheriting entry.
+func TestSynoRestoreUnlockedFolder(t *testing.T) {
+	base := t.TempDir()
+	d := filepath.Join(base, "kept")
+	if err := os.Mkdir(d, 0o300); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(d, 0o300); err != nil {
+		t.Fatal(err)
+	}
+	file := PXARExtractedFile{Path: d, ArchivePath: "kept", IsDir: true, KeepACLMode: true, Unlocked: true, RawMode: 0o40000}
+	if _, err := FinishDirsOf(FileSlice([]PXARExtractedFile{file}), false); err != nil {
+		t.Fatal(err)
+	}
+	if m := permOf(t, d); m != 0 {
+		t.Errorf("mode %o after FinishDirs, want 000 (its recorded mode)", m)
+	}
+	acl := map[string][]byte{SynoACLXattr: []byte("A")}
+	for _, c := range []struct {
+		name string
+		e    FileMetaEntry
+		acls bool
+		want []string
+	}{
+		{"recorded", FileMetaEntry{Path: "kept", IsDir: true, SynoBits: 0x313, Xattrs: acl}, true, []string{"bits " + d + " 0x313", "acl " + d + " A"}},
+		{"ACLs left out", FileMetaEntry{Path: "kept", IsDir: true, SynoBits: 0x313, Xattrs: acl}, false, []string{"bits " + d + " 0x253"}},
+		{"older backup", FileMetaEntry{Path: "kept", IsDir: true}, true, []string{"bits " + d + " 0x253"}},
+	} {
+		f := &fakeSynoSys{under: base}
+		useFakeSyno(t, f)
+		err := linuxApplySyno(FileMetaItem{Path: d, Entry: c.e, File: file}, FileMetaApplyOptions{ACLs: c.acls}, &applyNotes{})
+		if got := f.list(); err != nil || strings.Join(got, "|") != strings.Join(c.want, "|") {
+			t.Errorf("%s: %v, calls %v, want %v", c.name, err, got, c.want)
+		}
+	}
+}
+
+// A backup where reading the bits fails: one error and one note for the
+// volume, and no further call; on a volume whose calls are not trusted, none
+// at all, and a note.
+func TestSynoCollectorFailures(t *testing.T) {
+	root := t.TempDir()
+	for _, n := range []string{"a.txt", "b.txt", "c.txt"} {
+		if err := os.WriteFile(filepath.Join(root, n), []byte(n), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		f      *fakeSynoSys
+		gets   int
+		errors int
+		note   string
+	}{
+		{&fakeSynoSys{under: root, failGet: true}, 1, 1, "could not be read"},
+		{&fakeSynoSys{under: root, state: synoUnsupported}, 0, 0, "did not answer as expected"},
+		{&fakeSynoSys{under: root, state: synoOtherCPU}, 0, 0, "not supported on this processor type yet"},
+	} {
+		useFakeSyno(t, c.f)
+		col := NewXattrCollector(root, "h")
+		a := &PXARArchive{
+			ArchiveName:    "t.pxar.didx",
+			WriteCB:        func([]byte) error { return nil },
+			CatalogWriteCB: func([]byte) error { return nil },
+			MetaCollector:  col,
+		}
+		a.Create()
+		if _, err := a.WriteDir(root, "", true); err != nil {
+			t.Fatal(err)
+		}
+		_, _, errs := col.Stats()
+		notes := CollectorNotes(col)
+		if len(c.f.list()) != c.gets || errs != c.errors || len(notes) != 1 || !strings.Contains(notes[0], c.note) {
+			t.Errorf("%q: calls %v, errors %d, notes %v", c.note, c.f.list(), errs, notes)
+		}
+	}
+}
+
+// DSM's /var/services/homes and others are links into /volume1: the mount is
+// looked up with the links resolved, also for a path that does not exist yet.
+func TestSynoResolveExisting(t *testing.T) {
+	tmp := t.TempDir()
+	real := filepath.Join(tmp, "real")
+	if err := os.Mkdir(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, filepath.Join(tmp, "link")); err != nil {
+		t.Fatal(err)
+	}
+	r, err := filepath.EvalSymlinks(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := resolveExisting(filepath.Join(tmp, "link", "new", "f.txt")), filepath.Join(r, "new", "f.txt"); got != want {
+		t.Errorf("%s, want %s", got, want)
 	}
 }

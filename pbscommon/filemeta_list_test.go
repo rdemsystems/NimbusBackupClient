@@ -45,7 +45,8 @@ func referenceFileMetaItems(meta *BackupFileMeta, files []PXARExtractedFile) []F
 }
 
 // sameItems compares two lists of items; OpenStore, a function, only by
-// whether it is set.
+// whether it is set, and the Synology note (synoRec, which got has and the
+// reference does not make) not at all.
 func sameItems(t *testing.T, name string, got, want []FileMetaItem) {
 	t.Helper()
 	if len(got) != len(want) {
@@ -57,6 +58,7 @@ func sameItems(t *testing.T, name string, got, want []FileMetaItem) {
 			t.Errorf("%s: item %d: OpenStore set %v, want %v", name, i, g.OpenStore != nil, w.OpenStore != nil)
 		}
 		g.OpenStore, w.OpenStore = nil, nil
+		g.synoRec, w.synoRec = nil, nil
 		if !reflect.DeepEqual(g, w) {
 			t.Errorf("%s: item %d:\n%+v\nwant\n%+v", name, i, g, w)
 		}

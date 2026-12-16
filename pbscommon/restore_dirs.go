@@ -181,7 +181,10 @@ func ApplyFolderTimesLastOf(files RestoredFiles, meta *BackupFileMeta, opt FileM
 // ACL. The returned notes say what could not be applied, one per line with
 // the folder's path; file attributes come later (ApplyEntryFlags).
 //
-// A folder in Synology ACL mode (KeepACLMode) gets its owner but no mode.
+// A folder in Synology ACL mode (KeepACLMode) gets its owner but no mode,
+// unless the extraction had to open it (Unlocked), which took it out of ACL
+// mode: then its recorded mode, and the side-car pass puts it back in ACL
+// mode with its archive bits.
 func FinishDirs(extracted []PXARExtractedFile, owner bool) []string {
 	notes, _ := FinishDirsOf(FileSlice(extracted), owner)
 	return notes
@@ -204,6 +207,10 @@ func FinishDirsOf(extracted RestoredFiles, owner bool) ([]string, error) {
 		switch {
 		case d.KeepACLMode && owner:
 			chownLink(d.Path, d.UID, d.GID) // no chmod: it stays in Synology ACL mode
+		case d.KeepACLMode && d.Unlocked:
+			// Opening it took it out of ACL mode: its recorded mode back, and
+			// the side-car pass sets its archive bits (filemeta_syno_linux.go).
+			applyDirMode(d.Path, d.RawMode, d.PrevMode, true)
 		case d.KeepACLMode:
 		case owner:
 			ApplyDirMetadata(d.Path, d.RawMode, d.UID, d.GID)

@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -18,7 +17,9 @@ import (
 // bits a little-endian uint32 at byte 164; SYNOArchiveOverwrite(fd, bits) sets
 // them. Both work on a file or folder opened read-only, also from a container
 // that runs as root without privileges. They are only made on a mount with
-// the synoacl option (aclMount), never on another kernel.
+// the synoacl option, and only once a first SYNOFStat there (probe) answered
+// as expected: a container cannot read DSM's version, and another version
+// could number its calls otherwise.
 const (
 	sysSynoFStat            = 820
 	sysSynoArchiveOverwrite = 827
@@ -27,37 +28,72 @@ const (
 	synoStatArchiveOff      = 164
 )
 
-// linuxSynoSys is the real synoACLSys. The mounts are read again when older
-// than mountsFresh, so a service that runs for weeks sees new ones.
+// linuxSynoSys is the real synoACLSys: the mounts, and what the probe found
+// on each mount with Synology ACLs.
 type linuxSynoSys struct {
+	mounts synoMounts
 	mu     sync.Mutex
-	read   time.Time
-	mounts []synoMount
-	any    bool
+	probed map[string]synoState // mount point -> synoOK or synoUnsupported
 }
 
-const mountsFresh = 30 * time.Second
+func newSynoSys() synoACLSys { return &linuxSynoSys{probed: map[string]synoState{}} }
 
-func newSynoSys() synoACLSys { return &linuxSynoSys{} }
-
-func (s *linuxSynoSys) aclMount(path string) bool {
+func (s *linuxSynoSys) mountState(path string) (synoState, string) {
+	point, acl := s.mounts.find(path)
+	if !acl {
+		return synoNone, point
+	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.mounts == nil || time.Since(s.read) > mountsFresh {
-		s.mounts, s.any = []synoMount{}, false
-		if b, err := os.ReadFile("/proc/self/mountinfo"); err == nil {
-			s.mounts = parseMountInfo(string(b))
-			s.any = anySynoACL(s.mounts)
+	st, ok := s.probed[point]
+	s.mu.Unlock()
+	if ok {
+		return st, point
+	}
+	st, sure := probeSyno(point, path)
+	if sure {
+		s.mu.Lock()
+		s.probed[point] = st
+		s.mu.Unlock()
+	}
+	return st, point
+}
+
+// probeSyno makes a first SYNOFStat on the volume: on its mount point, or
+// when that cannot be opened (an account that may not read it), on path's
+// nearest folder that exists. The calls are trusted when it succeeds and
+// its answer looks like archive bits (synoProbeSane). sure is false when
+// nothing could be opened to try, so it is tried again later.
+func probeSyno(point, path string) (st synoState, sure bool) {
+	try := []string{point}
+	for p := resolveExisting(path); pathWithin(p, point) && p != point; p = filepath.Dir(p) {
+		try = append(try, p)
+	}
+	for _, p := range try {
+		fi, err := os.Lstat(p)
+		if err != nil || !fi.IsDir() && !fi.Mode().IsRegular() {
+			continue
 		}
-		s.read = time.Now()
+		f, err := openForIoctl(p, fi.IsDir())
+		if err != nil {
+			continue
+		}
+		bits, e := synoFStat(f)
+		_ = f.Close()
+		if e != 0 || !synoProbeSane(bits, fi.Mode()) {
+			return synoUnsupported, true
+		}
+		return synoOK, true
 	}
-	if !s.any {
-		return false
+	return synoUnsupported, false
+}
+
+func synoFStat(f *os.File) (uint32, unix.Errno) {
+	var buf [synoStatSize]byte
+	_, _, e := unix.Syscall(sysSynoFStat, f.Fd(), synoFStatArchive, uintptr(unsafe.Pointer(&buf[0])))
+	if e != 0 {
+		return 0, e
 	}
-	if abs, err := filepath.Abs(path); err == nil {
-		path = abs
-	}
-	return onSynoACLMount(s.mounts, path)
+	return binary.LittleEndian.Uint32(buf[synoStatArchiveOff:]), 0
 }
 
 func (s *linuxSynoSys) archiveBits(path string, dir bool) (uint32, error) {
@@ -66,12 +102,11 @@ func (s *linuxSynoSys) archiveBits(path string, dir bool) (uint32, error) {
 		return 0, err
 	}
 	defer f.Close()
-	var buf [synoStatSize]byte
-	_, _, e := unix.Syscall(sysSynoFStat, f.Fd(), synoFStatArchive, uintptr(unsafe.Pointer(&buf[0])))
+	bits, e := synoFStat(f)
 	if e != 0 {
 		return 0, e
 	}
-	return binary.LittleEndian.Uint32(buf[synoStatArchiveOff:]), nil
+	return bits, nil
 }
 
 func (s *linuxSynoSys) setArchiveBits(path string, dir bool, bits uint32) error {
