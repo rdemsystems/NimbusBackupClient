@@ -543,7 +543,7 @@ func Main() {
 	} else if len(dirs) > 1 {
 		baseID := cfg.BackupID
 		if baseID == "" {
-			baseID = hostname
+			baseID = pbscommon.DefaultBackupID()
 		}
 		readErrors, snapshots, err = backup_many(newClient, newchunk, reusechunk, cfg.PxarOut, dirs, baseID, cfg.UseVSS)
 	} else if cfg.BackupStreamName != "" {

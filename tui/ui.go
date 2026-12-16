@@ -178,6 +178,11 @@ func (a *App) build() {
 		return false
 	})
 	a.switchTab(0)
+	// In a container whose hostname Docker picked, every recreated container
+	// would back up into a new group: say so on the status line.
+	if w := pbscommon.RandomBackupIDWarning(); w != "" {
+		a.setFlash(w)
+	}
 }
 
 func newTable() *tview.Table {

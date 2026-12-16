@@ -1170,8 +1170,11 @@ func runBackupInlineInternal(opts BackupOptions) (returnErr error) {
 			hostname = "unnamed-backup"
 		}
 
-		// Generate backup-id from first directory path: hostname_DRIVE_PATH
-		if len(opts.BackupObjects) > 0 {
+		// Generate backup-id from first directory path: hostname_DRIVE_PATH,
+		// unless SALVANZA_BACKUP_ID names it.
+		if id := strings.TrimSpace(os.Getenv(pbscommon.BackupIDEnv)); id != "" {
+			opts.BackupID = id
+		} else if len(opts.BackupObjects) > 0 {
 			opts.BackupID = GenerateBackupID(hostname, opts.BackupObjects[0])
 		} else {
 			opts.BackupID = hostname

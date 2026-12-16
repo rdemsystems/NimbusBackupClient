@@ -10,6 +10,8 @@ package main
 import (
 	"fmt"
 	"os"
+
+	"pbscommon"
 )
 
 // RequestQuit is the GUI's real quit (main.go). The service has no window to
@@ -86,8 +88,8 @@ func (a *App) StartBackup(backupType string, backupDirs, driveLetters, excludeLi
 
 	// Use hostname as fallback if backupID is empty
 	if backupID == "" {
-		backupID, _ = os.Hostname()
-		writeDebugLog(fmt.Sprintf("[Backup ID] Empty backup-id, using hostname: %s", backupID))
+		backupID = pbscommon.DefaultBackupID()
+		writeDebugLog(fmt.Sprintf("[Backup ID] Empty backup-id, using %s or the hostname: %s", pbscommon.BackupIDEnv, backupID))
 	}
 
 	// The run's compression: the one asked for, else the service's Backup
@@ -267,8 +269,8 @@ func (a *App) StartMachineBackup(backupType string, backupDevices []string, back
 	}
 
 	if backupID == "" {
-		backupID, _ = os.Hostname()
-		writeDebugLog(fmt.Sprintf("[Backup ID] Empty backup-id, using hostname: %s", backupID))
+		backupID = pbscommon.DefaultBackupID()
+		writeDebugLog(fmt.Sprintf("[Backup ID] Empty backup-id, using %s or the hostname: %s", pbscommon.BackupIDEnv, backupID))
 	}
 	compression = a.effectiveCompression(compression) // see StartBackup
 	for _, device := range backupDevices {

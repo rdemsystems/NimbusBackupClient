@@ -12,9 +12,8 @@ services:
   salvanza:
     image: ghcr.io/salvanza/salvanza:latest
     container_name: salvanza
-    # CHANGE: the name the backups get on the PBS (their backup ID). Without
-    # it, Docker gives the container a random name at every new container,
-    # and each one would start a new backup group.
+    # CHANGE: the container's name, which the backups and e-mails mention.
+    # Without it, Docker picks a random one for every new container.
     hostname: my-nas
     restart: unless-stopped
     # Reaps child processes and passes the stop signal on.
@@ -24,6 +23,9 @@ services:
     environment:
       # CHANGE: the NAS's time zone, which the timetables follow.
       TZ: Europe/Paris
+      # CHANGE: the backup ID of Backup Sets that leave theirs empty (their
+      # backup group on the PBS). Keep it when the container is recreated.
+      SALVANZA_BACKUP_ID: my-nas
       # Optional: the text window in a web browser, http://<nas>:7681, behind
       # this login. It has full control of the backups: put the password in a
       # file next to this one (chmod 600) and uncomment these lines, the

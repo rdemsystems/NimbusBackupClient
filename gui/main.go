@@ -912,8 +912,8 @@ func (a *App) pollBackupProgress(jobID string, done chan<- serviceRunOutcome) {
 func (a *App) startBackupDirect(backupType string, backupDirs []string, driveLetters []string, excludeList []string, backupID string, useVSS bool, compression string, pbsServerID string, comment string, postActionsKey string) error {
 	// Use hostname as fallback if backupID is empty
 	if backupID == "" {
-		backupID = a.GetHostname()
-		writeDebugLog(fmt.Sprintf("[Backup ID] Empty backup-id, using hostname: %s", backupID))
+		backupID = pbscommon.DefaultBackupID()
+		writeDebugLog(fmt.Sprintf("[Backup ID] Empty backup-id, using %s or the hostname: %s", pbscommon.BackupIDEnv, backupID))
 	}
 
 	// Resolve the PBS comment: the run's own name (a Backup Set's, passed by
@@ -1316,8 +1316,8 @@ func (a *App) runLocalBackup(run *backupRun, opts BackupOptions, kind opKind, ru
 func (a *App) startMachineBackupDirect(backupType string, backupDevices []string, backupID string, useVSS bool, compression string, pbsServerID string, comment string, postActionsKey string) error {
 	// Use hostname as fallback if backupID is empty
 	if backupID == "" {
-		backupID = a.GetHostname()
-		writeDebugLog(fmt.Sprintf("[Backup ID] Empty backup-id, using hostname: %s", backupID))
+		backupID = pbscommon.DefaultBackupID()
+		writeDebugLog(fmt.Sprintf("[Backup ID] Empty backup-id, using %s or the hostname: %s", pbscommon.BackupIDEnv, backupID))
 	}
 
 	// Resolve the PBS comment — see startBackupDirect's matching comment for
