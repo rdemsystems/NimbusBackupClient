@@ -1,10 +1,12 @@
 package pbscommon
 
 import (
+	"fmt"
 	"hash/fnv"
 	"os"
 	pathpkg "path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,7 +26,9 @@ import (
 // (FileMetaEntry.SynoBits), and a restore onto one leaves an entry that only
 // inherited without a chmod when the folder it lands in is in ACL mode too,
 // closes any other at once (synoDecide), then sets the recorded bits and only
-// then writes the ACL (DSM ignores the ACL of
+// then writes the ACL. It never turns inheritance on for an entry in a folder
+// in Linux mode: DSM then gives the entry ACL entries made from that folder's
+// mode (0755 lets everyone read it), more than it had (DSM ignores the ACL of
 // an entry whose has_ACL bit is off, and refuses it on an entry in Linux
 // mode). The Synology calls are behind synoACLSys and are made only on such a
 // volume, on x86_64 (filemeta_synosys_linux_amd64.go), once a first call on
@@ -49,6 +53,14 @@ const (
 	// synoNewEntry is the bits DSM gives a new file or folder made in a folder
 	// in ACL mode: ACL mode, inheriting, no ACL of its own.
 	synoNewEntry = 0x253
+	// synoOwnNoInherit is what a restore gives an entry with its own ACL
+	// whose bits could not be read at backup (SynoBitsUnread): ACL mode, own
+	// ACL, inheritance off, which never gives it more than its own ACL.
+	synoOwnNoInherit = 0x313
+	// SynoBitsUnread is recorded instead of an entry's archive bits when they
+	// could not be read on a volume where the others were: a restore then
+	// does not take it for an entry of an older backup (synoWanted).
+	SynoBitsUnread = 1 << 31
 )
 
 // synoState is what a path's volume is to the Synology calls: not a volume
@@ -166,22 +178,6 @@ func resolveExisting(path string) string {
 	}
 }
 
-// SynoSnapshot reports whether a backup's details come from a Synology
-// volume with ACLs: an entry with recorded archive bits, or (an older backup)
-// with a Synology ACL. It stops at the first such entry, usually the first.
-func SynoSnapshot(meta *BackupFileMeta) bool {
-	found := false
-	if meta == nil {
-		return false
-	}
-	synoScans.Add(1)
-	_ = meta.EachEntry(func(e *FileMetaEntry) bool {
-		found = e.SynoBits != 0 || hasSynoACL(e)
-		return !found
-	})
-	return found
-}
-
 // synoScans counts the passes over a backup's details made for Synology
 // permissions, for the tests: a restore that is not onto a Synology volume
 // with ACLs must make none.
@@ -204,80 +200,31 @@ func synoOnlyInherits(e *FileMetaEntry) bool {
 	return b == 0 || b&SynoBitACLMode != 0 && b&SynoBitInherit != 0 && b&SynoBitHasACL == 0
 }
 
-// synoEndsInACLMode reports whether a restore puts an entry in ACL mode in
-// the end: its bits say so, or (an older backup) it has a Synology ACL. An
-// entry that only inherits (synoOnlyInherits) does too.
-func synoEndsInACLMode(e *FileMetaEntry) bool {
-	return e.SynoBits&SynoBitACLMode != 0 || e.SynoBits == 0 && hasSynoACL(e)
-}
-
 // synoRestore is what a restore needs to know to leave entries in Synology
 // ACL mode (PXARReader.SetSynoACL). It reads the details once, when the first
 // entry goes onto a Synology volume with ACLs: whether they come from one,
-// and which entries do more than inherit, with whether they end in ACL mode
-// (by a hash of their path, so a share of millions of files costs little;
+// and which entries do more than inherit, as a sorted list of a hash of
+// their path (8 bytes each, so the details of millions of files cost little;
 // two paths with the same hash only make the restore close one more entry at
 // once).
 type synoRestore struct {
 	meta     *BackupFileMeta
 	once     sync.Once
+	readDone atomic.Bool
 	snapshot bool
-	more     map[uint64]bool
+	more     []uint64
+	// note says why the details could not be read (then nothing is kept in
+	// ACL mode); it goes with the first entry decided (takeNote).
+	note      string
+	noteTaken atomic.Bool
 
 	mu      sync.Mutex
 	parents map[string]bool // folder -> in ACL mode
-	// closed is the folders the restore made and closed at once (by a hash
-	// of their path) that end in ACL mode: what is made in them is not in
-	// ACL mode yet, so it is closed too, and one that only inherits is put
-	// in ACL mode by the side-car pass (PXARExtractedFile.SynoInherit).
-	closed map[uint64]struct{}
-
-	// top is the restore's top folder when the restore makes it (where the
-	// archive's own root goes): it is made on the way, not as an entry.
-	top     string
-	topLock sync.Once
-}
-
-// synoTopFolder notes the restore's top folder (noteTopFolder), unless it
-// was there before.
-func (pr *PXARReader) synoTopFolder(path string, existed bool) {
-	if pr.syno != nil && !existed {
-		pr.syno.top = filepath.Clean(path)
-	}
-}
-
-// topClosed reports whether an entry going into dir goes into the restore's
-// top folder when that is to be closed (its record does more than inherit),
-// and then closes it, once: it is made on the way, before its own entry.
-func (s *synoRestore) topClosed(dir string) bool {
-	if s.top == "" || filepath.Clean(dir) != s.top || s.onlyInherits(ArchiveTopPath) {
-		return false
-	}
-	s.topLock.Do(func() {
-		_ = os.Chmod(s.top, 0o700)
-		if s.endsInACLMode(ArchiveTopPath) {
-			s.markClosed(s.top)
-		}
-	})
-	return true
-}
-
-// markClosed notes a folder the restore closed at once that ends in ACL mode.
-func (s *synoRestore) markClosed(dir string) {
-	s.mu.Lock()
-	if s.closed == nil {
-		s.closed = map[uint64]struct{}{}
-	}
-	s.closed[synoPathHash(filepath.Clean(dir))] = struct{}{}
-	s.mu.Unlock()
-}
-
-// closedInACLMode reports whether dir is a folder markClosed noted.
-func (s *synoRestore) closedInACLMode(dir string) bool {
-	s.mu.Lock()
-	_, ok := s.closed[synoPathHash(filepath.Clean(dir))]
-	s.mu.Unlock()
-	return ok
+	// linuxSoon is the folders that were already there and that the restore
+	// does not keep in ACL mode (by a hash of their path): FinishDirs gives
+	// them a mode, so nothing made in them is kept in ACL mode inheriting
+	// from them. Only folders that were already there, which are few.
+	linuxSoon map[uint64]struct{}
 }
 
 func synoPathHash(p string) uint64 {
@@ -288,18 +235,25 @@ func synoPathHash(p string) uint64 {
 
 func (s *synoRestore) read() {
 	s.once.Do(func() {
-		s.more = map[uint64]bool{}
+		defer s.readDone.Store(true)
 		synoScans.Add(1)
-		_ = s.meta.EachEntry(func(e *FileMetaEntry) bool {
+		var more []uint64
+		snapshot := false
+		err := s.meta.EachEntry(func(e *FileMetaEntry) bool {
 			if e.SynoBits != 0 || hasSynoACL(e) {
-				s.snapshot = true
+				snapshot = true
 			}
 			if !synoOnlyInherits(e) {
-				h := synoPathHash(e.Path)
-				s.more[h] = s.more[h] || synoEndsInACLMode(e)
+				more = append(more, synoPathHash(e.Path))
 			}
 			return true
 		})
+		if err != nil {
+			s.note = fmt.Sprintf("Synology permissions: the backup's details could not be read (%v), so every file and folder was given its recorded mode, which takes it out of Synology ACL mode", err)
+			return
+		}
+		slices.Sort(more)
+		s.more, s.snapshot = more, snapshot
 	})
 }
 
@@ -310,25 +264,33 @@ func (s *synoRestore) fromSynology() bool {
 
 func (s *synoRestore) onlyInherits(archivePath string) bool {
 	s.read()
-	_, more := s.more[synoPathHash(archivePath)]
+	_, more := slices.BinarySearch(s.more, synoPathHash(archivePath))
 	return !more
 }
 
-func (s *synoRestore) endsInACLMode(archivePath string) bool {
-	s.read()
-	acl, more := s.more[synoPathHash(archivePath)]
-	return !more || acl
+// takeNote is the note on the details that could not be read, for the
+// first entry that asks once they were read.
+func (s *synoRestore) takeNote() []string {
+	if s == nil || !s.readDone.Load() || s.note == "" || !s.noteTaken.CompareAndSwap(false, true) {
+		return nil
+	}
+	return []string{s.note}
 }
 
 // synoParentsKept is how many folders synoRestore remembers.
 const synoParentsKept = 4096
 
 // parentInACLMode reports whether the folder dir is in Synology ACL mode
-// (its archive bits), remembered for the next entry in it.
+// (its archive bits) and stays so (not linuxSoon), remembered for the next
+// entry in it.
 func (s *synoRestore) parentInACLMode(dir string) bool {
 	s.mu.Lock()
+	_, soon := s.linuxSoon[synoPathHash(dir)]
 	in, ok := s.parents[dir]
 	s.mu.Unlock()
+	if soon {
+		return false
+	}
 	if ok {
 		return in
 	}
@@ -340,6 +302,15 @@ func (s *synoRestore) parentInACLMode(dir string) bool {
 	s.parents[dir] = in
 	s.mu.Unlock()
 	return in
+}
+
+func (s *synoRestore) markLinuxSoon(dir string) {
+	s.mu.Lock()
+	if s.linuxSoon == nil {
+		s.linuxSoon = map[uint64]struct{}{}
+	}
+	s.linuxSoon[synoPathHash(dir)] = struct{}{}
+	s.mu.Unlock()
 }
 
 // synoInACLMode reports whether a folder is in Synology ACL mode now.
@@ -359,71 +330,108 @@ func (pr *PXARReader) SetSynoACL(meta *BackupFileMeta) {
 	}
 }
 
+// SynoActive reports whether the extraction went onto a Synology volume with
+// ACLs from a Synology backup, so that entries were kept in or closed out of
+// ACL mode and need their Synology part (ApplySynoList) even when no other
+// detail is put back.
+func (pr *PXARReader) SynoActive() bool {
+	return pr.syno != nil && pr.syno.readDone.Load() && pr.syno.snapshot
+}
+
+// synoTopFolder makes the restore's top folder (where the archive's own root
+// goes, noteTopFolder) at once and closes it when the restore does not keep
+// it in ACL mode (synoDecide), so that nothing goes into it while it is
+// open. One that was already there is left alone.
+func (pr *PXARReader) synoTopFolder(path string, existed bool) {
+	if pr.syno == nil || existed {
+		return
+	}
+	root, ok := pr.rootEntry()
+	if !ok {
+		return
+	}
+	if k := pr.synoDecide(ArchiveTopPath, root.Mode, path, true, false); k.lock {
+		if os.MkdirAll(path, 0o755) == nil {
+			_ = os.Chmod(path, 0o700)
+		}
+	}
+}
+
 // synoDecide is what the extraction does with an entry of recorded mode at
 // archivePath, restored at fullPath (existed: a folder that was already
-// there). Only an entry of mode 000 (as entries in ACL mode show) from a
-// Synology backup, restored onto a Synology volume with ACLs where the calls
-// work, is looked at. It is kept in ACL mode (keep: no chmod) when its record
-// says it only inherits and the folder it goes into is in ACL mode, so it
-// was made in ACL mode, inheriting, which is what it had; a folder that was
-// already there only when it is in ACL mode itself. Any other such entry
-// (inheritance off, an ACL of its own, Linux mode, or a folder in Linux mode
-// to go into) is closed at once (lock): a file gets its mode 000 as it is
-// written, a folder made here 0700 until FinishDirs gives it 000, so that a
-// restore stopped before the side-car pass never leaves it more open than
-// recorded by what it would inherit. The side-car pass then sets its
-// recorded bits (synoWanted), which put it back in ACL mode, and its ACL.
+// there), on a Synology volume with ACLs where the calls work, from a
+// Synology backup; elsewhere nothing.
 //
-// A folder closed at once is in Linux mode until the side-car pass, so what
-// is made in it is not in ACL mode either and is closed too. When that
-// folder ends in ACL mode, an entry in it that only inherits is marked
-// (inherit, PXARExtractedFile.SynoInherit) for the side-car pass to put in
-// ACL mode, inheriting, even when the backup recorded no bits for it.
-func (pr *PXARReader) synoDecide(archivePath string, mode uint32, fullPath string, existed bool) synoKeep {
-	if pr.syno == nil || mode&0o7777 != 0 {
+// An entry of mode 000 (as entries in ACL mode show) is kept in ACL mode
+// (keep: no chmod) when its record says it only inherits and the folder it
+// goes into is in ACL mode and stays so, so it was made in ACL mode,
+// inheriting, which is what it had; a folder that was already there only
+// when it is in ACL mode itself. Any other (inheritance off, an ACL of its
+// own, Linux mode, or a folder to go into that is not in ACL mode) is closed
+// at once (lock, closed): a file gets its mode 000 as it is written, a folder
+// made here 0700 until FinishDirs gives it 000, so that a restore stopped
+// before the side-car pass never leaves it more open than recorded. The
+// side-car pass then sets its recorded bits (synoWanted), and its ACL, unless
+// they turn inheritance on in a folder in Linux mode (linuxApplySyno).
+//
+// A folder of another mode (Linux mode) made here is closed at once too
+// (0700 until FinishDirs gives it its mode): made in a folder in ACL mode it
+// would be in ACL mode, and what goes into it would inherit from it, until
+// FinishDirs takes it out of ACL mode. A folder that was already there and is
+// not kept is noted (linuxSoon) for the same reason.
+func (pr *PXARReader) synoDecide(archivePath string, mode uint32, fullPath string, isDir, existed bool) synoKeep {
+	if pr.syno == nil || mode&0o7777 != 0 && !isDir {
 		return synoKeep{}
 	}
 	if st, _ := synoSys.mountState(fullPath); st != synoOK || !pr.syno.fromSynology() {
 		return synoKeep{}
 	}
 	dir := filepath.Dir(fullPath)
-	only := pr.syno.onlyInherits(archivePath)
-	if pr.syno.topClosed(dir) || pr.syno.closedInACLMode(dir) {
-		return synoKeep{lock: !existed, inherit: only && !existed && pr.syno.closedInACLMode(dir)}
+	if mode&0o7777 != 0 {
+		if existed {
+			pr.syno.markLinuxSoon(fullPath)
+			return synoKeep{}
+		}
+		return synoKeep{lock: pr.fixedFileMode == 0}
 	}
+	only := pr.syno.onlyInherits(archivePath)
 	if existed {
-		return synoKeep{keep: synoInACLMode(fullPath) && only && pr.syno.parentInACLMode(dir)}
+		if only && synoInACLMode(fullPath) && pr.syno.parentInACLMode(dir) {
+			return synoKeep{keep: true}
+		}
+		pr.syno.markLinuxSoon(fullPath)
+		return synoKeep{}
 	}
 	if only && pr.syno.parentInACLMode(dir) {
 		return synoKeep{keep: true}
 	}
-	return synoKeep{lock: true}
+	return synoKeep{lock: true, closed: true}
 }
 
 // synoKeep is synoDecide's answer: keep the entry in ACL mode (no chmod), or
-// close it at once (lock), and if so whether the side-car pass is to put it
-// in ACL mode, inheriting (inherit).
+// close it at once (lock; closed when it was in ACL mode,
+// PXARExtractedFile.SynoClosed), and a note for its result (notes).
 type synoKeep struct {
-	keep, lock, inherit bool
+	keep, lock, closed bool
+	notes              []string
 }
 
 // keepACLMode is synoDecide for a file (closed with its mode as it is
 // written when not kept).
 func (pr *PXARReader) keepACLMode(archivePath string, mode uint32, fullPath string) synoKeep {
-	return pr.synoDecide(archivePath, mode, fullPath, false)
+	k := pr.synoDecide(archivePath, mode, fullPath, false, false)
+	k.notes = pr.syno.takeNote()
+	return k
 }
 
 // keepACLDir is synoDecide for a folder just made (or found, existed): it is
-// closed at once when it is neither kept nor already there, and noted when
-// it ends in ACL mode (markClosed).
+// closed at once when synoDecide says so.
 func (pr *PXARReader) keepACLDir(archivePath string, mode uint32, fullPath string, existed bool) synoKeep {
-	k := pr.synoDecide(archivePath, mode, fullPath, existed)
-	if k.lock && !existed {
+	k := pr.synoDecide(archivePath, mode, fullPath, true, existed)
+	if k.lock {
 		_ = os.Chmod(fullPath, 0o700)
-		if pr.syno.endsInACLMode(archivePath) {
-			pr.syno.markClosed(fullPath)
-		}
 	}
+	k.notes = pr.syno.takeNote()
 	return k
 }
 
@@ -441,15 +449,25 @@ type synoPlan struct {
 // synoWanted is what a restore gives an entry it restored (it: the side-car's
 // record and the restored file): the recorded bits and ACL. An entry of mode
 // 000 with a Synology ACL but no bits (a backup made before they were
-// recorded, or one whose bits could not be read for this entry) is taken to
-// have had synoOldOwnACL: its ACL with inheritance on. One with neither only
-// inherited: nothing to set. Bits that say the entry has its own ACL when the
+// recorded, or on a volume where none could be read) is taken to have had
+// synoOldOwnACL: its ACL with inheritance on. One with neither only
+// inherited: nothing to set. An entry whose bits alone could not be read
+// (SynoBitsUnread) gets its own ACL with inheritance off (synoOwnNoInherit),
+// never more than that ACL, or with no ACL nothing (it stays closed), and
+// is reported either way. Bits that say the entry has its own ACL when the
 // backup has none (it could not be read) set it to inherit instead
 // (synoNewEntry), which never leaves a folder with neither, and that is
 // reported. Nothing for an entry in Linux mode. It reads nothing but the item.
 func synoWanted(it FileMetaItem) synoPlan {
 	acl, hasACL := it.Entry.Xattrs[SynoACLXattr]
 	bits := it.Entry.SynoBits
+	if bits == SynoBitsUnread {
+		if !hasACL {
+			return synoPlan{missing: "its Synology archive bits could not be read at backup, so it is left closed (its recorded mode)"}
+		}
+		return synoPlan{bits: synoOwnNoInherit, acl: acl, writeACL: true,
+			missing: "its Synology archive bits could not be read at backup, so it has its own ACL with inheritance off (it may have inherited more)"}
+	}
 	if bits == 0 && hasACL && it.File.RawMode&0o7777 == 0 {
 		bits = synoOldOwnACL
 	}
@@ -468,6 +486,59 @@ func synoWanted(it FileMetaItem) synoPlan {
 // Linux mode shows 777.)
 func synoProbeSane(bits uint32) bool {
 	return bits != 0 && bits>>16 == 0
+}
+
+// synoPass gives the Synology permissions alone (applySynoOS) to what the
+// extraction kept in ACL mode or closed (PXARExtractedFile.KeepACLMode,
+// SynoClosed), when no pass puts the permissions back (ACLs, attributes and
+// extended attributes all left out): an entry kept still never inherits
+// from a folder in Linux mode, and one closed is put in ACL mode only where
+// that inherits from a folder in ACL mode, as with ACLs left out. With
+// nothing of the kind, no pass is made.
+func synoPass(items fileMetaItems, opt FileMetaApplyOptions, res *FileMetaApplyResult, cancelled func() bool, logf func(string, ...any)) error {
+	if applySynoOS == nil || !items.synoWork() {
+		return nil
+	}
+	stopped := false
+	err := items.each(func(_ int, it FileMetaItem) bool {
+		if cancelled() {
+			stopped = true
+			return false
+		}
+		if !it.File.KeepACLMode && !it.File.SynoClosed {
+			return true
+		}
+		if err := applySynoOS(it, opt, opt.notes); err != nil {
+			res.fail(it.Path, err)
+			if res.Failed <= fileMetaLogLimit {
+				logf("Synology permissions of %s: %v", it.Path, err)
+			}
+		}
+		return true
+	})
+	if stopped {
+		return ErrFileMetaCancelled
+	}
+	return err
+}
+
+// ApplySynoList is the Synology part of ApplyFileMetaList alone (synoPass),
+// for a restore that puts none of the recorded details back (the GUI with
+// permissions and ACLs off). opt says whether the ACLs are put back.
+func ApplySynoList(l *FileMetaList, opt FileMetaApplyOptions) (FileMetaApplyResult, error) {
+	var res FileMetaApplyResult
+	opt.notes = &applyNotes{}
+	logf := func(format string, a ...any) {
+		if opt.Log != nil {
+			opt.Log(fmt.Sprintf(format, a...))
+		}
+	}
+	err := synoPass(l, opt, &res, func() bool { return opt.Ctx != nil && opt.Ctx.Err() != nil }, logf)
+	res.SynoApplied, res.SynoFailed = int(opt.notes.synoApplied.Load()), int(opt.notes.synoFailed.Load())
+	for _, line := range res.DetailLines() {
+		logf("%s", line)
+	}
+	return res, err
 }
 
 // applySynoOS puts a restored entry's Synology archive bits and ACL back

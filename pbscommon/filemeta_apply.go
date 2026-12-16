@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -119,6 +120,8 @@ func FileMetaItems(meta *BackupFileMeta, files []PXARExtractedFile) []FileMetaIt
 type FileMetaList struct {
 	parts []fileMetaPart
 	n     int
+	// syno: a file was kept in or closed out of Synology ACL mode (synoPass).
+	syno bool
 
 	at recordPlace // of the item each is at
 }
@@ -160,6 +163,9 @@ func (l *FileMetaList) AddFiles(meta *BackupFileMeta, files RestoredFiles) error
 			return true
 		}
 		p.n++
+		if f.KeepACLMode || f.SynoClosed {
+			l.syno = true
+		}
 		if f.ArchivePath == ArchiveTopPath {
 			p.top = append(p.top, *f)
 		}
@@ -250,6 +256,8 @@ func (l *FileMetaList) each(fn func(n int, it FileMetaItem) bool) error {
 
 func (l *FileMetaList) place() recordPlace { return l.at }
 
+func (l *FileMetaList) synoWork() bool { return l.syno }
+
 // item makes the item of the restored file f, ok false when the details
 // record nothing for it.
 func (p *fileMetaPart) item(f *PXARExtractedFile) (FileMetaItem, bool, error) {
@@ -280,6 +288,9 @@ type fileMetaItems interface {
 	each(fn func(n int, it FileMetaItem) bool) error
 	// place is where the record of the item each is at can be marked.
 	place() recordPlace
+	// synoWork reports whether an item was kept in or closed out of Synology
+	// ACL mode by the extraction (synoPass).
+	synoWork() bool
 }
 
 type itemSlice []FileMetaItem
@@ -287,6 +298,15 @@ type itemSlice []FileMetaItem
 func (s itemSlice) Len() int { return len(s) }
 
 func (s itemSlice) place() recordPlace { return recordPlace{} }
+
+func (s itemSlice) synoWork() bool {
+	for i := range s {
+		if s[i].File.KeepACLMode || s[i].File.SynoClosed {
+			return true
+		}
+	}
+	return false
+}
 
 func (s itemSlice) each(fn func(n int, it FileMetaItem) bool) error {
 	for i := range s {
@@ -392,6 +412,10 @@ type applyNotes struct {
 	// Synology ACLs (FileMetaApplyResult.SynoApplied and the others).
 	synoApplied, synoFailed, synoElsewhere atomic.Int64
 	synoUnsupported, synoOtherCPU          atomic.Int64
+	// synoDirs: whether folders are in Synology ACL mode, as last read or set
+	// by this apply (linuxApplySyno), a few thousand at most.
+	synoMu   sync.Mutex
+	synoDirs map[string]bool
 
 	// Of the item at hand: the attributes it has now, when they were read or
 	// set after everything else done to it, and whether its permissions were
@@ -643,6 +667,8 @@ func applyFileMeta(items fileMetaItems, opt FileMetaApplyOptions) (FileMetaApply
 		if err != nil {
 			return res, err
 		}
+	} else if err := synoPass(items, opt, &res, cancelled, logf); err != nil {
+		return res, err
 	}
 	if opt.Created {
 		logf("Creation and last access times: applied %d, failed %d", res.CreatedApplied, res.CreatedFailed)

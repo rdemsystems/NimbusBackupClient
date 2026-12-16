@@ -1576,6 +1576,8 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 		files pbscommon.RestoredFiles
 	}
 	var aclJobs []aclJob
+	// The archives whose details are not put back: only their Synology part.
+	var synoJobs []aclJob
 	// What the last pass puts the folders' times back on (every archive).
 	var lastTimes []aclJob
 	includesToCheck := pbscommon.NormalizeIncludes(opts.IncludePaths)
@@ -1737,6 +1739,7 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 
 		var extractedHere *pbscommon.ExtractedList
 		whereTo, keptThere := archiveRewriter, false // before it leaves out what is kept
+		synoActive := false                          // the extraction made Synology ACL decisions
 		archiveDetail := ""
 		if len(planned) > 1 {
 			archiveDetail = fmt.Sprintf("%d/%d", i+1, len(planned))
@@ -1907,6 +1910,7 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 			// follow (as in salvanza-cli restore).
 			reader.DropCache()
 			keptThere = reader.KeptThere()
+			synoActive = reader.SynoActive()
 			// Extraction returned, so this archive's last file is on disk.
 			uiMu.Lock()
 			uiPct = 0.05 + extractSpan*plan.fraction(i, 1)
@@ -1935,6 +1939,11 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 			if archiveMeta, ok := combinedACLMeta.Archives[bareArchive]; ok && archiveMeta != nil {
 				if opts.RestoreACLs || restoreCreated {
 					aclJobs = append(aclJobs, aclJob{name: archiveName, meta: archiveMeta, files: extractedHere})
+				} else if synoActive {
+					// On a Synology volume with ACLs, what the extraction kept in
+					// or closed out of ACL mode still gets its Synology part, as
+					// salvanza-cli restore -ignore-acls (pbscommon.ApplySynoList).
+					synoJobs = append(synoJobs, aclJob{name: archiveName, meta: archiveMeta, files: extractedHere})
 				}
 				efsMeta = archiveMeta
 			}
@@ -2025,6 +2034,20 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 			if aerr != nil {
 				return aerr
 			}
+		}
+	}
+	if len(synoJobs) > 0 {
+		var items pbscommon.FileMetaList
+		for _, j := range synoJobs {
+			if err := items.AddFiles(j.meta, j.files); err != nil {
+				return err
+			}
+		}
+		synoOpts := opts.fileMetaApplyOptions(false)
+		synoOpts.Ctx = opts.Ctx
+		synoOpts.Log = writeBackupLog
+		if _, err := pbscommon.ApplySynoList(&items, synoOpts); err != nil {
+			return err
 		}
 	}
 

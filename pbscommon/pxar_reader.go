@@ -677,12 +677,12 @@ type PXARExtractedFile struct {
 	// a mode, since any chmod there takes it out of ACL mode; its owner is put
 	// back as for any other.
 	KeepACLMode bool
-	// SynoInherit marks an entry that was in Synology ACL mode and only
-	// inherited, closed at once all the same because the folder it went into
-	// had just been closed too (synoDecide) and so was not in ACL mode yet: the
-	// side-car pass puts it in ACL mode, inheriting, also for a backup made
-	// before the archive bits were recorded.
-	SynoInherit bool
+	// SynoClosed marks an entry that was in Synology ACL mode, closed at once
+	// by the extraction (synoDecide) rather than kept in ACL mode. The
+	// side-car pass gives it its recorded bits, or when it only inherited in a
+	// backup made before the bits were recorded, puts it in ACL mode,
+	// inheriting; never inheriting from a folder in Linux mode.
+	SynoClosed bool
 	// Meta is the entry's recorded details (see PXARTreeEntry.Meta) and
 	// MetaOpts which of them the restore applies (SetRestoreDetails). A
 	// file's extended attributes and ACL are applied as it is written, a
@@ -1891,8 +1891,8 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 				Path: fullPath, ArchivePath: e.Path, IsDir: true,
 				Mode: os.FileMode(e.Mode & 0777), ModTime: e.ModTime, ModNanos: e.ModNanos, ModTimeSet: e.ModTimeSet,
 				RawMode: e.Mode, UID: e.UID, GID: e.GID, KeepOwnTime: keepTime, Existed: existed, FixedPerms: pr.fixedFileMode != 0,
-				Meta: e.Meta, MetaOpts: pr.metaOpts, KeepACLMode: syno.keep, SynoInherit: syno.inherit,
-				Ext: extrasOf(PXARFileExtras{DirNote: pr.initDir(e.Path, fullPath)}),
+				Meta: e.Meta, MetaOpts: pr.metaOpts, KeepACLMode: syno.keep, SynoClosed: syno.closed,
+				Ext: extrasOf(PXARFileExtras{DirNote: pr.initDir(e.Path, fullPath), MetaNotes: syno.notes}),
 			})
 			return nil
 		}
@@ -1942,6 +1942,7 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 		notes := pr.beforeContent(out, e)
 		syno := pr.keepACLMode(e.Path, e.Mode, fullPath)
 		keepACL := syno.keep
+		notes = append(notes, syno.notes...)
 		if !keepACL {
 			_ = out.Chmod(pr.fileModeFor(e.Mode))
 		}
@@ -1995,7 +1996,7 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 			Path: pl.path, ArchivePath: e.Path, Size: e.Size,
 			Mode: os.FileMode(e.Mode & 0777), ModTime: e.ModTime, ModNanos: e.ModNanos, ModTimeSet: e.ModTimeSet,
 			RawMode: e.Mode, UID: e.UID, GID: e.GID,
-			Meta: e.Meta, MetaOpts: pr.metaOpts, KeepACLMode: keepACL, SynoInherit: syno.inherit,
+			Meta: e.Meta, MetaOpts: pr.metaOpts, KeepACLMode: keepACL, SynoClosed: syno.closed,
 			Ext: extrasOf(PXARFileExtras{SHA256: sum, MetaNotes: notes, EFS: pl.efs, EFSNote: pl.note}),
 		}
 		if pl.efs == EFSSaved {
@@ -2212,7 +2213,8 @@ func (t topFolder) append(pr *PXARReader, extracted *ExtractedList) {
 		Path: t.path, ArchivePath: ArchiveTopPath, IsDir: true,
 		Mode: os.FileMode(root.Mode & 0o777), ModTime: root.ModTime, ModNanos: root.ModNanos, ModTimeSet: root.ModTimeSet,
 		RawMode: root.Mode, UID: root.UID, GID: root.GID, KeepOwnTime: t.keepTime, FixedPerms: pr.fixedFileMode != 0,
-		Meta: root.Meta, MetaOpts: pr.metaOpts, KeepACLMode: syno.keep, SynoInherit: syno.inherit,
+		Meta: root.Meta, MetaOpts: pr.metaOpts, KeepACLMode: syno.keep, SynoClosed: syno.closed,
+		Ext: extrasOf(PXARFileExtras{MetaNotes: syno.notes}),
 	})
 }
 
@@ -2446,8 +2448,8 @@ func (pr *PXARReader) extractWithRewriterParallel(rewriter PathRewriter, include
 				Path: fullPath, ArchivePath: e.Path, IsDir: true,
 				Mode: os.FileMode(e.Mode & 0777), ModTime: e.ModTime, ModNanos: e.ModNanos, ModTimeSet: e.ModTimeSet,
 				RawMode: e.Mode, UID: e.UID, GID: e.GID, KeepOwnTime: keepTime, Existed: existed, FixedPerms: pr.fixedFileMode != 0,
-				Meta: e.Meta, MetaOpts: pr.metaOpts, KeepACLMode: syno.keep, SynoInherit: syno.inherit,
-				Ext: extrasOf(PXARFileExtras{DirNote: pr.initDir(e.Path, fullPath)}),
+				Meta: e.Meta, MetaOpts: pr.metaOpts, KeepACLMode: syno.keep, SynoClosed: syno.closed,
+				Ext: extrasOf(PXARFileExtras{DirNote: pr.initDir(e.Path, fullPath), MetaNotes: syno.notes}),
 			})
 			return nil
 		}
@@ -2556,6 +2558,7 @@ func (pr *PXARReader) extractOneFileParallel(e PXARTreeEntry, fullPath string, p
 	notes := pr.beforeContent(out, e)
 	syno := pr.keepACLMode(e.Path, e.Mode, fullPath)
 	keepACL := syno.keep
+	notes = append(notes, syno.notes...)
 	if !keepACL {
 		_ = out.Chmod(pr.fileModeFor(e.Mode))
 	}
@@ -2610,7 +2613,7 @@ func (pr *PXARReader) extractOneFileParallel(e PXARTreeEntry, fullPath string, p
 		Path: pl.path, ArchivePath: e.Path, Size: e.Size,
 		Mode: os.FileMode(e.Mode & 0777), ModTime: e.ModTime, ModNanos: e.ModNanos, ModTimeSet: e.ModTimeSet,
 		RawMode: e.Mode, UID: e.UID, GID: e.GID,
-		Meta: e.Meta, MetaOpts: pr.metaOpts, KeepACLMode: keepACL, SynoInherit: syno.inherit,
+		Meta: e.Meta, MetaOpts: pr.metaOpts, KeepACLMode: keepACL, SynoClosed: syno.closed,
 		Ext: extrasOf(PXARFileExtras{SHA256: sum, MetaNotes: notes, EFS: pl.efs, EFSNote: pl.note}),
 	}
 	if pl.efs == EFSSaved {

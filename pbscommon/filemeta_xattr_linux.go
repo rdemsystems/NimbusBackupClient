@@ -25,7 +25,9 @@ type XattrCollector struct {
 	// by mount point, and the lines saying so once (Notes).
 	synoOff   map[string]bool
 	synoNoted map[string]bool
-	synoNotes []string
+	// synoUnread counts the entries whose archive bits could not be read.
+	synoUnread int
+	synoNotes  []string
 }
 
 func NewXattrCollector(root, hostname string) *XattrCollector {
@@ -143,12 +145,14 @@ func (c *XattrCollector) closeDetails() error {
 // itself does not work there (synoCallBroken) switches the volume off: one
 // error and one note for it, and no further call. Any other failure (a file
 // deleted during the backup, a folder that cannot be opened) is one error for
-// that entry alone. A volume whose calls are not trusted, could not be
-// checked, or are not known on this processor gets a note once.
-//
-// Without bits, a restore gives a file or folder of mode 000 with a Synology
-// ACL that ACL with inheritance on, and leaves one without to inherit
-// (synoWanted), as for a backup made before the bits were recorded.
+// that entry alone, named in the log (synoUnreadAt), and the entry records
+// SynoBitsUnread: a restore gives it its own Synology ACL with inheritance
+// off, or leaves it closed, and says so (synoWanted). A volume whose calls
+// are not trusted, could not be checked, or are not known on this processor
+// gets a note once; its entries record no bits, and a restore gives a file or
+// folder of mode 000 with a Synology ACL that ACL with inheritance on, and
+// leaves one without to inherit, as for a backup made before the bits were
+// recorded.
 func (c *XattrCollector) synoBits(absPath string, isDir bool) uint32 {
 	st, point := synoSys.mountState(absPath)
 	if st == synoNone {
@@ -176,8 +180,8 @@ func (c *XattrCollector) synoBits(absPath string, isDir bool) uint32 {
 			return b
 		}
 		if !synoCallBroken(err) {
-			c.incErr()
-			return 0
+			c.synoUnreadAt(absPath, err)
+			return SynoBitsUnread
 		}
 		note = fmt.Sprintf("Synology permissions (archive bits) not recorded for %s from %s on: reading them failed with %v, which means the call does not work there; %s", point, absPath, err, then)
 	}
@@ -203,6 +207,22 @@ func synoCallBroken(err error) bool {
 	return errors.Is(err, syscall.ENOSYS) || errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.EOPNOTSUPP) || errors.Is(err, syscall.EFAULT)
 }
 
+// synoUnreadLines is how many entries whose archive bits could not be read
+// the log names; a count covers the rest.
+const synoUnreadLines = 20
+
+// synoUnreadAt counts an entry whose archive bits could not be read as an
+// error, and names the first synoUnreadLines of them in the log.
+func (c *XattrCollector) synoUnreadAt(absPath string, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.errors++
+	c.synoUnread++
+	if c.synoUnread <= synoUnreadLines {
+		c.synoNotes = append(c.synoNotes, fmt.Sprintf("Synology permissions (archive bits) not read for %s: %v; a restore gives it its own Synology ACL with inheritance off, or leaves it closed when it has none, and says so", absPath, err))
+	}
+}
+
 // noteOnce adds a line for the log the first time key is seen.
 func (c *XattrCollector) noteOnce(key, note string) {
 	c.mu.Lock()
@@ -222,7 +242,11 @@ func (c *XattrCollector) noteOnce(key, note string) {
 func (c *XattrCollector) Notes() []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return append([]string(nil), c.synoNotes...)
+	notes := append([]string(nil), c.synoNotes...)
+	if more := c.synoUnread - synoUnreadLines; more > 0 {
+		notes = append(notes, fmt.Sprintf("Synology permissions (archive bits) not read for %d more files and folders (%d in all)", more, c.synoUnread))
+	}
+	return notes
 }
 
 func (c *XattrCollector) incErr() {
