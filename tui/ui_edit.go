@@ -71,6 +71,8 @@ type editor struct {
 	officialPat, skipLost *tview.Checkbox
 	oneFS, skipNoDump     *tview.Checkbox
 	includeDev            *tview.TextArea
+	mailOK                *tview.Checkbox
+	mailOKTo              *tview.InputField
 	mailFail              *tview.Checkbox
 	mailTo                *tview.InputField
 	// what the computer does after the backup (the app's Before and after tab): stays
@@ -397,6 +399,9 @@ func (e *editor) build() {
 		SetCurrentOption(indexOf([]string{"legacy", "data", "metadata"}, str(e.orig, "changeDetectionMode")))
 	e.vss = tview.NewCheckbox().SetLabel("Use VSS snapshot (Windows) ").SetChecked(boolean(e.orig, "useVSS"))
 	e.exclude = tview.NewTextArea().SetLabel("Leave out ").SetText(strings.Join(strList(e.orig, "excludeList"), "\n"), false).SetSize(4, 48)
+	// The app's two e-mail choices, in its order (issue #183 parity).
+	e.mailOK = tview.NewCheckbox().SetLabel("E-mail when it completes ").SetChecked(boolean(e.orig, "emailOnSuccess"))
+	e.mailOKTo = tview.NewInputField().SetLabel("  to ").SetText(str(e.orig, "emailOnSuccessTo")).SetFieldWidth(40)
 	e.mailFail = tview.NewCheckbox().SetLabel("E-mail when it fails ").SetChecked(boolean(e.orig, "emailOnFailure"))
 	e.mailTo = tview.NewInputField().SetLabel("  to ").SetText(str(e.orig, "emailOnFailureTo")).SetFieldWidth(40)
 	f3 := styleForm(tview.NewForm())
@@ -424,7 +429,7 @@ func (e *editor) build() {
 		}
 		f3.AddFormItem(e.imgFolders)
 	}
-	f3.AddFormItem(e.vss).AddFormItem(e.mailFail).AddFormItem(e.mailTo)
+	f3.AddFormItem(e.vss).AddFormItem(e.mailOK).AddFormItem(e.mailOKTo).AddFormItem(e.mailFail).AddFormItem(e.mailTo)
 	e.buildAfterBackup(f3)
 	f3.SetTitle(" Options ")
 
@@ -743,6 +748,11 @@ func (e *editor) document() (map[string]interface{}, error) {
 	idx, _ := e.server.GetCurrentOption()
 	doc["pbsServerId"] = e.serverIDs[idx]
 	doc["useVSS"] = e.vss.IsChecked()
+	doc["emailOnSuccess"] = e.mailOK.IsChecked()
+	doc["emailOnSuccessTo"] = strings.TrimSpace(e.mailOKTo.GetText())
+	if e.mailOK.IsChecked() && !strings.Contains(e.mailOKTo.GetText(), "@") {
+		return nil, fmt.Errorf("give an e-mail address to send the completion message to")
+	}
 	doc["emailOnFailure"] = e.mailFail.IsChecked()
 	doc["emailOnFailureTo"] = strings.TrimSpace(e.mailTo.GetText())
 	if e.mailFail.IsChecked() && !strings.Contains(e.mailTo.GetText(), "@") {
