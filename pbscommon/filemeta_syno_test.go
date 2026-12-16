@@ -2,7 +2,6 @@ package pbscommon
 
 import (
 	"encoding/json"
-	"os"
 	"testing"
 )
 
@@ -58,19 +57,16 @@ func TestParseMountInfoSynoACL(t *testing.T) {
 func TestSynoProbeSane(t *testing.T) {
 	for _, c := range []struct {
 		bits uint32
-		mode os.FileMode
 		want bool
 	}{
-		// ACL mode, which shows 000; Linux mode; ACL mode but a mode
-		{0x253, os.ModeDir, true},
-		{0x13, os.ModeDir | 0o755, true},
-		{0x253, os.ModeDir | 0o755, false},
-		{0, os.ModeDir, false},
-		{0x10253, os.ModeDir, false},
-		{0xdeadbeef, os.ModeDir | 0o755, false},
+		{0x253, true}, // ACL mode (whatever mode it shows)
+		{0x13, true},  // Linux mode
+		{0, false},
+		{0x10253, false},
+		{0xdeadbeef, false},
 	} {
-		if got := synoProbeSane(c.bits, c.mode); got != c.want {
-			t.Errorf("%#x %v: %v, want %v", c.bits, c.mode, got, c.want)
+		if got := synoProbeSane(c.bits); got != c.want {
+			t.Errorf("%#x: %v, want %v", c.bits, got, c.want)
 		}
 	}
 }
@@ -109,28 +105,24 @@ func TestSynoSnapshot(t *testing.T) {
 
 func TestSynoWanted(t *testing.T) {
 	acl := map[string][]byte{SynoACLXattr: []byte("acl")}
-	recorded := &synoRecorded{meta: &BackupFileMeta{Entries: []FileMetaEntry{{Path: ".", SynoBits: 0x253}}}}
 	for _, c := range []struct {
 		name     string
 		e        FileMetaEntry
 		mode     uint32
-		rec      *synoRecorded
 		want     uint32
 		writeACL bool
 		missing  bool
 	}{
-		{"own ACL", FileMetaEntry{SynoBits: 0x353, Xattrs: acl}, 0o100000, recorded, 0x353, true, false},
-		{"inherits only", FileMetaEntry{SynoBits: 0x253}, 0o100000, recorded, 0x253, false, false},
-		{"has_ACL without the ACL", FileMetaEntry{SynoBits: 0x353}, 0o100000, recorded, synoNewEntry, false, true},
-		{"inheritance off without the ACL", FileMetaEntry{SynoBits: 0x313}, 0o40000, recorded, synoNewEntry, false, true},
-		{"Linux mode", FileMetaEntry{SynoBits: 0x13}, 0o100644, recorded, 0, false, false},
-		{"bits not read, own ACL", FileMetaEntry{Xattrs: acl}, 0o100000, recorded, 0, false, true},
-		{"bits not read, no ACL", FileMetaEntry{}, 0o100000, recorded, 0, false, false},
-		{"older backup, own ACL", FileMetaEntry{Xattrs: acl}, 0o40000, nil, synoOldOwnACL, true, false},
-		{"older backup, inherits only", FileMetaEntry{}, 0o100000, nil, 0, false, false},
-		{"older backup, ACL but a mode", FileMetaEntry{Xattrs: acl}, 0o100644, nil, 0, false, false},
+		{"own ACL", FileMetaEntry{SynoBits: 0x353, Xattrs: acl}, 0o100000, 0x353, true, false},
+		{"inherits only", FileMetaEntry{SynoBits: 0x253}, 0o100000, 0x253, false, false},
+		{"has_ACL without the ACL", FileMetaEntry{SynoBits: 0x353}, 0o100000, synoNewEntry, false, true},
+		{"inheritance off without the ACL", FileMetaEntry{SynoBits: 0x313}, 0o40000, synoNewEntry, false, true},
+		{"Linux mode", FileMetaEntry{SynoBits: 0x13}, 0o100644, 0, false, false},
+		{"no bits, own ACL (older backup, or not read)", FileMetaEntry{Xattrs: acl}, 0o40000, synoOldOwnACL, true, false},
+		{"no bits, inherits only", FileMetaEntry{}, 0o100000, 0, false, false},
+		{"no bits, ACL but a mode", FileMetaEntry{Xattrs: acl}, 0o100644, 0, false, false},
 	} {
-		p := synoWanted(FileMetaItem{Entry: c.e, File: PXARExtractedFile{RawMode: c.mode}, synoRec: c.rec})
+		p := synoWanted(FileMetaItem{Entry: c.e, File: PXARExtractedFile{RawMode: c.mode}})
 		if p.bits != c.want || p.writeACL != c.writeACL || (p.missing != "") != c.missing {
 			t.Errorf("%s: %+v, want bits %#x, ACL %v, reported %v", c.name, p, c.want, c.writeACL, c.missing)
 		}

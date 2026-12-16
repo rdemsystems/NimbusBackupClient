@@ -23,8 +23,8 @@ import (
 const (
 	sysSynoFStat            = 820
 	sysSynoArchiveOverwrite = 827
-	synoFStatArchive        = 2   // SYNOFStat's flag for the archive bits
-	synoStatSize            = 512 // larger than the kernel's struct
+	synoFStatArchive        = 2    // SYNOFStat's flag for the archive bits
+	synoStatSize            = 4096 // much larger than the kernel's struct
 	synoStatArchiveOff      = 164
 )
 
@@ -60,9 +60,12 @@ func (s *linuxSynoSys) mountState(path string) (synoState, string) {
 
 // probeSyno makes a first SYNOFStat on the volume: on its mount point, or
 // when that cannot be opened (an account that may not read it), on path's
-// nearest folder that exists. The calls are trusted when it succeeds and
-// its answer looks like archive bits (synoProbeSane). sure is false when
-// nothing could be opened to try, so it is tried again later.
+// nearest file or folder that exists. The calls are trusted when it succeeds
+// and its answer looks like archive bits (synoProbeSane), and not when it
+// fails in a way that means the call itself does not work (synoCallBroken) or
+// answers something else; both are remembered (sure). When nothing could be
+// opened, or the call was refused (EPERM, EACCES), the answer is synoUnknown
+// and the volume is tried again with the next path.
 func probeSyno(point, path string) (st synoState, sure bool) {
 	try := []string{point}
 	for p := resolveExisting(path); pathWithin(p, point) && p != point; p = filepath.Dir(p) {
@@ -79,12 +82,16 @@ func probeSyno(point, path string) (st synoState, sure bool) {
 		}
 		bits, e := synoFStat(f)
 		_ = f.Close()
-		if e != 0 || !synoProbeSane(bits, fi.Mode()) {
+		switch {
+		case e == 0 && synoProbeSane(bits):
+			return synoOK, true
+		case e == 0 || synoCallBroken(e):
 			return synoUnsupported, true
+		default:
+			return synoUnknown, false
 		}
-		return synoOK, true
 	}
-	return synoUnsupported, false
+	return synoUnknown, false
 }
 
 func synoFStat(f *os.File) (uint32, unix.Errno) {

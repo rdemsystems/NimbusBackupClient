@@ -75,9 +75,6 @@ type FileMetaItem struct {
 	// OpenStore opens the snapshot's stream stores (alternate data streams too
 	// large for the details file); nil when the archive has none.
 	OpenStore func(name string) (io.ReaderAt, error)
-	// synoRec tells whether the backup recorded Synology archive bits at all
-	// (filemeta_syno.go); nil is taken as no.
-	synoRec *synoRecorded
 }
 
 // IsLink reports whether the item is a link the restore made: its own
@@ -135,8 +132,6 @@ type fileMetaPart struct {
 	// they come first (files inherit from it).
 	top []PXARExtractedFile
 	n   int
-	// syno: whether the archive's details recorded Synology archive bits.
-	syno *synoRecorded
 }
 
 // getsDetails reports whether a restored file can get recorded details: it
@@ -159,7 +154,7 @@ func (l *FileMetaList) AddFiles(meta *BackupFileMeta, files RestoredFiles) error
 	if meta == nil || meta.EntryCount() == 0 || files == nil || files.Len() == 0 {
 		return nil
 	}
-	p := fileMetaPart{meta: meta, files: files, find: newEntryFinder(meta), syno: &synoRecorded{meta: meta}}
+	p := fileMetaPart{meta: meta, files: files, find: newEntryFinder(meta)}
 	err := files.Each(func(_ int, f *PXARExtractedFile) bool {
 		if !getsDetails(f) || !p.find.maybe(f.ArchivePath) {
 			return true
@@ -275,7 +270,7 @@ func (p *fileMetaPart) item(f *PXARExtractedFile) (FileMetaItem, bool, error) {
 		}
 		entry.Xattrs = kept
 	}
-	return FileMetaItem{Path: f.Path, Entry: entry, SDDLs: p.meta.SDDLs, File: *f, OpenStore: p.meta.OpenStore, synoRec: p.syno}, true, nil
+	return FileMetaItem{Path: f.Path, Entry: entry, SDDLs: p.meta.SDDLs, File: *f, OpenStore: p.meta.OpenStore}, true, nil
 }
 
 // fileMetaItems is a list of items to put the details back on: a FileMetaList,
@@ -760,7 +755,7 @@ func (r FileMetaApplyResult) DetailLines() []string {
 		out = append(out, fmt.Sprintf("Synology permissions of %d files and folders not put back: the target is not a Synology volume with ACLs, %s", r.SynoElsewhere, unixMode))
 	}
 	if r.SynoUnsupported > 0 {
-		out = append(out, fmt.Sprintf("Synology permissions of %d files and folders not put back: the target is a Synology volume with ACLs, but its Synology system calls did not answer as expected (a DSM version this was not tested with), so none were made, %s", r.SynoUnsupported, unixMode))
+		out = append(out, fmt.Sprintf("Synology permissions of %d files and folders not put back: the target is a Synology volume with ACLs, but its Synology system calls did not answer as expected (a DSM version this was not tested with) or could not be checked, so none were made, %s", r.SynoUnsupported, unixMode))
 	}
 	if r.SynoOtherCPU > 0 {
 		out = append(out, fmt.Sprintf("Synology permissions of %d files and folders not put back: the target is a Synology volume with ACLs, but Synology permissions are not supported on this processor type yet (only x86_64), %s", r.SynoOtherCPU, unixMode))

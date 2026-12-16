@@ -70,6 +70,11 @@ func applyOSSidecarXattrs(path string, names []string, vals map[string][]byte) [
 	var notes []string
 	root := os.Geteuid() == 0
 	for _, n := range names {
+		if n == SynoACLXattr {
+			// A Synology ACL (from a backup of a Synology volume) means nothing
+			// here, as on Linux off a Synology volume (filemeta_syno.go).
+			continue
+		}
 		ns, name := 0, ""
 		if s, ok := strings.CutPrefix(n, "user."); ok {
 			ns, name = unix.EXTATTR_NAMESPACE_USER, s

@@ -14,52 +14,53 @@ func init() { applySynoOS = linuxApplySyno }
 // linuxApplySyno puts back what a backup on a Synology volume with ACLs
 // recorded of one restored file or folder, before its other extended
 // attributes: its archive bits, then (DSM ignores it before has_ACL is set)
-// its own ACL (synoWanted). With ACLs left out (-ignore-acls) neither: the
-// entry stays in ACL mode, inheriting from the folder it is restored into. On
-// a volume where the calls cannot be made nothing is set; the entry is
-// counted for the summary line. An entry the extraction left without a chmod
-// (mode 000) that was in Linux mode after all gets its mode here.
+// its own ACL (synoWanted). It looks at nothing but the item and the volume.
 //
-// A folder kept in ACL mode that a restore not run as root had to open to
-// write into (PXARExtractedFile.Unlocked: the chmod took it out of ACL mode,
-// and FinishDirs gave it its recorded mode back) is put back into ACL mode
-// here: with its recorded bits, or inheriting (synoNewEntry) when there are
-// none to set.
+// Off a volume where the calls can be made nothing is set; an entry that was
+// in ACL mode is counted for the summary line. With ACLs left out
+// (-ignore-acls) neither bits nor ACL: an entry the extraction kept stays in
+// ACL mode, inheriting; one it closed (synoDecide), and a kept folder that a
+// restore not run as root had to open (PXARExtractedFile.Unlocked, given its
+// recorded mode back by FinishDirs), are put in ACL mode, inheriting
+// (synoNewEntry). So is an entry that only inherited but was closed because
+// the folder it went into had just been closed (PXARExtractedFile.SynoInherit),
+// also when the backup recorded no bits for it. An entry kept without a chmod
+// that was in Linux mode after all (only its bits tell) gets its mode here.
 func linuxApplySyno(it FileMetaItem, opt FileMetaApplyOptions, n *applyNotes) error {
 	if it.IsLink() {
 		return nil
 	}
-	plan := synoWanted(it)
+	st, _ := synoSys.mountState(it.Path)
+	if st != synoOK {
+		if !opt.ACLs || synoWanted(it).bits == 0 {
+			return nil
+		}
+		switch st {
+		case synoUnsupported, synoUnknown:
+			n.synoUnsupported.Add(1)
+		case synoOtherCPU:
+			n.synoOtherCPU.Add(1)
+		default:
+			n.synoElsewhere.Add(1)
+		}
+		return nil
+	}
+	recorded := synoWanted(it)
+	plan := recorded
 	if !opt.ACLs {
 		plan = synoPlan{}
 	}
 	wasACLMode := it.Entry.SynoBits == 0 || it.Entry.SynoBits&SynoBitACLMode != 0
-	if plan.bits == 0 && it.File.KeepACLMode && it.File.Unlocked && wasACLMode {
-		plan.bits = synoNewEntry
-	}
-	if plan.bits == 0 && plan.missing == "" {
-		if it.File.KeepACLMode && !wasACLMode {
+	if plan.bits == 0 {
+		switch {
+		case it.File.KeepACLMode && !wasACLMode:
 			return chmodKept(it, opt)
+		case it.File.KeepACLMode && it.File.Unlocked && wasACLMode,
+			!it.File.KeepACLMode && (recorded.bits != 0 || it.File.SynoInherit):
+			plan.bits = synoNewEntry
+		default:
+			return nil
 		}
-		return nil
-	}
-	switch st, _ := synoSys.mountState(it.Path); {
-	case st == synoOK:
-	case !opt.ACLs:
-		return nil
-	case st == synoUnsupported:
-		n.synoUnsupported.Add(1)
-		return nil
-	case st == synoOtherCPU:
-		n.synoOtherCPU.Add(1)
-		return nil
-	default:
-		n.synoElsewhere.Add(1)
-		return nil
-	}
-	if plan.bits == 0 { // nothing to set, only to report
-		n.synoFailed.Add(1)
-		return errors.New("Synology permissions: " + plan.missing)
 	}
 	fi, err := os.Lstat(it.Path)
 	if err != nil {

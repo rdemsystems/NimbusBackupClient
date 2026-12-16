@@ -3,10 +3,12 @@
 package pbscommon
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -22,6 +24,7 @@ type XattrCollector struct {
 	// syno: Synology volumes whose archive bits are not read (any longer),
 	// by mount point, and the lines saying so once (Notes).
 	synoOff   map[string]bool
+	synoNoted map[string]bool
 	synoNotes []string
 }
 
@@ -136,9 +139,16 @@ func (c *XattrCollector) closeDetails() error {
 }
 
 // synoBits reads a file's or folder's Synology archive bits (0 when not on a
-// Synology volume with ACLs, or not read). A volume whose calls cannot be
-// made, or where reading fails, is noted once and not tried again: a failure
-// counts as one error for the whole volume, not one for each file.
+// Synology volume with ACLs, or not read). A failure that means the call
+// itself does not work there (synoCallBroken) switches the volume off: one
+// error and one note for it, and no further call. Any other failure (a file
+// deleted during the backup, a folder that cannot be opened) is one error for
+// that entry alone. A volume whose calls are not trusted, could not be
+// checked, or are not known on this processor gets a note once.
+//
+// Without bits, a restore gives a file or folder of mode 000 with a Synology
+// ACL that ACL with inheritance on, and leaves one without to inherit
+// (synoWanted), as for a backup made before the bits were recorded.
 func (c *XattrCollector) synoBits(absPath string, isDir bool) uint32 {
 	st, point := synoSys.mountState(absPath)
 	if st == synoNone {
@@ -150,18 +160,26 @@ func (c *XattrCollector) synoBits(absPath string, isDir bool) uint32 {
 	if off {
 		return 0
 	}
+	const then = "the Synology ACLs are recorded, and a restore onto a Synology volume on x86_64 gives each file or folder that has one that ACL with inheritance on (the others inherit)"
 	var note string
 	switch st {
 	case synoUnsupported:
-		note = fmt.Sprintf("Synology permissions (archive bits) not recorded for %s: its Synology system calls did not answer as expected (a DSM version this was not tested with), so none were made; the Synology ACLs are recorded, and a restore puts them back as for a backup made before archive bits were recorded", point)
+		note = fmt.Sprintf("Synology permissions (archive bits) not recorded for %s: its Synology system calls did not answer as expected (a DSM version this was not tested with), so none were made; %s", point, then)
+	case synoUnknown:
+		c.noteOnce("unknown "+point, fmt.Sprintf("Synology permissions (archive bits) not recorded for some files on %s: nothing there could be opened to check its Synology system calls; %s", point, then))
+		return 0
 	case synoOtherCPU:
-		note = fmt.Sprintf("Synology permissions (archive bits) not recorded for %s: Synology permissions are not supported on this processor type yet (only x86_64); the Synology ACLs are recorded, and a restore on x86_64 puts them back as for a backup made before archive bits were recorded", point)
+		note = fmt.Sprintf("Synology permissions (archive bits) not recorded for %s: Synology permissions are not supported on this processor type yet (only x86_64); %s", point, then)
 	default:
 		b, err := synoSys.archiveBits(absPath, isDir)
 		if err == nil {
 			return b
 		}
-		note = fmt.Sprintf("Synology permissions (archive bits) could not be read on %s (first at %s: %v), so they were not recorded for the rest of it", point, absPath, err)
+		if !synoCallBroken(err) {
+			c.incErr()
+			return 0
+		}
+		note = fmt.Sprintf("Synology permissions (archive bits) not recorded for %s from %s on: reading them failed with %v, which means the call does not work there; %s", point, absPath, err, then)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -177,6 +195,26 @@ func (c *XattrCollector) synoBits(absPath string, isDir bool) uint32 {
 		c.errors++
 	}
 	return 0
+}
+
+// synoCallBroken reports whether a failed SYNOFStat means the call itself
+// does not work (rather than that one file could not be opened).
+func synoCallBroken(err error) bool {
+	return errors.Is(err, syscall.ENOSYS) || errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.EOPNOTSUPP) || errors.Is(err, syscall.EFAULT)
+}
+
+// noteOnce adds a line for the log the first time key is seen.
+func (c *XattrCollector) noteOnce(key, note string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.synoNoted[key] {
+		return
+	}
+	if c.synoNoted == nil {
+		c.synoNoted = map[string]bool{}
+	}
+	c.synoNoted[key] = true
+	c.synoNotes = append(c.synoNotes, note)
 }
 
 // Notes are the lines for the backup's log once (CollectorNotes): Synology
