@@ -372,6 +372,12 @@ type FileMetaApplyResult struct {
 	// audit lists above: Windows reads and writes them separately.
 	LabelApplied, LabelFailed int
 	LabelErr                  string
+
+	// Synology ACLs (Linux, filemeta_syno.go): the files and folders put back
+	// in ACL mode with their archive bits and ACL, those that could not be
+	// (also counted in Failed), and those that were in ACL mode but are
+	// restored onto a volume without Synology ACLs.
+	SynoApplied, SynoFailed, SynoElsewhere int
 }
 
 // applyNotes are the counts one apply keeps for its once-only lines.
@@ -380,6 +386,8 @@ type applyNotes struct {
 	saclErr                              atomic.Value // string: the first failure
 	labelApplied, labelFailed            atomic.Int64
 	labelErr                             atomic.Value // string: the first failure
+	// Synology ACLs (FileMetaApplyResult.SynoApplied and the others).
+	synoApplied, synoFailed, synoElsewhere atomic.Int64
 
 	// Of the item at hand: the attributes it has now, when they were read or
 	// set after everything else done to it, and whether its permissions were
@@ -595,7 +603,19 @@ func applyFileMeta(items fileMetaItems, opt FileMetaApplyOptions) (FileMetaApply
 				return false
 			}
 			opt.notes.attrsKnown, opt.notes.securitySet = false, false
+			// Synology archive bits and ACL first (Linux): DSM refuses the ACL
+			// before them, and the other attributes keep the ACL mode.
+			var synoErr error
+			if applySynoOS != nil {
+				synoErr = applySynoOS(it, opt, opt.notes)
+			}
 			err := ApplySidecarSecurity(it.Path, it.Entry, it.SDDLs, opt)
+			switch {
+			case synoErr != nil && err != nil:
+				err = fmt.Errorf("%w; %w", synoErr, err)
+			case synoErr != nil:
+				err = synoErr
+			}
 			marked = noteFlagsSet(marked, &it, items.place(), opt.notes)
 			switch {
 			case errors.Is(err, ErrFileMetaOwnerKept):
@@ -627,6 +647,8 @@ func applyFileMeta(items fileMetaItems, opt FileMetaApplyOptions) (FileMetaApply
 	res.SACLErr, _ = opt.notes.saclErr.Load().(string)
 	res.LabelApplied, res.LabelFailed = int(opt.notes.labelApplied.Load()), int(opt.notes.labelFailed.Load())
 	res.LabelErr, _ = opt.notes.labelErr.Load().(string)
+	res.SynoApplied, res.SynoFailed = int(opt.notes.synoApplied.Load()), int(opt.notes.synoFailed.Load())
+	res.SynoElsewhere = int(opt.notes.synoElsewhere.Load())
 	for _, l := range res.DetailLines() {
 		logf("%s", l)
 	}
@@ -715,6 +737,16 @@ func (r FileMetaApplyResult) DetailLines() []string {
 	}
 	if r.DirNotes > fileMetaLogLimit {
 		out = append(out, fmt.Sprintf("Folder flags (case sensitive): %d folders in all could not be put back", r.DirNotes))
+	}
+	if r.SynoApplied+r.SynoFailed > 0 {
+		s := fmt.Sprintf("Synology permissions (ACL mode and ACLs): put back on %d files and folders", r.SynoApplied)
+		if r.SynoFailed > 0 {
+			s += fmt.Sprintf(", not on %d", r.SynoFailed)
+		}
+		out = append(out, s)
+	}
+	if r.SynoElsewhere > 0 {
+		out = append(out, fmt.Sprintf("Synology permissions of %d files and folders not put back: the target is not a Synology volume with ACLs, so they have their Unix mode, 000 as recorded (only root can open them) unless permissions were left out", r.SynoElsewhere))
 	}
 	return out
 }

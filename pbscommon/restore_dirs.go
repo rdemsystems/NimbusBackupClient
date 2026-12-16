@@ -180,6 +180,8 @@ func ApplyFolderTimesLastOf(files RestoredFiles, meta *BackupFileMeta, opt FileM
 // after it. Only now, so files written into it did not inherit its default
 // ACL. The returned notes say what could not be applied, one per line with
 // the folder's path; file attributes come later (ApplyEntryFlags).
+//
+// A folder in Synology ACL mode (KeepACLMode) gets its owner but no mode.
 func FinishDirs(extracted []PXARExtractedFile, owner bool) []string {
 	notes, _ := FinishDirsOf(FileSlice(extracted), owner)
 	return notes
@@ -199,9 +201,13 @@ func FinishDirsOf(extracted RestoredFiles, owner bool) ([]string, error) {
 		for _, n := range applyEntryXattrs(p, d.Meta, d.MetaOpts) {
 			notes = append(notes, d.Path+": "+n)
 		}
-		if owner {
+		switch {
+		case d.KeepACLMode && owner:
+			chownLink(d.Path, d.UID, d.GID) // no chmod: it stays in Synology ACL mode
+		case d.KeepACLMode:
+		case owner:
 			ApplyDirMetadata(d.Path, d.RawMode, d.UID, d.GID)
-		} else {
+		default:
 			applyDirMode(d.Path, d.RawMode, d.PrevMode, d.Unlocked)
 		}
 		for _, n := range applyEntrySecurity(p, d.Meta, d.MetaOpts) {

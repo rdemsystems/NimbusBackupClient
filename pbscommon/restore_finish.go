@@ -106,6 +106,9 @@ func (c RestoreChoices) PrepareReader(reader *PXARReader, meta *BackupMeta, arch
 	// Sparse files are marked sparse as they are written, and a raw EFS export
 	// is recreated as the encrypted file (or saved as <name>.efs).
 	reader.SetFileMetaInfo(FileMetaInfoFor(archMeta))
+	// On a Synology volume with ACLs an entry that was in ACL mode gets no
+	// mode, which would take it out of ACL mode (filemeta_syno.go).
+	reader.SetSynoACL(archMeta)
 	// A case-sensitive Windows folder is made so before anything goes in it.
 	// This is the folder's structure, not a permission: with it off, sub and
 	// SUB would merge and a file be lost, so it is put back whatever the

@@ -10,7 +10,8 @@ import (
 // DefaultModes gives what a restore that leaves permissions out
 // (RestoreChoices.IgnorePermissions) wrote the mode a new file (0666) or
 // folder (0777) gets under the umask, instead of the recorded one. Links
-// have no mode of their own.
+// have no mode of their own, and an entry kept in Synology ACL mode
+// (KeepACLMode) gets none: a chmod would take it out of ACL mode.
 func DefaultModes(files []PXARExtractedFile) {
 	_ = DefaultModesOf(FileSlice(files))
 }
@@ -20,7 +21,7 @@ func DefaultModesOf(files RestoredFiles) error {
 	mask := syscall.Umask(0)
 	syscall.Umask(mask)
 	return files.Each(func(_ int, f *PXARExtractedFile) bool {
-		if f.Skipped || f.TimesOnly || f.ArchivePath == "" || f.Mode&os.ModeSymlink != 0 {
+		if f.Skipped || f.TimesOnly || f.ArchivePath == "" || f.Mode&os.ModeSymlink != 0 || f.KeepACLMode {
 			return true
 		}
 		mode := os.FileMode(0o666)

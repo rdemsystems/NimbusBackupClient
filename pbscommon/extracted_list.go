@@ -284,6 +284,7 @@ const (
 	recOptNoPlainXattrs
 	recMeta
 	recExt
+	recKeepACLMode
 )
 
 func appendExtractedRecord(dst []byte, f *PXARExtractedFile) ([]byte, error) {
@@ -308,6 +309,7 @@ func appendExtractedRecord(dst []byte, f *PXARExtractedFile) ([]byte, error) {
 	set(f.MetaOpts.NoPlainXattrs, recOptNoPlainXattrs)
 	set(f.Meta != nil, recMeta)
 	set(f.Ext != nil, recExt)
+	set(f.KeepACLMode, recKeepACLMode)
 
 	body := make([]byte, 0, 64+len(f.Path)+len(f.ArchivePath))
 	body = binary.AppendUvarint(body, bits)
@@ -388,6 +390,7 @@ func readExtractedRecord(r *bufio.Reader, body []byte, f *PXARExtractedFile) ([]
 	f.TimesOnly = has(recTimesOnly)
 	f.Unlocked = has(recUnlocked)
 	f.FixedPerms = has(recFixedPerms)
+	f.KeepACLMode = has(recKeepACLMode)
 	f.MetaOpts = EntryMetaOptions{Xattrs: has(recOptXattrs), Attributes: has(recOptAttributes),
 		NoACLs: has(recOptNoACLs), NoPlainXattrs: has(recOptNoPlainXattrs)}
 	if has(recMeta) {

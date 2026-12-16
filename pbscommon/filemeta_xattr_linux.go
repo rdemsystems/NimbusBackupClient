@@ -77,9 +77,18 @@ func (c *XattrCollector) Collect(absPath string, info os.FileInfo, isDir bool) e
 	}
 	rel = filepath.ToSlash(rel)
 
+	// On a Synology volume with ACLs, the archive bits (filemeta_syno.go).
+	var synoBits uint32
+	plain := isDir || info == nil || info.Mode().IsRegular()
+	if bits, ok, serr := synoBitsOf(absPath, plain, isDir); serr != nil {
+		c.incErr()
+	} else if ok {
+		synoBits = bits
+	}
+
 	rawNames, err := listxattrBuf(absPath)
 	if err != nil {
-		c.add(FileMetaEntry{Path: rel, IsDir: isDir})
+		c.add(FileMetaEntry{Path: rel, IsDir: isDir, SynoBits: synoBits})
 		return nil
 	}
 
@@ -97,7 +106,7 @@ func (c *XattrCollector) Collect(absPath string, info os.FileInfo, isDir bool) e
 		xattrs[name] = val
 	}
 
-	c.add(FileMetaEntry{Path: rel, IsDir: isDir, Xattrs: xattrs})
+	c.add(FileMetaEntry{Path: rel, IsDir: isDir, Xattrs: xattrs, SynoBits: synoBits})
 	return nil
 }
 

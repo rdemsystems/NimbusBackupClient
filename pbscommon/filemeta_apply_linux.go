@@ -28,6 +28,9 @@ func ApplySidecarSecurity(destPath string, entry FileMetaEntry, sddls []string, 
 	var errs []string
 	tried := 0
 	for _, n := range names {
+		if n == SynoACLXattr {
+			continue // a Synology ACL is put back with its archive bits (applySynoOS)
+		}
 		if IsPOSIXACLXattr(n) {
 			if !opt.ACLs {
 				continue

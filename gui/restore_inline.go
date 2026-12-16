@@ -1847,6 +1847,9 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 				// EFS export is recreated as the encrypted file (or saved as
 				// <name>.efs when it cannot be).
 				reader.SetFileMetaInfo(pbscommon.FileMetaInfoFor(combinedACLMeta.Archives[archiveBaseOf(archiveName)]))
+				// On a Synology volume with ACLs an entry that was in ACL mode
+				// gets no mode, which would take it out of ACL mode.
+				reader.SetSynoACL(combinedACLMeta.Archives[archiveBaseOf(archiveName)])
 				// A case-sensitive folder is made so before anything goes in it.
 				// It is the folder's structure, so it comes back whatever the
 				// choice on attributes and permissions.

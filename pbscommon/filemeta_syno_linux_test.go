@@ -1,0 +1,479 @@
+//go:build linux
+
+package pbscommon
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+)
+
+// fakeSynoSys stands in for Synology's calls: paths inside under are on a
+// volume with Synology ACLs; archiveBits answers from bits by base name
+// (0x253 otherwise); every call is logged.
+type fakeSynoSys struct {
+	mu      sync.Mutex
+	under   string
+	bits    map[string]uint32
+	failSet string // base name whose bits cannot be set
+	calls   []string
+}
+
+func (f *fakeSynoSys) log(s string) {
+	f.mu.Lock()
+	f.calls = append(f.calls, s)
+	f.mu.Unlock()
+}
+
+func (f *fakeSynoSys) aclMount(p string) bool {
+	return f.under != "" && pathWithin(filepath.Clean(p), f.under)
+}
+
+func (f *fakeSynoSys) archiveBits(p string, dir bool) (uint32, error) {
+	f.log("get " + p)
+	if b, ok := f.bits[filepath.Base(p)]; ok {
+		return b, nil
+	}
+	return 0x253, nil
+}
+
+func (f *fakeSynoSys) setArchiveBits(p string, dir bool, bits uint32) error {
+	f.log(fmt.Sprintf("bits %s %#x", p, bits))
+	if filepath.Base(p) == f.failSet {
+		return syscall.EIO
+	}
+	return nil
+}
+
+func (f *fakeSynoSys) setACL(p string, acl []byte) error {
+	f.log(fmt.Sprintf("acl %s %s", p, acl))
+	return nil
+}
+
+func (f *fakeSynoSys) list() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.calls...)
+}
+
+func useFakeSyno(t *testing.T, f *fakeSynoSys) {
+	t.Helper()
+	old := synoSys
+	synoSys = f
+	t.Cleanup(func() { synoSys = old })
+}
+
+// The real calls are only made where a mount has Synology ACLs: none on a
+// test machine.
+func TestSynoRealSysNoSynoMount(t *testing.T) {
+	if newSynoSys().aclMount(t.TempDir()) {
+		t.Skip("this machine has a volume with Synology ACLs")
+	}
+}
+
+// A backup on a volume with Synology ACLs records each file's and folder's
+// archive bits; anywhere else it makes no Synology call at all.
+func TestSynoCollectorRecordsBits(t *testing.T) {
+	root := t.TempDir()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(os.MkdirAll(filepath.Join(root, "sub"), 0o755))
+	must(os.WriteFile(filepath.Join(root, "own.txt"), []byte("a"), 0o644))
+	must(os.WriteFile(filepath.Join(root, "sub", "in.txt"), []byte("b"), 0o644))
+	must(os.Symlink("own.txt", filepath.Join(root, "link")))
+
+	collect := func(f *fakeSynoSys) map[string]FileMetaEntry {
+		t.Helper()
+		useFakeSyno(t, f)
+		c := NewXattrCollector(root, "h")
+		var pb []byte
+		a := &PXARArchive{
+			ArchiveName:    "t.pxar.didx",
+			WriteCB:        func(b []byte) error { pb = append(pb, b...); return nil },
+			CatalogWriteCB: func([]byte) error { return nil },
+			MetaCollector:  c,
+		}
+		a.Create()
+		if _, err := a.WriteDir(root, "", true); err != nil {
+			t.Fatal(err)
+		}
+		meta, err := c.FinalizeRaw()
+		if err != nil || meta == nil {
+			t.Fatal(meta, err)
+		}
+		got := map[string]FileMetaEntry{}
+		_ = meta.EachEntry(func(e *FileMetaEntry) bool { got[e.Path] = *e; return true })
+		return got
+	}
+
+	f := &fakeSynoSys{under: root, bits: map[string]uint32{"own.txt": 0x353, "sub": 0x313}}
+	got := collect(f)
+	for p, want := range map[string]uint32{"own.txt": 0x353, "sub": 0x313, "sub/in.txt": 0x253} {
+		if got[p].SynoBits != want {
+			t.Errorf("%s: bits %#x, want %#x", p, got[p].SynoBits, want)
+		}
+	}
+	for _, c := range f.list() {
+		if strings.HasSuffix(c, "/link") {
+			t.Errorf("the link's bits were read: %s", c)
+		}
+	}
+
+	f = &fakeSynoSys{} // not a Synology volume
+	got = collect(f)
+	if calls := f.list(); len(calls) != 0 {
+		t.Errorf("Synology calls off a Synology volume: %v", calls)
+	}
+	for p, e := range got {
+		if e.SynoBits != 0 {
+			t.Errorf("%s: bits %#x recorded off a Synology volume", p, e.SynoBits)
+		}
+	}
+}
+
+// synoTree is a shared folder as a Synology volume shows it to a backup:
+// everything in ACL mode is mode 000. Built as root (a mode 000 tree cannot
+// be read otherwise).
+func synoTree(t *testing.T) string {
+	t.Helper()
+	if os.Geteuid() != 0 {
+		t.Skip("needs root: the tree is mode 000")
+	}
+	root := filepath.Join(t.TempDir(), "share")
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(os.MkdirAll(filepath.Join(root, "sub", "deep"), 0o755))
+	for name, mode := range map[string]os.FileMode{"own.txt": 0, "inh.txt": 0, "linux0.txt": 0, "linux.txt": 0o640, "sub/deep/my file.txt": 0} {
+		p := filepath.Join(root, filepath.FromSlash(name))
+		must(os.WriteFile(p, []byte(name), 0o600))
+		must(os.Chmod(p, mode))
+	}
+	must(os.Chmod(filepath.Join(root, "sub", "deep"), 0))
+	must(os.Chmod(filepath.Join(root, "sub"), 0))
+	must(os.Chmod(root, 0))
+	return root
+}
+
+// synoMetaNew is what this version records for synoTree; synoMetaOld what an
+// older one did (no archive bits, the ACLs only).
+func synoMetaNew() *BackupFileMeta {
+	return &BackupFileMeta{Entries: []FileMetaEntry{
+		{Path: ".", IsDir: true, SynoBits: 0x253},
+		{Path: "own.txt", SynoBits: 0x353, Xattrs: map[string][]byte{SynoACLXattr: []byte("A1")}},
+		{Path: "inh.txt", SynoBits: 0x253},
+		{Path: "linux0.txt", SynoBits: 0x13},
+		{Path: "linux.txt", SynoBits: 0x13},
+		{Path: "sub", IsDir: true, SynoBits: 0x313, Xattrs: map[string][]byte{SynoACLXattr: []byte("A2")}},
+		{Path: "sub/deep", IsDir: true, SynoBits: 0x253},
+		{Path: "sub/deep/my file.txt", SynoBits: 0x353, Xattrs: map[string][]byte{SynoACLXattr: []byte("A3")}},
+	}}
+}
+
+func synoMetaOld() *BackupFileMeta {
+	m := synoMetaNew()
+	for i := range m.Entries {
+		m.Entries[i].SynoBits = 0
+	}
+	return m
+}
+
+type synoRun struct {
+	dest  string
+	fin   RestoreFinish
+	calls []string
+}
+
+// restoreSyno backs up src, restores it into a new folder through the shared
+// steps every front end uses, with fake Synology calls for a target on a
+// Synology volume (onSyno) or not.
+func restoreSyno(t *testing.T, src string, meta *BackupFileMeta, c RestoreChoices, onSyno, parallel bool) synoRun {
+	t.Helper()
+	pxar, _, _ := writePosixArchive(t, src)
+	base := t.TempDir()
+	f := &fakeSynoSys{}
+	if onSyno {
+		f.under = base
+	}
+	useFakeSyno(t, f)
+	dest := filepath.Join(base, "out")
+	reader := NewPXARReader(pxar)
+	c.PrepareReader(reader, nil, meta)
+	rw := func(p string) string { return filepath.Join(dest, filepath.FromSlash(p)) }
+	var files RestoredFiles
+	if parallel {
+		l, err := reader.ExtractWithRewriterParallel(rw, nil, false, 4)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = FileSlice(l)
+	} else {
+		l, err := reader.ExtractList(rw, nil, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = l.Close() })
+		files = l
+	}
+	fin, err := c.FinishRestoreOf(files, meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return synoRun{dest: dest, fin: fin, calls: f.list()}
+}
+
+func permOf(t *testing.T, p string) os.FileMode {
+	t.Helper()
+	fi, err := os.Lstat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fi.Mode().Perm()
+}
+
+// synoACLEntries are synoTree's entries that were in ACL mode.
+var synoACLEntries = []string{".", "own.txt", "inh.txt", "sub", "sub/deep", "sub/deep/my file.txt"}
+
+// On a Synology volume an entry that was in ACL mode gets no chmod (here,
+// where nothing inherits, it keeps the mode it was made with, not 000), its
+// recorded bits are set, and its ACL written after them; the generic
+// attribute pass does not write the ACL. Entries in Linux mode get their
+// mode, a 000 one too.
+func TestSynoRestoreKeepsACLMode(t *testing.T) {
+	src := synoTree(t)
+	for _, parallel := range []bool{false, true} {
+		for _, disk := range []bool{false, true} {
+			if parallel && disk {
+				continue
+			}
+			t.Run(fmt.Sprintf("parallel=%v,disk=%v", parallel, disk), func(t *testing.T) {
+				if disk {
+					spillAt(t, 1, 100000)
+				}
+				r := restoreSyno(t, src, synoMetaNew(), RestoreChoices{}, true, parallel)
+				for _, p := range synoACLEntries {
+					if permOf(t, filepath.Join(r.dest, p)) == 0 {
+						t.Errorf("%s: given mode 000, which takes it out of ACL mode", p)
+					}
+				}
+				if m := permOf(t, filepath.Join(r.dest, "linux.txt")); m != 0o640 {
+					t.Errorf("linux.txt: mode %o, want 640", m)
+				}
+				if m := permOf(t, filepath.Join(r.dest, "linux0.txt")); m != 0 {
+					t.Errorf("linux0.txt (Linux mode, 000): mode %o, want 000", m)
+				}
+				want := map[string]string{
+					".": "0x253", "own.txt": "0x353", "inh.txt": "0x253", "sub": "0x313", "sub/deep": "0x253", "sub/deep/my file.txt": "0x353",
+				}
+				acls := map[string]string{"own.txt": "A1", "sub": "A2", "sub/deep/my file.txt": "A3"}
+				checkSynoCalls(t, r, want, acls)
+				if r.fin.Meta.Failed != 0 || r.fin.Meta.SynoApplied != 6 || r.fin.Meta.SynoElsewhere != 0 {
+					t.Errorf("result %+v", r.fin.Meta)
+				}
+			})
+		}
+	}
+}
+
+// checkSynoCalls checks that the bits of each entry were set once as want
+// says, nothing else had its bits set, and each ACL was written once, after
+// its entry's bits.
+func checkSynoCalls(t *testing.T, r synoRun, want, acls map[string]string) {
+	t.Helper()
+	pathOf := func(rel string) string {
+		if rel == "." {
+			return r.dest
+		}
+		return filepath.Join(r.dest, filepath.FromSlash(rel))
+	}
+	at := func(prefix string) int {
+		for i, c := range r.calls {
+			if c == prefix {
+				return i
+			}
+		}
+		return -1
+	}
+	bitsCalls, aclCalls := 0, 0
+	for _, c := range r.calls {
+		switch {
+		case strings.HasPrefix(c, "bits "):
+			bitsCalls++
+		case strings.HasPrefix(c, "acl "):
+			aclCalls++
+		default:
+			t.Errorf("unexpected call %s", c)
+		}
+	}
+	if bitsCalls != len(want) || aclCalls != len(acls) {
+		t.Errorf("%d bits and %d ACL calls, want %d and %d: %v", bitsCalls, aclCalls, len(want), len(acls), r.calls)
+	}
+	for rel, bits := range want {
+		if at("bits "+pathOf(rel)+" "+bits) < 0 {
+			t.Errorf("%s: bits %s not set: %v", rel, bits, r.calls)
+		}
+	}
+	for rel, acl := range acls {
+		b, a := at("bits "+pathOf(rel)+" "+want[rel]), at("acl "+pathOf(rel)+" "+acl)
+		if a < 0 || a < b {
+			t.Errorf("%s: ACL not written after its bits (%d, %d): %v", rel, b, a, r.calls)
+		}
+	}
+}
+
+// -ignore-acls: no ACL and no has_ACL, still no chmod, so the entries stay in
+// ACL mode and inherit from where they are restored.
+func TestSynoRestoreIgnoreACLs(t *testing.T) {
+	src := synoTree(t)
+	r := restoreSyno(t, src, synoMetaNew(), RestoreChoices{IgnoreACLs: true}, true, false)
+	if len(r.calls) != 0 {
+		t.Errorf("Synology calls with ACLs left out: %v", r.calls)
+	}
+	for _, p := range synoACLEntries {
+		if permOf(t, filepath.Join(r.dest, p)) == 0 {
+			t.Errorf("%s: given mode 000", p)
+		}
+	}
+	if m := permOf(t, filepath.Join(r.dest, "linux0.txt")); m != 0 {
+		t.Errorf("linux0.txt: mode %o, want 000", m)
+	}
+}
+
+// -ignore-permissions: the default modes are not given to entries in ACL
+// mode either (a new file keeps the 0600 the restore made it with).
+func TestSynoRestoreIgnorePermissions(t *testing.T) {
+	src := synoTree(t)
+	r := restoreSyno(t, src, synoMetaNew(), RestoreChoices{IgnorePermissions: true}, true, false)
+	if m := permOf(t, filepath.Join(r.dest, "own.txt")); m != 0o600 {
+		t.Errorf("own.txt: mode %o, want 600 (no chmod)", m)
+	}
+	mask := syscall.Umask(0)
+	syscall.Umask(mask)
+	if m, want := permOf(t, filepath.Join(r.dest, "linux.txt")), os.FileMode(0o666)&^os.FileMode(mask); m != want {
+		t.Errorf("linux.txt: mode %o, want %o", m, want)
+	}
+	if m, want := permOf(t, filepath.Join(r.dest, "linux0.txt")), os.FileMode(0o666)&^os.FileMode(mask); m != want {
+		t.Errorf("linux0.txt: mode %o, want %o", m, want)
+	}
+	if r.fin.Meta.SynoApplied != 6 {
+		t.Errorf("Synology permissions put back on %d, want 6", r.fin.Meta.SynoApplied)
+	}
+}
+
+// A backup made before the bits were recorded: an entry of mode 000 with a
+// Synology ACL is taken to have had 0x353; one without, in a backup that has
+// such ACLs, only inherited: no chmod and nothing set.
+func TestSynoRestoreOlderBackup(t *testing.T) {
+	src := synoTree(t)
+	r := restoreSyno(t, src, synoMetaOld(), RestoreChoices{}, true, false)
+	want := map[string]string{"own.txt": "0x353", "sub": "0x353", "sub/deep/my file.txt": "0x353"}
+	acls := map[string]string{"own.txt": "A1", "sub": "A2", "sub/deep/my file.txt": "A3"}
+	checkSynoCalls(t, r, want, acls)
+	for _, p := range append(synoACLEntries, "linux0.txt") {
+		if permOf(t, filepath.Join(r.dest, p)) == 0 {
+			t.Errorf("%s: given mode 000", p)
+		}
+	}
+	if m := permOf(t, filepath.Join(r.dest, "linux.txt")); m != 0o640 {
+		t.Errorf("linux.txt: mode %o, want 640", m)
+	}
+}
+
+// Onto a volume without Synology ACLs: modes as recorded, no Synology call,
+// and one line saying the Synology permissions could not be put back.
+func TestSynoRestoreElsewhere(t *testing.T) {
+	src := synoTree(t)
+	r := restoreSyno(t, src, synoMetaNew(), RestoreChoices{}, false, false)
+	if len(r.calls) != 0 {
+		t.Errorf("Synology calls: %v", r.calls)
+	}
+	for _, p := range synoACLEntries {
+		if m := permOf(t, filepath.Join(r.dest, p)); m != 0 {
+			t.Errorf("%s: mode %o, want 000 as recorded", p, m)
+		}
+	}
+	if r.fin.Meta.SynoElsewhere != 6 || r.fin.Meta.Failed != 0 {
+		t.Errorf("result %+v", r.fin.Meta)
+	}
+	found := false
+	for _, l := range r.fin.Meta.DetailLines() {
+		found = found || strings.Contains(l, "Synology permissions of 6 files and folders not put back")
+	}
+	if !found {
+		t.Errorf("no line on the Synology permissions: %v", r.fin.Meta.DetailLines())
+	}
+	// With ACLs left out there is nothing to say.
+	r = restoreSyno(t, src, synoMetaNew(), RestoreChoices{IgnoreACLs: true}, false, false)
+	if r.fin.Meta.SynoElsewhere != 0 {
+		t.Errorf("counted with ACLs left out: %+v", r.fin.Meta)
+	}
+}
+
+// A plain Linux backup restored onto a Synology volume gets its modes, 000
+// included, and no Synology call.
+func TestSynoRestorePlainLinuxBackup(t *testing.T) {
+	src := synoTree(t)
+	plain := synoMetaNew()
+	for i := range plain.Entries {
+		plain.Entries[i].SynoBits, plain.Entries[i].Xattrs = 0, nil
+	}
+	for _, meta := range []*BackupFileMeta{plain, nil} {
+		r := restoreSyno(t, src, meta, RestoreChoices{}, true, false)
+		if len(r.calls) != 0 {
+			t.Errorf("Synology calls: %v", r.calls)
+		}
+		for _, p := range synoACLEntries {
+			if m := permOf(t, filepath.Join(r.dest, p)); m != 0 {
+				t.Errorf("%s: mode %o, want 000 as recorded", p, m)
+			}
+		}
+		if m := permOf(t, filepath.Join(r.dest, "linux.txt")); m != 0o640 {
+			t.Errorf("linux.txt: mode %o, want 640", m)
+		}
+	}
+}
+
+// A failed call is counted and named like any detail not put back, never
+// fatal, and the entry's ACL is not written without its bits.
+func TestSynoRestoreFailureCounted(t *testing.T) {
+	src := synoTree(t)
+	pxar, _, _ := writePosixArchive(t, src)
+	base := t.TempDir()
+	f := &fakeSynoSys{under: base, failSet: "own.txt"}
+	useFakeSyno(t, f)
+	dest := filepath.Join(base, "out")
+	reader := NewPXARReader(pxar)
+	var c RestoreChoices
+	meta := synoMetaNew()
+	c.PrepareReader(reader, nil, meta)
+	files, err := reader.ExtractWithRewriter(func(p string) string { return filepath.Join(dest, filepath.FromSlash(p)) }, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fin, err := c.FinishRestore(files, meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fin.Meta.Failed != 1 || fin.Meta.SynoFailed != 1 || fin.Meta.SynoApplied != 5 {
+		t.Errorf("result %+v", fin.Meta)
+	}
+	if n := fin.MetaNote(); !strings.Contains(n, "own.txt") || !strings.Contains(n, "archive bits") {
+		t.Errorf("note %q", n)
+	}
+	for _, c := range f.list() {
+		if strings.HasPrefix(c, "acl ") && strings.Contains(c, "own.txt") {
+			t.Errorf("ACL written without its bits: %s", c)
+		}
+	}
+}

@@ -103,6 +103,12 @@ type FileMetaEntry struct {
 	// On Solaris, Created and CreatedNs hold the creation time (crtime).
 	// Added 2026-12-12; older readers ignore it.
 	SolAttrs []string `json:"sa,omitempty"`
+	// SynoBits are the Synology archive bits of a file or folder on a
+	// Synology volume with ACLs (filemeta_syno.go): whether it was in ACL
+	// mode, had its own ACL (the system.syno_acl_self attribute in Xattrs) and
+	// inherited. Linux on x86_64 only, 0 when not read. Added 2026-12-16;
+	// older readers ignore it.
+	SynoBits uint32 `json:"sy,omitempty"`
 }
 
 // Kinds of NFSv4 ACL (NFS4ACL.Kind): the entry layout of the system that

@@ -124,6 +124,9 @@ type PXARReader struct {
 	// record) by archive path: whether its content is a raw EFS export, and
 	// whether it was sparse (see SetFileMetaInfo).
 	fileInfo func(archivePath string) *FileMetaEntry
+	// syno, when set, leaves entries that were in Synology ACL mode without a
+	// chmod on a volume with Synology ACLs (SetSynoACL, filemeta_syno.go).
+	syno *synoRestore
 	// dirInit, when set, is called for each folder right after it is made and
 	// before anything is created in it (see SetDirInit).
 	dirInit func(archivePath, osPath string) string
@@ -208,6 +211,20 @@ func (pr *PXARReader) fileModeFor(mode uint32) os.FileMode {
 		return pr.fixedFileMode
 	}
 	return os.FileMode(mode & 0o777)
+}
+
+// placedModeOwner gives a file put in its place its recorded owner and full
+// mode (SetRestoreOwnership); keepACL (keepACLMode) leaves the mode out, so
+// that it stays in Synology ACL mode.
+func (pr *PXARReader) placedModeOwner(osp string, e PXARTreeEntry, keepACL bool) {
+	if !pr.restoreOwner || pr.fixedFileMode != 0 {
+		return
+	}
+	if keepACL {
+		chownLink(osp, e.UID, e.GID)
+		return
+	}
+	applyModeOwner(osp, e.Mode, e.UID, e.GID, true)
 }
 
 // RecordsNoPermissions reports whether the archive's permissions and owners
@@ -655,6 +672,11 @@ type PXARExtractedFile struct {
 	// permissions or owner (SetFixedPermissions): FinishDirs leaves its mode
 	// and owner as the restore created them.
 	FixedPerms bool
+	// KeepACLMode marks a file or folder that was in Synology ACL mode,
+	// restored onto a volume with Synology ACLs (SetSynoACL): no step gives it
+	// a mode, since any chmod there takes it out of ACL mode; its owner is put
+	// back as for any other.
+	KeepACLMode bool
 	// Meta is the entry's recorded details (see PXARTreeEntry.Meta) and
 	// MetaOpts which of them the restore applies (SetRestoreDetails). A
 	// file's extended attributes and ACL are applied as it is written, a
@@ -1862,7 +1884,8 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 				Path: fullPath, ArchivePath: e.Path, IsDir: true,
 				Mode: os.FileMode(e.Mode & 0777), ModTime: e.ModTime, ModNanos: e.ModNanos, ModTimeSet: e.ModTimeSet,
 				RawMode: e.Mode, UID: e.UID, GID: e.GID, KeepOwnTime: keepTime, Existed: existed, FixedPerms: pr.fixedFileMode != 0,
-				Meta: e.Meta, MetaOpts: pr.metaOpts, Ext: extrasOf(PXARFileExtras{DirNote: pr.initDir(e.Path, fullPath)}),
+				Meta: e.Meta, MetaOpts: pr.metaOpts, KeepACLMode: pr.keepACLMode(e.Mode, fullPath),
+				Ext: extrasOf(PXARFileExtras{DirNote: pr.initDir(e.Path, fullPath)}),
 			})
 			return nil
 		}
@@ -1910,7 +1933,10 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 		}
 		tmpPath := out.Name()
 		notes := pr.beforeContent(out, e)
-		_ = out.Chmod(pr.fileModeFor(e.Mode))
+		keepACL := pr.keepACLMode(e.Mode, fullPath)
+		if !keepACL {
+			_ = out.Chmod(pr.fileModeFor(e.Mode))
+		}
 		copyStart := time.Now()
 		dst, finish, rawEFS := pr.contentOut(out, e, payload)
 		sum, copyErr := pr.copyPayload(dst, payload)
@@ -1950,9 +1976,7 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 			return nil
 		}
 		osp = pl.osp
-		if pr.restoreOwner && pr.fixedFileMode == 0 {
-			applyModeOwner(osp, e.Mode, e.UID, e.GID, true)
-		}
+		pr.placedModeOwner(osp, e, keepACL)
 		notes = append(notes, applyEntrySecurity(osp, e.Meta, pr.metaOpts)...)
 		if !timed {
 			fsStart = time.Now()
@@ -1963,7 +1987,7 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 			Path: pl.path, ArchivePath: e.Path, Size: e.Size,
 			Mode: os.FileMode(e.Mode & 0777), ModTime: e.ModTime, ModNanos: e.ModNanos, ModTimeSet: e.ModTimeSet,
 			RawMode: e.Mode, UID: e.UID, GID: e.GID,
-			Meta: e.Meta, MetaOpts: pr.metaOpts,
+			Meta: e.Meta, MetaOpts: pr.metaOpts, KeepACLMode: keepACL,
 			Ext: extrasOf(PXARFileExtras{SHA256: sum, MetaNotes: notes, EFS: pl.efs, EFSNote: pl.note}),
 		}
 		if pl.efs == EFSSaved {
@@ -2178,7 +2202,7 @@ func (t topFolder) append(pr *PXARReader, extracted *ExtractedList) {
 		Path: t.path, ArchivePath: ArchiveTopPath, IsDir: true,
 		Mode: os.FileMode(root.Mode & 0o777), ModTime: root.ModTime, ModNanos: root.ModNanos, ModTimeSet: root.ModTimeSet,
 		RawMode: root.Mode, UID: root.UID, GID: root.GID, KeepOwnTime: t.keepTime, FixedPerms: pr.fixedFileMode != 0,
-		Meta: root.Meta, MetaOpts: pr.metaOpts,
+		Meta: root.Meta, MetaOpts: pr.metaOpts, KeepACLMode: pr.keepACLMode(root.Mode, t.path),
 	})
 }
 
@@ -2411,7 +2435,8 @@ func (pr *PXARReader) extractWithRewriterParallel(rewriter PathRewriter, include
 				Path: fullPath, ArchivePath: e.Path, IsDir: true,
 				Mode: os.FileMode(e.Mode & 0777), ModTime: e.ModTime, ModNanos: e.ModNanos, ModTimeSet: e.ModTimeSet,
 				RawMode: e.Mode, UID: e.UID, GID: e.GID, KeepOwnTime: keepTime, Existed: existed, FixedPerms: pr.fixedFileMode != 0,
-				Meta: e.Meta, MetaOpts: pr.metaOpts, Ext: extrasOf(PXARFileExtras{DirNote: pr.initDir(e.Path, fullPath)}),
+				Meta: e.Meta, MetaOpts: pr.metaOpts, KeepACLMode: pr.keepACLMode(e.Mode, fullPath),
+				Ext: extrasOf(PXARFileExtras{DirNote: pr.initDir(e.Path, fullPath)}),
 			})
 			return nil
 		}
@@ -2518,7 +2543,10 @@ func (pr *PXARReader) extractOneFileParallel(e PXARTreeEntry, fullPath string, p
 	}
 	tmpPath := out.Name()
 	notes := pr.beforeContent(out, e)
-	_ = out.Chmod(pr.fileModeFor(e.Mode))
+	keepACL := pr.keepACLMode(e.Mode, fullPath)
+	if !keepACL {
+		_ = out.Chmod(pr.fileModeFor(e.Mode))
+	}
 
 	copyStart := time.Now()
 	dst, finish, rawEFS := pr.contentOut(out, e, payload)
@@ -2559,9 +2587,7 @@ func (pr *PXARReader) extractOneFileParallel(e PXARTreeEntry, fullPath string, p
 		}
 	}
 	osp = pl.osp
-	if pr.restoreOwner && pr.fixedFileMode == 0 {
-		applyModeOwner(osp, e.Mode, e.UID, e.GID, true)
-	}
+	pr.placedModeOwner(osp, e, keepACL)
 	notes = append(notes, applyEntrySecurity(osp, e.Meta, pr.metaOpts)...)
 	if !timed {
 		fsStart = time.Now()
@@ -2572,7 +2598,7 @@ func (pr *PXARReader) extractOneFileParallel(e PXARTreeEntry, fullPath string, p
 		Path: pl.path, ArchivePath: e.Path, Size: e.Size,
 		Mode: os.FileMode(e.Mode & 0777), ModTime: e.ModTime, ModNanos: e.ModNanos, ModTimeSet: e.ModTimeSet,
 		RawMode: e.Mode, UID: e.UID, GID: e.GID,
-		Meta: e.Meta, MetaOpts: pr.metaOpts,
+		Meta: e.Meta, MetaOpts: pr.metaOpts, KeepACLMode: keepACL,
 		Ext: extrasOf(PXARFileExtras{SHA256: sum, MetaNotes: notes, EFS: pl.efs, EFSNote: pl.note}),
 	}
 	if pl.efs == EFSSaved {
