@@ -886,7 +886,9 @@ func (e *editor) applyMail(doc map[string]interface{}, key string, on *tview.Che
 	doc[key] = on.IsChecked()
 	doc[key+"To"] = addr
 	keptAsStored := boolean(e.orig, key) && strings.TrimSpace(str(e.orig, key+"To")) == "" && addr == ""
-	if on.IsChecked() && !strings.Contains(addr, "@") && !keptAsStored {
+	at := strings.Index(addr, "@")
+	looksLikeAddress := at > 0 && at < len(addr)-1 && !strings.ContainsAny(addr, " \t")
+	if on.IsChecked() && !looksLikeAddress && !keptAsStored {
 		return fmt.Errorf("give an e-mail address to send the %s message to", what)
 	}
 	return nil

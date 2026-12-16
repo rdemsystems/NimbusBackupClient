@@ -37,7 +37,7 @@ func TestEditorMailOnCompletionAndFailure(t *testing.T) {
 		t.Errorf("address with spaces: %v, %v", err, doc)
 	}
 
-	for _, bad := range []string{"", " @ ", "nobody"} {
+	for _, bad := range []string{"", " @ ", "nobody", "@example.com", "ok@", "o k@example.com"} {
 		e.mailOKTo.SetText(bad)
 		if _, err := e.document(); err == nil || !strings.Contains(err.Error(), "completion message") {
 			t.Errorf("completion e-mail to %q: %v", bad, err)
