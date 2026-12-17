@@ -76,13 +76,15 @@ body {
     cursor: default;
 }
 
-/* The web page's note under the items it greys out (IN_WEB_PAGE in App.jsx). */
-.nav-note {
-    padding: 6px 18px 10px;
-    font-size: 12px;
-    line-height: 1.35;
-    color: var(--fg-a8a8a8, #a8a8a8);
-    border-bottom: 1px solid var(--bd-2c2c2c, #2c2c2c);
+/* WebOff in App.jsx: the hover tip around a control the web page greys out.
+   A disabled button gets no mouse events, so the wrapper carries the tip. */
+.web-off {
+    display: inline-block;
+    cursor: not-allowed;
+}
+
+.web-off-block {
+    display: block;
 }
 
 .nav-btn-secondary {
@@ -1037,9 +1039,8 @@ body {
         display: none;
     }
 
-    /* The strip has no room for it; the greyed items keep their tooltip. */
-    .nav-note {
-        display: none;
+    .web-off-block {
+        flex-shrink: 0;
     }
 
     .nav-sep {

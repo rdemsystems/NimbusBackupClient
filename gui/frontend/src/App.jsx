@@ -207,6 +207,15 @@ if (window.runtime) {
 const IN_WEB_PAGE = !!window.__SALVANZA_WEB__
 const WEB_NOT_YET = 'Not available in the web page yet; use the app on this machine.'
 
+// WebOff carries the note as a hover tip around a control the web page
+// greys out: a disabled button gets no mouse events, so in Chrome its own
+// title never shows. block is for the side menu and the set menu, whose
+// buttons fill the row. In the app it is just the control.
+function WebOff({ tip, block, children }) {
+  if (!IN_WEB_PAGE) return children
+  return <span className={block ? 'web-off web-off-block' : 'web-off'} title={tip} role="none">{children}</span>
+}
+
 // A new Backup Set's change detection (see the changeDetectionMode state).
 const NEW_SET_CHANGE_DETECTION = 'metadata'
 const NEW_SET_FULL_READ_EVERY = 30
@@ -4485,16 +4494,21 @@ function App() {
         <button className={`nav-btn ${activeTab === 'backup' ? 'active' : ''}`} onClick={() => setActiveTab('backup')}>
           {t('tabBackup')}
         </button>
-        <button className={`nav-btn ${activeTab === 'restore' ? 'active' : ''}`} onClick={() => openWizard('restore')} disabled={IN_WEB_PAGE} title={webNotYet}>
-          {t('tabRestore')}
-        </button>
-        <button className={`nav-btn ${activeTab === 'undelete' ? 'active' : ''}`} onClick={() => openWizard('undelete')} disabled={IN_WEB_PAGE} title={webNotYet}>
-          {tl('navUndelete', 'Undelete')}
-        </button>
-        <button className={`nav-btn ${activeTab === 'rollback' ? 'active' : ''}`} onClick={() => openWizard('rollback')} disabled={IN_WEB_PAGE} title={webNotYet}>
-          {tl('navRollback', 'Roll back')}
-        </button>
-        {IN_WEB_PAGE && <div className="nav-note">{webNotYet}</div>}
+        <WebOff tip={webNotYet} block>
+          <button className={`nav-btn ${activeTab === 'restore' ? 'active' : ''}`} onClick={() => openWizard('restore')} disabled={IN_WEB_PAGE}>
+            {t('tabRestore')}
+          </button>
+        </WebOff>
+        <WebOff tip={webNotYet} block>
+          <button className={`nav-btn ${activeTab === 'undelete' ? 'active' : ''}`} onClick={() => openWizard('undelete')} disabled={IN_WEB_PAGE}>
+            {tl('navUndelete', 'Undelete')}
+          </button>
+        </WebOff>
+        <WebOff tip={webNotYet} block>
+          <button className={`nav-btn ${activeTab === 'rollback' ? 'active' : ''}`} onClick={() => openWizard('rollback')} disabled={IN_WEB_PAGE}>
+            {tl('navRollback', 'Roll back')}
+          </button>
+        </WebOff>
         <button className={`nav-btn ${activeTab === 'manage' ? 'active' : ''}`} onClick={() => setActiveTab('manage')}>
           {tl('navManage', 'Manage')}
         </button>
@@ -5250,6 +5264,7 @@ function App() {
                       )}
 
                       <div style={{display: 'flex', gap: '10px'}}>
+                        <WebOff tip={webNotYet}>
                         <button
                           className="btn"
                           disabled={IN_WEB_PAGE}
@@ -5268,6 +5283,8 @@ function App() {
                         >
                           {t('exportSettingsBtn')}
                         </button>
+                        </WebOff>
+                        <WebOff tip={webNotYet}>
                         <button
                           className="btn btn-secondary"
                           disabled={IN_WEB_PAGE}
@@ -5290,6 +5307,7 @@ function App() {
                         >
                           {t('importSettingsBtn')}
                         </button>
+                        </WebOff>
                       </div>
                     </div>
 
@@ -5301,6 +5319,7 @@ function App() {
                     <div className="form-group" style={{marginTop: '24px'}}>
                       <h3 style={{marginBottom: '8px'}}>{t('logsTitle')}</h3>
                       <p style={{color: 'var(--fg-718096, #718096)', fontSize: '13px', marginBottom: '12px'}}>{t('logsIntro')}</p>
+                      <WebOff tip={webNotYet}>
                       <button
                         className="btn btn-secondary"
                         disabled={IN_WEB_PAGE}
@@ -5316,6 +5335,7 @@ function App() {
                       >
                         {t('viewLogsBtn')}
                       </button>
+                      </WebOff>
                       {SaveLogs && (
                         <>
                           {' '}
@@ -5664,6 +5684,7 @@ function App() {
                 >
                   {t('addNewBackupSet')}
                 </button>
+                <WebOff tip={webNotYet}>
                 <button
                   className="btn btn-secondary"
                   disabled={serviceBlocked || IN_WEB_PAGE}
@@ -5680,6 +5701,7 @@ function App() {
                 >
                   {t('oneOffBackup')}
                 </button>
+                </WebOff>
                 <span style={{fontSize: '13px', color: 'var(--fg-666666, #666)'}}>{t('manageBackupSetsHint')}</span>
               </div>
 
@@ -5985,12 +6007,16 @@ function App() {
                                 )}
                                 {(
                                   <>
-                                    <button role="menuitem" className="set-more-item" onClick={() => openWizard('undelete', job.id)} disabled={IN_WEB_PAGE} title={webNotYet}>
-                                      {tl('undeleteShortcut', 'Undelete removed files...')}
-                                    </button>
-                                    <button role="menuitem" className="set-more-item" onClick={() => openWizard('rollback', job.id)} disabled={IN_WEB_PAGE} title={webNotYet}>
-                                      {tl('rollbackShortcut', 'Roll back to chosen snapshot...')}
-                                    </button>
+                                    <WebOff tip={webNotYet} block>
+                                      <button role="menuitem" className="set-more-item" onClick={() => openWizard('undelete', job.id)} disabled={IN_WEB_PAGE}>
+                                        {tl('undeleteShortcut', 'Undelete removed files...')}
+                                      </button>
+                                    </WebOff>
+                                    <WebOff tip={webNotYet} block>
+                                      <button role="menuitem" className="set-more-item" onClick={() => openWizard('rollback', job.id)} disabled={IN_WEB_PAGE}>
+                                        {tl('rollbackShortcut', 'Roll back to chosen snapshot...')}
+                                      </button>
+                                    </WebOff>
                                   </>
                                 )}
                                 <button
