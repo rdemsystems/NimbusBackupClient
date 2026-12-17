@@ -402,6 +402,7 @@ func Main() {
 	excludeList = cfg.ExcludeList
 	readAhead = cfg.ReadAhead
 	walkSettings = cfg.Walk()
+	debugOn = cfg.Debug
 
 	// Errors go to stderr with a non-zero exit, never a message box: a box
 	// waits for a click that an unattended scheduled run never gets (and on
@@ -530,6 +531,7 @@ func Main() {
 		}
 	}
 
+	debugHeader(cfg)
 	begin := time.Now()
 	var readErrors []string
 	// snapshots holds the clients of the snapshots this run made, for the
@@ -923,6 +925,10 @@ func backup_real(client *pbscommon.PBSClient, newchunk, reusechunk *atomic.Uint6
 		archive.OnData = func(n int) { progressBar.AddBytes(int64(n)) }
 		archive.OnFileDone = func(string) { progressBar.AddFile() }
 	}
+	// -debug: each file and why one is left out (after the count above, so
+	// the counting walk does not print them too).
+	debugArchive(archive, vssUsed, backupdir, originalPath)
+	stage := time.Now()
 
 	// Captures NTFS ACLs, attributes and creation times on Windows, extended
 	// attributes incl. POSIX ACLs on Linux; uploaded as the same side-car blob
@@ -948,6 +954,7 @@ func backup_real(client *pbscommon.PBSClient, newchunk, reusechunk *atomic.Uint6
 	}
 
 	notice("Downloaded previous DIDX: %d bytes", len(previousDidx))
+	stage = debugStage(originalPath, "downloading the previous index", stage, newchunk.Load(), reusechunk.Load())
 
 	/*f2, _ := os.Create("test.didx")
 	defer f2.Close()
@@ -1066,6 +1073,7 @@ func backup_real(client *pbscommon.PBSClient, newchunk, reusechunk *atomic.Uint6
 	if _, err = archive.WriteDir(backupdir, "", true); err != nil {
 		return nil, fmt.Errorf("failed to write directory archive: %w", err)
 	}
+	debugStage(originalPath, "reading, chunking and sending the files", stage, newchunk.Load(), reusechunk.Load())
 	// What -exclude left out, by the names the user knows (not the shadow
 	// copy's); an excluded folder is one entry, its contents are not walked.
 	var excluded []pbscommon.FileIssue

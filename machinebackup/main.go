@@ -77,6 +77,7 @@ func loadConfig() (*machinebackuplib.Config, clientcommon.SpeedLimits, clientcom
 	compressionFlag := flag.String("compression", "", "How hard chunks are compressed before they go to PBS: none, fastest, default (zstd level 3), better or best (default: default). Has no effect on an encrypted backup with -no-compress-encrypted")
 	readFreeSpaceFlag := flag.Bool("readfreespace", false, "Windows: also read free space and the paging/hibernation files (a forensic copy); by default they go into the image as zeros without being read")
 	verboseFlag := flag.Bool("verbose", false, "Show the protocol's trace (the HTTP upgrade, index calls, chunker sizes) on standard error. Left out, it is not shown")
+	debugFlag := flag.Bool("debug", false, "Debug output for a problem report, on standard error: what -verbose shows, and lines marked DEBUG with the system (version, operating system, time zone, locale), the run's options and how long the backup took. Secrets are never shown")
 	progressFlag := flag.Bool("progress", false, "Draw a progress bar on standard error while the backup runs, with the percentage of the data actually read (free space and partitions left out are counted as done at once, as in the app). Before the size is known the bar is indeterminate. The per-chunk lines are left out; other messages go above the bar")
 	var skipparts arrayFlags
 	flag.Var(&skipparts, "skippartition", "Can be specified multiple times. Leave a partition out of a whole-disk backup: <device>:<partition number>, e.g. \\\\.\\PhysicalDrive0:4 or /dev/sda:3. It is not read or snapshotted and goes into the image as zeros: a restore gives it back empty and unformatted")
@@ -283,7 +284,8 @@ func loadConfig() (*machinebackuplib.Config, clientcommon.SpeedLimits, clientcom
 		}
 	}
 
-	pbscommon.QuietProtocolTrace(*verboseFlag)
+	debugOn = *debugFlag
+	pbscommon.QuietProtocolTrace(*verboseFlag || debugOn)
 	return config, limits, after, *progressFlag, !(enc.NoCompress || *noCompressEncryptedFlag)
 }
 
@@ -626,6 +628,7 @@ func Main() {
 	// PBS refuses a second snapshot of a group in the same second (two runs
 	// chained in a script): that is waited out once, without counting as an
 	// attempt. A second refusal points at the clock, and the error says so.
+	debugHeader(cfg, progressBar)
 	var result *machinebackuplib.BackupResult
 	waitedSecond := false
 	for attempt := 1; ; attempt++ {
@@ -663,6 +666,7 @@ func Main() {
 		time.Sleep(wait)
 	}
 	stopTicker()
+	debugLine(progressBar, "Timing: the backup took %s (error: %v); %s", time.Since(start).Round(time.Millisecond), err, counts())
 	if progressBar != nil {
 		// A good run is shown complete; a failed one keeps the figures it
 		// reached, which say where it stopped.

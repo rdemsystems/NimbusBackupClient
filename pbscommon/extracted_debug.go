@@ -1,18 +1,17 @@
-package main
+package pbscommon
 
 import (
 	"fmt"
 	"strings"
 	"time"
-
-	"pbscommon"
 )
 
-// debugRestoredLine is a restored entry as debug logging tells it: what was
-// put back (mode, owner, time, extended attributes, ACL, attributes, the
-// Synology ACL mode) and what was not, or why it was skipped. Extended
-// attributes are named, never their values.
-func debugRestoredLine(f *pbscommon.PXARExtractedFile) string {
+// DebugLine is a restored entry as debug logging tells it (the app's and
+// service's debug logging, salvanza-cli restore -debug): what was put back
+// (mode, owner, time, extended attributes, ACL, attributes, the Synology ACL
+// mode) and what was not, or why it was skipped. Extended attributes are
+// named, never their values.
+func (f *PXARExtractedFile) DebugLine() string {
 	if f.Skipped {
 		kind := "error"
 		if f.Expected {

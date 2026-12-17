@@ -60,6 +60,7 @@ func commands() []command {
 		{"task", "list, follow and stop server tasks", taskMain, nil},
 		{"key", "create and manage encryption keys and the RSA master key", keyMain, nil},
 		{"webui", "turn the service's web interface on or off, show it, set its password (administrator or root)", webMain, nil},
+		{"debug", "turn the service's debug logging on or off, or show it (administrator or root)", debugMain, nil},
 	}
 }
 

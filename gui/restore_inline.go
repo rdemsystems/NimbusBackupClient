@@ -2162,7 +2162,7 @@ func finishExtraction(opts RestoreOptions, extracted pbscommon.RestoredFiles, ex
 	dbg := debugOn()
 	if err := extracted.Each(func(_ int, f *pbscommon.PXARExtractedFile) bool {
 		if dbg {
-			writeDebugDetail(opts.Ctx, "%s", debugRestoredLine(f))
+			writeDebugDetail(opts.Ctx, "%s", f.DebugLine())
 		}
 		if f.Skipped {
 			if f.Expected {

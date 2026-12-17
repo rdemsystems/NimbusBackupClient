@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strings"
 
+	"clientcommon"
 	"pbscommon"
 )
 
@@ -38,6 +39,9 @@ type restoreOptions struct {
 	// or with some recorded uids and gids changed.
 	owner          string
 	mapUID, mapGID listFlag
+	// debug (-debug): what -verbose shows, and DEBUG lines with the system
+	// and each restored entry's details, on standard error.
+	debug bool
 }
 
 // choices are the options as the shared restore code takes them.
@@ -85,9 +89,16 @@ func restoreMain() {
 	fs.StringVar(&r.owner, "owner", "", "Give every restored file this owner: user, user:group or :group, names or numbers on this computer (root, Unix only; not in the official client)")
 	fs.Var(&r.mapUID, "map-uid", "Restore files recorded as uid FROM as TO (a number or a user name here), as FROM:TO; repeat or separate with commas (root, Unix only; not in the official client)")
 	fs.Var(&r.mapGID, "map-gid", "Restore files recorded as gid FROM as TO (a number or a group name here), as FROM:TO; repeat or separate with commas (root, Unix only; not in the official client)")
+	fs.BoolVar(&r.debug, "debug", false, "Debug output for a problem report, on standard error: what -verbose shows, and lines marked DEBUG with the system (version, operating system, the target's file system, time zone, locale) and each restored file and folder (mode, owner, time, the names of its extended attributes, ACL, attributes, what was not put back). Secrets are never shown")
 	pos := spec.parse(fs, os.Args[1:])
 	if err := o.resolve(); err != nil {
 		fail(spec.name, err)
+	}
+	if r.debug {
+		o.verbose = true
+		for _, l := range clientcommon.SystemReport("salvanza-cli restore", version, []string{pos[2]}) {
+			fmt.Fprintln(os.Stderr, "DEBUG: "+l)
+		}
 	}
 	if err := runRestore(&o, r, pos[0], pos[1], pos[2]); err != nil {
 		fail(spec.name, err)
@@ -485,6 +496,9 @@ func extractPxar(o *pbsOpts, rc *pbscommon.PBSClient, m *pbscommon.BackupManifes
 	var bytes int64
 	firstFail, firstLeft := "", ""
 	if err := files.Each(func(_ int, f *pbscommon.PXARExtractedFile) bool {
+		if r.debug {
+			fmt.Fprintln(os.Stderr, "DEBUG: "+f.DebugLine())
+		}
 		switch {
 		case f.Skipped && f.Expected && f.SkipReason() == "already exists":
 			kept++
