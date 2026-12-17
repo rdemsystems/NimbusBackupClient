@@ -32,7 +32,10 @@ had Proxmox Backup Client, after its settings have been taken over). This happen
 installer installs or upgrades, or when an administrator runs it again, never on a repair:
 any user can start a repair, and a settings file can hold commands the service runs as
 SYSTEM. `WEBUI` and `WEBUI_NETWORK` (the web interface, see the GUI manual) follow the same
-rule.
+rule. Without them a silent install leaves the web interface as it is. The installer's pages
+show its current setting, read from `HKLM\SOFTWARE\Salvanza\WebUI` (DWORD values `Enabled`
+and `Network`), a copy the service writes from its settings at every start and change; with
+no copy (a version without the web interface) the boxes show it off.
 
 - PBS servers and Backup Sets are added, or replaced when one with the same ID is already
   there. Anything else already on the computer stays, and so does a token, password or key
