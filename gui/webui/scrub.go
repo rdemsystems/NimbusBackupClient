@@ -18,9 +18,12 @@ const PasswordRemoved = "[password removed]"
 // URL-encoded forms, wherever it appears; then the values of the common ways
 // a command carries a password (scrubRules): name=value or name:value for a
 // name ending in password, passwd, pass, pwd, passphrase, secret, token or
-// api key, --password value and the like, -p value, /p:value, curl's -u
-// user:password, a URL's user:password@, an Authorization header and
-// ConvertTo-SecureString. Each is replaced with PasswordRemoved.
+// api key, --password value and the like, curl's -u user:password, a URL's
+// user:password@, an Authorization header and ConvertTo-SecureString; and
+// the short options of the programs that take a password in one
+// (programFlags: mysql -pSECRET, sshpass -p, 7z -p, zip -P, smbclient -U
+// user%password), only after that program's name, so mkdir -p and cp -p
+// stay as typed. Each is replaced with PasswordRemoved.
 //
 // A secret is replaced however short it is: a log line made hard to read is
 // better than a password in it.
@@ -43,6 +46,7 @@ func Scrub(s string, secrets []string) string {
 	for _, re := range scrubRules {
 		s = replaceValues(re, s)
 	}
+	s = scrubProgramFlags(s)
 	return strings.ReplaceAll(s, scrubMark, PasswordRemoved)
 }
 
@@ -92,9 +96,8 @@ var scrubRules = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)([A-Za-z0-9_.-]*` + scrubNames + `"?\s*[=:]\s*)` + scrubValue),
 	// --password value, -pass value, /password value (a flag, then the value).
 	regexp.MustCompile(`(?i)((?:^|[\s"'(])(?:--?|/)[A-Za-z0-9_-]*` + scrubNames + `\s+)` + scrubValue),
-	// -p value, -p=value, /p:value (sshpass, mysql and others). Not -print
-	// or -path: the value must follow a space or =.
-	regexp.MustCompile(`((?:^|[\s"'(])(?:-p(?:\s+|=)|/p:))` + scrubValue),
+	// (-p and the like only after the programs that use them for a
+	// password: scrubProgramFlags.)
 	// curl -u user:password, --user user:password.
 	regexp.MustCompile(`((?:^|\s)(?:-u|--user)(?:\s+|=)["']?[^\s:"']+:)` + scrubValue),
 	// PowerShell: ConvertTo-SecureString 'x' or -String 'x'.
@@ -110,11 +113,23 @@ func replaceValues(re *regexp.Regexp, s string) string {
 	if matches == nil {
 		return s
 	}
+	spans := make([][2]int, 0, len(matches))
+	for _, m := range matches {
+		spans = append(spans, [2]int{m[len(m)-2], m[len(m)-1]})
+	}
+	return maskSpans(s, spans)
+}
+
+// maskSpans replaces each span of s (in order, not overlapping) with
+// scrubMark, keeping its quotes; a span that is only scrubMark already (a
+// known secret taken out before) stays. A span that holds the mark and more
+// (a known secret's start, say) is replaced whole.
+func maskSpans(s string, spans [][2]int) string {
 	var b strings.Builder
 	last := 0
-	for _, m := range matches {
-		vs, ve := m[len(m)-2], m[len(m)-1]
-		if vs < 0 || ve <= vs {
+	for _, sp := range spans {
+		vs, ve := sp[0], sp[1]
+		if vs < last || ve <= vs {
 			continue
 		}
 		v := s[vs:ve]
@@ -141,4 +156,158 @@ func replaceValues(re *regexp.Regexp, s string) string {
 	}
 	b.WriteString(s[last:])
 	return b.String()
+}
+
+// programFlag is how a program takes a password in a short option of its
+// own, which other programs use for something else (mkdir -p, cp -p, ssh
+// -p): so it is only taken out after that program's name.
+type programFlag struct {
+	flag byte
+	// attached: -pSECRET; separate: -p SECRET (for mysql that is the
+	// database's name, and a prompt for the password: removed all the same,
+	// as too much is safer than too little).
+	attached, separate bool
+	// user: -U user%password (Samba): what follows the % goes.
+	user bool
+}
+
+var (
+	mysqlFlag = programFlag{flag: 'p', attached: true, separate: true}
+	sevenZip  = programFlag{flag: 'p', attached: true}
+	zipFlag   = programFlag{flag: 'P', attached: true, separate: true}
+	sambaFlag = programFlag{flag: 'U', attached: true, separate: true, user: true}
+)
+
+// programFlags by program name (lower case, without a folder or .exe).
+var programFlags = map[string]programFlag{
+	"mysql": mysqlFlag, "mysqldump": mysqlFlag, "mysqladmin": mysqlFlag, "mysqlimport": mysqlFlag,
+	"mysqlcheck": mysqlFlag, "mysqlshow": mysqlFlag, "mysqlpump": mysqlFlag, "mysqlbinlog": mysqlFlag,
+	"mariadb": mysqlFlag, "mariadb-dump": mysqlFlag, "mariadb-admin": mysqlFlag, "mariadb-import": mysqlFlag,
+	"mariadb-check": mysqlFlag, "mariadb-show": mysqlFlag, "mariadb-binlog": mysqlFlag, "mariabackup": mysqlFlag,
+	"mariadb-backup": mysqlFlag, "xtrabackup": mysqlFlag,
+	"sshpass": {flag: 'p', attached: true, separate: true},
+	"7z":      sevenZip, "7za": sevenZip, "7zr": sevenZip, "7zz": sevenZip, "rar": sevenZip, "unrar": sevenZip,
+	"zip": zipFlag, "unzip": zipFlag,
+	"smbclient": sambaFlag, "rpcclient": sambaFlag, "smbcacls": sambaFlag, "smbget": sambaFlag,
+}
+
+// scrubProgramFlags takes out the passwords of programFlags: in each part
+// of the command (between ; & | and new lines), after the first word that
+// names such a program, its own password option.
+func scrubProgramFlags(s string) string {
+	toks := commandTokens(s)
+	var spans [][2]int
+	var prog *programFlag
+	for i := 0; i < len(toks); i++ {
+		t := toks[i]
+		if t.sep {
+			prog = nil
+			continue
+		}
+		if prog == nil {
+			if pf, ok := programFlags[programName(s[t.start:t.end])]; ok {
+				prog = &pf
+			}
+			continue
+		}
+		word := s[t.start:t.end]
+		long := prog.user && (word == "--user" || strings.HasPrefix(word, "--user="))
+		short := len(word) >= 2 && word[0] == '-' && word[1] == prog.flag
+		if !long && !short {
+			continue
+		}
+		// The value: in this word (-pSECRET, --user=u%p) or the next one.
+		vs, ve := -1, -1
+		switch {
+		case long && word != "--user":
+			vs, ve = t.start+len("--user="), t.end
+		case long, short && len(word) == 2:
+			if prog.separate || long {
+				if i+1 < len(toks) && !toks[i+1].sep {
+					i++
+					vs, ve = toks[i].start, toks[i].end
+				}
+			}
+		case prog.attached:
+			vs, ve = t.start+2, t.end
+			if s[vs] == '=' {
+				vs++
+			}
+		}
+		if vs < 0 || vs >= ve {
+			continue
+		}
+		if prog.user {
+			// user%password: only the password.
+			p := strings.IndexByte(s[vs:ve], '%')
+			if p < 0 {
+				continue
+			}
+			vs += p + 1
+			if vs >= ve {
+				continue
+			}
+		}
+		spans = append(spans, [2]int{vs, ve})
+	}
+	return maskSpans(s, spans)
+}
+
+// cmdToken is a word of a command (start, end in the string), or a
+// separator between its parts.
+type cmdToken struct {
+	start, end int
+	sep        bool
+}
+
+// commandTokens splits a command into words at spaces outside quotes, and
+// marks ; & | and new lines outside quotes as separators.
+func commandTokens(s string) []cmdToken {
+	var out []cmdToken
+	start := -1
+	var quote byte
+	flush := func(end int) {
+		if start >= 0 {
+			out = append(out, cmdToken{start: start, end: end})
+			start = -1
+		}
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case quote != 0:
+			if c == '\\' && quote == '"' && i+1 < len(s) {
+				i++
+			} else if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			if start < 0 {
+				start = i
+			}
+			quote = c
+		case c == ' ' || c == '\t' || c == '\r':
+			flush(i)
+		case c == ';' || c == '&' || c == '|' || c == '\n':
+			flush(i)
+			out = append(out, cmdToken{start: i, end: i + 1, sep: true})
+		default:
+			if start < 0 {
+				start = i
+			}
+		}
+	}
+	flush(len(s))
+	return out
+}
+
+// programName is a command word as a program's name: unquoted, without
+// its folder and .exe, in lower case.
+func programName(w string) string {
+	w = strings.Trim(w, `"'`)
+	if i := strings.LastIndexAny(w, `/\`); i >= 0 {
+		w = w[i+1:]
+	}
+	w = strings.ToLower(w)
+	return strings.TrimSuffix(w, ".exe")
 }

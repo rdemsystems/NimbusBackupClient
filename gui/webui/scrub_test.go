@@ -46,9 +46,25 @@ func TestScrubPatterns(t *testing.T) {
 		{"tool -Password fakepw1 -Name x", "tool -Password [password removed] -Name x"},
 		{"tool --pass 'two words' -v", "tool --pass '[password removed]' -v"},
 		{`tool --passphrase "two \"words\"" -v`, `tool --passphrase "[password removed]" -v`},
+		// Short options only after the programs that take a password in one.
 		{"sshpass -p fakepw1 ssh host", "sshpass -p [password removed] ssh host"},
+		{"sshpass -pfakepw1 ssh host", "sshpass -p[password removed] ssh host"},
+		{"mysql -u root -pfakepw1 db", "mysql -u root -p[password removed] db"},
+		{"mysql -u root -p fakepw1", "mysql -u root -p [password removed]"},
 		{"mysql -p=fakepw1 db", "mysql -p=[password removed] db"},
-		{`robocopy a b /p:fakepw1`, `robocopy a b /p:[password removed]`},
+		{`/usr/bin/mysqldump -pfakepw1 db | gzip > /b/db.gz; mkdir -p /srv/x`, `/usr/bin/mysqldump -p[password removed] db | gzip > /b/db.gz; mkdir -p /srv/x`},
+		{`"C:\Program Files\MariaDB\bin\mariadb-dump.exe" -pfakepw1 db`, `"C:\Program Files\MariaDB\bin\mariadb-dump.exe" -p[password removed] db`},
+		{`sudo mysqldump -p'two words' db`, `sudo mysqldump -p'[password removed]' db`},
+		{"7z a -pfakepw1 -mhe=on b.7z d", "7z a -p[password removed] -mhe=on b.7z d"},
+		{"7z a -p b.7z d", "7z a -p b.7z d"},
+		{"zip -P fakepw1 b.zip d", "zip -P [password removed] b.zip d"},
+		{"smbclient //nas/x -U backup%fakepw1 -c ls", "smbclient //nas/x -U backup%[password removed] -c ls"},
+		{"smbclient //nas/x --user=backup%fakepw1", "smbclient //nas/x --user=backup%[password removed]"},
+		{"smbclient //nas/x -U backup -c ls", "smbclient //nas/x -U backup -c ls"},
+		{"mkdir -p /srv/x", "mkdir -p /srv/x"},
+		{"cp -p a b", "cp -p a b"},
+		{"ssh -p 2222 host", "ssh -p 2222 host"},
+		{"msbuild /p:Configuration=Release x.sln", "msbuild /p:Configuration=Release x.sln"},
 		{"openssl enc -pass pass:fakepw1 -in f", "openssl enc -pass [password removed] -in f"},
 		{"PGPASSWORD=fakepw1 pg_dump db", "PGPASSWORD=[password removed] pg_dump db"},
 		{"set MYSQL_PWD=fakepw1&& mysqldump db", "set MYSQL_PWD=[password removed] mysqldump db"},
@@ -68,8 +84,6 @@ func TestScrubPatterns(t *testing.T) {
 		{"echo the token is checked", "echo the token is checked"},
 		{"tool --password-file /etc/x.pw", "tool --password-file /etc/x.pw"},
 		{"powershell -ExecutionPolicy Bypass -File x.ps1", "powershell -ExecutionPolicy Bypass -File x.ps1"},
-		// Too much rather than too little: -p is also mkdir's.
-		{"mkdir -p /srv/x", "mkdir -p [password removed]"},
 	}
 	for _, c := range cases {
 		if got := Scrub(c.in, nil); got != c.want {
