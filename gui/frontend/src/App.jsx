@@ -73,8 +73,9 @@ let GetBackupRuns, PauseBackupRun, ResumeBackupRun, CancelBackupRun, SetMaxConcu
 // Preferences > Backup Options: speed limits shared by every run, and the
 // compression level every backup uses, and how many chunks go up at a time
 let SetSpeedLimits, SetCompressionLevel, SetUploadThreads, SetChunkTimeout
-// Preferences > Message Log: how many weeks of backup run logs are kept
-let SetLogRetention
+// Preferences > Message Log: how many weeks of backup run logs are kept,
+// and debug logging (gui/debug_logging.go)
+let SetLogRetention, GetDebugLogging, SetDebugLogging
 // The background service's settings (upstream's strict model)
 let ConnectService, IsServiceConnected, UseOwnSettings, OwnSetsCount, ConnectServiceCopyingOwn
 // Own settings: the computer's PBS servers, without their logins
@@ -193,7 +194,21 @@ if (window.go) {
   SetUploadThreads = window.go.main.App.SetUploadThreads
   SetChunkTimeout = window.go.main.App.SetChunkTimeout
   SetLogRetention = window.go.main.App.SetLogRetention
+  GetDebugLogging = window.go.main.App.GetDebugLogging
+  SetDebugLogging = window.go.main.App.SetDebugLogging
 }
+
+// debugChoice is debug logging's state as the Message Log page's list has
+// it: off, forever (until turned off), or keep (on until a time to come).
+function debugChoice (st) {
+  const s = (st && st.setting) || {}
+  if (!s.on) return 'off'
+  if (!s.until) return 'forever'
+  return new Date(s.until) > new Date() ? 'keep' : 'off'
+}
+
+// How long each choice keeps debug logging on, in seconds (0: until turned off).
+const DEBUG_SECONDS = { off: 0, '1d': 86400, '7d': 7 * 86400, '30d': 30 * 86400, forever: 0 }
 
 // Wails events + runtime (open external URLs in the system browser)
 if (window.runtime) {
@@ -672,6 +687,9 @@ function App() {
   const [showClosePrompt, setShowClosePrompt] = useState(false)
   const [showPreferences, setShowPreferences] = useState(false)
   const [prefsTab, setPrefsTab] = useState('account')
+  // Preferences > Message Log: debug logging's state (api.DebugStatus), read
+  // when the tab opens.
+  const [debugStatus, setDebugStatus] = useState(null)
   const [exportIncludeSecrets, setExportIncludeSecrets] = useState(false)
   // Preferences > Advanced > Email notifications (global SMTP account, used
   // by every Backup Set's own on-completion/on-failure toggle). Password is
@@ -2072,6 +2090,16 @@ function App() {
       console.error('GetMessageLog failed:', err)
     })
   }, [activeTab])
+
+  // Debug logging's state, read each time the Message Log tab of
+  // Preferences opens (it turns itself off at its time).
+  useEffect(() => {
+    if (!showPreferences || prefsTab !== 'messagelog' || !GetDebugLogging) return
+    GetDebugLogging().then(setDebugStatus).catch((err) => {
+      console.error('GetDebugLogging failed:', err)
+      setDebugStatus(null)
+    })
+  }, [showPreferences, prefsTab])
 
   // Load config with hostname on mount
   useEffect(() => {
@@ -5392,6 +5420,48 @@ function App() {
                         </div>
                         <div className="info-box" style={{marginTop: '10px'}}>
                           <Icon name="info" /> {t('logRetentionHint')}
+                        </div>
+                      </div>
+                    )}
+                    {SetDebugLogging && debugStatus && (
+                      <div className="form-group" style={{marginTop: '24px'}}>
+                        <div style={{display: 'flex', alignItems: 'center', gap: '10px'}}>
+                          <label htmlFor="debugLogging">{tl('debugLoggingLabel', 'Debug logging')}</label>
+                          <select
+                            id="debugLogging"
+                            style={{width: '260px'}}
+                            value={debugChoice(debugStatus)}
+                            onChange={async (e) => {
+                              const v = e.target.value
+                              if (v === 'keep') return
+                              try {
+                                const st = await SetDebugLogging(v !== 'off', DEBUG_SECONDS[v] || 0)
+                                setDebugStatus(st)
+                                showStatus(`✅ ${t('statusConfigSaved')}`, 'success')
+                              } catch (err) {
+                                showStatus(`❌ ${err}`, 'error')
+                              }
+                            }}
+                          >
+                            {debugChoice(debugStatus) === 'keep' && (
+                              <option value="keep">
+                                {`${tl('debugLoggingOnUntil', 'On until')} ${new Date(debugStatus.setting.until).toLocaleString()}`}
+                              </option>
+                            )}
+                            <option value="off">{tl('debugLoggingOff', 'Off')}</option>
+                            <option value="1d">{tl('debugLogging1d', 'On for 1 day')}</option>
+                            <option value="7d">{tl('debugLogging7d', 'On for 7 days')}</option>
+                            <option value="30d">{tl('debugLogging30d', 'On for 30 days')}</option>
+                            <option value="forever">{tl('debugLoggingForever', 'On until turned off')}</option>
+                          </select>
+                        </div>
+                        {debugStatus.env && (
+                          <div className="info-box" style={{marginTop: '10px'}}>
+                            <Icon name="info" /> {tl('debugLoggingEnv', 'SALVANZA_DEBUG is set for the service, which keeps debug logging on whatever this says.')}
+                          </div>
+                        )}
+                        <div className="info-box" style={{marginTop: '10px'}}>
+                          <Icon name="info" /> {tl('debugLoggingHint', 'Adds detail to the logs for a problem report: each file backed up or restored, timings, the scheduler\'s reasons and the server\'s replies, never a password, token or key. It turns itself off after the time chosen. Then use Save logs for a bug report.')}
                         </div>
                       </div>
                     )}
