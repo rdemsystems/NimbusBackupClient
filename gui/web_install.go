@@ -109,6 +109,9 @@ func runWebInstall(on, network string) int {
 		fmt.Fprintln(os.Stderr, "web interface setting not changed:", err)
 		return 1
 	}
+	if err := api.MirrorWebSettings(folderName(), saved); err != nil {
+		writeDebugLog("[Install] " + err.Error())
+	}
 	msg := fmt.Sprintf("web interface setting from the installer: on %v, network %v", saved.Enabled, saved.Network)
 	writeDebugLog("[Install] " + msg)
 	fmt.Println(msg)

@@ -230,6 +230,11 @@ func webChange(tokenFile string, change func(*api.WebSettings) error) {
 	if err != nil {
 		fatal(webCallErr(err))
 	}
+	// The Windows installer shows the setting from a copy in the registry,
+	// which the service also writes when it starts.
+	if err := api.MirrorWebSettings(filepath.Base(filepath.Dir(t.configPath)), saved); err != nil {
+		fmt.Fprintln(os.Stderr, "note:", err)
+	}
 	printWebSettings(os.Stdout, saved.Public(), nil)
 	fmt.Println("The service is not running: the setting is saved in " + t.configPath + " and used when it starts.")
 }

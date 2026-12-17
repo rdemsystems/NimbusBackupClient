@@ -192,6 +192,11 @@ func (w *webService) Apply(cfg *Config) api.WebStatus {
 	if cfg != nil && cfg.WebInterface != nil {
 		stored = *cfg.WebInterface
 	}
+	// The installer's copy (Windows registry) follows config.json at every
+	// start and every change; a mirror someone changed is written back.
+	if err := api.MirrorWebSettings(folderName(), stored); err != nil {
+		writeDebugLog("Web interface: " + err.Error())
+	}
 	eff, used, envErr := effectiveWebSettings(&stored, os.Getenv)
 	w.mu.Lock()
 	w.envUsed = used

@@ -502,9 +502,10 @@
          before the service starts, changes the setting in the settings
          folder (-web-interface, -web-network: gui/web_install.go), the same
          setting salvanza-cli webui changes. The Start at sign-in page
-         (AutoStartDlg) sets them from its two check boxes, unticked unless
-         given. Applied on an install or upgrade only (see the sequence). Secure: a value set
-         in the UI must reach the elevated install. -->
+         (AutoStartDlg) shows the current setting in its two check boxes and
+         sets them only for a box the user changes. Applied on an install or
+         upgrade only (see the sequence). Secure: a value set in the UI must
+         reach the elevated install. -->
     <Property Id="WEBUI" Secure="yes" />
     <Property Id="WEBUI_NETWORK" Secure="yes" />
     <!-- A value other than 1 or 0 stops the install before anything changes. -->
@@ -515,11 +516,34 @@
                   Execute="deferred"
                   Impersonate="no"
                   Return="check" />
+    <!-- The current setting, for the check boxes: the service mirrors it from
+         config.json into SOFTWARE\<Folder>\WebUI (Enabled, Network: DWORD,
+         read raw as #1 or #0) at every start and change (gui/api
+         webmirror_windows.go). A version without the web interface has no
+         mirror: off. -->
+    <Property Id="PBCWEBUIMIRROR">
+      <RegistrySearch Id="WebUIMirrorEnabled" Root="HKLM" Key="SOFTWARE\$(var.Folder)\WebUI" Name="Enabled" Type="raw" Win64="$(var.Win64)" />
+    </Property>
+    <Property Id="PBCWEBUINETMIRROR">
+      <RegistrySearch Id="WebUIMirrorNetwork" Root="HKLM" Key="SOFTWARE\$(var.Folder)\WebUI" Name="Network" Type="raw" Win64="$(var.Win64)" />
+    </Property>
+    <!-- The boxes show WEBUI and WEBUI_NETWORK when given, else the current
+         setting. PBCWEBUISHOWN and PBCWEBUINETSHOWN remember what was shown,
+         and PBCWEBUIGIVEN and PBCWEBUINETGIVEN what was given, so the Next
+         button can tell a box the user changed from one left as shown. -->
     <CustomAction Id="WebUIBoxTicked" Property="PBCWEBUIBOX" Value="1" />
     <CustomAction Id="WebUINetBoxTicked" Property="PBCWEBUINETBOX" Value="1" />
+    <CustomAction Id="WebUIShown" Property="PBCWEBUISHOWN" Value="1" />
+    <CustomAction Id="WebUINetShown" Property="PBCWEBUINETSHOWN" Value="1" />
+    <CustomAction Id="WebUIGiven" Property="PBCWEBUIGIVEN" Value="[WEBUI]" />
+    <CustomAction Id="WebUINetGiven" Property="PBCWEBUINETGIVEN" Value="[WEBUI_NETWORK]" />
     <InstallUISequence>
-      <Custom Action="WebUIBoxTicked" After="AutoStartBoxTicked">WEBUI = "1"</Custom>
-      <Custom Action="WebUINetBoxTicked" After="WebUIBoxTicked">WEBUI_NETWORK = "1"</Custom>
+      <Custom Action="WebUIBoxTicked" After="AutoStartBoxTicked"><![CDATA[WEBUI = "1" OR (NOT WEBUI AND PBCWEBUIMIRROR = "#1")]]></Custom>
+      <Custom Action="WebUIShown" After="WebUIBoxTicked"><![CDATA[WEBUI = "1" OR (NOT WEBUI AND PBCWEBUIMIRROR = "#1")]]></Custom>
+      <Custom Action="WebUINetBoxTicked" After="WebUIShown"><![CDATA[WEBUI_NETWORK = "1" OR (NOT WEBUI_NETWORK AND PBCWEBUINETMIRROR = "#1")]]></Custom>
+      <Custom Action="WebUINetShown" After="WebUINetBoxTicked"><![CDATA[WEBUI_NETWORK = "1" OR (NOT WEBUI_NETWORK AND PBCWEBUINETMIRROR = "#1")]]></Custom>
+      <Custom Action="WebUIGiven" After="WebUINetShown">WEBUI</Custom>
+      <Custom Action="WebUINetGiven" After="WebUIGiven">WEBUI_NETWORK</Custom>
     </InstallUISequence>
 
     <!-- ==================== UNINSTALL CONFIGURATION CLEANUP ==================== -->
@@ -553,6 +577,15 @@
     <CustomAction Id="DeleteConfigFolder"
                   Directory="TARGETDIR"
                   ExeCommand='cmd.exe /c "if exist "%ProgramData%\$(var.Folder)" rmdir /s /q "%ProgramData%\$(var.Folder)""'
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore" />
+
+    <!-- With the settings folder, the web interface's mirror of it goes too,
+         so a later install does not show a setting that is gone. -->
+    <CustomAction Id="DeleteWebUIMirror"
+                  Directory="TARGETDIR"
+                  ExeCommand='cmd.exe /c "reg delete "HKLM\SOFTWARE\$(var.Folder)\WebUI" /f /reg:64 &gt;nul 2&gt;nul || exit 0"'
                   Execute="deferred"
                   Impersonate="no"
                   Return="ignore" />
@@ -592,6 +625,9 @@
       <Custom Action="DeleteConfigFolder" Before="RemoveFiles">
         (REMOVE="ALL") AND NOT UPGRADINGPRODUCTCODE AND (KEEP_CONFIG="0")
       </Custom>
+      <Custom Action="DeleteWebUIMirror" After="DeleteConfigFolder">
+        (REMOVE="ALL") AND NOT UPGRADINGPRODUCTCODE AND (KEEP_CONFIG="0")
+      </Custom>
     </InstallExecuteSequence>
 
     <!-- Custom dialogs (WiX UI extension) -->
@@ -603,20 +639,24 @@
         <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)">
           <Publish Property="AUTOSTART" Value="1" Order="1">PBCAUTOSTARTBOX = "1"</Publish>
           <Publish Property="AUTOSTART" Value="0" Order="2"><![CDATA[PBCAUTOSTARTBOX <> "1"]]></Publish>
-          <!-- Web interface ticked: on, and network as its box says (unticked
-               = this computer only). Unticked: no change to the setting,
-               except that a box ticked by WEBUI=1 and then unticked takes
-               that back; WEBUI=0 or WEBUI_NETWORK given alone stay as given. -->
-          <Publish Property="WEBUI_NETWORK" Value="{}" Order="3"><![CDATA[PBCWEBUIBOX <> "1" AND WEBUI = "1"]]></Publish>
-          <Publish Property="WEBUI" Value="{}" Order="4"><![CDATA[PBCWEBUIBOX <> "1" AND WEBUI = "1"]]></Publish>
-          <Publish Property="WEBUI" Value="1" Order="5">PBCWEBUIBOX = "1"</Publish>
-          <Publish Property="WEBUI_NETWORK" Value="1" Order="6">PBCWEBUIBOX = "1" AND PBCWEBUINETBOX = "1"</Publish>
-          <Publish Property="WEBUI_NETWORK" Value="0" Order="7"><![CDATA[PBCWEBUIBOX = "1" AND PBCWEBUINETBOX <> "1"]]></Publish>
+          <!-- The boxes show the current setting (or WEBUI and WEBUI_NETWORK
+               when given). A box left as shown changes nothing (a given
+               value stays); ticking one turns it on, unticking it off. The
+               network box counts only while the web interface box is
+               ticked. First back to what was given (Back and Next again). -->
+          <Publish Property="WEBUI" Value="{}" Order="3">NOT PBCWEBUIGIVEN</Publish>
+          <Publish Property="WEBUI" Value="[PBCWEBUIGIVEN]" Order="4">PBCWEBUIGIVEN</Publish>
+          <Publish Property="WEBUI_NETWORK" Value="{}" Order="5">NOT PBCWEBUINETGIVEN</Publish>
+          <Publish Property="WEBUI_NETWORK" Value="[PBCWEBUINETGIVEN]" Order="6">PBCWEBUINETGIVEN</Publish>
+          <Publish Property="WEBUI" Value="1" Order="7"><![CDATA[PBCWEBUIBOX = "1" AND PBCWEBUISHOWN <> "1"]]></Publish>
+          <Publish Property="WEBUI" Value="0" Order="8"><![CDATA[PBCWEBUIBOX <> "1" AND PBCWEBUISHOWN = "1"]]></Publish>
+          <Publish Property="WEBUI_NETWORK" Value="1" Order="9"><![CDATA[PBCWEBUIBOX = "1" AND PBCWEBUINETBOX = "1" AND PBCWEBUINETSHOWN <> "1"]]></Publish>
+          <Publish Property="WEBUI_NETWORK" Value="0" Order="10"><![CDATA[PBCWEBUIBOX = "1" AND PBCWEBUINETBOX <> "1" AND PBCWEBUINETSHOWN = "1"]]></Publish>
           <?if $(var.Win7) = "yes" ?>
-          <Publish Event="NewDialog" Value="VerifyReadyDlg" Order="8">NOT PBCWEBVIEW2WARN</Publish>
-          <Publish Event="NewDialog" Value="WebView2Dlg" Order="9">PBCWEBVIEW2WARN</Publish>
+          <Publish Event="NewDialog" Value="VerifyReadyDlg" Order="11">NOT PBCWEBVIEW2WARN</Publish>
+          <Publish Event="NewDialog" Value="WebView2Dlg" Order="12">PBCWEBVIEW2WARN</Publish>
           <?else ?>
-          <Publish Event="NewDialog" Value="VerifyReadyDlg" Order="8">1</Publish>
+          <Publish Event="NewDialog" Value="VerifyReadyDlg" Order="11">1</Publish>
           <?endif ?>
         </Control>
         <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)">
@@ -652,7 +692,7 @@
           <Condition Action="enable">PBCWEBUIBOX = "1"</Condition>
         </Control>
         <Control Id="WebUIUnchanged" Type="Text" X="37" Y="200" Width="313" Height="28" NoPrefix="yes">
-          <Text>Left unticked, the web interface stays as it was (off on a new install). The command line's web command changes it later.</Text>
+          <Text>The boxes show the current setting. Left as shown, nothing changes; salvanza-cli webui changes it later too.</Text>
         </Control>
       </Dialog>
 
