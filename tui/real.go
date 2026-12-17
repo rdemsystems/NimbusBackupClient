@@ -211,7 +211,13 @@ func (b *serviceBackend) Prefs() (Prefs, error) {
 	if err != nil {
 		return Prefs{}, err
 	}
-	return prefsFromConfig(doc), nil
+	p := prefsFromConfig(doc)
+	// Whether SALVANZA_DEBUG keeps it on: a service from before debug
+	// logging does not answer, and has none.
+	if st, err := b.c.GetDebugLogging(); err == nil {
+		p.DebugEnv = st.Env
+	}
+	return p, nil
 }
 
 // SavePrefs sends only what changed, through the same setters the desktop app

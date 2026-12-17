@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -34,6 +35,12 @@ func TestDebugFromConfig(t *testing.T) {
 	}
 	if on, _, err := debugSeconds(debugOff); on || err != nil {
 		t.Errorf("off is on: %v %v", on, err)
+	}
+	if got := debugLabel(Prefs{DebugEnv: true}); !strings.Contains(got, "SALVANZA_DEBUG") {
+		t.Errorf("the environment is not named: %q", got)
+	}
+	if got := debugLabel(Prefs{}); strings.Contains(got, "SALVANZA_DEBUG") {
+		t.Errorf("named without it: %q", got)
 	}
 }
 

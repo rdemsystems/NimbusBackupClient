@@ -23,6 +23,9 @@ type Prefs struct {
 	// DebugUntil is that time, for debugKeep.
 	Debug      string
 	DebugUntil time.Time
+	// DebugEnv: SALVANZA_DEBUG is set for the service, which keeps debug
+	// logging on whatever the setting.
+	DebugEnv bool
 
 	SMTPHost, SMTPPort, SMTPUser string
 	SMTPPasswordSet              bool

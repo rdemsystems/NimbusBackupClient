@@ -84,7 +84,7 @@ func (a *App) buildPrefs() tview.Primitive {
 	f1 := styleForm(tview.NewForm()).AddFormItem(p.upload).AddFormItem(p.download).AddFormItem(p.disk).AddFormItem(p.threads).
 		AddFormItem(p.chunk).AddFormItem(p.compression).AddFormItem(p.runs).AddFormItem(p.parRestore).
 		AddFormItem(p.parRead).AddFormItem(p.workers).AddFormItem(p.logWeeks).AddFormItem(p.debug)
-	addHint(f1, tag(colDim)+"Debug logging adds detail to the service's logs for a problem report (each file, timings, the server's replies, never a password or key) and turns itself off after the time chosen.", 2)
+	addHint(f1, tag(colDim)+"Debug logging writes detail for a problem report (each file, timings, the server's replies, never a password or key) to the service's debug log, kept a week, and turns itself off after the time chosen.", 2)
 	f1.SetTitle(" Backup options ")
 	f2 := styleForm(tview.NewForm()).AddFormItem(p.host).AddFormItem(p.port).AddFormItem(p.user).AddFormItem(p.pass).
 		AddFormItem(p.insecure).AddFormItem(p.from).AddFormItem(p.testTo)
@@ -262,6 +262,17 @@ func (p *prefsView) setDebugOptions(v Prefs) {
 	}
 	p.debug.SetOptions(labels, nil)
 	p.debug.SetCurrentOption(idx)
+	p.debug.SetLabel(debugLabel(v))
+}
+
+// debugLabel is the debug logging field's label: it says when the service's
+// SALVANZA_DEBUG keeps it on whatever is chosen (short, as the form's labels
+// share one width).
+func debugLabel(v Prefs) string {
+	if v.DebugEnv {
+		return "Debug logging (SALVANZA_DEBUG on) "
+	}
+	return "Debug logging "
 }
 
 func (p *prefsView) load() {
