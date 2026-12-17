@@ -1383,6 +1383,34 @@ Schedules run in the service whether the GUI is connected or not, also when nobo
 
 On Linux, connecting needs pkexec (polkit): the .deb recommends it, and the .rpm and the Arch package require it.
 
+### The web interface
+
+The background service can show the app's screens in a browser, so a computer without a desktop (a server, a NAS, a container) can be looked after from another one. It is off until it is turned on, and it serves HTTPS only, on port 18766, to this computer only (127.0.0.1) unless network access is chosen.
+
+Turning it on. Every way changes the same setting in the service's settings folder:
+
+* The command line, as administrator or root: `salvanza-cli web enable` (add `-network` for other computers), `web disable` and `web status` ([CLI.md, The web interface](CLI.md#15-the-web-interface)). On Linux and macOS this is the way: the packages ask nothing.
+* The text window, `salvanza-cli tui`: Preferences, page Web interface.
+* The Windows installer: on the Start at sign-in page, Turn on the web interface and, below it, Let other computers reach it over the network. Both are unticked, and left unticked they change nothing. For a silent install, `WEBUI=1` turns it on and `WEBUI=0` off; `WEBUI_NETWORK=1` lets other computers reach it and `WEBUI_NETWORK=0` keeps it to this computer, for example `msiexec /i Salvanza.msi /qn WEBUI=1`.
+* In a container, the service's environment: `SALVANZA_WEB=on` (or `off`), `SALVANZA_WEB_PORT`, `SALVANZA_WEB_LISTEN=network` (or `local`) and `SALVANZA_WEB_AUTH=password`. These win over the stored setting, and the status says which are in force.
+
+The web page itself can neither turn the web interface on or off nor change where it listens.
+
+Opening it. Go to `https://localhost:18766/` on the computer itself, or `https://<computer>:18766/` from another one with network access. The service makes its own certificate (ECDSA, kept in its settings folder), so the browser warns the first time: compare the certificate's fingerprint with the one `salvanza-cli web status` shows, then accept it. `salvanza-cli web enable -cert file.pem -key file.key` uses your own certificate instead.
+
+Signing in. Only the computer's administrators can sign in, with their own user name and password:
+
+* Windows: a member of the Administrators group (a UAC split token counts), checked by Windows itself.
+* Linux: root, or a member of sudo, wheel or admin, checked against `/etc/shadow`.
+* macOS: accounts cannot sign in. Set a web password with `sudo salvanza-cli web password`, then `sudo salvanza-cli web enable -auth password`.
+* A container, or any computer with `-auth password`: the web password, which the service keeps only as a hash (Argon2id). `SALVANZA_WEB_PASSWORD`, or `SALVANZA_WEB_PASSWORD_FILE` with a file holding it, sets it when the service starts and none is set yet.
+
+One session at a time. When someone signs in while another browser is signed in, the page says from where and as whom, and asks whether to close it; the other browser then shows that it was closed, when, and by whom. After 5 wrong passwords in a row from one address, signing in from it is refused for 30 seconds, and each further wrong password doubles the wait, up to 15 minutes. A session left unused for 30 minutes ends.
+
+What it shows. The app's screens: Backup Sets, their runs with progress, Pause, Resume and Stop, Reports, the Message Log and log files, servers, Manage a server and preferences. A Backup Set's commands to run before and after it ([section 6.5](#65-before-and-after-tab)) cannot be set or changed from the web page, as they run as Local System or root: a set saved there keeps the commands it had. Restoring, undeleting and rolling back files, one-off backups, and anything that opens a window or a file picker on the computer do not work from the web page in this version.
+
+The access log. The service writes every start and stop of the web interface, sign-in, failed sign-in, lockout, closed session and sign-out, with the time, address and user name, to `web-access.log` in its log folder (started afresh at 10 MB, with the last 5 files kept). It never holds passwords.
+
 ## 16. Compatibility with the official Proxmox client
 
 This client and the official `proxmox-backup-client` read each other's backups. Tested with `proxmox-backup-client` 3.4.9 and PBS 4.2:
