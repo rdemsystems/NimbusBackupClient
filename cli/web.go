@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/salvanza/salvanza_client/gui/api"
@@ -221,6 +222,12 @@ func webChange(tokenFile string, change func(*api.WebSettings) error) {
 		if err := change(w); err != nil {
 			return err
 		}
+		// As the service refuses it (a running one checks this itself).
+		if w.Enabled && w.AuthMode() == api.WebAuthPassword {
+			if err := api.WebPasswordAllowed(api.DetectContainer(), webSystemAccounts(runtime.GOOS)); err != nil {
+				return err
+			}
+		}
 		if w.Enabled && w.AuthMode() == api.WebAuthPassword && w.PasswordHash == "" {
 			return errors.New("sign-in with the web password needs one: start the service and run salvanza-cli webui password first")
 		}
@@ -237,6 +244,13 @@ func webChange(tokenFile string, change func(*api.WebSettings) error) {
 	}
 	printWebSettings(os.Stdout, saved.Public(), nil)
 	fmt.Println("The service is not running: the setting is saved in " + t.configPath + " and used when it starts.")
+}
+
+// webSystemAccounts says whether the service checks the computer's own
+// accounts on goos (gui/webui: Windows, Linux and macOS), where the web
+// password is for containers only.
+func webSystemAccounts(goos string) bool {
+	return goos == "windows" || goos == "linux" || goos == "darwin"
 }
 
 func webPasswordMain(name string, args []string) {

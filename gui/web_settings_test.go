@@ -1,12 +1,14 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/salvanza/salvanza_client/gui/api"
+	"github.com/salvanza/salvanza_client/gui/webui"
 )
 
 func TestEffectiveWebSettings(t *testing.T) {
@@ -53,6 +55,48 @@ func TestWebPasswordFromEnv(t *testing.T) {
 	pw, _ = webPasswordFromEnv(func(k string) string { return map[string]string{envWebPassword: "plain-one-12345"}[k] })
 	if pw != "plain-one-12345" {
 		t.Errorf("variable: %q", pw)
+	}
+}
+
+// The web password is the sign-in only in a container: on a normal install
+// (accounts the computer checks) turning it on is refused, turning the web
+// interface off still works, and in a container nothing changes.
+func TestWebPasswordOnlyInAContainer(t *testing.T) {
+	deployTestDir(t)
+	saved := webContainer
+	t.Cleanup(func() { webContainer = saved })
+	if webui.SystemSignInNote() != "" {
+		t.Skip("this build cannot check the computer's accounts: the web password is allowed")
+	}
+	a := &App{config: &Config{}}
+	pwOn := api.WebSettings{Enabled: true, Auth: api.WebAuthPassword}
+
+	webContainer = func() string { return "" }
+	if _, err := a.SetWebInterface(pwOn); !errors.Is(err, api.ErrWebPasswordNotHere) {
+		t.Fatalf("outside a container: %v", err)
+	}
+	if a.config.WebInterface != nil {
+		t.Fatalf("saved anyway: %+v", a.config.WebInterface)
+	}
+	if _, err := a.SetWebInterface(api.WebSettings{Enabled: false, Auth: api.WebAuthPassword}); err != nil {
+		t.Fatalf("turning it off: %v", err)
+	}
+	if _, err := a.SetWebInterface(api.WebSettings{Enabled: true}); err != nil {
+		t.Fatalf("the computer's accounts: %v", err)
+	}
+
+	webContainer = func() string { return "docker" }
+	if _, err := a.SetWebInterface(pwOn); err == nil || errors.Is(err, api.ErrWebPasswordNotHere) {
+		t.Fatalf("in a container without a password: %v", err)
+	}
+	if err := a.SetWebPassword("fake-test-password-123"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.SetWebInterface(pwOn); err != nil {
+		t.Fatalf("in a container: %v", err)
+	}
+	if w := a.config.WebInterface; w == nil || !w.Enabled || w.AuthMode() != api.WebAuthPassword {
+		t.Fatalf("container setting %+v", w)
 	}
 }
 

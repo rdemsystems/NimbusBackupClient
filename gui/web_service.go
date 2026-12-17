@@ -234,6 +234,11 @@ func (w *webService) stopLocked() {
 func (w *webService) startLocked(eff api.WebSettings) error {
 	var auth webui.Authenticator
 	if eff.AuthMode() == api.WebAuthPassword {
+		// Refused outside a container, whether the setting or the
+		// environment (SALVANZA_WEBUI_AUTH) asks for it.
+		if err := webPasswordHere(); err != nil {
+			return err
+		}
 		if eff.PasswordHash == "" {
 			return fmt.Errorf("sign-in is set to the web password, and none is set")
 		}

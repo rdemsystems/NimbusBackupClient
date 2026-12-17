@@ -197,6 +197,39 @@ func TestWebCommandsLoggedWithoutSecrets(t *testing.T) {
 	}
 }
 
+// The service does not start the web interface with the web password as
+// its sign-in outside a container (a config.json edited by hand, or
+// SALVANZA_WEBUI_AUTH=password), and says why.
+func TestWebPasswordStartRefusedOutsideContainer(t *testing.T) {
+	deployTestDir(t)
+	if webui.SystemSignInNote() != "" {
+		t.Skip("this build cannot check the computer's accounts: the web password is allowed")
+	}
+	saved := webContainer
+	t.Cleanup(func() { webContainer = saved })
+	webContainer = func() string { return "" }
+	t.Setenv(envWebAuth, "")
+	a := &App{config: &Config{}}
+	w := &webService{app: a, runs: func() api.RunsResponse { return api.RunsResponse{} }, accessLog: webui.NewAccessLog(nil)}
+	for name, cfg := range map[string]*Config{
+		"setting":     {WebInterface: &api.WebSettings{Enabled: true, Auth: api.WebAuthPassword, PasswordHash: "x"}},
+		"environment": {WebInterface: &api.WebSettings{Enabled: true, PasswordHash: "x"}},
+	} {
+		if name == "environment" {
+			t.Setenv(envWebAuth, "password")
+		}
+		webSettingsMu.Lock()
+		st := w.Apply(cfg)
+		webSettingsMu.Unlock()
+		if st.Running || !strings.Contains(st.Error, "only for a container") {
+			t.Errorf("%s: running %v, error %q", name, st.Running, st.Error)
+		}
+	}
+	if err := w.startLocked(api.WebSettings{Enabled: true, Auth: api.WebAuthPassword, PasswordHash: "x"}); !errors.Is(err, api.ErrWebPasswordNotHere) {
+		t.Errorf("startLocked: %v", err)
+	}
+}
+
 // An empty secret stands for the stored one only for the same server and
 // account (and the same mail server and user).
 func TestWebStoredSecretsStayWithTheirServer(t *testing.T) {

@@ -106,6 +106,18 @@ func effectiveWebSettings(stored *api.WebSettings, getenv func(string) string) (
 	return w, used, nil
 }
 
+// webContainer finds the container the service runs in ("" for none); a
+// variable for tests.
+var webContainer = api.DetectContainer
+
+// webPasswordHere refuses the web password as the sign-in outside a
+// container, where the computer's administrators sign in with their own
+// accounts (api.WebPasswordAllowed). Checked when the setting is changed
+// and each time the web interface starts (the environment can set it too).
+func webPasswordHere() error {
+	return api.WebPasswordAllowed(webContainer(), webui.SystemSignInNote() == "")
+}
+
 // webPasswordFromEnv is the first web password a container was given, ""
 // when none. The value is never logged.
 func webPasswordFromEnv(getenv func(string) string) (string, error) {
@@ -155,6 +167,12 @@ func (a *App) SetWebInterface(w api.WebSettings) (*api.WebStatus, error) {
 	}
 	if err := w.Validate(); err != nil {
 		return nil, err
+	}
+	// Only turning it on is refused: off must always work.
+	if w.Enabled && w.AuthMode() == api.WebAuthPassword {
+		if err := webPasswordHere(); err != nil {
+			return nil, fmt.Errorf("web interface: %w", err)
+		}
 	}
 	webSettingsMu.Lock()
 	defer webSettingsMu.Unlock()
