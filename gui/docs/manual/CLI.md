@@ -884,7 +884,7 @@ The background service can show the app's screens in a browser, over HTTPS, to t
 | Command | Does |
 |---|---|
 | `web status` | Shows whether it is on, its port, where it listens, the certificate, how people sign in, and whether it runs now with its address and certificate fingerprint |
-| `web enable` | Turns it on. `-network` listens on every address so other computers can reach it; `-local` goes back to this computer only (127.0.0.1, the default). `-port` changes the port (18766). `-cert` and `-key` give your own certificate and key (PEM files); `-self-signed` goes back to the service's own. `-auth password` signs in with the web password instead of the computer's administrators, `-auth system` goes back. Options not given keep the value set before |
+| `web enable` | Turns it on. `-network` listens on every address so other computers can reach it; `-local` goes back to this computer only (127.0.0.1, the default). `-port` changes the port (18766). `-cert` and `-key` give your own certificate and key (PEM files); `-self-signed` goes back to the service's own. `-auth password` signs in with the web password instead of the computer's administrators, `-auth system` goes back. `-hosts name1,name2` lists other host names browsers use to reach it, such as a reverse proxy's (`-hosts=` removes them). Options not given keep the value set before |
 | `web disable` | Turns it off; the other settings are kept |
 | `web password` | Sets the web password, asked for twice (at least 12 characters), or from `SALVANZA_WEB_PASSWORD` in its `_FILE`, `_FD` and `_CMD` forms. `-remove` removes it. The service keeps only its hash, so it must be running |
 
