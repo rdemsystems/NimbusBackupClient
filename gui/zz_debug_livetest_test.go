@@ -86,11 +86,16 @@ func TestDebugLoggingLive(t *testing.T) {
 		}
 	}
 	// The debug lines are all in the debug log: the run and backup logs,
-	// which any user may read through the service, have none.
+	// which any user may read through the service, have none (lines that
+	// start with [DEBUG]; a run log's own "[BACKUP] ... [DEBUG] Validating"
+	// lines are older and always there).
 	others, _ := filepath.Glob(filepath.Join(logDir, "backup-*"))
 	for _, p := range others {
-		if strings.Contains(readAllLogs(t, t.TempDir(), p), "[DEBUG]") {
-			t.Errorf("%s has debug lines", filepath.Base(p))
+		for _, l := range strings.Split(readAllLogs(t, t.TempDir(), p), "\n") {
+			if strings.HasPrefix(l, "[DEBUG]") {
+				t.Errorf("%s has debug lines: %q", filepath.Base(p), l)
+				break
+			}
 		}
 	}
 	for name, secret := range map[string]string{
