@@ -47,3 +47,5 @@
   width: min(460px, 92vw); font-family: sans-serif;
 }
 .salvanza-web-box h2 { margin: 0 0 10px; font-size: 1.2rem; }
+.salvanza-web-box p { margin: 0 0 12px; line-height: 1.4; }
+.salvanza-web-box .salvanza-web-btn { margin-top: 6px; }
