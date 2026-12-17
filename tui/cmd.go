@@ -496,7 +496,18 @@ func DefaultTokenPath() string {
 			}
 		}
 	}
-	return filepath.Join(roots[0], "Salvanza", "api-token")
+	return filepath.Join(roots[0], tokenFolderName(runtime.GOOS), "api-token")
+}
+
+// tokenFolderName is the service's settings folder when none is found:
+// "Salvanza" on Windows and macOS, "salvanza" on Linux and the other Unix
+// systems, where the service keeps its settings in /var/lib/salvanza.
+func tokenFolderName(goos string) string {
+	switch goos {
+	case "windows", "darwin":
+		return "Salvanza"
+	}
+	return "salvanza"
 }
 
 func exists(p string) bool {
