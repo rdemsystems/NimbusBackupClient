@@ -114,8 +114,12 @@ Without a password, there is no web window and the port stays closed.
 
 DSM 7.2 and later, with Container Manager installed from the Package Center.
 
-1. In File Station, make the folder `docker/salvanza` (for its settings) and
-   the restore folder (`salvanza-restore` in the compose file).
+1. In File Station, make the folder `docker/salvanza` (for its settings).
+   Make the restore folder a shared folder (Control Panel, Shared Folder,
+   **Create**, named `salvanza-restore` as in the compose file), or a folder
+   inside one in File Station. Not with `mkdir` over SSH, nor left for Docker
+   to make: such a folder is in Linux mode, and the files restored into it
+   cannot get their Synology permissions back ([section 8](#8-what-a-backup-keeps)).
 2. Container Manager, **Project**, **Create**: name `salvanza`, path
    `/docker/salvanza`, source **Create docker-compose.yml**, and paste the
    file, with your changes.
@@ -180,8 +184,12 @@ On a Synology NAS with an x86_64 processor, a shared folder's Synology
 permissions (the Windows-style ACLs set in DSM or from Windows on an SMB
 share) are kept as well, and a restore onto a Synology volume puts them back,
 inherited ones included ([CLI.md, section 12](CLI.md#12-restore-and-the-listings)).
-Restore into a shared folder, as `/restore` is here: a restored file that
-only inherited then takes its permissions from the folder it lands in. On
+Restore into a shared folder or a folder made in one with File Station, as
+`/restore` is here ([section 4](#4-synology-container-manager)): a restored
+file that only inherited then takes its permissions from the folder it lands
+in. In a folder in Linux mode (made with `mkdir` over SSH, or by Docker when
+the folder to mount was missing), such files are left closed (mode 000) and
+the restore lists them. On
 models with an ARM processor the backup keeps the ACLs, but a restore cannot
 put them back yet: set them again in DSM.
 
