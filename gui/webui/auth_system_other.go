@@ -9,14 +9,16 @@ import "runtime"
 // auth_system_darwin.go), and the BSDs and Solaris. No weaker way is tried
 // instead (the command line tools that check a password, such as dscl
 // -authonly, take it as an argument, which every user's ps shows), so
-// signing in with the computer's accounts is refused with this note.
+// signing in with the computer's accounts is refused with this note. The
+// web password is no way out: it is only for containers, so outside one
+// nobody can sign in here.
 func SystemAuth() Authenticator { return unavailableAuth{} }
 
 var systemSignInNote = func() string {
 	if runtime.GOOS == "darwin" {
-		return "this build of the service cannot check the Mac's accounts (it was built without cgo, which the Mac's PAM needs): install the service from the release archive for macOS"
+		return "nobody can sign in: this build of the service cannot check the Mac's accounts (it was built without cgo, which the Mac's PAM needs), and the web password is only for containers. Install the service from the release archive for macOS"
 	}
-	return "signing in with this computer's accounts is not available on this system yet: set a web password instead (salvanza-cli webui password, then salvanza-cli webui on -auth password)"
+	return "nobody can sign in: the service cannot check this system's accounts yet, and the web password is only for containers. Use the app or salvanza-cli on this computer, or run the service in a container"
 }()
 
 // SystemSignInNote says why the computer's accounts cannot sign in here.

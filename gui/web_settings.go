@@ -115,7 +115,7 @@ var webContainer = api.DetectContainer
 // accounts (api.WebPasswordAllowed). Checked when the setting is changed
 // and each time the web interface starts (the environment can set it too).
 func webPasswordHere() error {
-	return api.WebPasswordAllowed(webContainer(), webui.SystemSignInNote() == "")
+	return api.WebPasswordAllowed(webContainer())
 }
 
 // webPasswordFromEnv is the first web password a container was given, ""

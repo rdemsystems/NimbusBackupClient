@@ -202,9 +202,6 @@ func TestWebCommandsLoggedWithoutSecrets(t *testing.T) {
 // SALVANZA_WEBUI_AUTH=password), and says why.
 func TestWebPasswordStartRefusedOutsideContainer(t *testing.T) {
 	deployTestDir(t)
-	if webui.SystemSignInNote() != "" {
-		t.Skip("this build cannot check the computer's accounts: the web password is allowed")
-	}
 	saved := webContainer
 	t.Cleanup(func() { webContainer = saved })
 	webContainer = func() string { return "" }

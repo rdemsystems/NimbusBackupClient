@@ -245,6 +245,11 @@ func (w *webService) startLocked(eff api.WebSettings) error {
 		auth = webui.PasswordAuth{Hash: eff.PasswordHash}
 	} else {
 		auth = webui.SystemAuth()
+		// The page still answers (its sign-in says why), but the log and the
+		// status say it at once.
+		if note := webui.SystemSignInNote(); note != "" {
+			writeDebugLog("Web interface: " + note)
+		}
 	}
 	dist, err := fs.Sub(webFrontend, "frontend/dist")
 	if err != nil {

@@ -68,16 +68,12 @@ func TestDetectContainer(t *testing.T) {
 	_ = DetectContainer()
 }
 
-// The web password: refused only outside a container where the computer's
-// accounts can sign in.
+// The web password: only in a container.
 func TestWebPasswordAllowed(t *testing.T) {
-	if err := WebPasswordAllowed("", true); !errors.Is(err, ErrWebPasswordNotHere) {
+	if err := WebPasswordAllowed(""); !errors.Is(err, ErrWebPasswordNotHere) {
 		t.Errorf("normal install: %v", err)
 	}
-	if err := WebPasswordAllowed("docker", true); err != nil {
+	if err := WebPasswordAllowed("docker"); err != nil {
 		t.Errorf("container: %v", err)
-	}
-	if err := WebPasswordAllowed("", false); err != nil {
-		t.Errorf("no account check: %v", err)
 	}
 }

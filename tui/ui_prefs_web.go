@@ -25,7 +25,7 @@ func (p *prefsView) buildWebForm() *tview.Form {
 	p.webHosts = tview.NewInputField().SetLabel("Other host names, such as a reverse proxy's (commas between) ").SetFieldWidth(40)
 	f := styleForm(tview.NewForm()).AddFormItem(p.webOn).AddFormItem(p.webNetwork).AddFormItem(p.webPort).
 		AddFormItem(p.webAuth).AddFormItem(p.webCert).AddFormItem(p.webKey).AddFormItem(p.webPass).AddFormItem(p.webHosts)
-	addHint(f, tag(colDim)+"The service shows the app's screens in a browser, over HTTPS, to one signed in administrator at a time. Saving restarts it: a signed in browser signs in again. The web password (at least 12 characters) is for containers and computers whose accounts cannot sign in; Set web password saves only that.", 7)
+	addHint(f, tag(colDim)+"The service shows the app's screens in a browser, over HTTPS, to one signed in administrator at a time. Saving restarts it: a signed in browser signs in again. The web password (at least 12 characters) is only for containers: the service refuses it on a computer with its own accounts. Set web password saves only that.", 7)
 	f.SetTitle(" Web interface ")
 	return f
 }

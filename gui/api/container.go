@@ -127,11 +127,11 @@ var ErrWebPasswordNotHere = errors.New("sign-in with the web password is only fo
 	"on this computer its administrators sign in with their own accounts (salvanza-cli webui on -auth system)")
 
 // WebPasswordAllowed says whether the web password may be the sign-in:
-// in a container (container is what DetectContainer found), or where this
-// build cannot check the computer's accounts at all (systemAccounts false:
-// the BSDs, for one), which has no other way. Otherwise ErrWebPasswordNotHere.
-func WebPasswordAllowed(container string, systemAccounts bool) error {
-	if container != "" || !systemAccounts {
+// only in a container (container is what DetectContainer found), never on
+// a computer with accounts of its own, even one whose accounts this build
+// cannot check (there nobody can sign in outside a container).
+func WebPasswordAllowed(container string) error {
+	if container != "" {
 		return nil
 	}
 	return ErrWebPasswordNotHere

@@ -13,7 +13,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"github.com/salvanza/salvanza_client/gui/api"
@@ -224,7 +223,7 @@ func webChange(tokenFile string, change func(*api.WebSettings) error) {
 		}
 		// As the service refuses it (a running one checks this itself).
 		if w.Enabled && w.AuthMode() == api.WebAuthPassword {
-			if err := api.WebPasswordAllowed(api.DetectContainer(), webSystemAccounts(runtime.GOOS)); err != nil {
+			if err := api.WebPasswordAllowed(api.DetectContainer()); err != nil {
 				return err
 			}
 		}
@@ -246,18 +245,11 @@ func webChange(tokenFile string, change func(*api.WebSettings) error) {
 	fmt.Println("The service is not running: the setting is saved in " + t.configPath + " and used when it starts.")
 }
 
-// webSystemAccounts says whether the service checks the computer's own
-// accounts on goos (gui/webui: Windows, Linux and macOS), where the web
-// password is for containers only.
-func webSystemAccounts(goos string) bool {
-	return goos == "windows" || goos == "linux" || goos == "darwin"
-}
-
 func webPasswordMain(name string, args []string) {
 	fs, tokenFile := webFlags(name)
 	clear := fs.Bool("remove", false, "remove the web password")
 	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "Usage: salvanza-cli webui password [-remove] [-token-file <file>]\n\nSets the web password, which signs in to the web interface when it is set to\n-auth password (containers, or a computer whose accounts cannot sign in).\nAsked for on the terminal, twice; for scripts it can come from\nSALVANZA_WEBUI_PASSWORD (or its _FILE, _FD and _CMD forms). At least 12\ncharacters. The service keeps only its hash, and must be running.")
+		fmt.Fprintln(fs.Output(), "Usage: salvanza-cli webui password [-remove] [-token-file <file>]\n\nSets the web password, which signs in to the web interface when it is set to\n-auth password (in a container only: refused on a computer with its own accounts).\nAsked for on the terminal, twice; for scripts it can come from\nSALVANZA_WEBUI_PASSWORD (or its _FILE, _FD and _CMD forms). At least 12\ncharacters. The service keeps only its hash, and must be running.")
 		fs.PrintDefaults()
 	}
 	_ = fs.Parse(args)

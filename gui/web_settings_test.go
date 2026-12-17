@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/salvanza/salvanza_client/gui/api"
-	"github.com/salvanza/salvanza_client/gui/webui"
 )
 
 func TestEffectiveWebSettings(t *testing.T) {
@@ -58,16 +57,14 @@ func TestWebPasswordFromEnv(t *testing.T) {
 	}
 }
 
-// The web password is the sign-in only in a container: on a normal install
-// (accounts the computer checks) turning it on is refused, turning the web
-// interface off still works, and in a container nothing changes.
+// The web password is the sign-in only in a container: on a computer with
+// accounts of its own (whether this build can check them or not) turning it
+// on is refused, turning the web interface off still works, and in a
+// container nothing changes.
 func TestWebPasswordOnlyInAContainer(t *testing.T) {
 	deployTestDir(t)
 	saved := webContainer
 	t.Cleanup(func() { webContainer = saved })
-	if webui.SystemSignInNote() != "" {
-		t.Skip("this build cannot check the computer's accounts: the web password is allowed")
-	}
 	a := &App{config: &Config{}}
 	pwOn := api.WebSettings{Enabled: true, Auth: api.WebAuthPassword}
 
