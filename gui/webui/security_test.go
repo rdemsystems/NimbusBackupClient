@@ -261,7 +261,7 @@ func TestWindowsLogonDetail(t *testing.T) {
 	if d := windowsLogonDetail(errLogonTypeNotGranted); !strings.Contains(d, "network sign-in") {
 		t.Errorf("1385: %s", d)
 	}
-	if d := windowsLogonDetail(errLogonFailure); d != "wrong account or password" {
+	if d := windowsLogonDetail(errLogonFailure); d != "incorrect account name or password" {
 		t.Errorf("1326: %s", d)
 	}
 	if d := windowsLogonDetail(4242); !strings.Contains(d, "4242") {

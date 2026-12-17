@@ -62,7 +62,7 @@ const (
 func windowsLogonDetail(code uint32) string {
 	switch code {
 	case errLogonFailure:
-		return "wrong account or password"
+		return "incorrect account name or password"
 	case errLogonTypeNotGranted, errLogonNotGranted:
 		return "Windows refused a network sign-in for this account: a policy (such as \"Deny access to this computer from the network\", which security baselines set for local administrators) stops it; use a domain account in Administrators, or allow network sign-in for this account"
 	case errPasswordExpired, errPasswordMustChange:

@@ -27,7 +27,7 @@ type Authenticator interface {
 var (
 	// ErrBadPassword is a wrong account or password: the page says only that,
 	// so it does not tell which accounts exist.
-	ErrBadPassword = errors.New("wrong account or password")
+	ErrBadPassword = errors.New("incorrect account name or password")
 	// ErrNotAdmin is a right password for an account that is not an
 	// administrator of this computer.
 	ErrNotAdmin = errors.New("only administrators of this computer can sign in")

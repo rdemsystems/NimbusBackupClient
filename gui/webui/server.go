@@ -86,7 +86,7 @@ const (
 	// maxParallelChecks is how many password checks run at once.
 	maxParallelChecks = 2
 	// signInRefused is the page's one message for a refused sign-in.
-	signInRefused = "The account or password is wrong, or this account may not sign in here."
+	signInRefused = "The account name or password is incorrect, or this account is not permitted to sign in here."
 )
 
 // New prepares the web interface.
@@ -411,13 +411,13 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	case s.checks <- struct{}{}:
 	default:
 		s.o.Log.Log(EventSignInFailed, req.Account, ip, ua, "refused: other sign-ins are being checked")
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "Other sign-ins are being checked: try again in a moment.", "wait": 2})
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "Other sign-ins are being checked. Please try again in a moment.", "wait": 2})
 		return
 	}
 	if wait := s.lock.Begin(ip); wait > 0 {
 		<-s.checks
 		s.o.Log.Log(EventSignInFailed, req.Account, ip, ua, "refused while locked out")
-		writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": fmt.Sprintf("Too many wrong passwords: try again in %d seconds.", int(wait.Seconds())+1), "wait": int(wait.Seconds()) + 1})
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": fmt.Sprintf("Too many incorrect passwords. Please try again in %d seconds.", int(wait.Seconds())+1), "wait": int(wait.Seconds()) + 1})
 		return
 	}
 	account, err := s.o.Auth.Check(req.Account, req.Password)
@@ -433,7 +433,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		// One message for every refusal, so the page never confirms that an
 		// account exists, that a password is right, or who is an
 		// administrator; the access log keeps the reason.
-		detail := "wrong account or password"
+		detail := "incorrect account name or password"
 		var rf *Refusal
 		switch {
 		case errors.As(err, &rf):
@@ -445,7 +445,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		}
 		s.o.Log.Log(EventSignInFailed, req.Account, ip, ua, detail)
 		if d := s.lock.End(ip, false); d > 0 {
-			s.o.Log.Log(EventLockout, req.Account, ip, ua, fmt.Sprintf("paused for %s after repeated wrong passwords", d))
+			s.o.Log.Log(EventLockout, req.Account, ip, ua, fmt.Sprintf("paused for %s after repeated incorrect passwords", d))
 		}
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": signInRefused})
 		return
@@ -551,12 +551,12 @@ func (s *Server) confirmPassword(sent, account, ip, ua, method string) error {
 	select {
 	case s.checks <- struct{}{}:
 	default:
-		return &ConfirmError{Message: "Other passwords are being checked: try again in a moment."}
+		return &ConfirmError{Message: "Other passwords are being checked. Please try again in a moment."}
 	}
 	if wait := s.lock.Begin(ip); wait > 0 {
 		<-s.checks
 		s.o.Log.Log(EventConfirmFailed, account, ip, ua, method+": refused while locked out")
-		return &ConfirmError{Message: fmt.Sprintf("Too many wrong passwords: try again in %d seconds.", int(wait.Seconds())+1)}
+		return &ConfirmError{Message: fmt.Sprintf("Too many incorrect passwords. Please try again in %d seconds.", int(wait.Seconds())+1)}
 	}
 	got, err := s.o.Auth.Check(account, string(pw))
 	<-s.checks
@@ -570,7 +570,7 @@ func (s *Server) confirmPassword(sent, account, ip, ua, method string) error {
 			s.o.Log.Log(EventConfirmFailed, account, ip, ua, method+": unavailable: "+un.Reason)
 			return &ConfirmError{Message: un.Reason}
 		}
-		detail := "wrong password"
+		detail := "incorrect password"
 		var rf *Refusal
 		switch {
 		case errors.As(err, &rf):
@@ -580,9 +580,9 @@ func (s *Server) confirmPassword(sent, account, ip, ua, method string) error {
 		}
 		s.o.Log.Log(EventConfirmFailed, account, ip, ua, method+": "+detail)
 		if d := s.lock.End(ip, false); d > 0 {
-			s.o.Log.Log(EventLockout, account, ip, ua, fmt.Sprintf("paused for %s after repeated wrong passwords", d))
+			s.o.Log.Log(EventLockout, account, ip, ua, fmt.Sprintf("paused for %s after repeated incorrect passwords", d))
 		}
-		return &ConfirmError{Message: "The password is wrong, or this account may no longer make this change."}
+		return &ConfirmError{Message: "The password is incorrect, or this account is no longer permitted to make this change."}
 	}
 	s.lock.End(ip, true)
 	s.o.Log.Log(EventConfirm, account, ip, ua, method)
