@@ -50,7 +50,7 @@ func plainGet(t *testing.T, addr, req string) (string, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	return resp.Status, resp.Header.Get("Location")
 }
 
@@ -86,7 +86,7 @@ func TestPlainHTTPRedirects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("https sign-in page: %d", resp.StatusCode)
 	}
@@ -116,7 +116,7 @@ func TestSilentConnectionDoesNotBlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer idle.Close()
+	defer func() { _ = idle.Close() }()
 	if status, _ := plainGet(t, addr, "GET / HTTP/1.1\r\nHost: polaris\r\n\r\n"); !strings.HasPrefix(status, "308") {
 		t.Fatalf("second connection: %q", status)
 	}
