@@ -81,7 +81,7 @@ func (p PasswordAuth) Mode() string { return "password" }
 // used.
 func (p PasswordAuth) Check(_, password string) (string, error) {
 	if p.Hash == "" {
-		return "", &UnavailableError{Reason: "no web password is set: set one from the text window (salvanza-cli tui) or SALVANZA_WEB_PASSWORD_FILE"}
+		return "", &UnavailableError{Reason: "no web password is set: set one from the text window (salvanza-cli tui) or SALVANZA_WEBUI_PASSWORD_FILE"}
 	}
 	ok, err := VerifyPassword(password, p.Hash)
 	if err != nil {

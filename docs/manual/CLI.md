@@ -36,7 +36,7 @@ The command line is one program, `salvanza-cli` (`salvanza-cli.exe` on Windows),
 | `salvanza-cli list`, `snapshot list`, `snapshot files`, `catalog dump` | List backup groups, snapshots, a snapshot's files and every file in its catalog ([section 12](#12-restore-and-the-listings)) |
 | `salvanza-cli snapshot forget`, `snapshot notes`, `snapshot protected`, `snapshot upload-log`, `group`, `prune`, `garbage-collect`, `change-owner`, `namespace`, `status`, `task` | Manage what is on the server ([section 13](#13-managing-snapshots-groups-and-namespaces)) |
 | `salvanza-cli key` | Create and manage encryption keys and the RSA master key ([section 14](#14-keys-and-the-master-key)) |
-| `salvanza-cli web` | As administrator or root: turns the background service's web interface on or off, shows it, and sets its password ([section 15](#15-the-web-interface)) |
+| `salvanza-cli webui` | As administrator or root: turns the background service's web interface on or off, shows it, and sets its password ([section 15](#15-the-web-interface)) |
 | `salvanza-cli version` | Prints the version (also `-version`) |
 | `salvanza-cli help` | Lists the commands. `salvanza-cli <command> -help` (or `salvanza-cli help <command>`) lists a command's options |
 
@@ -879,22 +879,22 @@ The app's Encryption tab and the text-mode window's Key tools do the same with t
 
 ## 15. The web interface
 
-The background service can show the app's screens in a browser, over HTTPS, to the computer's administrators ([GUI.md](GUI.md#the-web-interface)). It is off until it is turned on. `salvanza-cli web` turns it on and off, as administrator (Windows, an elevated prompt) or root (`sudo`):
+The background service can show the app's screens in a browser, over HTTPS, to the computer's administrators ([GUI.md](GUI.md#the-web-interface)). It is off until it is turned on. `salvanza-cli webui` turns it on and off, as administrator (Windows, an elevated prompt) or root (`sudo`):
 
 | Command | Does |
 |---|---|
-| `web status` | Shows whether it is on, its port, where it listens, the certificate, how people sign in, and whether it runs now with its address and certificate fingerprint |
-| `web enable` | Turns it on. `-network` listens on every address so other computers can reach it; `-local` goes back to this computer only (127.0.0.1, the default). `-port` changes the port (18766). `-cert` and `-key` give your own certificate and key (PEM files); `-self-signed` goes back to the service's own. `-auth password` signs in with the web password instead of the computer's administrators, `-auth system` goes back. `-hosts name1,name2` lists other host names browsers use to reach it, such as a reverse proxy's (`-hosts=` removes them). Options not given keep the value set before |
-| `web disable` | Turns it off; the other settings are kept |
-| `web password` | Sets the web password, asked for twice (at least 12 characters), or from `SALVANZA_WEB_PASSWORD` in its `_FILE`, `_FD` and `_CMD` forms. `-remove` removes it. The service keeps only its hash, so it must be running |
+| `webui status` | Shows whether it is on, its port, where it listens, the certificate, how people sign in, and whether it runs now with its address and certificate fingerprint |
+| `webui on` | Turns it on. `-network` listens on every address so other computers can reach it; `-local` goes back to this computer only (127.0.0.1, the default). `-port` changes the port (18766). `-cert` and `-key` give your own certificate and key (PEM files); `-self-signed` goes back to the service's own. `-auth password` signs in with the web password instead of the computer's administrators, `-auth system` goes back. `-hosts name1,name2` lists other host names browsers use to reach it, such as a reverse proxy's (`-hosts=` removes them). Options not given keep the value set before |
+| `webui off` | Turns it off; the other settings are kept |
+| `webui password` | Sets the web password, asked for twice (at least 12 characters), or from `SALVANZA_WEBUI_PASSWORD` in its `_FILE`, `_FD` and `_CMD` forms. `-remove` removes it. The service keeps only its hash, so it must be running |
 
 With the service running, the change applies at once: the service restarts its web interface, and a browser signed in to it has to sign in again. With the service stopped, the setting is saved in the service's settings and used when it starts.
 
 ```bash
-sudo salvanza-cli web enable                 # this computer only: https://localhost:18766/
-sudo salvanza-cli web enable -network        # other computers too
-sudo salvanza-cli web status
-sudo salvanza-cli web disable
+sudo salvanza-cli webui on                 # this computer only: https://localhost:18766/
+sudo salvanza-cli webui on -network        # other computers too
+sudo salvanza-cli webui status
+sudo salvanza-cli webui off
 ```
 
-The Windows installer has the same choice ([GUI.md](GUI.md#the-web-interface)). On Linux and macOS the packages ask nothing: use this command. In a container the environment decides (`SALVANZA_WEB=on` and the others in [GUI.md](GUI.md#the-web-interface)), over what is set here.
+The Windows installer has the same choice ([GUI.md](GUI.md#the-web-interface)). On Linux and macOS the packages ask nothing: use this command. In a container the environment decides (`SALVANZA_WEBUI=on` and the others in [GUI.md](GUI.md#the-web-interface)), over what is set here.

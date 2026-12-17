@@ -11,9 +11,13 @@ import (
 
 func TestEffectiveWebSettings(t *testing.T) {
 	stored := &api.WebSettings{Enabled: false, Port: 0, Network: false}
-	env := map[string]string{envWeb: "on", envWebPort: "9443", envWebListen: "network", envWebAuth: "password"}
+	if envWeb != "SALVANZA_WEBUI" || envWebPasswordFile != "SALVANZA_WEBUI_PASSWORD_FILE" {
+		t.Errorf("names %s %s", envWeb, envWebPasswordFile)
+	}
+	env := map[string]string{envWeb: "on", envWebPort: "9443", envWebListen: "network", envWebAuth: "password", envWebHosts: "Proxy.example, nas"}
 	eff, used, err := effectiveWebSettings(stored, func(k string) string { return env[k] })
-	if err != nil || !eff.Enabled || eff.Port != 9443 || !eff.Network || eff.Auth != "password" || len(used) != 4 {
+	if err != nil || !eff.Enabled || eff.Port != 9443 || !eff.Network || eff.Auth != "password" || len(used) != 5 ||
+		len(eff.ExtraHosts) != 2 || eff.ExtraHosts[0] != "proxy.example" {
 		t.Fatalf("%+v %v %v", eff, used, err)
 	}
 	if stored.Enabled || stored.Network {
@@ -23,7 +27,7 @@ func TestEffectiveWebSettings(t *testing.T) {
 	if err != nil || eff.Enabled || eff.Network || len(used) != 0 || eff.PortOrDefault() != api.DefaultWebPort {
 		t.Fatalf("no environment: %+v %v %v", eff, used, err)
 	}
-	for k, v := range map[string]string{envWeb: "maybe", envWebPort: "70000", envWebListen: "everywhere", envWebAuth: "pam"} {
+	for k, v := range map[string]string{envWeb: "maybe", envWebPort: "70000", envWebListen: "everywhere", envWebAuth: "pam", envWebHosts: "*.example"} {
 		if _, _, err := effectiveWebSettings(stored, func(n string) string {
 			if n == k {
 				return v

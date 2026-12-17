@@ -59,7 +59,7 @@ func commands() []command {
 		{"status", "the datastore's size, use and free space", statusMain, nil},
 		{"task", "list, follow and stop server tasks", taskMain, nil},
 		{"key", "create and manage encryption keys and the RSA master key", keyMain, nil},
-		{"web", "turn the service's web interface on or off, show it, set its password (administrator or root)", webMain, nil},
+		{"webui", "turn the service's web interface on or off, show it, set its password (administrator or root)", webMain, nil},
 	}
 }
 

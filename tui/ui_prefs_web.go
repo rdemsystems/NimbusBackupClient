@@ -12,7 +12,7 @@ import (
 var webAuthModes = []string{"the computer's administrators", "the web password"}
 
 // buildWebForm is the Preferences page for the service's web interface: the
-// same setting as salvanza-cli web and the Windows installer.
+// same setting as salvanza-cli webui and the Windows installer.
 func (p *prefsView) buildWebForm() *tview.Form {
 	p.webState = tview.NewTextView().SetDynamicColors(true).SetWrap(true)
 	p.webOn = tview.NewCheckbox().SetLabel("Turn on the web interface ")

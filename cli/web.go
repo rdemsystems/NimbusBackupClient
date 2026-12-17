@@ -1,6 +1,6 @@
 package main
 
-// salvanza-cli web: turn the background service's web interface on or off,
+// salvanza-cli webui: turn the background service's web interface on or off,
 // show its state, and set the web password. It changes the same setting as
 // the text window, the Windows installer and a container's environment
 // (gui/api/websettings.go). Only an administrator (root, or an elevated
@@ -21,10 +21,10 @@ import (
 )
 
 func webMain() {
-	runGroup("web", "The background service's web interface: its screens in a browser, over HTTPS, for the computer's administrators.", []subCommand{
+	runGroup("webui", "The background service's web interface: its screens in a browser, over HTTPS, for the computer's administrators.", []subCommand{
 		{"status", "show whether it is on, where, and how people sign in", webStatusMain},
-		{"enable", "turn it on (-network for other computers, -port, -cert and -key, -auth, -hosts)", webEnableMain},
-		{"disable", "turn it off", webDisableMain},
+		{"on", "turn it on (-network for other computers, -port, -cert and -key, -auth, -hosts)", webOnMain},
+		{"off", "turn it off", webOffMain},
 		{"password", "set the web password (sign-in for containers, -auth password)", webPasswordMain},
 	})
 }
@@ -83,7 +83,7 @@ func webCallErr(err error) error {
 func webStatusMain(name string, args []string) {
 	fs, tokenFile := webFlags(name)
 	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "Usage: salvanza-cli web status [-token-file <file>]\n\nShows whether the service's web interface is on, where it listens, how people sign in, and its certificate.")
+		fmt.Fprintln(fs.Output(), "Usage: salvanza-cli webui status [-token-file <file>]\n\nShows whether the service's web interface is on, where it listens, how people sign in, and its certificate.")
 	}
 	_ = fs.Parse(args)
 	t, err := openWebTarget(*tokenFile)
@@ -106,7 +106,7 @@ func webStatusMain(name string, args []string) {
 	printWebStatus(os.Stdout, st)
 }
 
-func webEnableMain(name string, args []string) {
+func webOnMain(name string, args []string) {
 	fs, tokenFile := webFlags(name)
 	port := fs.Int("port", 0, fmt.Sprintf("HTTPS port (default %d, or the one set before)", api.DefaultWebPort))
 	network := fs.Bool("network", false, "listen on every address, so other computers can reach it (the default is this computer only)")
@@ -117,7 +117,7 @@ func webEnableMain(name string, args []string) {
 	auth := fs.String("auth", "", "how people sign in: system (the computer's administrators) or password (the web password)")
 	hosts := fs.String("hosts", "", "other host names browsers use to reach it, such as a reverse proxy's, separated by commas (-hosts= removes them)")
 	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "Usage: salvanza-cli web enable [-network | -local] [-port <n>] [-cert <file> -key <file> | -self-signed] [-auth system|password] [-hosts <names>]\n\nTurns the service's web interface on. Options not given keep the value set before.\nRun as administrator (Windows) or root.\n\nOptions:")
+		fmt.Fprintln(fs.Output(), "Usage: salvanza-cli webui on [-network | -local] [-port <n>] [-cert <file> -key <file> | -self-signed] [-auth system|password] [-hosts <names>]\n\nTurns the service's web interface on. Options not given keep the value set before.\nRun as administrator (Windows) or root.\n\nOptions:")
 		fs.PrintDefaults()
 	}
 	_ = fs.Parse(args)
@@ -180,10 +180,10 @@ func webEnableMain(name string, args []string) {
 	webChange(*tokenFile, change)
 }
 
-func webDisableMain(name string, args []string) {
+func webOffMain(name string, args []string) {
 	fs, tokenFile := webFlags(name)
 	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "Usage: salvanza-cli web disable [-token-file <file>]\n\nTurns the service's web interface off (the other settings are kept).")
+		fmt.Fprintln(fs.Output(), "Usage: salvanza-cli webui off [-token-file <file>]\n\nTurns the service's web interface off (the other settings are kept).")
 	}
 	_ = fs.Parse(args)
 	webChange(*tokenFile, func(w *api.WebSettings) error { w.Enabled = false; return nil })
@@ -222,7 +222,7 @@ func webChange(tokenFile string, change func(*api.WebSettings) error) {
 			return err
 		}
 		if w.Enabled && w.AuthMode() == api.WebAuthPassword && w.PasswordHash == "" {
-			return errors.New("sign-in with the web password needs one: start the service and run salvanza-cli web password first")
+			return errors.New("sign-in with the web password needs one: start the service and run salvanza-cli webui password first")
 		}
 		saved = *w
 		return nil
@@ -238,7 +238,7 @@ func webPasswordMain(name string, args []string) {
 	fs, tokenFile := webFlags(name)
 	clear := fs.Bool("remove", false, "remove the web password")
 	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "Usage: salvanza-cli web password [-remove] [-token-file <file>]\n\nSets the web password, which signs in to the web interface when it is set to\n-auth password (containers, or a computer whose accounts cannot sign in).\nAsked for on the terminal, twice; for scripts it can come from\nSALVANZA_WEB_PASSWORD (or its _FILE, _FD and _CMD forms). At least 12\ncharacters. The service keeps only its hash, and must be running.")
+		fmt.Fprintln(fs.Output(), "Usage: salvanza-cli webui password [-remove] [-token-file <file>]\n\nSets the web password, which signs in to the web interface when it is set to\n-auth password (containers, or a computer whose accounts cannot sign in).\nAsked for on the terminal, twice; for scripts it can come from\nSALVANZA_WEBUI_PASSWORD (or its _FILE, _FD and _CMD forms). At least 12\ncharacters. The service keeps only its hash, and must be running.")
 		fs.PrintDefaults()
 	}
 	_ = fs.Parse(args)
@@ -267,14 +267,14 @@ func webPasswordMain(name string, args []string) {
 }
 
 func webPasswordInput() (string, error) {
-	if v, ok, err := pbscommon.SecretFromEnv("SALVANZA_WEB_PASSWORD", ""); err != nil {
+	if v, ok, err := pbscommon.SecretFromEnv("SALVANZA_WEBUI_PASSWORD", ""); err != nil {
 		return "", err
 	} else if ok {
 		return v, nil
 	}
 	pw, err := promptSecret("New web password: ")
 	if err != nil {
-		return "", fmt.Errorf("unable to read the password (no terminal? SALVANZA_WEB_PASSWORD can give it): %w", err)
+		return "", fmt.Errorf("unable to read the password (no terminal? SALVANZA_WEBUI_PASSWORD can give it): %w", err)
 	}
 	again, err := promptSecret("Again: ")
 	if err != nil {
@@ -336,6 +336,6 @@ func printWebStatus(w io.Writer, st *api.WebStatus) {
 }
 
 func fatal(err error) {
-	fmt.Fprintln(os.Stderr, "salvanza-cli web:", err)
+	fmt.Fprintln(os.Stderr, "salvanza-cli webui:", err)
 	os.Exit(1)
 }

@@ -140,7 +140,7 @@ func stopServiceWeb() {
 }
 
 // firstPassword sets the web password a container was given
-// (SALVANZA_WEB_PASSWORD or SALVANZA_WEB_PASSWORD_FILE) when none is set
+// (SALVANZA_WEBUI_PASSWORD or SALVANZA_WEBUI_PASSWORD_FILE) when none is set
 // yet. A password already set is never replaced from the environment.
 func (w *webService) firstPassword() {
 	// Read once, then gone from the service's environment, so programs it

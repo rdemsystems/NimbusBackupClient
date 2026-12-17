@@ -5,7 +5,7 @@ package main
 // -web-interface and -web-network: the Windows installer's WEBUI and
 // WEBUI_NETWORK (and its check boxes), run as SYSTEM before the service
 // starts. They change the web interface setting in config.json, as
-// salvanza-cli web does with the service stopped.
+// salvanza-cli webui does with the service stopped.
 
 import (
 	"fmt"

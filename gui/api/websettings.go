@@ -11,10 +11,10 @@ import (
 )
 
 // WebSettings is the background service's web interface (gui/webui), kept
-// in the service's config.json as "web_interface". Every way of turning it
-// on changes this one setting: the text window, salvanza-cli web, the
+// in the service's config.json as "webui". Every way of turning it
+// on changes this one setting: the text window, salvanza-cli webui, the
 // Windows installer, the app's service settings, and for a container the
-// environment (SALVANZA_WEB and the others, which override it).
+// environment (SALVANZA_WEBUI and the others, which override it).
 //
 // The web page itself can never change it.
 type WebSettings struct {
@@ -156,7 +156,7 @@ type WebStatus struct {
 }
 
 // webSettingsKey is the setting's name in config.json.
-const webSettingsKey = "web_interface"
+const webSettingsKey = "webui"
 
 // ReadWebSettingsFile reads the web interface setting from the config.json
 // at path (all off when the file or the setting is missing).

@@ -3,7 +3,7 @@ package main
 // The background service's web interface setting (gui/webui, served by the
 // service: web_service.go). Compiled into both programs: the app's window
 // and the text window change it through the service's API, the installer
-// and salvanza-cli web through the service program or the API, a container
+// and salvanza-cli webui through the service program or the API, a container
 // through its environment. The web page itself can never change it.
 
 import (
@@ -33,12 +33,13 @@ var webControl interface {
 // The environment variables of a container (and any other service whose
 // environment the administrator sets). They override the stored setting.
 const (
-	envWeb             = "SALVANZA_WEB"               // on | off
-	envWebPort         = "SALVANZA_WEB_PORT"          // a port number
-	envWebListen       = "SALVANZA_WEB_LISTEN"        // network | local
-	envWebAuth         = "SALVANZA_WEB_AUTH"          // password | system
-	envWebPassword     = "SALVANZA_WEB_PASSWORD"      // the first web password
-	envWebPasswordFile = "SALVANZA_WEB_PASSWORD_FILE" // a file holding it
+	envWeb             = "SALVANZA_WEBUI"               // on | off
+	envWebPort         = "SALVANZA_WEBUI_PORT"          // a port number
+	envWebListen       = "SALVANZA_WEBUI_LISTEN"        // network | local
+	envWebAuth         = "SALVANZA_WEBUI_AUTH"          // password | system
+	envWebHosts        = "SALVANZA_WEBUI_HOSTS"         // other host names, commas between
+	envWebPassword     = "SALVANZA_WEBUI_PASSWORD"      // the first web password
+	envWebPasswordFile = "SALVANZA_WEBUI_PASSWORD_FILE" // a file holding it
 )
 
 // effectiveWebSettings is the stored setting with the environment's
@@ -89,6 +90,15 @@ func effectiveWebSettings(stored *api.WebSettings, getenv func(string) string) (
 			problems = append(problems, envWebAuth+"="+v+" (password or system)")
 		}
 		used = append(used, envWebAuth)
+	}
+	if v := strings.TrimSpace(getenv(envWebHosts)); v != "" {
+		hosts := api.ParseHostList(v)
+		if err := (api.WebSettings{ExtraHosts: hosts}).Validate(); err != nil {
+			problems = append(problems, envWebHosts+" ("+err.Error()+")")
+		} else {
+			w.ExtraHosts = hosts
+		}
+		used = append(used, envWebHosts)
 	}
 	if len(problems) > 0 {
 		return w, used, fmt.Errorf("web interface: environment not understood: %s", strings.Join(problems, ", "))
@@ -158,7 +168,7 @@ func (a *App) SetWebInterface(w api.WebSettings) (*api.WebStatus, error) {
 	}
 	w.PasswordSet = false
 	if w.Enabled && w.AuthMode() == api.WebAuthPassword && w.PasswordHash == "" {
-		return nil, errors.New("web interface: set the web password first (salvanza-cli web password, or the text window)")
+		return nil, errors.New("web interface: set the web password first (salvanza-cli webui password, or the text window)")
 	}
 	old := a.config.WebInterface
 	a.config.WebInterface = &w
@@ -216,7 +226,7 @@ func (a *App) SetWebPassword(password string) error {
 	return nil
 }
 
-// The calls of the text window, salvanza-cli web and the app's window.
+// The calls of the text window, salvanza-cli webui and the app's window.
 // Never on the web page's list (web_service.go).
 func init() {
 	apiCalls["GetWebInterface"] = func(a *App, _ []json.RawMessage) (interface{}, error) {

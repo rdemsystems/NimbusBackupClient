@@ -501,7 +501,7 @@
          (off on a new install). The installed service program, run as SYSTEM
          before the service starts, changes the setting in the settings
          folder (-web-interface, -web-network: gui/web_install.go), the same
-         setting salvanza-cli web changes. The Start at sign-in page
+         setting salvanza-cli webui changes. The Start at sign-in page
          (AutoStartDlg) sets them from its two check boxes, unticked unless
          given. Applied on an install or upgrade only (see the sequence). Secure: a value set
          in the UI must reach the elevated install. -->

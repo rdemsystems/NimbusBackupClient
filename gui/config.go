@@ -210,9 +210,9 @@ type Config struct {
 
 	// WebInterface is the background service's web interface (web_settings.go).
 	// Changed only through SetWebInterface and SetWebPassword (the text
-	// window, salvanza-cli web, the installer, the app's service settings),
+	// window, salvanza-cli webui, the installer, the app's service settings),
 	// never by SaveConfig and never from the web page.
-	WebInterface *api.WebSettings `json:"web_interface,omitempty"`
+	WebInterface *api.WebSettings `json:"webui,omitempty"`
 }
 
 // ThemeSettings is the app's accent color plus the hero banner's 3-stop
