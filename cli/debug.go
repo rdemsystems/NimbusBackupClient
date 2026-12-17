@@ -42,9 +42,6 @@ type debugTarget struct {
 	unreachable bool
 }
 
-// serviceProgram is the service's program (Linux), Windows service name.
-const serviceProgram = "salvanza-svc"
-
 // Seams for the tests: the service manager's answer, and whether this
 // process may change the service's settings.
 var (

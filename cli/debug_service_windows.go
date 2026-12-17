@@ -8,6 +8,9 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// serviceProgram is the service's name in the service manager.
+const serviceProgram = "salvanza-svc"
+
 // serviceManagerRunning asks the service manager whether the service runs
 // (or is starting or stopping): known is false when it cannot be asked. Only
 // the right to connect and to query the status is asked for, which any

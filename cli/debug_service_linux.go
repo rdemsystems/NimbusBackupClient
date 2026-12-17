@@ -8,6 +8,9 @@ import (
 	"strings"
 )
 
+// serviceProgram is the service's program name, as /proc/<pid>/comm has it.
+const serviceProgram = "salvanza-svc"
+
 // serviceManagerRunning reports whether the service's program runs on
 // this computer, from /proc (also in a container, which may have no
 // service manager): known is false when /proc cannot be read.
