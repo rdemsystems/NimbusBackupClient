@@ -198,7 +198,9 @@ func writeFileReplacing(path string, data []byte) error {
 		_ = tmp.Close()
 		return err
 	}
-	if err := tmp.Chmod(0o600); err != nil {
+	// The file's mode, owner and group as they were (a new one: the
+	// service's own, 0600), so the service still reads it.
+	if err := keepFileOwner(tmp, path); err != nil {
 		_ = tmp.Close()
 		return err
 	}

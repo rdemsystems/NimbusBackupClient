@@ -36,7 +36,25 @@ type debugTarget struct {
 	client     *api.Client
 	configPath string
 	running    bool
+	// unreachable: the API gives no answer, but the service manager says
+	// the service runs. Its settings file is then left alone: the service
+	// would write over a change in it when it next saves its settings.
+	unreachable bool
 }
+
+// serviceProgram is the service's program (Linux), Windows service name.
+const serviceProgram = "salvanza-svc"
+
+// Seams for the tests: the service manager's answer, and whether this
+// process may change the service's settings.
+var (
+	serviceRuns = serviceManagerRunning
+	isAdmin     = debugIsAdmin
+)
+
+// errServiceUnreachable is the refusal to edit the settings of a service
+// that runs but does not answer.
+var errServiceUnreachable = fmt.Errorf("the service is running but does not answer on %s: the setting was not changed (the service would write over a change in its settings file). Restart the service, then try again", api.DefaultServiceURL)
 
 func debugFlags(name string) (*flag.FlagSet, *string) {
 	fs := flag.NewFlagSet("salvanza-cli "+name, flag.ExitOnError)
@@ -62,6 +80,9 @@ func openDebugTarget(tokenFile string) (*debugTarget, error) {
 		}
 	case api.IsNoAnswer(err):
 		t.running = false
+		if runs, known := serviceRuns(); known && runs {
+			t.unreachable = true
+		}
 	default:
 		// Something answers, but not as this service does: treat it as
 		// running, and the calls tell.
@@ -99,12 +120,9 @@ func debugStatusMain(name string, args []string) {
 		debugFatal(err)
 	}
 	if !t.running {
-		d, err := api.ReadDebugSettingsFile(t.configPath)
-		if err != nil {
+		if err := printStoppedDebugStatus(os.Stdout, t, time.Now()); err != nil {
 			debugFatal(debugCallErr(err))
 		}
-		printDebugStatus(os.Stdout, api.DebugStatus{Active: d.ActiveAt(time.Now()), Setting: d}, time.Now())
-		fmt.Println("The service is not running: nothing is logged now.")
 		return
 	}
 	st, err := t.client.GetDebugLogging()
@@ -150,29 +168,67 @@ func debugOffMain(name string, args []string) {
 // the running service applies it at once, a stopped one finds it in its
 // settings file when it starts.
 func debugChange(tokenFile string, on bool, d time.Duration) {
+	if err := debugChangeTo(os.Stdout, tokenFile, on, d); err != nil {
+		debugFatal(err)
+	}
+}
+
+// debugChangeTo is debugChange, writing the new state to w.
+func debugChangeTo(w io.Writer, tokenFile string, on bool, d time.Duration) error {
 	t, err := openDebugTarget(tokenFile)
 	if err != nil {
-		debugFatal(err)
+		return err
 	}
 	if t.running {
 		st, err := t.client.SetDebugLogging(on, int64(d/time.Second))
 		if err != nil {
-			debugFatal(debugCallErr(err))
+			return debugCallErr(err)
 		}
-		printDebugStatus(os.Stdout, *st, time.Now())
-		return
+		printDebugStatus(w, *st, time.Now())
+		return nil
 	}
-	if !debugIsAdmin() {
-		debugFatal(errors.New("run this as administrator (Windows) or root (sudo): the service's settings are theirs"))
+	if t.unreachable {
+		return errServiceUnreachable
+	}
+	if !isAdmin() {
+		return errors.New("run this as administrator (Windows) or root (sudo): the service's settings are theirs")
 	}
 	saved, err := api.EditDebugSettingsFile(t.configPath, func(s *api.DebugSettings) {
 		*s = api.NewDebugSettings(on, d, time.Now())
 	})
 	if err != nil {
-		debugFatal(debugCallErr(err))
+		return debugCallErr(err)
 	}
-	printDebugStatus(os.Stdout, api.DebugStatus{Active: saved.ActiveAt(time.Now()), Setting: saved}, time.Now())
-	fmt.Println("The service is not running: the setting is saved in " + t.configPath + " and used when it starts.")
+	printDebugStatus(w, api.DebugStatus{Active: saved.ActiveAt(time.Now()), Setting: saved}, time.Now())
+	_, _ = fmt.Fprintln(w, "The service is not running: the setting is saved in "+t.configPath+" and used when it starts.")
+	printEnvDebugNote(w)
+	return nil
+}
+
+// printStoppedDebugStatus writes the setting of a service that does not
+// answer, from its settings file.
+func printStoppedDebugStatus(w io.Writer, t *debugTarget, now time.Time) error {
+	d, err := api.ReadDebugSettingsFile(t.configPath)
+	if err != nil {
+		return err
+	}
+	printDebugStatus(w, api.DebugStatus{Active: d.ActiveAt(now), Setting: d}, now)
+	if t.unreachable {
+		_, _ = fmt.Fprintf(w, "The service is running but does not answer on %s: this is the setting in its settings file, which it may not be using.\n", api.DefaultServiceURL)
+	} else {
+		_, _ = fmt.Fprintln(w, "The service is not running: nothing is logged now.")
+	}
+	printEnvDebugNote(w)
+	return nil
+}
+
+// printEnvDebugNote says when SALVANZA_DEBUG is set here: a service started
+// with this environment (in the same container, say) logs debug lines
+// whatever the setting says.
+func printEnvDebugNote(w io.Writer) {
+	if api.DebugFromEnv(os.Getenv(api.DebugEnv)) {
+		_, _ = fmt.Fprintf(w, "%s is set here: a service started with this environment (a container's, say) logs debug lines whatever the setting.\n", api.DebugEnv)
+	}
 }
 
 // printDebugStatus writes the state as the app's Preferences show it.

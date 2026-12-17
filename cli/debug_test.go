@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,26 +46,17 @@ func TestDebugStateLine(t *testing.T) {
 // With the service stopped, the setting goes into its config.json and every
 // other setting stays as it was.
 func TestDebugChangeEditsTheStoppedServicesSettings(t *testing.T) {
-	if !debugIsAdmin() {
-		t.Skip("needs root or an elevated prompt")
-	}
-	dir := t.TempDir()
+	dir, tokenFile := stoppedService(t, false)
 	cfg := filepath.Join(dir, "config.json")
 	if err := os.WriteFile(cfg, []byte(`{"default_pbs_id":"main","pbs_servers":{"main":{"secret":"kept"}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(api.TokenEnvVar, "")
-	// No service answers on this port.
-	old := newDebugClient
-	newDebugClient = func(p string) *api.Client { return api.NewClientAt("http://127.0.0.1:1", p) }
-	t.Cleanup(func() { newDebugClient = old })
-	tokenFile := filepath.Join(dir, "api-token")
 	tg, err := openDebugTarget(tokenFile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tg.running {
-		t.Skip("a service answers where the test expected none")
+	if tg.running || tg.unreachable {
+		t.Fatalf("target %+v", tg)
 	}
 	debugChange(tokenFile, true, 30*24*time.Hour)
 	d, err := api.ReadDebugSettingsFile(cfg)
@@ -82,5 +74,79 @@ func TestDebugChangeEditsTheStoppedServicesSettings(t *testing.T) {
 	}
 	if _, ok := raw["debug"]; ok || !strings.Contains(string(data), `"kept"`) || !strings.Contains(string(data), `"main"`) {
 		t.Errorf("after off the file is %s", data)
+	}
+	// Not an administrator: refused, the file as it was.
+	isAdmin = func() bool { return false }
+	if err := debugChangeTo(&bytes.Buffer{}, tokenFile, true, 0); err == nil || !strings.Contains(err.Error(), "administrator") {
+		t.Errorf("not an administrator: %v", err)
+	}
+	if d, _ := api.ReadDebugSettingsFile(cfg); d.On {
+		t.Error("changed without the right")
+	}
+}
+
+// stoppedService is a service folder of a service that does not answer
+// (nothing listens where the client asks), the service manager saying it
+// runs or not, and this process allowed to change its settings.
+func stoppedService(t *testing.T, managerSaysRunning bool) (dir, tokenFile string) {
+	t.Helper()
+	dir = t.TempDir()
+	t.Setenv(api.TokenEnvVar, "")
+	oldClient, oldRuns, oldAdmin := newDebugClient, serviceRuns, isAdmin
+	newDebugClient = func(p string) *api.Client { return api.NewClientAt("http://127.0.0.1:1", p) }
+	serviceRuns = func() (bool, bool) { return managerSaysRunning, true }
+	isAdmin = func() bool { return true }
+	t.Cleanup(func() { newDebugClient, serviceRuns, isAdmin = oldClient, oldRuns, oldAdmin })
+	return dir, filepath.Join(dir, "api-token")
+}
+
+// A service the service manager says runs, that does not answer: its
+// settings file is not changed, and the status says it may not be in use.
+func TestDebugChangeLeavesARunningServiceThatDoesNotAnswer(t *testing.T) {
+	dir, tokenFile := stoppedService(t, true)
+	cfg := filepath.Join(dir, "config.json")
+	orig := `{"default_pbs_id":"main"}`
+	if err := os.WriteFile(cfg, []byte(orig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := debugChangeTo(&bytes.Buffer{}, tokenFile, true, time.Hour)
+	if !errors.Is(err, errServiceUnreachable) {
+		t.Errorf("changed a running service's file: %v", err)
+	}
+	if data, _ := os.ReadFile(cfg); string(data) != orig {
+		t.Errorf("the file is now %s", data)
+	}
+	tg, err := openDebugTarget(tokenFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	if err := printStoppedDebugStatus(&b, tg, time.Now()); err != nil || !strings.Contains(b.String(), "running but does not answer") {
+		t.Errorf("status %q %v", b.String(), err)
+	}
+}
+
+// With SALVANZA_DEBUG set here, the stopped service's status says so.
+func TestDebugStatusStoppedNamesTheEnvironment(t *testing.T) {
+	dir, tokenFile := stoppedService(t, false)
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tg, err := openDebugTarget(tokenFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, env := range []string{"", "1"} {
+		t.Setenv(api.DebugEnv, env)
+		var b bytes.Buffer
+		if err := printStoppedDebugStatus(&b, tg, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(b.String(), api.DebugEnv+" is set here"); got != (env != "") {
+			t.Errorf("with %s=%q: %q", api.DebugEnv, env, b.String())
+		}
+		if !strings.Contains(b.String(), "not running") {
+			t.Errorf("not said stopped: %q", b.String())
+		}
 	}
 }
