@@ -17,6 +17,10 @@ function resolve(name, prop) {
   return undefined
 }
 
+// The service's web page (shim.js): the buttons that open a file dialog on
+// the computer are greyed out there with this note.
+const webNotYet = window.__SALVANZA_WEB__ ? 'Not available in the web page yet; use the app on this machine.' : undefined
+
 /**
  * EncryptionKeyField edits the path to a PBS encryption key file.
  *
@@ -263,10 +267,10 @@ export default function EncryptionKeyField({
           spellCheck={false}
           style={{ flex: '1 1 auto', minWidth: 0, width: 'auto' }}
         />
-        <button type="button" className="btn btn-secondary" style={{ whiteSpace: 'nowrap', padding: '8px 12px' }} onClick={() => setImporting(true)} disabled={!importKey || busy}>
+        <button type="button" className="btn btn-secondary" style={{ whiteSpace: 'nowrap', padding: '8px 12px' }} onClick={() => setImporting(true)} disabled={!importKey || busy} title={webNotYet}>
           {t('encryptionKeyImport')}
         </button>
-        <button type="button" className="btn btn-secondary" style={{ whiteSpace: 'nowrap', padding: '8px 12px' }} onClick={handleGenerate} disabled={!generate || busy}>
+        <button type="button" className="btn btn-secondary" style={{ whiteSpace: 'nowrap', padding: '8px 12px' }} onClick={handleGenerate} disabled={!generate || !openNew || busy} title={webNotYet}>
           {t('encryptionKeyGenerate')}
         </button>
         <button
@@ -317,7 +321,7 @@ export default function EncryptionKeyField({
           <div style={{ fontWeight: 600, marginBottom: '4px' }}>{t('encryptionKeyBackupTitle')}</div>
           <div style={{ color: 'var(--fg-666666, #666)', fontSize: '12px', marginBottom: '6px' }}>{t('encryptionKeyBackupIntro')}</div>
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-            <button type="button" className="btn btn-secondary" style={{ margin: 0, padding: '6px 12px' }} onClick={handleSaveCopy} disabled={!saveCopy || busy}>
+            <button type="button" className="btn btn-secondary" style={{ margin: 0, padding: '6px 12px' }} onClick={handleSaveCopy} disabled={!saveCopy || busy} title={webNotYet}>
               <Icon name="save" /> {t('encryptionKeySaveCopy')}
             </button>
             <button type="button" className="btn btn-secondary" style={{ margin: 0, padding: '6px 12px' }} onClick={handlePaper} disabled={!paper || busy}>
@@ -364,7 +368,7 @@ export default function EncryptionKeyField({
             <button type="button" className="btn btn-secondary" style={{ margin: 0, padding: '6px 12px' }} onClick={() => setMasterDialog('create')} disabled={busy}>
               <Icon name="key" /> {tl('masterKeyCreateOpen', 'Create master key...')}
             </button>
-            <button type="button" className="btn btn-secondary" style={{ margin: 0, padding: '6px 12px' }} onClick={handleMasterImport} disabled={!importMaster || busy}>
+            <button type="button" className="btn btn-secondary" style={{ margin: 0, padding: '6px 12px' }} onClick={handleMasterImport} disabled={!importMaster || !openMasterFile || busy} title={webNotYet}>
               <Icon name="file" /> {tl('masterKeyImportOpen', 'Use a master public key file...')}
             </button>
             {masterPubkeyFile && (

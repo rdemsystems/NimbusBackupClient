@@ -70,9 +70,19 @@ body {
     color: var(--fg-ffffff, #fff);
 }
 
-.nav-btn-disabled {
+.nav-btn-disabled,
+.nav-btn:disabled {
     color: var(--fg-666666, #666);
     cursor: default;
+}
+
+/* The web page's note under the items it greys out (IN_WEB_PAGE in App.jsx). */
+.nav-note {
+    padding: 6px 18px 10px;
+    font-size: 12px;
+    line-height: 1.35;
+    color: var(--fg-a8a8a8, #a8a8a8);
+    border-bottom: 1px solid var(--bd-2c2c2c, #2c2c2c);
 }
 
 .nav-btn-secondary {
@@ -993,6 +1003,11 @@ body {
     }
 
     .nav-spacer {
+        display: none;
+    }
+
+    /* The strip has no room for it; the greyed items keep their tooltip. */
+    .nav-note {
         display: none;
     }
 

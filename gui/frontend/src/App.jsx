@@ -199,6 +199,13 @@ if (window.runtime) {
   OpenBrowser = window.runtime.BrowserOpenURL
 }
 
+// The service's web page (gui/webui/static/shim.js sets this before the app
+// starts). What only the app on the computer itself can do yet (restores,
+// one-off backups, file dialogs) is greyed out there, with WEB_NOT_YET as
+// its note; the desktop app is unchanged.
+const IN_WEB_PAGE = !!window.__SALVANZA_WEB__
+const WEB_NOT_YET = 'Not available in the web page yet; use the app on this machine.'
+
 // A new Backup Set's change detection (see the changeDetectionMode state).
 const NEW_SET_CHANGE_DETECTION = 'metadata'
 const NEW_SET_FULL_READ_EVERY = 30
@@ -1968,6 +1975,8 @@ function App() {
   const serviceNotRunning = !!systemInfo.service_available && systemInfo.service_running === false
   const serviceBlocked = serviceNotRunning || systemInfo.service_connected === false
   const serviceBlockedTip = serviceNotRunning ? t('serviceNotRunningBanner') : (systemInfo.service_connected === false ? t('serviceConnectBanner') : undefined)
+  // The note on what the web page greys out (IN_WEB_PAGE); undefined in the app.
+  const webNotYet = IN_WEB_PAGE ? tl('webNotYet', WEB_NOT_YET) : undefined
 
   useEffect(() => {
     if (!EventsOn) return
@@ -4475,15 +4484,16 @@ function App() {
         <button className={`nav-btn ${activeTab === 'backup' ? 'active' : ''}`} onClick={() => setActiveTab('backup')}>
           {t('tabBackup')}
         </button>
-        <button className={`nav-btn ${activeTab === 'restore' ? 'active' : ''}`} onClick={() => openWizard('restore')}>
+        <button className={`nav-btn ${activeTab === 'restore' ? 'active' : ''}`} onClick={() => openWizard('restore')} disabled={IN_WEB_PAGE} title={webNotYet}>
           {t('tabRestore')}
         </button>
-        <button className={`nav-btn ${activeTab === 'undelete' ? 'active' : ''}`} onClick={() => openWizard('undelete')}>
+        <button className={`nav-btn ${activeTab === 'undelete' ? 'active' : ''}`} onClick={() => openWizard('undelete')} disabled={IN_WEB_PAGE} title={webNotYet}>
           {tl('navUndelete', 'Undelete')}
         </button>
-        <button className={`nav-btn ${activeTab === 'rollback' ? 'active' : ''}`} onClick={() => openWizard('rollback')}>
+        <button className={`nav-btn ${activeTab === 'rollback' ? 'active' : ''}`} onClick={() => openWizard('rollback')} disabled={IN_WEB_PAGE} title={webNotYet}>
           {tl('navRollback', 'Roll back')}
         </button>
+        {IN_WEB_PAGE && <div className="nav-note">{webNotYet}</div>}
         <button className={`nav-btn ${activeTab === 'manage' ? 'active' : ''}`} onClick={() => setActiveTab('manage')}>
           {tl('navManage', 'Manage')}
         </button>
@@ -5237,6 +5247,8 @@ function App() {
                       <div style={{display: 'flex', gap: '10px'}}>
                         <button
                           className="btn"
+                          disabled={IN_WEB_PAGE}
+                          title={webNotYet}
                           onClick={async () => {
                             if (!ExportSettings) return
                             try {
@@ -5253,6 +5265,8 @@ function App() {
                         </button>
                         <button
                           className="btn btn-secondary"
+                          disabled={IN_WEB_PAGE}
+                          title={webNotYet}
                           onClick={async () => {
                             if (!ImportSettings) return
                             try {
@@ -5284,6 +5298,8 @@ function App() {
                       <p style={{color: 'var(--fg-718096, #718096)', fontSize: '13px', marginBottom: '12px'}}>{t('logsIntro')}</p>
                       <button
                         className="btn btn-secondary"
+                        disabled={IN_WEB_PAGE}
+                        title={webNotYet}
                         onClick={async () => {
                           if (!OpenLogsFolder) return
                           try {
@@ -5645,8 +5661,8 @@ function App() {
                 </button>
                 <button
                   className="btn btn-secondary"
-                  disabled={serviceBlocked}
-                  title={serviceBlockedTip}
+                  disabled={serviceBlocked || IN_WEB_PAGE}
+                  title={webNotYet || serviceBlockedTip}
                   onClick={() => {
                     setBackupMode('oneshot')
                     setOneOffComment('')
@@ -5964,10 +5980,10 @@ function App() {
                                 )}
                                 {(
                                   <>
-                                    <button role="menuitem" className="set-more-item" onClick={() => openWizard('undelete', job.id)}>
+                                    <button role="menuitem" className="set-more-item" onClick={() => openWizard('undelete', job.id)} disabled={IN_WEB_PAGE} title={webNotYet}>
                                       {tl('undeleteShortcut', 'Undelete removed files...')}
                                     </button>
-                                    <button role="menuitem" className="set-more-item" onClick={() => openWizard('rollback', job.id)}>
+                                    <button role="menuitem" className="set-more-item" onClick={() => openWizard('rollback', job.id)} disabled={IN_WEB_PAGE} title={webNotYet}>
                                       {tl('rollbackShortcut', 'Roll back to chosen snapshot...')}
                                     </button>
                                   </>
@@ -6842,7 +6858,7 @@ function App() {
               Set (the Save buttons above) never gates on backupRunning/progress:
               found live 2026-09-25, a run that left progress stuck between 0
               and 100 kept Save disabled for every later add/edit. */}
-          <button className="btn" onClick={handleStartBackup} disabled={backupRunning || (progress > 0 && progress < 100)}>
+          <button className="btn" onClick={handleStartBackup} disabled={IN_WEB_PAGE || backupRunning || (progress > 0 && progress < 100)} title={webNotYet}>
             {backupRunning || (progress > 0 && progress < 100) ? <><Icon name="clock" /> {t('backupInProgress')}</> : t('startBackup')}
           </button>
           <button className="btn btn-secondary" onClick={handleStopBackup} disabled={!backupRunning}>{t('stopBackup')}</button>
