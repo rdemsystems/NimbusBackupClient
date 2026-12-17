@@ -617,9 +617,11 @@ jobs:
           path: dist/*
 
   # The service archive for macOS (Intel x64 and Apple silicon arm64): the
-  # background service and the command line, cross-built without cgo by the
-  # same script as the Linux packages, with the launchd install.sh. Both
-  # processors build on one Linux runner (no emulation needed).
+  # background service and the command line, with the launchd install.sh.
+  # Built on a Mac: the service needs cgo for its web interface's sign-in
+  # with the Mac's own accounts (PAM, gui/webui/auth_system_darwin.go);
+  # clang's -arch builds the Intel one on the Apple silicon runner too. The
+  # command line is built without cgo, as before.
   build-macos-service:
     name: macOS service archive (${{ matrix.arch }})
     needs: [security, test]
@@ -627,10 +629,15 @@ jobs:
       fail-fast: false
       matrix:
         arch: [amd64, arm64]
-    runs-on: ubuntu-24.04
+    runs-on: macos-latest
 
     steps:
       - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: "**/go.sum"
 
       - name: Build the archive
         env:
@@ -638,9 +645,18 @@ jobs:
         run: |
           if [ "${{ github.ref_type }}" = tag ]; then
             PBS_VERSION=$(echo "${GITHUB_REF_NAME#v}" | tr '-' '~')
-            export PBS_VERSION
+          else
+            base=$(sed -n 's/.*"productVersion"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' gui/wails.json | head -n1)
+            PBS_VERSION="$base~dev.$(TZ=UTC0 git log -1 --format=%cd --date=format-local:%Y%m%d%H%M%S).$(git rev-parse --short=7 HEAD)"
           fi
-          sh packaging/build-linux-package.sh macos-service dist
+          export PBS_VERSION
+          export GOFLAGS=-buildvcs=false
+          sh packaging/macos/build-service-archive.sh dist "$PBS_ARCH"
+          tar -xzf dist/*.tar.gz -C "$RUNNER_TEMP"
+          svc=$(ls "$RUNNER_TEMP"/salvanza-service-*/salvanza-svc)
+          file "$svc"
+          # The PAM sign-in is in: the program links libpam.
+          otool -L "$svc" | grep -q libpam || { echo "error: salvanza-svc does not link libpam (built without cgo?)" >&2; exit 1; }
           ls -l dist
 
       - name: Upload the archive

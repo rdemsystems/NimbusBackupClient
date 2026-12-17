@@ -16,11 +16,13 @@
 #   service  golang:<PBS_GO>-trixie: the service archive for Linux with no
 #            Salvanza package (Slackware...),
 #            packaging/linux/service/build-service-archive.sh
-#   macos-service  golang:<PBS_GO>-trixie: the service archive for macOS (the
-#            service and the command line, cross-built without cgo, with the
-#            launchd install.sh), packaging/macos/build-service-archive.sh.
-#            Built in a container of this computer's own processor for either
-#            PBS_ARCH, so arm64 needs no emulation
+#   macos-service  golang:<PBS_GO>-trixie: a TEST service archive for macOS
+#            (the service and the command line, cross-built without cgo, with
+#            the launchd install.sh), packaging/macos/build-service-archive.sh.
+#            Without cgo its web interface cannot check the Mac's accounts:
+#            the release builds it on a Mac. Built in a container of this
+#            computer's own processor for either PBS_ARCH, so arm64 needs no
+#            emulation
 #
 # Environment:
 #   PBS_ARCH     amd64 or arm64 (default: the host's). A foreign architecture
@@ -221,7 +223,9 @@ macos-service)
     echo "==> $(go version)"
     copy_source /build
     cd /build
-    PBS_VERSION="$VERSION" sh packaging/macos/build-service-archive.sh /tmp/pkg "$PKG_ARCH"
+    # A test build: on Linux the service is built without cgo, so its web
+    # interface cannot check the Mac's accounts. Releases build it on a Mac.
+    PBS_MACOS_NOCGO=1 PBS_VERSION="$VERSION" sh packaging/macos/build-service-archive.sh /tmp/pkg "$PKG_ARCH"
     p=$(ls /tmp/pkg/*.tar.gz)
     # Both programs (macOS ones), install.sh and README.txt.
     n=$(tar -tzf "$p" | grep -cE '/(salvanza-svc|salvanza-cli|install\.sh|README\.txt)$' || true)
