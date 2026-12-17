@@ -133,7 +133,7 @@ func TestBundleOfAnEmptyFolderIsStillAValidZip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if names := zipNames(t, data); len(names) != 1 || names["info.txt"] == nil {
+	if names := zipNames(t, data); len(names) != 2 || names["info.txt"] == nil || names[debugInfoName] == nil {
 		t.Fatalf("an empty bundle has %v", zipKeys(zipNames(t, data)))
 	}
 }
@@ -182,6 +182,9 @@ func TestMergeLogZipPutsTheServicesLogsUnderServiceAndKeepsTheBytes(t *testing.T
 	}
 	if names["service/info-service.txt"] == nil {
 		t.Errorf("the service's readme is not kept as info-service.txt: %v", zipKeys(names))
+	}
+	if names["service/debug-info-service.txt"] == nil {
+		t.Errorf("the service's debug-info.txt is not kept as debug-info-service.txt: %v", zipKeys(names))
 	}
 }
 

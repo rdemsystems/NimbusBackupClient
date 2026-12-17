@@ -88,6 +88,12 @@ type LogBundleAPI interface {
 	LogBundleForAPI(days int) ([]byte, error)
 }
 
+// LogBundleWithInfoAPI is a LogBundleAPI whose bundle's debug-info.txt has
+// the settings and Backup Sets (without secrets) when withSettings is set.
+type LogBundleWithInfoAPI interface {
+	LogBundleWithInfoForAPI(days int, withSettings bool) ([]byte, error)
+}
+
 // SettingsAPI exports and imports the settings.
 type SettingsAPI interface {
 	ExportSettingsForAPI(includeSecrets bool) ([]byte, error)
@@ -432,8 +438,17 @@ func (s *Server) handleLogBundle(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, "days must be between 0 and 365", http.StatusBadRequest)
 		return
 	}
+	// The bundle's debug-info.txt has the settings (without secrets) only
+	// for a caller that holds the token: the logs are given to any user.
+	withSettings := s.tokenAccepted(requestToken(r))
 	s.oneLogRequest(w, func() {
-		data, err := b.LogBundleForAPI(req.Days)
+		var data []byte
+		var err error
+		if wi, ok := s.app.(LogBundleWithInfoAPI); ok {
+			data, err = wi.LogBundleWithInfoForAPI(req.Days, withSettings)
+		} else {
+			data, err = b.LogBundleForAPI(req.Days)
+		}
 		if err != nil {
 			s.writeError(w, err.Error(), http.StatusInternalServerError)
 			return

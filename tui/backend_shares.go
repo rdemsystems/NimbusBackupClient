@@ -127,6 +127,10 @@ func (d *demoBackend) SaveLogs(path string) error {
 		return err
 	}
 	_, _ = w.Write([]byte("Demo logs: nothing real is in this file.\n"))
+	if w, err = zw.Create("debug-info.txt"); err != nil {
+		return err
+	}
+	_, _ = w.Write([]byte("Demo debug information: the service's system summary, settings and Backup Sets go here.\n"))
 	if err := zw.Close(); err != nil {
 		return err
 	}

@@ -131,6 +131,13 @@ func bundleInfo(part string, days int, files []bundleFile, leftOut int, skipped 
 // localLogBundle is a zip of this program's own log files (the service's, when
 // the service builds it for the app: LogBundleForAPI).
 func (a *App) localLogBundle(days int) ([]byte, error) {
+	return a.localLogBundleWith(days, false)
+}
+
+// localLogBundleWith is localLogBundle with a debug-info.txt that has the
+// settings and Backup Sets (without secrets) when withSettings is set: the
+// asker holds the service's token, so could read them anyway.
+func (a *App) localLogBundleWith(days int, withSettings bool) ([]byte, error) {
 	if days <= 0 {
 		days = logBundleDays
 	}
@@ -141,11 +148,10 @@ func (a *App) localLogBundle(days int) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	w, err := zw.Create("info.txt")
-	if err != nil {
+	if err := addZipText(zw, debugInfoName, a.debugInfoText(withSettings)); err != nil {
 		return nil, err
 	}
-	if _, err := io.WriteString(w, bundleInfo("service", days, files, leftOut, skipped, "")); err != nil {
+	if err := addZipText(zw, "info.txt", bundleInfo("service", days, files, leftOut, skipped, "")); err != nil {
 		return nil, err
 	}
 	if err := zw.Close(); err != nil {
@@ -154,10 +160,29 @@ func (a *App) localLogBundle(days int) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// debugInfoName is the name of the system and settings summary in a bundle.
+const debugInfoName = "debug-info.txt"
+
+// addZipText adds a text file to a zip.
+func addZipText(zw *zip.Writer, name, text string) error {
+	w, err := zw.Create(name)
+	if err != nil {
+		return err
+	}
+	_, err = io.WriteString(w, text)
+	return err
+}
+
 // LogBundleForAPI is the service's logs as a zip, for an app: it need not be
 // able to read the service's folder.
 func (a *App) LogBundleForAPI(days int) ([]byte, error) {
 	return a.localLogBundle(days)
+}
+
+// LogBundleWithInfoForAPI is LogBundleForAPI for a request that may (it holds
+// the token) or may not have the settings in the bundle's debug-info.txt.
+func (a *App) LogBundleWithInfoForAPI(days int, withSettings bool) ([]byte, error) {
+	return a.localLogBundleWith(days, withSettings)
 }
 
 // noServiceLogsNote is the line of a bundle's info.txt that says why none of
@@ -244,11 +269,11 @@ func (a *App) buildLogBundle(days int) ([]byte, error) {
 	default:
 		note = noServiceLogsNote(svcErr)
 	}
-	w, err := zw.Create("info.txt")
-	if err != nil {
+	// The app's own settings are its user's: its summary has them.
+	if err := addZipText(zw, debugInfoName, a.debugInfoText(true)); err != nil {
 		return nil, err
 	}
-	if _, err := io.WriteString(w, bundleInfo("app and service", days, files, leftOut, skipped, note)); err != nil {
+	if err := addZipText(zw, "info.txt", bundleInfo("app and service", days, files, leftOut, skipped, note)); err != nil {
 		return nil, err
 	}
 	if err := zw.Close(); err != nil {
@@ -270,9 +295,12 @@ func mergeLogZip(zw *zip.Writer, prefix string, data []byte) (int, error) {
 			continue
 		}
 		name := filepath.Base(f.Name) // never a path out of the folder
-		if name == "info.txt" {
+		switch name {
+		case "info.txt":
 			name = "info-service.txt"
-		} else {
+		case debugInfoName:
+			name = "debug-info-service.txt"
+		default:
 			n++
 		}
 		fh := f.FileHeader
