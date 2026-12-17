@@ -21,6 +21,11 @@ func main() {
 	if path, ok := applySettingsArg(os.Args[1:]); ok {
 		os.Exit(runApplySettings(path))
 	}
+	// -web-interface, -web-network: the installer's WEBUI and WEBUI_NETWORK
+	// (web_install.go).
+	if on, network, ok := webInstallArgs(os.Args[1:]); ok {
+		os.Exit(runWebInstall(on, network))
+	}
 	// -list-sets, -undelete, -rollback: a command-line run, not the service.
 	if runSetCLI(os.Args[1:]) {
 		return

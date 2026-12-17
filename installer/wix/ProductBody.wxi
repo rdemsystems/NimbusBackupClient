@@ -494,6 +494,31 @@
                   Impersonate="no"
                   Return="check" />
 
+    <!-- ==================== WEB INTERFACE ==================== -->
+    <!-- WEBUI=1 turns the background service's web interface on, WEBUI=0
+         off; WEBUI_NETWORK=1 lets other computers reach it, 0 keeps it to
+         this computer (127.0.0.1). Not given, the setting stays as it was
+         (off on a new install). The installed service program, run as SYSTEM
+         before the service starts, changes the setting in the settings
+         folder (-web-interface, -web-network: gui/web_install.go), the same
+         setting salvanza-cli web changes. The UI's page (WebUIDlg) sets them
+         from its two check boxes, unticked unless given. Secure: a value set
+         in the UI must reach the elevated install. -->
+    <Property Id="WEBUI" Secure="yes" />
+    <Property Id="WEBUI_NETWORK" Secure="yes" />
+    <CustomAction Id="ApplyWebInterface"
+                  FileKey="SvcExe"
+                  ExeCommand='-web-interface "[WEBUI]" -web-network "[WEBUI_NETWORK]"'
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="check" />
+    <CustomAction Id="WebUIBoxTicked" Property="PBCWEBUIBOX" Value="1" />
+    <CustomAction Id="WebUINetBoxTicked" Property="PBCWEBUINETBOX" Value="1" />
+    <InstallUISequence>
+      <Custom Action="WebUIBoxTicked" After="AutoStartBoxTicked">WEBUI = "1"</Custom>
+      <Custom Action="WebUINetBoxTicked" After="WebUIBoxTicked">WEBUI_NETWORK = "1"</Custom>
+    </InstallUISequence>
+
     <!-- ==================== UNINSTALL CONFIGURATION CLEANUP ==================== -->
     <!-- Secure: the choice made on the uninstall page must reach the
          elevated part of the removal. -->
@@ -550,6 +575,9 @@
       <Custom Action="ApplyDeploySettings" Before="StartServices">
         CONFIGFILE AND NOT (REMOVE="ALL")
       </Custom>
+      <Custom Action="ApplyWebInterface" Before="ApplyDeploySettings">
+        (WEBUI OR WEBUI_NETWORK) AND NOT (REMOVE="ALL")
+      </Custom>
       <Custom Action="SetServiceDemandStart" After="StartServices">
         SERVICEAUTOSTART = "0"
       </Custom>
@@ -567,11 +595,18 @@
         <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)">
           <Publish Property="AUTOSTART" Value="1" Order="1">PBCAUTOSTARTBOX = "1"</Publish>
           <Publish Property="AUTOSTART" Value="0" Order="2"><![CDATA[PBCAUTOSTARTBOX <> "1"]]></Publish>
+          <!-- Web interface ticked: on, and network as its box says (unticked
+               = this computer only). Unticked: no change to the setting. -->
+          <Publish Property="WEBUI" Value="1" Order="3">PBCWEBUIBOX = "1"</Publish>
+          <Publish Property="WEBUI" Value="{}" Order="4"><![CDATA[PBCWEBUIBOX <> "1"]]></Publish>
+          <Publish Property="WEBUI_NETWORK" Value="1" Order="5">PBCWEBUIBOX = "1" AND PBCWEBUINETBOX = "1"</Publish>
+          <Publish Property="WEBUI_NETWORK" Value="0" Order="6"><![CDATA[PBCWEBUIBOX = "1" AND PBCWEBUINETBOX <> "1"]]></Publish>
+          <Publish Property="WEBUI_NETWORK" Value="{}" Order="7"><![CDATA[PBCWEBUIBOX <> "1"]]></Publish>
           <?if $(var.Win7) = "yes" ?>
-          <Publish Event="NewDialog" Value="VerifyReadyDlg" Order="3">NOT PBCWEBVIEW2WARN</Publish>
-          <Publish Event="NewDialog" Value="WebView2Dlg" Order="4">PBCWEBVIEW2WARN</Publish>
+          <Publish Event="NewDialog" Value="VerifyReadyDlg" Order="8">NOT PBCWEBVIEW2WARN</Publish>
+          <Publish Event="NewDialog" Value="WebView2Dlg" Order="9">PBCWEBVIEW2WARN</Publish>
           <?else ?>
-          <Publish Event="NewDialog" Value="VerifyReadyDlg" Order="3">1</Publish>
+          <Publish Event="NewDialog" Value="VerifyReadyDlg" Order="8">1</Publish>
           <?endif ?>
         </Control>
         <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)">
@@ -581,7 +616,7 @@
           <Publish Event="SpawnDialog" Value="CancelDlg">1</Publish>
         </Control>
         <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes">
-          <Text>Choose whether the app starts when a user signs in.</Text>
+          <Text>Choose whether the app starts when a user signs in, and the web interface.</Text>
         </Control>
         <Control Id="Title" Type="Text" X="15" Y="6" Width="200" Height="15" Transparent="yes" NoPrefix="yes">
           <Text>{\WixUI_Font_Title}Start at sign-in</Text>
@@ -592,8 +627,22 @@
         <Control Id="AutoStartCheckBox" Type="CheckBox" X="20" Y="60" Width="330" Height="18" Property="PBCAUTOSTARTBOX" CheckBoxValue="1">
           <Text>Start [ProductName] when a user signs in</Text>
         </Control>
-        <Control Id="AutoStartInfo" Type="Text" X="37" Y="82" Width="313" Height="80" NoPrefix="yes">
+        <Control Id="AutoStartInfo" Type="Text" X="37" Y="80" Width="313" Height="40" NoPrefix="yes">
           <Text>The app then waits in the notification area for every user who signs in. Leave it unticked to start the app only when it is needed: the background service runs the Backup Sets on their schedules either way.</Text>
+        </Control>
+        <Control Id="WebUICheckBox" Type="CheckBox" X="20" Y="128" Width="330" Height="18" Property="PBCWEBUIBOX" CheckBoxValue="1">
+          <Text>Turn on the web interface</Text>
+        </Control>
+        <Control Id="WebUIInfo" Type="Text" X="37" Y="148" Width="313" Height="30" NoPrefix="yes">
+          <Text>The background service then shows the app's screens in a browser at https://localhost:18766/ to the computer's administrators.</Text>
+        </Control>
+        <Control Id="WebUINetCheckBox" Type="CheckBox" X="37" Y="180" Width="313" Height="18" Property="PBCWEBUINETBOX" CheckBoxValue="1">
+          <Text>Let other computers reach it over the network</Text>
+          <Condition Action="disable"><![CDATA[PBCWEBUIBOX <> "1"]]></Condition>
+          <Condition Action="enable">PBCWEBUIBOX = "1"</Condition>
+        </Control>
+        <Control Id="WebUIUnchanged" Type="Text" X="37" Y="200" Width="313" Height="28" NoPrefix="yes">
+          <Text>Left unticked, the web interface stays as it was (off on a new install). The command line's web command changes it later.</Text>
         </Control>
       </Dialog>
 
