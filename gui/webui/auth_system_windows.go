@@ -3,6 +3,7 @@
 package webui
 
 import (
+	"errors"
 	"syscall"
 	"unsafe"
 
@@ -64,7 +65,7 @@ func (windowsAccounts) Check(account, password string) (string, error) {
 		// password: all the same to the page; the access log has the reason.
 		return "", refuse(ErrBadPassword, windowsLogonDetail(errnoOf(callErr)))
 	}
-	defer tok.Close()
+	defer func() { _ = tok.Close() }()
 	if tokenIsAdmin(tok) {
 		return account, nil
 	}
@@ -72,7 +73,8 @@ func (windowsAccounts) Check(account, password string) (string, error) {
 }
 
 func errnoOf(err error) uint32 {
-	if e, ok := err.(syscall.Errno); ok {
+	var e syscall.Errno
+	if errors.As(err, &e) {
 		return uint32(e)
 	}
 	return 0
@@ -88,7 +90,7 @@ func tokenIsAdmin(tok windows.Token) bool {
 		uint32(unsafe.Sizeof(linked)), &n); err != nil {
 		return false
 	}
-	defer linked.Close()
+	defer func() { _ = linked.Close() }()
 	return hasAdministrators(tokenGroups(linked))
 }
 
