@@ -76,6 +76,12 @@ body {
     cursor: default;
 }
 
+/* A side menu item that is a link (Get Restore ISO) looks like the buttons. */
+a.nav-link {
+    text-decoration: none;
+    box-sizing: border-box;
+}
+
 /* WebOff in App.jsx: the hover tip around a control the web page greys out.
    A disabled button gets no mouse events, so the wrapper carries the tip. */
 .web-off {

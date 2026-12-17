@@ -3,7 +3,13 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { MANUALS, makeSlugger, renderManual, resolveLink, repoRef, SNAP_MODULE_MANUAL_ANCHOR } from './manuals.js'
+import { MANUALS, makeSlugger, renderManual, resolveLink, repoRef, SNAP_MODULE_MANUAL_ANCHOR, isoReleaseURL, REPO } from './manuals.js'
+
+// Get BMR ISO: a release's own page, else (dev builds) the latest release.
+assert.equal(isoReleaseURL('2.1.0'), `${REPO}/releases/tag/v2.1.0`)
+assert.equal(isoReleaseURL('v2.1.0-rc.1'), `${REPO}/releases/tag/v2.1.0-rc.1`)
+assert.equal(isoReleaseURL('dev-e5b1bed'), `${REPO}/releases/latest`)
+assert.equal(isoReleaseURL(''), `${REPO}/releases/latest`)
 
 const s = makeSlugger()
 assert.equal(s('9. Restore'), '9-restore')

@@ -1,8 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from '../i18n/i18nContext'
-import { MANUALS, REPO, renderManual, repoRef } from '../manuals'
+import { MANUALS, REPO, renderManual, repoRef, isoReleaseURL } from '../manuals'
 
 const { GetManual, SaveManual } = window.go?.main?.App || {}
+
+// In the service's web page Save would write the file on the server, so it
+// is greyed out there with the same tip as App.jsx's WEB_NOT_YET.
+const IN_WEB_PAGE = !!window.__SALVANZA_WEB__
+const WEB_NOT_YET = 'Not available in the web page yet; use the app on this machine.'
 
 // The Help page: the user manuals built into the app, one at a time, with a
 // contents list beside them. doc/anchor/nonce come from App so a menu item or
@@ -75,9 +80,18 @@ export default function ManualViewer({ doc, anchor, nonce, onOpen, appVersion })
         <div className="manual-actions">
           <input type="search" className="manual-find" placeholder={t('manualFind')} value={find}
             onChange={(e) => setFind(e.target.value)} onKeyDown={onFind} />
-          <button className="btn btn-secondary" onClick={onSave}>{t('manualSave')}</button>
+          {IN_WEB_PAGE
+            ? <span className="web-off" title={t('webNotYet') === 'webNotYet' ? WEB_NOT_YET : t('webNotYet')}>
+                <button className="btn btn-secondary" disabled>{t('manualSave')}</button>
+              </span>
+            : <button className="btn btn-secondary" onClick={onSave}>{t('manualSave')}</button>}
           <a className="btn btn-secondary" href={`${REPO}/blob/${ref}/${manual.path}`} target="_blank"
             rel="noopener noreferrer" data-external="true">{t('manualOnGitHub')}</a>
+          <a className="btn btn-secondary" href={isoReleaseURL(appVersion)} target="_blank"
+            rel="noopener noreferrer" data-external="true"
+            title={t('navGetIsoTip') === 'navGetIsoTip' ? 'The release page with the Bare Metal Restore ISO for this version' : t('navGetIsoTip')}>
+            {t('navGetIso') === 'navGetIso' ? 'Get Restore ISO' : t('navGetIso')}
+          </a>
         </div>
       </div>
       {language !== 'en' && <div className="manual-note">{t('manualEnglishOnly')}</div>}

@@ -47,6 +47,16 @@ export function repoRef(appVersion) {
   return /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/.test(v) ? `v${v}` : 'master'
 }
 
+// The page the Help page's "Get BMR ISO" opens, as isoReleaseURL in
+// gui/iso_link.go: this release's page, whose ISO restores what this version
+// writes, or for a dev build the latest release.
+export function isoReleaseURL(appVersion) {
+  const v = (appVersion || '').trim()
+  return /^v?\d+\.\d+\.\d+(-rc\.\d+)?$/.test(v)
+    ? `${REPO}/releases/tag/v${v.replace(/^v/, '')}`
+    : `${REPO}/releases/latest`
+}
+
 // Where a link in the manual at docPath goes: another place in the manuals
 // ({ doc, anchor }), or a web address ({ url }).
 export function resolveLink(href, docPath, ref) {

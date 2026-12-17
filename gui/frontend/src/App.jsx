@@ -6,6 +6,7 @@ import MachineBackupConfig from './components/MachineBackupConfig'
 import DirectoryTree from './components/DirectoryTree'
 import KnownLimitationsModal from './components/KnownLimitationsModal'
 import ManualViewer from './components/ManualViewer'
+import { isoReleaseURL } from './manuals'
 import ClosePromptModal from './components/ClosePromptModal'
 import JobsLockModal from './components/JobsLockModal'
 import RadioGroup from './components/RadioGroup'
@@ -4529,6 +4530,14 @@ function App() {
         <button className={`nav-btn nav-btn-secondary ${activeTab === 'help' ? 'active' : ''}`} onClick={() => setActiveTab('help')}>
           {t('navHelp')}
         </button>
+        {/* The release page with the Bare Metal Restore ISO for this version
+            (a dev build: the latest release), as Tools > Download Bare Metal
+            Restore ISO. The app opens it in the browser (data-external). */}
+        <a className="nav-btn nav-btn-secondary nav-link" href={isoReleaseURL(appVersion)} target="_blank"
+          rel="noopener noreferrer" data-external="true"
+          title={tl('navGetIsoTip', 'The release page with the Bare Metal Restore ISO for this version')}>
+          {tl('navGetIso', 'Get Restore ISO')}
+        </a>
         <button className={`nav-btn nav-btn-secondary ${activeTab === 'about' ? 'active' : ''}`} onClick={() => setActiveTab('about')}>
           {t('tabAbout')}
         </button>
