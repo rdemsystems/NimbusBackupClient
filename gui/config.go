@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/salvanza/salvanza_client/gui/api"
 	"pbscommon"
 	"security"
 )
@@ -206,6 +207,12 @@ type Config struct {
 	// (theme.go); this is only read for a user who has not chosen yet, so
 	// nobody's colours change on upgrade.
 	Theme *ThemeSettings `json:"theme,omitempty"`
+
+	// WebInterface is the background service's web interface (web_settings.go).
+	// Changed only through SetWebInterface and SetWebPassword (the text
+	// window, salvanza-cli web, the installer, the app's service settings),
+	// never by SaveConfig and never from the web page.
+	WebInterface *api.WebSettings `json:"web_interface,omitempty"`
 }
 
 // ThemeSettings is the app's accent color plus the hero banner's 3-stop
@@ -242,6 +249,10 @@ func (c *Config) sanitized() *Config {
 		}
 	}
 	cp.ShareLogins = sanitizedShareLogins(c.ShareLogins)
+	if c.WebInterface != nil {
+		w := c.WebInterface.Public()
+		cp.WebInterface = &w
+	}
 	return &cp
 }
 

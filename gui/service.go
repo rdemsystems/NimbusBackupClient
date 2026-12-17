@@ -129,6 +129,9 @@ func (s *BackupService) run() {
 		}
 	}()
 
+	// The web interface, when it is turned on (web_service.go).
+	startServiceWeb(s.app, s.apiServer)
+
 	// The scheduler starts last, so a run at startup already has the API to
 	// report to.
 	// Recalculate stale nextRun values (e.g. after service restart or missed window)
@@ -166,6 +169,7 @@ func (s *BackupService) Stop(svc service.Service) error {
 	if s.tokenRotator != nil {
 		s.tokenRotator.Stop()
 	}
+	stopServiceWeb()
 
 	// Give it a moment to finish current operations
 	time.Sleep(2 * time.Second)

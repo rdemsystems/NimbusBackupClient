@@ -111,6 +111,8 @@ func (a *App) buildSettingsExport(includeSecrets bool) ([]byte, error) {
 	// re-minted from the stored credentials on the next operation anyway.
 	cfgCopy.Ticket = ""
 	cfgCopy.CSRFToken = ""
+	// The web interface is this computer's own (and holds a password hash).
+	cfgCopy.WebInterface = nil
 
 	jobs, err := a.GetScheduledJobs()
 	if err != nil {

@@ -23,6 +23,9 @@ const (
 // LogonUser.
 func SystemAuth() Authenticator { return windowsAccounts{} }
 
+// SystemSignInNote is "": the computer's accounts can sign in here.
+func SystemSignInNote() string { return "" }
+
 type windowsAccounts struct{}
 
 func (windowsAccounts) Mode() string { return "system" }

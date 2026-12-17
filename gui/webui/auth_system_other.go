@@ -9,10 +9,15 @@ package webui
 // off there; the web password (SALVANZA_WEB_AUTH=password) works instead.
 func SystemAuth() Authenticator { return unavailableAuth{} }
 
+const systemSignInNote = "signing in with this computer's accounts is not available on this system yet: set a web password instead (salvanza-cli web password, then salvanza-cli web enable -auth password)"
+
+// SystemSignInNote says why the computer's accounts cannot sign in here.
+func SystemSignInNote() string { return systemSignInNote }
+
 type unavailableAuth struct{}
 
 func (unavailableAuth) Mode() string { return "system" }
 
 func (unavailableAuth) Check(string, string) (string, error) {
-	return "", &UnavailableError{Reason: "signing in with this computer's accounts is not available on this system yet: set a web password instead (SALVANZA_WEB_AUTH=password, or Web interface in the text window)"}
+	return "", &UnavailableError{Reason: systemSignInNote}
 }

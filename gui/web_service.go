@@ -1,0 +1,490 @@
+//go:build service
+
+package main
+
+// The background service's web interface (gui/webui): the app's own screens
+// in a browser, served by the service over HTTPS when it is turned on
+// (web_settings.go). The page's calls run on the service's App through the
+// allow list below; its events come from emitEvent (events_service.go) and
+// from watching the service's runs, as the app's window does
+// (service_runs_watch.go).
+
+import (
+	"crypto/tls"
+	"embed"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"net"
+	"os"
+	"path/filepath"
+	stdruntime "runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/salvanza/salvanza_client/gui/api"
+	"github.com/salvanza/salvanza_client/gui/webui"
+	"pbscommon"
+	"snapshot"
+)
+
+// The frontend the app's window shows, for the web interface. (The app
+// embeds the same folder in main.go, which the service does not build.)
+//
+//go:embed all:frontend/dist
+var webFrontend embed.FS
+
+// webCallNames are the App methods the web page may call. Not on it, and so
+// missing from the page (which hides what a missing method offers): what
+// opens a window or a file dialog on the computer, opens a folder, quits,
+// asks for elevation, prints, runs a command, and the service and settings
+// switching of the app's window. SetWebInterface and SetWebPassword are
+// never on it: the web page cannot change how it is served.
+var webCallNames = []string{
+	// The window's own state
+	"GetSystemInfo", "IsServiceConnected", "GetConfigWithHostname", "GetVersion", "GetHostname", "GetBrand",
+	"GetRegionalLocale", "GetTheme", "SaveTheme", "GetUISize", "SaveUISize", "GetManual", "GetNetworkInfo",
+	"GetBatteryInfo", "GetPowerActionsInfo", "GetAfterBackupPending", "CancelAfterBackup", "GetWakeTimerInfo",
+	"EnableWakeTimers", "GetLogsFolder", "GetServiceLogsStatus", "SnapshotSupport", "GetServerTriggerStatus",
+	// Settings and servers
+	"ListPBSServers", "GetPBSServer", "GetDefaultPBSID", "AddPBSServer", "UpdatePBSServer", "DeletePBSServer",
+	"SetDefaultPBSServer", "GetServerFingerprint", "PinPBSServerFingerprint", "TestConnection", "TestConnectionNote",
+	"TestPBSConnection", "TestPBSConnectionNote", "SetChunkTimeout", "SetCompressionLevel", "SetLogRetention",
+	"SetMaxConcurrentRuns", "SetParallelBackupRead", "SetParallelRestore", "SetSpeedLimits", "SetUploadThreads",
+	"SetSMTPSettings", "SendTestEmail", "SetRequireAdminForJobs", "GetJobPolicy", "ListShareLogins",
+	"SetShareLogin", "DeleteShareLogin", "CheckShareAccess", "SetRestoreOwnerMap", "RestoreOwnerMapAvailable",
+	"EncryptionKeyPathExample",
+	// Encryption keys in the service's own folder (apiCalls' checked versions)
+	"InspectEncryptionKeyFile", "GenerateEncryptionKeyFile", "RestrictEncryptionKeyFileAccess",
+	"EncryptionPaperKey", "InspectMasterPublicKey",
+	// Backup Sets, runs, history and logs
+	"GetScheduledJobs", "SaveScheduledJob", "UpdateScheduledJob", "DeleteScheduledJob", "SetScheduledJobEnabled",
+	"RunScheduledJobNow", "RunScheduledJobNowRead", "GetJobHistory", "GetLastBackupDirs", "DryRunBackupSet",
+	"CreateBackupSplitPlan", "ListDirectory", "ListPhysicalDisks", "GetBackupRuns", "GetBackupPauseState",
+	"PauseBackupRun", "ResumeBackupRun", "CancelBackupRun", "PauseBackup", "ResumeBackup", "CancelBackup",
+	"GetMessageLog", "ListLogFiles", "ReadLog", "FindRunLog",
+	// Looking at what is on the server (no restore yet)
+	"ListSetSnapshots", "ListRollbacks", "PreviewRollback", "ScanUndelete", "CancelSetScan",
+	"AdminOverview", "AdminStatus", "AdminRights", "AdminListGroups", "AdminListSnapshots", "AdminSnapshotFiles",
+	"AdminGetNotes", "AdminListTasks", "AdminTaskLog", "AdminViewBlob",
+}
+
+// webKeyCalls go through the service API's versions, which refuse a path
+// outside the service's settings folder: the page cannot write a key over
+// a file of the system.
+var webKeyCalls = []string{
+	"InspectEncryptionKeyFile", "GenerateEncryptionKeyFile", "RestrictEncryptionKeyFileAccess",
+	"EncryptionPaperKey", "InspectMasterPublicKey",
+}
+
+// webService runs the web interface in the service.
+type webService struct {
+	mu        sync.Mutex
+	app       *App
+	runs      func() api.RunsResponse
+	srv       *webui.Server
+	running   api.WebSettings
+	url       string
+	fp        string
+	lastErr   string
+	envUsed   []string
+	accessLog *webui.AccessLog
+	logger    *RotatingLogger
+	watchStop chan struct{}
+}
+
+// serviceWeb is the service's web interface (nil until the service starts).
+var serviceWeb *webService
+
+// startServiceWeb sets the web interface up as the service starts, and
+// starts it when it is on.
+func startServiceWeb(app *App, apiServer *api.Server) {
+	w := &webService{app: app, runs: apiServer.Runs}
+	if l, err := NewRotatingLogger(filepath.Join(logDir, "web-access.log"), MaxLogSize, MaxLogFiles); err == nil {
+		w.logger = l
+		w.accessLog = webui.NewAccessLog(func(line string) { _ = l.Write(line) })
+	} else {
+		writeDebugLog(fmt.Sprintf("Web interface: access log: %v", err))
+		w.accessLog = webui.NewAccessLog(func(line string) { writeDebugLog("[web access] " + strings.TrimSpace(line)) })
+	}
+	w.accessLog.Log(webui.EventServiceStart, "", "", "", "service version "+appVersion)
+	serviceWeb = w
+	// Before webControl is set, so setting it only saves it.
+	w.firstPassword()
+	webControl = w
+	serviceEventSink.Store(&eventSink{fn: w.emit})
+	webSettingsMu.Lock()
+	st := w.Apply(app.config)
+	webSettingsMu.Unlock()
+	if st.Error != "" {
+		writeDebugLog("Web interface: " + st.Error)
+	}
+}
+
+// stopServiceWeb stops it as the service stops.
+func stopServiceWeb() {
+	w := serviceWeb
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	w.stopLocked()
+	w.mu.Unlock()
+	w.accessLog.Log(webui.EventServiceStop, "", "", "", "")
+	if w.logger != nil {
+		_ = w.logger.Close()
+	}
+}
+
+// firstPassword sets the web password a container was given
+// (SALVANZA_WEB_PASSWORD or SALVANZA_WEB_PASSWORD_FILE) when none is set
+// yet. A password already set is never replaced from the environment.
+func (w *webService) firstPassword() {
+	cfg := w.app.config
+	if cfg != nil && cfg.WebInterface != nil && cfg.WebInterface.PasswordHash != "" {
+		return
+	}
+	pw, err := webPasswordFromEnv(os.Getenv)
+	if err != nil {
+		writeDebugLog("Web interface: " + err.Error())
+		return
+	}
+	if pw == "" {
+		return
+	}
+	if err := w.app.SetWebPassword(pw); err != nil {
+		writeDebugLog("Web interface: the web password from the environment was not set: " + err.Error())
+		return
+	}
+	writeDebugLog("Web interface: web password set from the environment")
+}
+
+// Status reports the setting and what runs. The caller holds webSettingsMu.
+func (w *webService) Status(cfg *Config) api.WebStatus {
+	var stored api.WebSettings
+	if cfg != nil && cfg.WebInterface != nil {
+		stored = *cfg.WebInterface
+	}
+	eff, used, _ := effectiveWebSettings(&stored, os.Getenv)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	st := api.WebStatus{Stored: stored.Public(), Effective: eff.Public(), EnvOverrides: used,
+		Running: w.srv != nil, Error: w.lastErr}
+	if w.srv != nil {
+		st.URL, st.Fingerprint = w.url, w.fp
+	}
+	if eff.AuthMode() == api.WebAuthSystem {
+		st.SignInNote = webui.SystemSignInNote()
+	}
+	return st
+}
+
+// Apply starts, stops or restarts the web interface for cfg. The caller
+// holds webSettingsMu.
+func (w *webService) Apply(cfg *Config) api.WebStatus {
+	var stored api.WebSettings
+	if cfg != nil && cfg.WebInterface != nil {
+		stored = *cfg.WebInterface
+	}
+	eff, used, envErr := effectiveWebSettings(&stored, os.Getenv)
+	w.mu.Lock()
+	w.envUsed = used
+	w.stopLocked()
+	w.lastErr = ""
+	if envErr != nil {
+		w.lastErr = envErr.Error()
+	} else if eff.Enabled {
+		if err := w.startLocked(eff); err != nil {
+			w.lastErr = err.Error()
+			writeDebugLog("Web interface: " + w.lastErr)
+		}
+	}
+	w.mu.Unlock()
+	return w.Status(cfg)
+}
+
+func (w *webService) stopLocked() {
+	if w.srv == nil {
+		return
+	}
+	if w.watchStop != nil {
+		close(w.watchStop)
+		w.watchStop = nil
+	}
+	w.srv.Close()
+	w.srv = nil
+	w.accessLog.Log(webui.EventWebStop, "", "", "", "")
+	writeDebugLog("Web interface stopped")
+}
+
+func (w *webService) startLocked(eff api.WebSettings) error {
+	var auth webui.Authenticator
+	if eff.AuthMode() == api.WebAuthPassword {
+		if eff.PasswordHash == "" {
+			return fmt.Errorf("sign-in is set to the web password, and none is set")
+		}
+		auth = webui.PasswordAuth{Hash: eff.PasswordHash}
+	} else {
+		auth = webui.SystemAuth()
+	}
+	dist, err := fs.Sub(webFrontend, "frontend/dist")
+	if err != nil {
+		return err
+	}
+	calls, err := w.dispatcher()
+	if err != nil {
+		return err
+	}
+	conf, fp, err := webTLSConfig(eff)
+	if err != nil {
+		return err
+	}
+	host := "127.0.0.1"
+	if eff.Network {
+		host = ""
+	}
+	addr := net.JoinHostPort(host, strconv.Itoa(eff.PortOrDefault()))
+	srv, err := webui.New(webui.Options{
+		Addr: addr, Network: eff.Network, TLS: conf, Auth: auth, Calls: calls, Assets: dist,
+		Log: w.accessLog, Debug: writeDebugLog, Title: product().Title,
+	})
+	if err != nil {
+		return err
+	}
+	if err := srv.Serve(); err != nil {
+		return fmt.Errorf("cannot listen on %s: %w", addr, err)
+	}
+	w.srv = srv
+	w.url = fmt.Sprintf("https://localhost:%d/", eff.PortOrDefault())
+	w.fp = fp
+	w.running = eff
+	w.watchStop = make(chan struct{})
+	go w.watchRuns(srv, w.watchStop)
+	where := "this computer only (127.0.0.1)"
+	if eff.Network {
+		where = "the network (every address)"
+	}
+	w.accessLog.Log(webui.EventWebStart, "", "", "", fmt.Sprintf("port %d, %s, sign-in %s", eff.PortOrDefault(), where, eff.AuthMode()))
+	writeDebugLog(fmt.Sprintf("Web interface listening on port %d for %s, sign-in %s, certificate %s", eff.PortOrDefault(), where, eff.AuthMode(), fp))
+	return nil
+}
+
+// webTLSConfig picks the certificate: the administrator's own, or one the
+// service makes and keeps in its settings folder.
+func webTLSConfig(eff api.WebSettings) (*tls.Config, string, error) {
+	if eff.CertFile != "" {
+		return webui.FileTLS(eff.CertFile, eff.KeyFile)
+	}
+	dir, err := getConfigDir()
+	if err != nil {
+		return nil, "", err
+	}
+	return webui.SelfSignedTLS(dir)
+}
+
+// dispatcher builds the page's calls: stand-ins first, then the checked
+// API versions of the key calls, then the App's own methods.
+func (w *webService) dispatcher() (*webui.Dispatcher, error) {
+	a := w.app
+	special := map[string]webui.CallFunc{
+		"GetSystemInfo":         func([]json.RawMessage) (any, error) { return webSystemInfo(a), nil },
+		"IsServiceConnected":    func([]json.RawMessage) (any, error) { return true, nil },
+		"GetConfigWithHostname": func([]json.RawMessage) (any, error) { return a.frontendConfig(), nil },
+		"GetBackupRuns":         func([]json.RawMessage) (any, error) { return w.backupRuns(), nil },
+		"SaveScheduledJob": func(args []json.RawMessage) (any, error) {
+			job, err := webJobArg(a, args)
+			if err != nil {
+				return nil, err
+			}
+			return nil, a.SaveScheduledJob(job)
+		},
+		"UpdateScheduledJob": func(args []json.RawMessage) (any, error) {
+			job, err := webJobArg(a, args)
+			if err != nil {
+				return nil, err
+			}
+			return nil, a.UpdateScheduledJob(job)
+		},
+	}
+	for _, name := range append([]string{"ListPhysicalDisks"}, webKeyCalls...) {
+		call, ok := apiCalls[name]
+		if !ok {
+			return nil, fmt.Errorf("web interface: %s has no service version", name)
+		}
+		special[name] = func(args []json.RawMessage) (any, error) { return call(a, args) }
+	}
+	d, err := webui.NewDispatcher(a, webCallNames, special)
+	if err != nil {
+		return nil, err
+	}
+	d.Log = writeDebugLog
+	return d, nil
+}
+
+// webJobArg is a Backup Set from the page, with the commands it runs
+// before and after a backup kept as they are: the page cannot set a
+// command that the service would run as SYSTEM or root.
+func webJobArg(a *App, args []json.RawMessage) (ScheduledJob, error) {
+	var job ScheduledJob
+	if len(args) != 1 {
+		return job, fmt.Errorf("takes 1 argument, %d given", len(args))
+	}
+	if err := json.Unmarshal(args[0], &job); err != nil {
+		return job, fmt.Errorf("argument 1: %w", err)
+	}
+	before, after := "", ""
+	if jobs, err := a.GetScheduledJobs(); err == nil {
+		for _, j := range jobs {
+			if j.ID == job.ID {
+				before, after = j.RunAppBefore, j.RunAppAfter
+			}
+		}
+	}
+	if job.RunAppBefore != before || job.RunAppAfter != after {
+		writeDebugLog(fmt.Sprintf("Web interface: Backup Set %q: the commands before and after a backup cannot be changed from the web page; kept as they were", job.Name))
+	}
+	job.RunAppBefore, job.RunAppAfter = before, after
+	return job, nil
+}
+
+// webSystemInfo is GetSystemInfo for the page: the service, connected and
+// running, with an administrator signed in.
+func webSystemInfo(a *App) map[string]interface{} {
+	info := map[string]interface{}{
+		"mode":                  api.ModeService.String(),
+		"is_admin":              true,
+		"needs_local_elevation": false,
+		"hostname":              a.GetHostname(),
+		"service_available":     true,
+		"service_connected":     true,
+		"service_running":       true,
+		"own_settings":          false,
+		"os":                    stdruntime.GOOS,
+		"can_set_owners":        pbscommon.CanSetOwners(),
+		"web":                   true,
+	}
+	if stdruntime.GOOS == "linux" {
+		if control, ok := snapshot.DetectControl(); ok {
+			info["snapshot_module"] = control.Name
+		}
+	}
+	return info
+}
+
+// backupRuns is GetBackupRuns for the page: the service's runs under their
+// API job IDs, the IDs of the page's events (watchRuns), which Pause, Resume
+// and Stop also take (backupRunByID).
+func (w *webService) backupRuns() []BackupRunInfo {
+	out := []BackupRunInfo{}
+	byAPI := map[string]*backupRun{}
+	for _, r := range activeBackupRuns() {
+		if r.apiID != "" {
+			byAPI[r.apiID] = r
+		}
+	}
+	for _, p := range w.runs().Runs {
+		if !p.Running {
+			continue
+		}
+		info := BackupRunInfo{ID: p.JobID, Name: p.Name, Queued: strings.HasPrefix(p.Message, "Queued: "),
+			Paused: p.Paused, Since: p.PausedSince}
+		if t, err := time.Parse(time.RFC3339, p.StartTime); err == nil {
+			info.Started = t.UnixMilli()
+		}
+		if r := byAPI[p.JobID]; r != nil {
+			info.Kind, info.BackupID = r.kind, r.backup
+		}
+		out = append(out, info)
+	}
+	return out
+}
+
+// emit passes the service's own events (restores, set scans) to the page.
+func (w *webService) emit(name string, data ...interface{}) {
+	switch {
+	case strings.HasPrefix(name, "mode:"), strings.HasPrefix(name, "service:"):
+		return // the app window's business
+	}
+	w.mu.Lock()
+	srv := w.srv
+	w.mu.Unlock()
+	if srv != nil {
+		srv.Emit(name, data...)
+	}
+}
+
+// watchRuns sends the page the progress of the service's runs, as the app's
+// window shows them (watchServiceRuns): progress, statistics, the current
+// file, pause and the end of each run, under its API job ID.
+func (w *webService) watchRuns(srv *webui.Server, stop chan struct{}) {
+	t := time.NewTicker(500 * time.Millisecond)
+	defer t.Stop()
+	following := map[string]*followedRun{}
+	for {
+		select {
+		case <-stop:
+			return
+		case <-t.C:
+		}
+		if !srv.Listening() {
+			following = map[string]*followedRun{}
+			continue
+		}
+		resp := w.runs()
+		listed := map[string]bool{}
+		for i := range resp.Runs {
+			run := &resp.Runs[i]
+			listed[run.JobID] = true
+			f := following[run.JobID]
+			if f == nil {
+				if !run.Running {
+					continue
+				}
+				f = &followedRun{}
+				following[run.JobID] = f
+			}
+			id := run.JobID
+			if run.Complete {
+				srv.Emit("backup:complete", map[string]interface{}{
+					"runId": id, "name": run.Name, "success": run.Success, "message": run.Message,
+					"message_key": run.MessageKey, "message_params": run.MessageParams,
+				})
+				if f.paused {
+					srv.Emit("backup:paused", map[string]interface{}{"runId": id, "paused": false, "since": 0})
+				}
+				delete(following, run.JobID)
+				continue
+			}
+			srv.Emit("backup:progress", map[string]interface{}{"runId": id, "percent": run.Progress, "message": run.Message, "name": run.Name})
+			if run.Stats != nil {
+				stats := make(map[string]interface{}, len(run.Stats)+1)
+				for k, v := range run.Stats {
+					stats[k] = v
+				}
+				stats["runId"] = id
+				srv.Emit("backup:stats", stats)
+			}
+			if run.File != "" && run.File != f.file {
+				f.file = run.File
+				srv.Emit("backup:file", map[string]interface{}{"runId": id, "path": run.File})
+			}
+			if run.Paused != f.paused {
+				f.paused = run.Paused
+				srv.Emit("backup:paused", map[string]interface{}{"runId": id, "paused": run.Paused, "since": run.PausedSince})
+			}
+		}
+		for jobID := range following {
+			if !listed[jobID] {
+				srv.Emit("backup:complete", map[string]interface{}{"runId": jobID, "success": false, "message": "The service no longer lists this backup"})
+				delete(following, jobID)
+			}
+		}
+	}
+}
+
+type followedRun struct {
+	paused bool
+	file   string
+}

@@ -38,6 +38,9 @@ func (a *App) SaveConfig(config *Config) error {
 		// Network share logins change only through SetShareLogin and
 		// DeleteShareLogin: the window's copy has no passwords.
 		config.ShareLogins = a.config.ShareLogins
+		// The web interface changes only through SetWebInterface (never from
+		// the settings form, nor from the web page, which calls this too).
+		config.WebInterface = a.config.WebInterface
 		// Not part of the settings form either: "Compress encrypted backups"
 		// of the single server of older settings (it follows the default
 		// server's), and that the switches have their start values.
@@ -50,6 +53,7 @@ func (a *App) SaveConfig(config *Config) error {
 	config.EncryptionKeyPassphraseSet = false
 	if a.config == nil {
 		config.ShareLogins = nil
+		config.WebInterface = nil
 	}
 
 	// Log sanitized config (no secrets)
