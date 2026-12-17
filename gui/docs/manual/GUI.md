@@ -1287,7 +1287,7 @@ A Metadata run also logs how many unchanged files were reused, how many chunks w
 
 ### Debug logging
 
-Debug logging adds detail to the logs for a problem report. Turn it on in Preferences, Message Log, Debug logging: on for 1 day, 7 days or 30 days, or until turned off. It turns itself off at that time, and the service's log says so. While it is on, lines marked `[DEBUG]` go into the same log files:
+Debug logging adds detail to the logs for a problem report. Turn it on in Preferences, Message Log, Debug logging: on for 1 day, 7 days or 30 days, or until turned off. It turns itself off at that time, and the service's log says so. While it is on, lines marked `[DEBUG]` go into a debug log of their own in the log folder (`debug-service.log` for the background service, `debug-gui.log` for the app), each marked with the run or restore it belongs to; each run's log says where its detail is. They are:
 
 * at the top of each backup and restore: the program's version, the operating system, kernel and architecture, whether it runs in a container, the Synology DSM or QNAP QTS version, the file system of each folder, the time zone and the locale, then the run's options;
 * whether each folder was read through a snapshot, each file backed up (read, or reused unchanged from the previous snapshot), each file or folder left out and why, and how long each stage took with the chunk counts;
@@ -1296,7 +1296,7 @@ Debug logging adds detail to the logs for a problem report. Turn it on in Prefer
 * the scheduler's reasons: why each Backup Set did or did not start, when it runs next, and runs held back or missed;
 * each request to the background service: what was asked, by which program, how long it took and the answer's code, never what was sent.
 
-Passwords, API token secrets, keys and passphrases are never written, as in the other lines. While it is on, the backup and service logs keep 20 old files instead of 5. With it off the logs are as before. The text-mode window has the same setting on its Backup options page, and `salvanza-cli debug` turns it on or off from the command line ([CLI.md](CLI.md#16-debug-logging-and-reporting-a-problem)). A background service whose environment has `SALVANZA_DEBUG=1` (a container, for example) logs this way whatever the setting says; the setting then says so. To send the logs with a problem report, see [Reporting a problem](#reporting-a-problem).
+Passwords, API token secrets, keys and passphrases are never written, as in the other lines. The debug log keeps 20 old files of 10 MB (compressed), each backup or restore writes at most 50 MB of its per-file lines (then a line says the rest was left out), and its files are removed a week after their last line, also once debug logging is off. The other logs are as they are without it. The background service shows and hands its debug log only to an administrator or an app that holds its token: other users of the computer see its other logs but not this one, as it names files and folders. The text-mode window has the same setting on its Backup options page, and `salvanza-cli debug` turns it on or off from the command line ([CLI.md](CLI.md#16-debug-logging-and-reporting-a-problem)). A background service whose environment has `SALVANZA_DEBUG=1` (a container, for example) logs this way whatever the setting says; the setting then says so. To send the logs with a problem report, see [Reporting a problem](#reporting-a-problem).
 
 ## 14. Preferences
 
@@ -1471,7 +1471,7 @@ On Linux the official client keeps extended attributes, POSIX ACLs, file capabil
 
 1. Turn on debug logging: Preferences, Message Log, Debug logging, On for 1 day (longer if the problem only comes now and then).
 2. Make the problem happen again: run the backup or restore, or wait for the schedule.
-3. Save logs for a bug report (Preferences, Message Log, or View Full Logs). It saves one zip with the app's logs, the service's logs and a `debug-info.txt`: the program's version, the operating system, time zone and locale, the settings and the Backup Sets, with every password, token, key, e-mail address and command left out. The service adds its settings only when the app is connected to it.
+3. Save logs for a bug report (Preferences, Message Log, or View Full Logs). It saves one zip with the app's logs, the service's logs and a `debug-info.txt`: the program's version, the operating system, time zone and locale, the settings and the Backup Sets, with every password, token, key, e-mail address and command left out. The service adds its settings and its debug log only when the app is connected to it (it holds the service's token); otherwise run the app as an administrator, or use `salvanza-cli` as one.
 4. Look through the zip before posting it in public: the logs name your folders, files, servers and datastores. Attach it to the issue with what you did, what you expected and what happened.
 5. Turn debug logging off again, or let it turn itself off.
 
