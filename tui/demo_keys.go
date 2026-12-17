@@ -30,7 +30,7 @@ func (d *demoBackend) ChangeKeyPassphrase(path, oldPassphrase, newPassphrase str
 		return KeyInfo{}, errors.New("this key has no passphrase to change")
 	}
 	if oldPassphrase != "demo-pass" {
-		return KeyInfo{}, errors.New("the current passphrase does not unlock the key: wrong password")
+		return KeyInfo{}, errors.New("the current passphrase does not unlock the key: incorrect password")
 	}
 	if len(newPassphrase) < 5 {
 		return KeyInfo{}, errors.New("the passphrase must have at least 5 characters")

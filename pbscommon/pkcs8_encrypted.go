@@ -154,7 +154,7 @@ func decryptPKCS8(der, passphrase []byte) ([]byte, error) {
 	cipher.NewCBCDecrypter(block, iv).CryptBlocks(plain, info.Data)
 	pad := int(plain[len(plain)-1])
 	if pad < 1 || pad > aes.BlockSize || pad > len(plain) || !bytes.Equal(plain[len(plain)-pad:], bytes.Repeat([]byte{byte(pad)}, pad)) {
-		return nil, errors.New("failed to decrypt the private key (wrong password?)")
+		return nil, errors.New("failed to decrypt the private key (incorrect password?)")
 	}
 	return plain[:len(plain)-pad], nil
 }

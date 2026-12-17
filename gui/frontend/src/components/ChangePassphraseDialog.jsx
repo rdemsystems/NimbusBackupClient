@@ -33,7 +33,7 @@ export default function ChangePassphraseDialog({ path, fingerprint, onClose, onC
       if (onChanged) onChanged(info)
     } catch (err) {
       const text = String(err)
-      setMsg(/does not unlock|wrong password/i.test(text) ? tl('passChangeWrong', 'The current passphrase is not right.') : text)
+      setMsg(/does not unlock|wrong password|incorrect password/i.test(text) ? tl('passChangeWrong', 'The current passphrase is incorrect.') : text)
     } finally {
       setBusy(false)
     }

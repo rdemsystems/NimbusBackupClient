@@ -146,10 +146,10 @@ the passphrase in the `PBS_ENCRYPTION_PASSWORD` environment variable (and the
 PBS password in `PBS_PASSWORD`), so neither shows in `ps` on the live system.
 `pbsnbd` reads the first chunk of the
 image before it touches the NBD device, so a missing or wrong key fails
-immediately with a clear message instead of leaving a dead `/dev/nbdN`. In the automated bare-metal restore a mistyped passphrase is asked for again, three attempts in total, before the helper stops; `ocs-pbs-nbd` stops at the first wrong passphrase.
+immediately with a clear message instead of leaving a dead `/dev/nbdN`. In the automated bare-metal restore a mistyped passphrase is asked for again, three attempts in total, before the helper stops; `ocs-pbs-nbd` stops at the first incorrect passphrase.
 The key is never written to the ISO.
 
-Restoring an encrypted snapshot has been tested live with an unprotected key file and with a passphrase-protected (scrypt) key. For the passphrase-protected case a Linux machine backup was restored onto a blank BIOS virtual machine, the key being read from a USB stick and the passphrase typed into the hidden box, and the restored system booted. A wrong passphrase is retried up to three times, and three wrong attempts stop the restore.
+Restoring an encrypted snapshot has been tested live with an unprotected key file and with a passphrase-protected (scrypt) key. For the passphrase-protected case a Linux machine backup was restored onto a blank BIOS virtual machine, the key being read from a USB stick and the passphrase typed into the hidden box, and the restored system booted. An incorrect passphrase is retried up to three times, and three incorrect attempts stop the restore.
 
 ## Included menu option: attach a PBS backup via NBD
 

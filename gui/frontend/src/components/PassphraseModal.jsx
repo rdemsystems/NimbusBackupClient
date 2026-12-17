@@ -40,7 +40,7 @@ export default function PassphraseModal({ EventsOn }) {
     try {
       const err = await fn(req.id, cancel ? '' : passphrase, !!cancel)
       if (err) {
-        setError(String(err).includes('wrong password') ? t('encryptionPassphraseWrong') : String(err))
+        setError(/wrong password|incorrect password/.test(String(err)) ? t('encryptionPassphraseWrong') : String(err))
         setPassphrase('')
         setBusy(false)
         return

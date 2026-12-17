@@ -47,7 +47,7 @@ The recovery ISO's wizards keep the backup server's details on a USB stick ([BMR
 | Command | Does |
 |---|---|
 | `server-details save -file F` | Writes F from `SALVANZA_SERVER_URL`, `SALVANZA_SERVER_USER`, `SALVANZA_SERVER_DATASTORE` (with `/namespace`), and optionally `SALVANZA_SERVER_FINGERPRINT` and `SALVANZA_SERVER_PASSWORD`. With `SALVANZA_FILE_PASSWORD` set, the file is encrypted (scrypt and AES-256-GCM); without it, it is plain JSON |
-| `server-details load -file F` | Prints `name<TAB>value` lines (`server`, `username`, `datastore`, `fingerprint`, `password`). A protected file needs `SALVANZA_FILE_PASSWORD`. Exit code 2: the file needs a password; 3: the password is wrong or the file was changed |
+| `server-details load -file F` | Prints `name<TAB>value` lines (`server`, `username`, `datastore`, `fingerprint`, `password`). A protected file needs `SALVANZA_FILE_PASSWORD`. Exit code 2: the file needs a password; 3: the password is incorrect or the file was changed |
 | `server-details info -file F` | Prints `protected` or `plain` |
 | `server-details fingerprint -baseurl URL` | Prints the certificate fingerprint the server shows |
 

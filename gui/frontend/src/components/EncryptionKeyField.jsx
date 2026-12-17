@@ -157,7 +157,7 @@ export default function EncryptionKeyField({
       const err = await verify(value || '', passphrase)
       const text = String(err || '')
       setVerifyMsg(text
-        ? { ok: false, text: text.includes('wrong password') ? t('encryptionPassphraseWrong') : text }
+        ? { ok: false, text: /wrong password|incorrect password/.test(text) ? t('encryptionPassphraseWrong') : text }
         : { ok: true, text: t('encryptionPassphraseVerified') })
     } catch (e) {
       setVerifyMsg({ ok: false, text: String(e) })

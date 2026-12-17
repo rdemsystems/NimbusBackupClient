@@ -559,7 +559,7 @@ func (c *KeyConfig) CryptConfig(passphrase []byte) (*CryptConfig, error) {
 			if c.Hint != "" {
 				return nil, fmt.Errorf("unable to decrypt key (password hint: %s)", c.Hint)
 			}
-			return nil, fmt.Errorf("unable to decrypt key (wrong password?): %w", err)
+			return nil, fmt.Errorf("unable to decrypt key (incorrect password?): %w", err)
 		}
 	}
 

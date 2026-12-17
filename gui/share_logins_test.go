@@ -27,7 +27,7 @@ func useFakeShares(t *testing.T, password string) *fakeShares {
 	useShareLogins = true
 	shareConnect = func(root, user, pass string) error {
 		if pass != f.password {
-			return errors.New("the user name or password is wrong")
+			return errors.New("the user name or password is incorrect")
 		}
 		f.connects = append(f.connects, root+" as "+user)
 		f.connected[strings.ToLower(root)] = true

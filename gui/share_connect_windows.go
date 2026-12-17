@@ -131,7 +131,7 @@ func isLoginRefusal(err error) bool {
 func describeShareError(err error) error {
 	switch {
 	case errors.Is(err, windows.ERROR_LOGON_FAILURE), errors.Is(err, windows.ERROR_INVALID_PASSWORD):
-		return fmt.Errorf("the user name or password is wrong: %w", err)
+		return fmt.Errorf("the user name or password is incorrect: %w", err)
 	case errors.Is(err, windows.ERROR_BAD_NETPATH), errors.Is(err, windows.ERROR_BAD_NET_NAME):
 		return fmt.Errorf("the server or share cannot be found: %w", err)
 	case errors.Is(err, windows.ERROR_ACCESS_DENIED):

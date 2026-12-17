@@ -237,7 +237,7 @@ func ParseMasterPrivateKey(data, passphrase []byte) (*rsa.PrivateKey, error) {
 	}
 	k, err := x509.ParsePKCS8PrivateKey(der)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read the private key (wrong password?): %w", err)
+		return nil, fmt.Errorf("failed to read the private key (incorrect password?): %w", err)
 	}
 	rk, ok := k.(*rsa.PrivateKey)
 	if !ok {

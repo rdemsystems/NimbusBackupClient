@@ -833,7 +833,7 @@ A folder on another computer's share (`\\server\share\folder`, or a drive letter
 
 For such a share, save a login for its server:
 
-* **When you save a Backup Set or start a backup** with a folder on a share the service cannot open, the app asks for a user name and password for that server (as `user`, `SERVER\user` or `DOMAIN\user`). It tries them on the folder before saving them, so a wrong password shows straight away.
+* **When you save a Backup Set or start a backup** with a folder on a share the service cannot open, the app asks for a user name and password for that server (as `user`, `SERVER\user` or `DOMAIN\user`). It tries them on the folder before saving them, so an incorrect password shows straight away.
 * **Preferences > Network Shares** lists the saved logins, with **Change...** and **Remove**, and **Add login...** for another server, with a folder to try it on.
 
 One login is kept per server and used for all its shares; Windows allows one user name per server at a time anyway. The password is stored encrypted with the service's other secrets and is never shown again. At each backup the service connects to the share with it before reading (as `net use` would), and lets go when the backup ends. If a saved login stops working (the password was changed on the server), the folders on that server fail with the reason, and the other folders of the set are still backed up.

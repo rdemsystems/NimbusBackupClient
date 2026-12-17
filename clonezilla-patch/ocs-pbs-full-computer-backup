@@ -499,10 +499,10 @@ KEY_TRIES=1
 while ! PBS_PASSWORD="$PBS_PASS" PBS_ENCRYPTION_PASSWORD="$KEYPASS" \
      "$PBSNBD" -baseurl "$PBS_SERVER" -certfingerprint "$FP" -username "$PBS_USER" \
      -datastore "$PBS_DS" "${NS_OPT[@]}" "${KEY_ARGS[@]}" -groups > "$GROUPS_TMP" 2> "$LIST_ERR"; do
-  if [ "$KEY_PROTECTED" = "1" ] && grep -qi 'wrong password' "$LIST_ERR"; then
+  if [ "$KEY_PROTECTED" = "1" ] && grep -qiE 'wrong password|incorrect password' "$LIST_ERR"; then
     if [ "$KEY_TRIES" -ge 3 ]; then
       dia --backtitle "$msg_nchc_free_software_labs" --title "$KEY_TITLE" \
-      --msgbox "The passphrase did not unlock the key file, three times.\n\nNothing has been sent to the backup server.\n\nStart again when you have the right passphrase." 0 0 $DIA_ESC
+      --msgbox "The passphrase did not unlock the key file, three times.\n\nNothing has been sent to the backup server.\n\nStart again when you have the correct passphrase." 0 0 $DIA_ESC
       stopped
     fi
     KEY_TRIES=$((KEY_TRIES + 1))

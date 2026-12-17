@@ -111,7 +111,7 @@ The backups are then listed. When that works, the wizard offers to save the deta
 | Yes, the key file is on a USB stick or other disk | Pick the partition (each is listed with its file system, size and label). It is mounted read-only, the `*.json` files in its top three folder levels are listed (or the only one is used), the key is copied to `/tmp`, and the stick is unmounted. You can unplug it |
 | Yes, I will type the path of the key file | Type the full path, for example `/run/live/medium/key.json` |
 
-For a passphrase-protected key a hidden box asks for the passphrase. The passphrase is checked when the backups are listed: a wrong one is asked for again ("That passphrase did not unlock the key file (attempt 1 of 3). Please try again."), up to 3 attempts in total. The key is never written to the ISO or the target disk.
+For a passphrase-protected key a hidden box asks for the passphrase. The passphrase is checked when the backups are listed: an incorrect one is asked for again ("That passphrase did not unlock the key file (attempt 1 of 3). Please try again."), up to 3 attempts in total. The key is never written to the ISO or the target disk.
 
 ### 4.5 Pick the backup
 
@@ -188,7 +188,7 @@ The wizard lets go of the backup on every stop, so **Start again** can open it a
 
 ## 5. The manual pbs-nbd entry
 
-Clonezilla's own main menu (reached by choosing the normal Clonezilla entries at boot) has an extra mode, **pbs-nbd**. It asks for the same PBS details, key and snapshot as section 4 (the network comes from Clonezilla's own setup, and a wrong key passphrase stops it at once instead of asking again), attaches the image to `/dev/nbd0` in the background, and returns you to Clonezilla. Then either:
+Clonezilla's own main menu (reached by choosing the normal Clonezilla entries at boot) has an extra mode, **pbs-nbd**. It asks for the same PBS details, key and snapshot as section 4 (the network comes from Clonezilla's own setup, and an incorrect key passphrase stops it at once instead of asking again), attaches the image to `/dev/nbd0` in the background, and returns you to Clonezilla. Then either:
 
 * use Clonezilla's own device-to-device wizard with `nbd0` as the source, for a restore where you choose every option yourself, or
 * open a shell, `mount -o ro /dev/nbd0p1 /mnt` (after `partprobe /dev/nbd0`), and copy files out.

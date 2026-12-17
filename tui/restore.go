@@ -75,7 +75,7 @@ func (a Access) crypt(passphrase string) (*pbscommon.CryptConfig, error) {
 	crypt, err := cfg.CryptConfig([]byte(passphrase))
 	if err != nil {
 		if cfg.KDF != nil {
-			return nil, fmt.Errorf("the key could not be unlocked, is the passphrase right? (%w)", err)
+			return nil, fmt.Errorf("the key could not be unlocked: is the passphrase correct? (%w)", err)
 		}
 		return nil, err
 	}

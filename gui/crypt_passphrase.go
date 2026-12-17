@@ -112,7 +112,7 @@ func unlockProtectedKey(path, stored string, keyCfg *pbscommon.KeyConfig, intera
 		}
 		lastMsg = err.Error()
 	}
-	return nil, fmt.Errorf("encryption key file %s: too many wrong passphrases", path)
+	return nil, fmt.Errorf("encryption key file %s: too many incorrect passphrases", path)
 }
 
 // checkKeyUsableByService fails early when the server's key is passphrase

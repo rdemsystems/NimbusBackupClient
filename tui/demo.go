@@ -320,7 +320,7 @@ func (d *demoBackend) RestoreCatalog(serverID string, s SnapshotInfo, passphrase
 			return nil, ErrNeedPassphrase
 		}
 		if passphrase != demoPassphrase {
-			return nil, fmt.Errorf("the key could not be unlocked, is the passphrase right?")
+			return nil, fmt.Errorf("the key could not be unlocked: is the passphrase correct?")
 		}
 	}
 	mod := s.Time

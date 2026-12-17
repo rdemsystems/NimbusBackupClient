@@ -154,7 +154,7 @@ export default function MasterKeyDialog({ mode, serverId, onClose, onCreated, on
       setDone(r)
     } catch (e) {
       const text = String(e)
-      setMsg({ ok: false, text: /wrong password|decrypt/i.test(text) ? tl('masterKeyRecoverWrong', 'The master key could not open the copy: is the passphrase right, and is it the master key these backups were made with?') + ` (${text})` : text })
+      setMsg({ ok: false, text: /wrong password|incorrect password|decrypt/i.test(text) ? tl('masterKeyRecoverWrong', 'The master key could not open the copy: is the passphrase correct, and is it the master key these backups were made with?') + ` (${text})` : text })
     } finally {
       setBusy(false)
     }
