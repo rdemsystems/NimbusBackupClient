@@ -500,6 +500,13 @@ func (s *Server) handleRuns(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	s.writeJSON(w, s.Runs(), http.StatusOK)
+}
+
+// Runs lists the runs in progress and those finished in the last ten minutes,
+// oldest first, as GET /backup/runs answers: for the service's own web
+// interface, which follows them in the same process.
+func (s *Server) Runs() RunsResponse {
 	s.progressMutex.RLock()
 	runs := make([]BackupProgress, 0, len(s.backupProgress))
 	for _, p := range s.backupProgress {
@@ -519,7 +526,7 @@ func (s *Server) handleRuns(w http.ResponseWriter, r *http.Request) {
 	if ab, ok := s.app.(AfterBackupAPI); ok {
 		resp.AfterBackup = ab.AfterBackupPendingForAPI()
 	}
-	s.writeJSON(w, resp, http.StatusOK)
+	return resp
 }
 
 // handleRunControl serves POST /backup/pause, /backup/resume and
