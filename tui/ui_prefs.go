@@ -38,6 +38,7 @@ type prefsView struct {
 	webState                 *tview.TextView
 	webOn, webNetwork        *tview.Checkbox
 	webPort, webCert, webKey *tview.InputField
+	webHosts                 *tview.InputField
 	webAuth                  *tview.DropDown
 	webPass                  *tview.InputField
 	webOld                   api.WebSettings

@@ -17,29 +17,46 @@ import (
 )
 
 // webInstallArgs finds -web-interface and -web-network ("1", "0", or ""
-// for no change) among args; ok is false when neither is there.
-func webInstallArgs(args []string) (on, network string, ok bool) {
+// for no change) in args; ok is false when neither is there. When one is,
+// args must hold nothing else: each of the two at most once, with its value
+// as the next argument or after "=". Anything more is an error, so the
+// command cannot be made to do something else as well.
+func webInstallArgs(args []string) (on, network string, ok bool, err error) {
+	for _, a := range args {
+		name, _, _ := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		if strings.HasPrefix(a, "-") && (name == "web-interface" || name == "web-network") {
+			ok = true
+		}
+	}
+	if !ok {
+		return "", "", false, nil
+	}
+	seen := map[string]bool{}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
-		if !strings.HasPrefix(a, "-") {
-			continue
-		}
 		name, val, hasVal := strings.Cut(strings.TrimLeft(a, "-"), "=")
-		if name != "web-interface" && name != "web-network" {
-			continue
+		if !strings.HasPrefix(a, "-") || (name != "web-interface" && name != "web-network") || seen[name] {
+			return "", "", true, fmt.Errorf("-web-interface and -web-network take nothing else: %q", a)
 		}
-		if !hasVal && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+		seen[name] = true
+		if !hasVal {
+			if i+1 >= len(args) {
+				return "", "", true, fmt.Errorf("-%s needs a value (1, 0, or empty)", name)
+			}
 			val = args[i+1]
 			i++
 		}
-		ok = true
+		val = strings.TrimSpace(val)
+		if val != "" && val != "0" && val != "1" {
+			return "", "", true, fmt.Errorf("-%s=%s: give 1, 0, or nothing", name, val)
+		}
 		if name == "web-interface" {
-			on = strings.TrimSpace(val)
+			on = val
 		} else {
-			network = strings.TrimSpace(val)
+			network = val
 		}
 	}
-	return on, network, ok
+	return on, network, true, nil
 }
 
 // applyWebInstall changes w as the installer's values ask.

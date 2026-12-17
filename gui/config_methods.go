@@ -18,6 +18,11 @@ func (a *App) SaveConfig(config *Config) error {
 	if a.delegated() {
 		return a.serviceCall("SaveConfig", config)
 	}
+	// Held from reading the stored web interface setting to replacing
+	// a.config, so a change of it (SetWebInterface, SetWebPassword) made
+	// meanwhile is not written over with the old one.
+	webSettingsMu.Lock()
+	defer webSettingsMu.Unlock()
 	// M-04: the frontend never receives the stored secrets (GetConfigWithHostname
 	// returns "" + a *_set marker), so an empty value here means "keep the existing
 	// one", not "clear it". Only overwrite when the user supplied a new value.

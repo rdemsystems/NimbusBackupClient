@@ -23,7 +23,7 @@ import (
 func webMain() {
 	runGroup("web", "The background service's web interface: its screens in a browser, over HTTPS, for the computer's administrators.", []subCommand{
 		{"status", "show whether it is on, where, and how people sign in", webStatusMain},
-		{"enable", "turn it on (-network for other computers, -port, -cert and -key, -auth)", webEnableMain},
+		{"enable", "turn it on (-network for other computers, -port, -cert and -key, -auth, -hosts)", webEnableMain},
 		{"disable", "turn it off", webDisableMain},
 		{"password", "set the web password (sign-in for containers, -auth password)", webPasswordMain},
 	})
@@ -115,11 +115,18 @@ func webEnableMain(name string, args []string) {
 	key := fs.String("key", "", "the private key (PEM) of -cert")
 	selfSigned := fs.Bool("self-signed", false, "go back to the service's own self-signed certificate")
 	auth := fs.String("auth", "", "how people sign in: system (the computer's administrators) or password (the web password)")
+	hosts := fs.String("hosts", "", "other host names browsers use to reach it, such as a reverse proxy's, separated by commas (-hosts= removes them)")
 	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "Usage: salvanza-cli web enable [-network | -local] [-port <n>] [-cert <file> -key <file> | -self-signed] [-auth system|password]\n\nTurns the service's web interface on. Options not given keep the value set before.\nRun as administrator (Windows) or root.\n\nOptions:")
+		fmt.Fprintln(fs.Output(), "Usage: salvanza-cli web enable [-network | -local] [-port <n>] [-cert <file> -key <file> | -self-signed] [-auth system|password] [-hosts <names>]\n\nTurns the service's web interface on. Options not given keep the value set before.\nRun as administrator (Windows) or root.\n\nOptions:")
 		fs.PrintDefaults()
 	}
 	_ = fs.Parse(args)
+	hostsGiven := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "hosts" {
+			hostsGiven = true
+		}
+	})
 	if fs.NArg() > 0 {
 		fs.Usage()
 		os.Exit(2)
@@ -164,6 +171,9 @@ func webEnableMain(name string, args []string) {
 		}
 		if *auth != "" {
 			w.Auth = strings.ToLower(*auth)
+		}
+		if hostsGiven {
+			w.ExtraHosts = api.ParseHostList(*hosts)
 		}
 		return nil
 	}
@@ -299,6 +309,9 @@ func printWebSettings(w io.Writer, s api.WebSettings, env []string) {
 	}
 	fmt.Fprintf(w, "Web interface: %s\nPort:          %d\nListens on:    %s\nCertificate:   %s\nSign-in:       %s\nWeb password:  %s\n",
 		state, s.PortOrDefault(), where, cert, signIn, pw)
+	if len(s.ExtraHosts) > 0 {
+		fmt.Fprintf(w, "Other names:   %s\n", strings.Join(s.ExtraHosts, ", "))
+	}
 	if len(env) > 0 {
 		fmt.Fprintf(w, "Overridden by: %s (the service's environment)\n", strings.Join(env, ", "))
 	}

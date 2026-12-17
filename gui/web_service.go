@@ -13,6 +13,7 @@ import (
 	"crypto/tls"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net"
@@ -142,6 +143,9 @@ func stopServiceWeb() {
 // (SALVANZA_WEB_PASSWORD or SALVANZA_WEB_PASSWORD_FILE) when none is set
 // yet. A password already set is never replaced from the environment.
 func (w *webService) firstPassword() {
+	// Read once, then gone from the service's environment, so programs it
+	// starts (a Backup Set's commands) do not inherit it.
+	defer func() { _ = os.Unsetenv(envWebPassword) }()
 	cfg := w.app.config
 	if cfg != nil && cfg.WebInterface != nil && cfg.WebInterface.PasswordHash != "" {
 		return
@@ -247,7 +251,7 @@ func (w *webService) startLocked(eff api.WebSettings) error {
 	}
 	addr := net.JoinHostPort(host, strconv.Itoa(eff.PortOrDefault()))
 	srv, err := webui.New(webui.Options{
-		Addr: addr, Network: eff.Network, TLS: conf, Auth: auth, Calls: calls, Assets: dist,
+		Addr: addr, Network: eff.Network, ExtraHosts: eff.ExtraHosts, TLS: conf, Auth: auth, Calls: calls, Assets: dist,
 		Log: w.accessLog, Debug: writeDebugLog, Title: product().Title,
 	})
 	if err != nil {
@@ -265,6 +269,9 @@ func (w *webService) startLocked(eff api.WebSettings) error {
 	where := "this computer only (127.0.0.1)"
 	if eff.Network {
 		where = "the network (every address)"
+	}
+	if len(eff.ExtraHosts) > 0 {
+		where += ", also as " + strings.Join(eff.ExtraHosts, ", ")
 	}
 	w.accessLog.Log(webui.EventWebStart, "", "", "", fmt.Sprintf("port %d, %s, sign-in %s", eff.PortOrDefault(), where, eff.AuthMode()))
 	writeDebugLog(fmt.Sprintf("Web interface listening on port %d for %s, sign-in %s, certificate %s", eff.PortOrDefault(), where, eff.AuthMode(), fp))
@@ -294,18 +301,42 @@ func (w *webService) dispatcher() (*webui.Dispatcher, error) {
 		"GetConfigWithHostname": func([]json.RawMessage) (any, error) { return a.frontendConfig(), nil },
 		"GetBackupRuns":         func([]json.RawMessage) (any, error) { return w.backupRuns(), nil },
 		"SaveScheduledJob": func(args []json.RawMessage) (any, error) {
-			job, err := webJobArg(a, args)
+			job, err := webJobArg(a, args, false)
 			if err != nil {
 				return nil, err
 			}
 			return nil, a.SaveScheduledJob(job)
 		},
 		"UpdateScheduledJob": func(args []json.RawMessage) (any, error) {
-			job, err := webJobArg(a, args)
+			job, err := webJobArg(a, args, true)
 			if err != nil {
 				return nil, err
 			}
 			return nil, a.UpdateScheduledJob(job)
+		},
+		"TestConnection": func(args []json.RawMessage) (any, error) {
+			cfg, err := webTestConfigArg(a, args)
+			if err != nil {
+				return nil, err
+			}
+			return nil, a.TestConnection(cfg)
+		},
+		"TestConnectionNote": func(args []json.RawMessage) (any, error) {
+			cfg, err := webTestConfigArg(a, args)
+			if err != nil {
+				return nil, err
+			}
+			return a.TestConnectionNote(cfg)
+		},
+		"UpdatePBSServer": func(args []json.RawMessage) (any, error) {
+			pbs, err := webServerArg(a, args)
+			if err != nil {
+				return nil, err
+			}
+			return nil, a.UpdatePBSServer(pbs)
+		},
+		"SetSMTPSettings": func(args []json.RawMessage) (any, error) {
+			return nil, webSMTPCall(a, args)
 		},
 	}
 	for _, name := range append([]string{"ListPhysicalDisks"}, webKeyCalls...) {
@@ -324,9 +355,11 @@ func (w *webService) dispatcher() (*webui.Dispatcher, error) {
 }
 
 // webJobArg is a Backup Set from the page, with the commands it runs
-// before and after a backup kept as they are: the page cannot set a
-// command that the service would run as SYSTEM or root.
-func webJobArg(a *App, args []json.RawMessage) (ScheduledJob, error) {
+// before and after a backup out of the page's reach: the service would run
+// them as SYSTEM or root. A new set (update false) gets none, and may not
+// take the ID of a set that exists (which would copy nothing, but make two
+// sets with one ID); a changed set keeps the ones it has.
+func webJobArg(a *App, args []json.RawMessage, update bool) (ScheduledJob, error) {
 	var job ScheduledJob
 	if len(args) != 1 {
 		return job, fmt.Errorf("takes 1 argument, %d given", len(args))
@@ -334,19 +367,97 @@ func webJobArg(a *App, args []json.RawMessage) (ScheduledJob, error) {
 	if err := json.Unmarshal(args[0], &job); err != nil {
 		return job, fmt.Errorf("argument 1: %w", err)
 	}
-	before, after := "", ""
-	if jobs, err := a.GetScheduledJobs(); err == nil {
-		for _, j := range jobs {
-			if j.ID == job.ID {
-				before, after = j.RunAppBefore, j.RunAppAfter
-			}
+	jobs, err := a.GetScheduledJobs()
+	if err != nil {
+		return job, fmt.Errorf("cannot read the Backup Sets: %w", err)
+	}
+	var stored *ScheduledJob
+	for i := range jobs {
+		if job.ID != "" && jobs[i].ID == job.ID {
+			stored = &jobs[i]
 		}
 	}
+	before, after := "", ""
+	switch {
+	case update && stored == nil:
+		return job, fmt.Errorf("the Backup Set %q is not known", job.ID)
+	case update:
+		before, after = stored.RunAppBefore, stored.RunAppAfter
+	case stored != nil:
+		return job, fmt.Errorf("a Backup Set with the ID %q exists already", job.ID)
+	}
 	if job.RunAppBefore != before || job.RunAppAfter != after {
-		writeDebugLog(fmt.Sprintf("Web interface: Backup Set %q: the commands before and after a backup cannot be changed from the web page; kept as they were", job.Name))
+		writeDebugLog(fmt.Sprintf("Web interface: Backup Set %q: the commands before and after a backup cannot be set or changed from the web page; left as they were", job.Name))
 	}
 	job.RunAppBefore, job.RunAppAfter = before, after
 	return job, nil
+}
+
+// webTestConfigArg is the server form the page tests. An empty secret
+// stands for the stored one only for the same server and account: with
+// another address or account the stored secret would go to a server it was
+// not made for, so the page must give it.
+func webTestConfigArg(a *App, args []json.RawMessage) (*Config, error) {
+	if len(args) != 1 {
+		return nil, fmt.Errorf("takes 1 argument, %d given", len(args))
+	}
+	var cfg Config
+	if err := json.Unmarshal(args[0], &cfg); err != nil {
+		return nil, fmt.Errorf("argument 1: %w", err)
+	}
+	if cfg.Secret == "" && (a.config == nil || !sameServerURL(cfg.BaseURL, a.config.BaseURL) || cfg.AuthID != a.config.AuthID) {
+		return nil, errors.New("give the secret or password: the stored one is only used for the same server address and account")
+	}
+	return &cfg, nil
+}
+
+// webServerArg is a changed PBS server from the page: an empty secret keeps
+// the stored one only when the address and the account are unchanged.
+func webServerArg(a *App, args []json.RawMessage) (*PBSServer, error) {
+	if len(args) != 1 {
+		return nil, fmt.Errorf("takes 1 argument, %d given", len(args))
+	}
+	var pbs PBSServer
+	if err := json.Unmarshal(args[0], &pbs); err != nil {
+		return nil, fmt.Errorf("argument 1: %w", err)
+	}
+	if pbs.Secret == "" && pbs.Password == "" {
+		existing, err := a.config.GetPBSServer(pbs.ID)
+		if err != nil || existing == nil {
+			return nil, fmt.Errorf("server %q is not known", pbs.ID)
+		}
+		if !sameServerURL(existing.BaseURL, pbs.BaseURL) || existing.AuthID != pbs.AuthID || existing.Username != pbs.Username {
+			return nil, errors.New("give the secret or password: the stored one is only kept for the same server address and account")
+		}
+	}
+	return &pbs, nil
+}
+
+// webSMTPCall is SetSMTPSettings from the page: an empty password keeps
+// the stored one only for the same mail server and user.
+func webSMTPCall(a *App, args []json.RawMessage) error {
+	if len(args) != 6 {
+		return fmt.Errorf("takes 6 arguments, %d given", len(args))
+	}
+	var host, port, user, password, from string
+	var insecure bool
+	for i, p := range []any{&host, &port, &user, &password, &insecure, &from} {
+		if err := json.Unmarshal(args[i], p); err != nil {
+			return fmt.Errorf("argument %d: %w", i+1, err)
+		}
+	}
+	if password == "" && a.config != nil && a.config.SMTPPassword != "" &&
+		(!strings.EqualFold(strings.TrimSpace(host), strings.TrimSpace(a.config.SMTPHost)) || user != a.config.SMTPUsername) {
+		return errors.New("give the mail password: the stored one is only kept for the same mail server and user")
+	}
+	return a.SetSMTPSettings(host, port, user, password, insecure, from)
+}
+
+// sameServerURL compares two server addresses, ignoring case, spaces and a
+// final slash.
+func sameServerURL(x, y string) bool {
+	norm := func(s string) string { return strings.TrimRight(strings.ToLower(strings.TrimSpace(s)), "/") }
+	return norm(x) == norm(y)
 }
 
 // webSystemInfo is GetSystemInfo for the page: the service, connected and

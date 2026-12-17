@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // WebSettings is the background service's web interface (gui/webui), kept
@@ -30,6 +31,11 @@ type WebSettings struct {
 	// Auth is how people sign in: "" or "system" (the computer's
 	// administrators), or "password" (the web password, for containers).
 	Auth string `json:"auth,omitempty"`
+	// ExtraHosts are more host names browsers may use to reach the page, such
+	// as a reverse proxy's name or a DNS alias. The computer's own names and
+	// addresses need not be listed; a name not known is refused (DNS
+	// rebinding).
+	ExtraHosts []string `json:"extra_hosts,omitempty"`
 	// PasswordHash is the web password's Argon2id hash. Never sent out:
 	// PasswordSet says whether there is one.
 	PasswordHash string `json:"password_hash,omitempty"`
@@ -72,7 +78,53 @@ func (w WebSettings) Validate() error {
 	if (w.CertFile == "") != (w.KeyFile == "") {
 		return errors.New("web interface: give both the certificate and the key file, or neither")
 	}
+	if len(w.ExtraHosts) > MaxExtraHosts {
+		return fmt.Errorf("web interface: at most %d other host names", MaxExtraHosts)
+	}
+	for _, h := range w.ExtraHosts {
+		if !validHostName(h) {
+			return fmt.Errorf("web interface: %q is not a host name (letters, digits, dots and hyphens)", h)
+		}
+	}
 	return nil
+}
+
+// MaxExtraHosts is how many other host names WebSettings may list.
+const MaxExtraHosts = 16
+
+// validHostName accepts a DNS name: labels of letters, digits and hyphens,
+// joined by dots, at most 253 characters. No wildcards, ports or addresses
+// (addresses are served anyway).
+func validHostName(h string) bool {
+	if h == "" || len(h) > 253 {
+		return false
+	}
+	for _, label := range strings.Split(strings.TrimSuffix(h, "."), ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, r := range label {
+			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// ParseHostList splits a list of host names given as one string (commas or
+// spaces between them), lower case, without repeats.
+func ParseHostList(s string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, f := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' || r == ';' }) {
+		f = strings.ToLower(strings.TrimSpace(f))
+		if f != "" && !seen[f] {
+			seen[f] = true
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // Public is a copy without the password hash, for answers.

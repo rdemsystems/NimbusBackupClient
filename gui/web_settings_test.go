@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/salvanza/salvanza_client/gui/api"
 )
@@ -48,6 +49,32 @@ func TestWebPasswordFromEnv(t *testing.T) {
 	pw, _ = webPasswordFromEnv(func(k string) string { return map[string]string{envWebPassword: "plain-one-12345"}[k] })
 	if pw != "plain-one-12345" {
 		t.Errorf("variable: %q", pw)
+	}
+}
+
+// SaveConfig waits for a change of the web setting in progress, then keeps
+// it: the window's settings form cannot write the old one back.
+func TestSaveConfigWaitsForWebSettingChange(t *testing.T) {
+	deployTestDir(t)
+	a := &App{config: &Config{WebInterface: &api.WebSettings{Enabled: false}}}
+	webSettingsMu.Lock()
+	done := make(chan error, 1)
+	go func() {
+		done <- a.SaveConfig(&Config{BaseURL: "https://pbs.example:8007", AuthID: "backup@pbs!tok", Secret: "s", Datastore: "ds"})
+	}()
+	select {
+	case err := <-done:
+		webSettingsMu.Unlock()
+		t.Fatalf("SaveConfig did not wait for the web setting: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	a.config.WebInterface = &api.WebSettings{Enabled: true}
+	webSettingsMu.Unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if a.config.WebInterface == nil || !a.config.WebInterface.Enabled {
+		t.Errorf("the change made meanwhile was lost: %+v", a.config.WebInterface)
 	}
 }
 

@@ -22,8 +22,9 @@ func (p *prefsView) buildWebForm() *tview.Form {
 	p.webCert = tview.NewInputField().SetLabel("Own certificate, PEM (empty = self-signed) ").SetFieldWidth(50)
 	p.webKey = tview.NewInputField().SetLabel("Its private key, PEM ").SetFieldWidth(50)
 	p.webPass = tview.NewInputField().SetLabel("New web password ").SetFieldWidth(30).SetMaskCharacter('*')
+	p.webHosts = tview.NewInputField().SetLabel("Other host names, such as a reverse proxy's (commas between) ").SetFieldWidth(40)
 	f := styleForm(tview.NewForm()).AddFormItem(p.webOn).AddFormItem(p.webNetwork).AddFormItem(p.webPort).
-		AddFormItem(p.webAuth).AddFormItem(p.webCert).AddFormItem(p.webKey).AddFormItem(p.webPass)
+		AddFormItem(p.webAuth).AddFormItem(p.webCert).AddFormItem(p.webKey).AddFormItem(p.webPass).AddFormItem(p.webHosts)
 	addHint(f, tag(colDim)+"The service shows the app's screens in a browser, over HTTPS, to one signed in administrator at a time. Saving restarts it: a signed in browser signs in again. The web password (at least 12 characters) is for containers and computers whose accounts cannot sign in; Set web password saves only that.", 7)
 	f.SetTitle(" Web interface ")
 	return f
@@ -43,6 +44,7 @@ func (p *prefsView) fillWeb(st *api.WebStatus) {
 	p.webCert.SetText(w.CertFile)
 	p.webKey.SetText(w.KeyFile)
 	p.webPass.SetText("")
+	p.webHosts.SetText(strings.Join(w.ExtraHosts, ", "))
 	var b strings.Builder
 	switch {
 	case st.Running:
@@ -90,6 +92,7 @@ func (p *prefsView) saveWeb() {
 		w.Auth = api.WebAuthSystem
 	}
 	w.CertFile, w.KeyFile = strings.TrimSpace(p.webCert.GetText()), strings.TrimSpace(p.webKey.GetText())
+	w.ExtraHosts = api.ParseHostList(p.webHosts.GetText())
 	pw := p.webPass.GetText()
 	go func() {
 		var err error

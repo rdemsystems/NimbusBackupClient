@@ -23,7 +23,11 @@ func main() {
 	}
 	// -web-interface, -web-network: the installer's WEBUI and WEBUI_NETWORK
 	// (web_install.go).
-	if on, network, ok := webInstallArgs(os.Args[1:]); ok {
+	if on, network, ok, err := webInstallArgs(os.Args[1:]); ok {
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "web interface setting not changed:", err)
+			os.Exit(2)
+		}
 		os.Exit(runWebInstall(on, network))
 	}
 	// -list-sets, -undelete, -rollback: a command-line run, not the service.

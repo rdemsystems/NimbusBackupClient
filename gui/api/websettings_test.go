@@ -60,6 +60,17 @@ func TestWebSettingsValidateAndPublic(t *testing.T) {
 	if err := (WebSettings{Auth: "pam"}).Validate(); err == nil {
 		t.Error("unknown sign-in accepted")
 	}
+	for _, h := range []string{"*.example.com", "proxy.example:443", "-bad.example", "a b", "192.168.0.5/24", ""} {
+		if err := (WebSettings{ExtraHosts: []string{h}}).Validate(); err == nil {
+			t.Errorf("host name %q accepted", h)
+		}
+	}
+	if err := (WebSettings{ExtraHosts: []string{"backup.example.com", "nas", "pbs-1.lan."}}).Validate(); err != nil {
+		t.Errorf("good host names refused: %v", err)
+	}
+	if got := ParseHostList(" Backup.Example.com, nas;nas  proxy "); len(got) != 3 || got[0] != "backup.example.com" || got[2] != "proxy" {
+		t.Errorf("ParseHostList %q", got)
+	}
 	p := WebSettings{PasswordHash: "$argon2id$x"}.Public()
 	if p.PasswordHash != "" || !p.PasswordSet {
 		t.Errorf("public %+v", p)
