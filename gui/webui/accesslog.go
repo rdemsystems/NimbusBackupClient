@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -33,10 +34,17 @@ const (
 	EventServiceStop  = "service-stop"
 	EventWebStart     = "web-start"
 	EventWebStop      = "web-stop"
+	// A password typed again for one call (a Backup Set's commands), and
+	// the change it allowed.
+	EventConfirm       = "password-confirmed"
+	EventConfirmFailed = "confirm-failed"
+	EventCommands      = "commands-changed"
 )
 
-// Log writes one event. detail is free text (no secrets).
-func (l *AccessLog) Log(event, account, ip, userAgent, detail string) {
+// Log writes one event. detail is free text (no secrets); fields are more
+// name and value pairs, each written as name="value" (a Backup Set's
+// commands, for example).
+func (l *AccessLog) Log(event, account, ip, userAgent, detail string, fields ...string) {
 	if l == nil || l.write == nil {
 		return
 	}
@@ -49,14 +57,34 @@ func (l *AccessLog) Log(event, account, ip, userAgent, detail string) {
 	if detail != "" {
 		b.WriteString(" detail=" + logValue(detail, 300))
 	}
+	for i := 0; i+1 < len(fields); i += 2 {
+		// Long enough for a Backup Set's command, logged in full.
+		b.WriteString(" " + fieldName(fields[i]) + "=" + logValue(fields[i+1], 4000))
+	}
 	b.WriteString("\n")
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.write(b.String())
 }
 
-// logValue quotes s for one log line: control characters (a forged new line)
-// and quotes are replaced, and it is cut at max characters.
+// fieldName keeps a field's name to letters, digits and _ (it is not quoted).
+func fieldName(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		}
+	}
+	if b.Len() == 0 {
+		return "field"
+	}
+	return b.String()
+}
+
+// logValue quotes s for one log line, cut at max characters: a quote and a
+// backslash are escaped with a backslash, so a command's Windows path reads
+// as typed, and control characters (a forged new line) and the Unicode line
+// separators are written as \xNN or \uNNNN.
 func logValue(s string, max int) string {
 	if s == "" {
 		return "-"
@@ -68,10 +96,17 @@ func logValue(s string, max int) string {
 			b.WriteString("...")
 			break
 		}
-		if r < 0x20 || r == 0x7f || r == '"' || r == '\\' {
-			r = '?'
+		switch {
+		case r == '"' || r == '\\':
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		case r < 0x20 || r == 0x7f:
+			fmt.Fprintf(&b, `\x%02x`, r)
+		case r == 0x85 || r == 0x2028 || r == 0x2029:
+			fmt.Fprintf(&b, `\u%04x`, r)
+		default:
+			b.WriteRune(r)
 		}
-		b.WriteRune(r)
 		n++
 	}
 	return `"` + b.String() + `"`

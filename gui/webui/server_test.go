@@ -406,7 +406,12 @@ func TestLogoutAndAccessLogLine(t *testing.T) {
 	al := NewAccessLog(func(l string) { r.lines = append(r.lines, l) })
 	al.Log(EventSignIn, "ro\not", "1.2.3.4", `Mozilla "x"`, "")
 	last := r.lines[len(r.lines)-1]
-	if strings.Count(last, "\n") != 1 || !strings.Contains(last, `account="ro?ot"`) || !strings.Contains(last, `agent="Mozilla ?x?"`) {
+	if strings.Count(last, "\n") != 1 || !strings.Contains(last, `account="ro\x0aot"`) || !strings.Contains(last, `agent="Mozilla \"x\""`) {
+		t.Errorf("line %q", last)
+	}
+	al.Log(EventCommands, "admin", "1.2.3.4", "", "before \"C:\\pre.bat\"\u2028x\r")
+	last = r.lines[len(r.lines)-1]
+	if strings.Count(last, "\n") != 1 || !strings.Contains(last, `detail="before \"C:\\pre.bat\"\u2028x\x0d"`) {
 		t.Errorf("line %q", last)
 	}
 }

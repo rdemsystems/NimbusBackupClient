@@ -10,24 +10,48 @@
   const csrf = cfg.csrf
   window.__SALVANZA_WEB__ = { account: cfg.account, ip: cfg.ip, since: cfg.since }
 
-  const post = (path, body) => fetch(path, {
+  const post = (path, body, extra) => fetch(path, {
     method: 'POST',
     credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'salvanza', 'X-Salvanza-CSRF': csrf },
+    headers: Object.assign({ 'Content-Type': 'application/json', 'X-Requested-With': 'salvanza', 'X-Salvanza-CSRF': csrf }, extra || {}),
     body: JSON.stringify(body),
   })
 
+  // The password typed again goes with that one call only, base64 (UTF-8)
+  // in a header, and is not kept.
+  const b64 = (s) => {
+    let bin = ''
+    for (const b of new TextEncoder().encode(s)) bin += String.fromCharCode(b)
+    return btoa(bin)
+  }
+
   let ended = false
-  const call = (method, args) => post('/web/call/' + encodeURIComponent(method), args).then(async (r) => {
-    let j
-    try { j = await r.json() } catch { j = { error: 'The service gave no answer (HTTP ' + r.status + ')' } }
-    if (r.status === 401 && j.login) {
-      showEnded(j.closed)
-      return new Promise(() => {})
+  const call = async (method, args) => {
+    let extra
+    for (;;) {
+      let r
+      try {
+        r = await post('/web/call/' + encodeURIComponent(method), args, extra)
+      } catch {
+        return Promise.reject('The service cannot be reached')
+      }
+      let j
+      try { j = await r.json() } catch { j = { error: 'The service gave no answer (HTTP ' + r.status + ')' } }
+      if (r.status === 401 && j.login) {
+        showEnded(j.closed)
+        return new Promise(() => {})
+      }
+      if (j && j.confirm) {
+        // A change that needs the password again (a Backup Set's commands).
+        const pw = await askPassword(j.error)
+        if (pw === null) return Promise.reject('Not saved: the change needs your password.')
+        extra = { 'X-Salvanza-Confirm': b64(pw) }
+        continue
+      }
+      if (j && 'error' in j) return Promise.reject(j.error)
+      return j.result
     }
-    if (j && 'error' in j) return Promise.reject(j.error)
-    return j.result
-  }, () => Promise.reject('The service cannot be reached'))
+  }
 
   // Only the methods on the service's allow list exist: the app already
   // hides what a missing binding offers (open a folder, the tray, Restart as
@@ -131,6 +155,47 @@
     if (text) e.textContent = text
     return e
   }
+  // askPassword shows a small box asking for the signed in account's
+  // password; it resolves to the password, or null when cancelled.
+  function askPassword (message) {
+    return new Promise((resolve) => {
+      const cover = el('div', 'salvanza-web-cover')
+      const box = el('form', 'salvanza-web-box')
+      box.setAttribute('role', 'dialog')
+      box.setAttribute('aria-modal', 'true')
+      box.appendChild(el('h2', '', 'Password needed'))
+      box.appendChild(el('p', 'salvanza-web-confirm-msg', message || 'Type your password again to make this change.'))
+      box.appendChild(el('p', '', 'Commands run before and after a backup run with the service\'s own rights (Local System or root), so changing them needs the password of ' + cfg.account + '.'))
+      const input = el('input', 'salvanza-web-input')
+      input.type = 'password'
+      input.autocomplete = 'current-password'
+      input.setAttribute('aria-label', 'Password')
+      box.appendChild(input)
+      const row = el('div', 'salvanza-web-row')
+      const ok = el('button', 'salvanza-web-btn', 'Save')
+      ok.type = 'submit'
+      const cancel = el('button', 'salvanza-web-link', 'Cancel')
+      cancel.type = 'button'
+      row.appendChild(ok)
+      row.appendChild(cancel)
+      box.appendChild(row)
+      cover.appendChild(box)
+      const done = (v) => {
+        input.value = ''
+        cover.remove()
+        resolve(v)
+      }
+      box.addEventListener('submit', (e) => {
+        e.preventDefault()
+        if (input.value) done(input.value)
+      })
+      cancel.addEventListener('click', () => done(null))
+      cover.addEventListener('keydown', (e) => { if (e.key === 'Escape') done(null) })
+      document.body.appendChild(cover)
+      input.focus()
+    })
+  }
+
   function showEnded (note) {
     if (ended) return
     ended = true

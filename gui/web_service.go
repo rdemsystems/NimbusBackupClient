@@ -300,20 +300,6 @@ func (w *webService) dispatcher() (*webui.Dispatcher, error) {
 		"IsServiceConnected":    func([]json.RawMessage) (any, error) { return true, nil },
 		"GetConfigWithHostname": func([]json.RawMessage) (any, error) { return a.frontendConfig(), nil },
 		"GetBackupRuns":         func([]json.RawMessage) (any, error) { return w.backupRuns(), nil },
-		"SaveScheduledJob": func(args []json.RawMessage) (any, error) {
-			job, err := webJobArg(a, args, false)
-			if err != nil {
-				return nil, err
-			}
-			return nil, a.SaveScheduledJob(job)
-		},
-		"UpdateScheduledJob": func(args []json.RawMessage) (any, error) {
-			job, err := webJobArg(a, args, true)
-			if err != nil {
-				return nil, err
-			}
-			return nil, a.UpdateScheduledJob(job)
-		},
 		"TestConnection": func(args []json.RawMessage) (any, error) {
 			cfg, err := webTestConfigArg(a, args)
 			if err != nil {
@@ -350,26 +336,45 @@ func (w *webService) dispatcher() (*webui.Dispatcher, error) {
 	if err != nil {
 		return nil, err
 	}
+	for name, update := range map[string]bool{"SaveScheduledJob": false, "UpdateScheduledJob": true} {
+		update := update
+		if err := d.SetCallerFunc(name, func(c *webui.Caller, args []json.RawMessage) (any, error) {
+			return nil, webJobCall(a, c, args, update)
+		}); err != nil {
+			return nil, err
+		}
+	}
 	d.Log = writeDebugLog
 	return d, nil
 }
 
-// webJobArg is a Backup Set from the page, with the commands it runs
-// before and after a backup out of the page's reach: the service would run
-// them as SYSTEM or root. A new set (update false) gets none, and may not
-// take the ID of a set that exists (which would copy nothing, but make two
-// sets with one ID); a changed set keeps the ones it has.
-func webJobArg(a *App, args []json.RawMessage, update bool) (ScheduledJob, error) {
-	var job ScheduledJob
+// webJobChange is a Backup Set from the page and what it does to the
+// commands run before and after a backup, which the service runs as SYSTEM
+// or root.
+type webJobChange struct {
+	job ScheduledJob
+	// commands: the set's commands are new or changed (a new set with any,
+	// or a changed set whose commands differ from the stored ones).
+	commands                  bool
+	oldBefore, oldAfter, verb string
+}
+
+// webJobArg reads a Backup Set from the page. A new set (update false) may
+// not take the ID of a set that exists (two sets with one ID), and never
+// gets another set's commands: it has the ones the page typed, if any. A
+// changed set must exist; its commands are compared with the stored ones.
+func webJobArg(a *App, args []json.RawMessage, update bool) (webJobChange, error) {
+	var ch webJobChange
 	if len(args) != 1 {
-		return job, fmt.Errorf("takes 1 argument, %d given", len(args))
+		return ch, fmt.Errorf("takes 1 argument, %d given", len(args))
 	}
-	if err := json.Unmarshal(args[0], &job); err != nil {
-		return job, fmt.Errorf("argument 1: %w", err)
+	if err := json.Unmarshal(args[0], &ch.job); err != nil {
+		return ch, fmt.Errorf("argument 1: %w", err)
 	}
+	job := &ch.job
 	jobs, err := a.GetScheduledJobs()
 	if err != nil {
-		return job, fmt.Errorf("cannot read the Backup Sets: %w", err)
+		return ch, fmt.Errorf("cannot read the Backup Sets: %w", err)
 	}
 	var stored *ScheduledJob
 	for i := range jobs {
@@ -377,20 +382,47 @@ func webJobArg(a *App, args []json.RawMessage, update bool) (ScheduledJob, error
 			stored = &jobs[i]
 		}
 	}
-	before, after := "", ""
 	switch {
 	case update && stored == nil:
-		return job, fmt.Errorf("the Backup Set %q is not known", job.ID)
+		return ch, fmt.Errorf("the Backup Set %q is not known", job.ID)
 	case update:
-		before, after = stored.RunAppBefore, stored.RunAppAfter
+		ch.oldBefore, ch.oldAfter, ch.verb = stored.RunAppBefore, stored.RunAppAfter, "changed"
 	case stored != nil:
-		return job, fmt.Errorf("a Backup Set with the ID %q exists already", job.ID)
+		return ch, fmt.Errorf("a Backup Set with the ID %q exists already", job.ID)
+	default:
+		ch.verb = "new"
 	}
-	if job.RunAppBefore != before || job.RunAppAfter != after {
-		writeDebugLog(fmt.Sprintf("Web interface: Backup Set %q: the commands before and after a backup cannot be set or changed from the web page; left as they were", job.Name))
+	ch.commands = job.RunAppBefore != ch.oldBefore || job.RunAppAfter != ch.oldAfter
+	return ch, nil
+}
+
+// webJobCall saves (update false) or changes a Backup Set from the page.
+// New or changed commands need the password typed again for this call, and
+// go to the access log with the set, who and from where.
+func webJobCall(a *App, c *webui.Caller, args []json.RawMessage, update bool) error {
+	ch, err := webJobArg(a, args, update)
+	if err != nil {
+		return err
 	}
-	job.RunAppBefore, job.RunAppAfter = before, after
-	return job, nil
+	if ch.commands {
+		if err := c.Confirm(); err != nil {
+			return err
+		}
+	}
+	if update {
+		err = a.UpdateScheduledJob(ch.job)
+	} else {
+		err = a.SaveScheduledJob(ch.job)
+	}
+	if err != nil || !ch.commands {
+		return err
+	}
+	c.Log(webui.EventCommands, fmt.Sprintf("Backup Set %s (%s, %s)", ch.job.Name, ch.job.ID, ch.verb),
+		"before", ch.job.RunAppBefore, "after", ch.job.RunAppAfter,
+		"was_before", ch.oldBefore, "was_after", ch.oldAfter)
+	// The service log names the change only: it never holds the commands.
+	writeDebugLog(fmt.Sprintf("Web interface: Backup Set %q (%s): commands to run before or after it changed by %s from %s (web-access.log has them)", ch.job.Name, ch.job.ID, c.Account, c.IP))
+	return nil
 }
 
 // webTestConfigArg is the server form the page tests. An empty secret

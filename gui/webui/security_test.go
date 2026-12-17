@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -266,6 +267,92 @@ func TestWindowsLogonDetail(t *testing.T) {
 	if d := windowsLogonDetail(4242); !strings.Contains(d, "4242") {
 		t.Errorf("other: %s", d)
 	}
+}
+
+// A call that needs the password again: refused without it (the page is
+// told to ask), refused with a wrong one (which counts toward the lockout),
+// done with the right one, for that call only.
+func TestCallConfirmPassword(t *testing.T) {
+	r := newRig(t)
+	ran := 0
+	if err := r.s.o.Calls.SetCallerFunc("Pair", func(c *Caller, _ []json.RawMessage) (any, error) {
+		if err := c.Confirm(); err != nil {
+			return nil, err
+		}
+		if err := c.Confirm(); err != nil { // asked twice in one call: one check
+			return nil, err
+		}
+		ran++
+		c.Log(EventCommands, "changed")
+		return "done", nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.s.o.Calls.SetCallerFunc("Nope", nil); err == nil {
+		t.Error("a name not on the list was accepted")
+	}
+	b := &browser{ip: "127.0.0.1"}
+	if w := r.login(b, "admin", "right", false); w.Code != http.StatusOK {
+		t.Fatalf("login %d", w.Code)
+	}
+	call := func(pw string) map[string]any {
+		h := map[string]string{}
+		if pw != "" {
+			h[headerConfirm] = base64.StdEncoding.EncodeToString([]byte(pw))
+		}
+		return decode(t, r.do(b, http.MethodPost, "/web/call/Pair", `[]`, h))
+	}
+	if j := call(""); j["confirm"] != true || ran != 0 {
+		t.Fatalf("no password: %v", j)
+	}
+	if j := call("wrong"); j["confirm"] != true || ran != 0 || r.logged(EventConfirmFailed) != 1 {
+		t.Fatalf("wrong password: %v", j)
+	}
+	if j := call("right"); j["result"] != "done" || ran != 1 || r.logged(EventConfirm) != 1 || r.logged(EventCommands) != 1 {
+		t.Fatalf("right password: %v, ran %d", j, ran)
+	}
+	// Not kept for the next call.
+	if j := call(""); j["confirm"] != true || ran != 1 {
+		t.Fatalf("next call without: %v", j)
+	}
+	// Wrong passwords lock the address out, the right one then too.
+	for i := 0; i < lockoutThreshold; i++ {
+		call("wrong")
+	}
+	if j := call("right"); j["confirm"] != true || ran != 1 || !strings.Contains(j["error"].(string), "Too many") {
+		t.Fatalf("while locked out: %v", j)
+	}
+	// Without a signed in caller a confirm is always refused.
+	var nobody *Caller
+	if err := nobody.Confirm(); err == nil {
+		t.Error("nil caller confirmed")
+	}
+}
+
+// The password typed again must be the signed in account's own.
+func TestConfirmOtherAccount(t *testing.T) {
+	r := newRig(t)
+	r.s.o.Auth = otherAuth{}
+	err := r.s.confirmPassword(base64.StdEncoding.EncodeToString([]byte("right")), "admin", "10.9.0.1", "ua", "Pair")
+	var ce *ConfirmError
+	if !errors.As(err, &ce) {
+		t.Fatalf("another account's password accepted: %v", err)
+	}
+	if err := r.s.confirmPassword("%%%", "admin", "10.9.0.1", "ua", "Pair"); !errors.As(err, &ce) {
+		t.Fatalf("bad base64: %v", err)
+	}
+	long := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("x", MaxPasswordBytes+1)))
+	if err := r.s.confirmPassword(long, "admin", "10.9.0.1", "ua", "Pair"); !errors.As(err, &ce) {
+		t.Fatalf("long: %v", err)
+	}
+}
+
+// otherAuth accepts any password as another account.
+type otherAuth struct{}
+
+func (otherAuth) Mode() string { return "system" }
+func (otherAuth) Check(string, string) (string, error) {
+	return "someone-else", nil
 }
 
 // web:closed reaches a browser whose buffer is full: older events give way.

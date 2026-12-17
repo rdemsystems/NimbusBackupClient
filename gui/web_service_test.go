@@ -4,10 +4,12 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/salvanza/salvanza_client/gui/api"
+	"github.com/salvanza/salvanza_client/gui/webui"
 )
 
 // The installer's WEBUI and WEBUI_NETWORK, as msiexec passes them (empty
@@ -44,9 +46,11 @@ func TestWebInstallArgs(t *testing.T) {
 	}
 }
 
-// A new set from the page gets no commands and may not reuse an ID; a
-// changed set keeps its own commands; neither can set them.
-func TestWebJobArgCommands(t *testing.T) {
+// A set's commands can be set and changed from the page, each time with
+// the password typed again, and the change is in the access log. A new set
+// may not reuse an ID (so it never gets another set's commands); a change
+// that leaves the commands as they are needs no password.
+func TestWebJobCommands(t *testing.T) {
 	deployTestDir(t)
 	schedulerOn(t, false)
 	a := &App{}
@@ -59,24 +63,84 @@ func TestWebJobArgCommands(t *testing.T) {
 		b, _ := json.Marshal(j)
 		return []json.RawMessage{b}
 	}
-	evil := stored
-	evil.RunAppBefore, evil.RunAppAfter = "evil-before", "evil-after"
+	var lines []string
+	log := webui.NewAccessLog(func(l string) { lines = append(lines, l) })
+	checks := 0
+	right := webui.NewCaller("admin", "10.0.0.5", func() error { checks++; return nil }, log)
+	wrong := webui.NewCaller("admin", "10.0.0.5", func() error { checks++; return &webui.ConfirmError{Message: "wrong"} }, log)
+	none := webui.NewCaller("admin", "10.0.0.5", nil, log)
+	commands := func(id string) (string, string) {
+		jobs, _ := a.GetScheduledJobs()
+		for _, j := range jobs {
+			if j.ID == id {
+				return j.RunAppBefore, j.RunAppAfter
+			}
+		}
+		return "?", "?"
+	}
+	var ce *webui.ConfirmError
 
-	// The same ID as a new set: refused, not a copy of the stored commands.
-	if _, err := webJobArg(a, arg(evil), false); err == nil || !strings.Contains(err.Error(), "exists already") {
+	// The same ID as a new set: refused, whatever its commands.
+	taken := stored
+	taken.RunAppBefore, taken.RunAppAfter = "", ""
+	if err := webJobCall(a, right, arg(taken), false); err == nil || !strings.Contains(err.Error(), "exists already") {
 		t.Fatalf("new set with a taken ID: %v", err)
 	}
-	fresh := evil
+
+	// Changing the commands: refused without the password or with a wrong
+	// one, nothing saved; saved with it, and logged.
+	changed := stored
+	changed.RunAppBefore = "new-before"
+	if err := webJobCall(a, none, arg(changed), true); !errors.As(err, &ce) {
+		t.Fatalf("no password: %v", err)
+	}
+	if err := webJobCall(a, wrong, arg(changed), true); !errors.As(err, &ce) {
+		t.Fatalf("wrong password: %v", err)
+	}
+	if b, _ := commands("nl"); b != "stored-before" {
+		t.Fatalf("saved without the password: %q", b)
+	}
+	if err := webJobCall(a, right, arg(changed), true); err != nil {
+		t.Fatal(err)
+	}
+	if b, af := commands("nl"); b != "new-before" || af != "stored-after" {
+		t.Fatalf("after the change: %q %q", b, af)
+	}
+	if len(lines) != 1 || !strings.Contains(lines[0], "event=commands-changed") || !strings.Contains(lines[0], ` before="new-before"`) ||
+		!strings.Contains(lines[0], ` was_before="stored-before"`) || !strings.Contains(lines[0], ` after="stored-after"`) || !strings.Contains(lines[0], `ip="10.0.0.5"`) {
+		t.Fatalf("access log %q", lines)
+	}
+
+	// The commands left as they are: no password, nothing logged.
+	n := checks
+	changed.Name = "Renamed"
+	if err := webJobCall(a, none, arg(changed), true); err != nil || checks != n || len(lines) != 1 {
+		t.Fatalf("rename: %v, checks %d, log %d", err, checks-n, len(lines))
+	}
+
+	// A new set: none needs no password; with commands it does.
+	fresh := wakingSet("04:00")
 	fresh.ID, fresh.Name = "other", "Other"
-	got, err := webJobArg(a, arg(fresh), false)
-	if err != nil || got.RunAppBefore != "" || got.RunAppAfter != "" {
-		t.Fatalf("new set: %+v %v", got, err)
+	if err := webJobCall(a, none, arg(fresh), false); err != nil {
+		t.Fatal(err)
 	}
-	got, err = webJobArg(a, arg(evil), true)
-	if err != nil || got.RunAppBefore != "stored-before" || got.RunAppAfter != "stored-after" {
-		t.Fatalf("changed set: %q %q %v", got.RunAppBefore, got.RunAppAfter, err)
+	fresh2 := fresh
+	fresh2.ID, fresh2.Name, fresh2.RunAppAfter = "third", "Third", "after-3"
+	if err := webJobCall(a, none, arg(fresh2), false); !errors.As(err, &ce) {
+		t.Fatalf("new set with a command, no password: %v", err)
 	}
-	if _, err := webJobArg(a, arg(fresh), true); err == nil {
+	if err := webJobCall(a, right, arg(fresh2), false); err != nil {
+		t.Fatal(err)
+	}
+	if _, af := commands("third"); af != "after-3" {
+		t.Fatalf("new set's command %q", af)
+	}
+	if _, err := webJobArg(a, arg(wakingSet("05:00")), true); err != nil {
+		t.Fatalf("existing set: %v", err)
+	}
+	unknown := fresh
+	unknown.ID = "nope"
+	if err := webJobCall(a, right, arg(unknown), true); err == nil {
 		t.Fatal("an unknown set was changed")
 	}
 }

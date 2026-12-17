@@ -11,8 +11,61 @@ import (
 // CallFunc runs one call of the page with its JSON arguments.
 type CallFunc func(args []json.RawMessage) (any, error)
 
+// CallerFunc is a call that needs to know who makes it: it may ask for the
+// password again (Caller.Confirm) and write to the access log.
+type CallerFunc func(c *Caller, args []json.RawMessage) (any, error)
+
 // ErrNotAllowed is a method that is not on the allow list.
 var ErrNotAllowed = errors.New("not available in the web interface")
+
+// ConfirmError is a call that needs the password typed again, or whose
+// password was refused: the page asks for it and sends the call again.
+type ConfirmError struct{ Message string }
+
+func (e *ConfirmError) Error() string { return e.Message }
+
+// confirmNeeded is the answer to a call that came without the password.
+const confirmNeeded = "Type your password again to make this change."
+
+// Caller is the signed in person making one call.
+type Caller struct {
+	Account, IP, UserAgent string
+	// confirm checks the password sent with this call (once).
+	confirm   func() error
+	confirmed bool
+	log       *AccessLog
+}
+
+// NewCaller is a Caller whose password check is confirm (nil: never
+// confirmed), logging to log; for tests of a CallerFunc.
+func NewCaller(account, ip string, confirm func() error, log *AccessLog) *Caller {
+	return &Caller{Account: account, IP: ip, confirm: confirm, log: log}
+}
+
+// Confirm checks the password the page sent with this call, with the same
+// limits and lockout as signing in. It holds for this one call only: the
+// next call needs it again.
+func (c *Caller) Confirm() error {
+	if c == nil || c.confirm == nil {
+		return &ConfirmError{Message: confirmNeeded}
+	}
+	if c.confirmed {
+		return nil
+	}
+	if err := c.confirm(); err != nil {
+		return err
+	}
+	c.confirmed = true
+	return nil
+}
+
+// Log writes an event of this caller to the access log, with fields as
+// AccessLog.Log takes them.
+func (c *Caller) Log(event, detail string, fields ...string) {
+	if c != nil {
+		c.log.Log(event, c.Account, c.IP, c.UserAgent, detail, fields...)
+	}
+}
 
 // Dispatcher runs the page's calls (window.go.main.App.X(...)) on the
 // service's own App, as the desktop app's Wails bindings do: only the
@@ -22,6 +75,7 @@ var ErrNotAllowed = errors.New("not available in the web interface")
 type Dispatcher struct {
 	target  reflect.Value
 	special map[string]CallFunc
+	callers map[string]CallerFunc
 	names   []string
 	// Log, if set, is told of a call that panicked.
 	Log func(string)
@@ -31,7 +85,7 @@ type Dispatcher struct {
 // special or be an exported method of target; NewDispatcher fails otherwise,
 // so a typo or a method missing from this build is found at once.
 func NewDispatcher(target any, names []string, special map[string]CallFunc) (*Dispatcher, error) {
-	d := &Dispatcher{target: reflect.ValueOf(target), special: map[string]CallFunc{}}
+	d := &Dispatcher{target: reflect.ValueOf(target), special: map[string]CallFunc{}, callers: map[string]CallerFunc{}}
 	seen := map[string]bool{}
 	var missing []string
 	for _, n := range names {
@@ -54,6 +108,16 @@ func NewDispatcher(target any, names []string, special map[string]CallFunc) (*Di
 	return d, nil
 }
 
+// SetCallerFunc makes the allowed call name a CallerFunc, which wins over
+// its stand-in or method.
+func (d *Dispatcher) SetCallerFunc(name string, f CallerFunc) error {
+	if !d.Allowed(name) {
+		return fmt.Errorf("web interface: %s is not on the list", name)
+	}
+	d.callers[name] = f
+	return nil
+}
+
 // Names is the allow list, sorted.
 func (d *Dispatcher) Names() []string { return append([]string(nil), d.names...) }
 
@@ -67,6 +131,12 @@ func (d *Dispatcher) Allowed(name string) bool {
 // argument). The method's last result, if an error, becomes the error; its
 // first other result is the answer.
 func (d *Dispatcher) Call(name string, args []json.RawMessage) (out any, err error) {
+	return d.CallAs(nil, name, args)
+}
+
+// CallAs is Call made by c (nil: nobody, so a call that needs the password
+// again is refused).
+func (d *Dispatcher) CallAs(c *Caller, name string, args []json.RawMessage) (out any, err error) {
 	if !d.Allowed(name) {
 		return nil, ErrNotAllowed
 	}
@@ -78,6 +148,9 @@ func (d *Dispatcher) Call(name string, args []json.RawMessage) (out any, err err
 			out, err = nil, fmt.Errorf("%s failed: internal error", name)
 		}
 	}()
+	if f, ok := d.callers[name]; ok {
+		return f(c, args)
+	}
 	if f, ok := d.special[name]; ok {
 		return f(args)
 	}

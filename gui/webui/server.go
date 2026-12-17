@@ -77,6 +77,7 @@ const (
 	// with Path=/ and no Domain, so no other host's page can set it.
 	cookieName      = "__Host-salvanza_web"
 	headerCSRF      = "X-Salvanza-CSRF"
+	headerConfirm   = "X-Salvanza-Confirm"
 	headerRequested = "X-Requested-With"
 	requestedValue  = "salvanza"
 	maxCallBody     = 8 << 20
@@ -502,7 +503,8 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 	}
 	// The session first, then its CSRF token: a page without a session is
 	// told to sign in rather than that its token is wrong.
-	if s.sessionWithCSRF(w, r) == nil {
+	cur := s.sessionWithCSRF(w, r)
+	if cur == nil {
 		return
 	}
 	method := r.PathValue("method")
@@ -514,12 +516,77 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, maxCallBody, &args) {
 		return
 	}
-	res, err := s.o.Calls.Call(method, args)
+	ip, ua := clientIP(r), r.UserAgent()
+	caller := &Caller{Account: cur.Account, IP: ip, UserAgent: ua, log: s.o.Log,
+		confirm: func() error { return s.confirmPassword(r.Header.Get(headerConfirm), cur.Account, ip, ua, method) }}
+	res, err := s.o.Calls.CallAs(caller, method, args)
 	if err != nil {
+		var ce *ConfirmError
+		if errors.As(err, &ce) {
+			writeJSON(w, http.StatusOK, map[string]any{"error": ce.Message, "confirm": true})
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]string{"error": err.Error()})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"result": res})
+}
+
+// confirmPassword checks the password typed again for one call (sent
+// base64 in the X-Salvanza-Confirm header), as a sign-in is checked: the
+// same size limit, the same 2 checks at a time, and the same lockout. It
+// must be the signed in account's own password.
+func (s *Server) confirmPassword(sent, account, ip, ua, method string) error {
+	if sent == "" {
+		return &ConfirmError{Message: confirmNeeded}
+	}
+	pw, err := base64.StdEncoding.DecodeString(sent)
+	if err != nil || len(pw) == 0 {
+		return &ConfirmError{Message: "The password could not be read: type it again."}
+	}
+	if len(pw) > MaxPasswordBytes {
+		s.o.Log.Log(EventConfirmFailed, account, ip, ua, method+": password longer than the limit, not checked")
+		return &ConfirmError{Message: fmt.Sprintf("Passwords longer than %d bytes are not accepted here.", MaxPasswordBytes)}
+	}
+	select {
+	case s.checks <- struct{}{}:
+	default:
+		return &ConfirmError{Message: "Other passwords are being checked: try again in a moment."}
+	}
+	if wait := s.lock.Begin(ip); wait > 0 {
+		<-s.checks
+		s.o.Log.Log(EventConfirmFailed, account, ip, ua, method+": refused while locked out")
+		return &ConfirmError{Message: fmt.Sprintf("Too many wrong passwords: try again in %d seconds.", int(wait.Seconds())+1)}
+	}
+	got, err := s.o.Auth.Check(account, string(pw))
+	<-s.checks
+	if err == nil && !strings.EqualFold(got, account) {
+		err = refuse(ErrBadPassword, "another account's password")
+	}
+	if err != nil {
+		var un *UnavailableError
+		if errors.As(err, &un) {
+			s.lock.Cancel(ip)
+			s.o.Log.Log(EventConfirmFailed, account, ip, ua, method+": unavailable: "+un.Reason)
+			return &ConfirmError{Message: un.Reason}
+		}
+		detail := "wrong password"
+		var rf *Refusal
+		switch {
+		case errors.As(err, &rf):
+			detail = rf.Detail
+		case errors.Is(err, ErrNotAdmin):
+			detail = "password accepted, but no longer an administrator"
+		}
+		s.o.Log.Log(EventConfirmFailed, account, ip, ua, method+": "+detail)
+		if d := s.lock.End(ip, false); d > 0 {
+			s.o.Log.Log(EventLockout, account, ip, ua, fmt.Sprintf("paused for %s after repeated wrong passwords", d))
+		}
+		return &ConfirmError{Message: "The password is wrong, or this account may no longer make this change."}
+	}
+	s.lock.End(ip, true)
+	s.o.Log.Log(EventConfirm, account, ip, ua, method)
+	return nil
 }
 
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
