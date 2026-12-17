@@ -518,7 +518,9 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 	}
 	ip, ua := clientIP(r), r.UserAgent()
 	caller := &Caller{Account: cur.Account, IP: ip, UserAgent: ua, log: s.o.Log,
-		confirm: func() error { return s.confirmPassword(r.Header.Get(headerConfirm), cur.Account, ip, ua, method) }}
+		confirm: func() (string, error) {
+			return s.confirmPassword(r.Header.Get(headerConfirm), cur.Account, ip, ua, method)
+		}}
 	res, err := s.o.Calls.CallAs(caller, method, args)
 	if err != nil {
 		var ce *ConfirmError
@@ -535,28 +537,29 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 // confirmPassword checks the password typed again for one call (sent
 // base64 in the X-Salvanza-Confirm header), as a sign-in is checked: the
 // same size limit, the same 2 checks at a time, and the same lockout. It
-// must be the signed in account's own password.
-func (s *Server) confirmPassword(sent, account, ip, ua, method string) error {
+// must be the signed in account's own password. It returns the password,
+// for the call's access log lines to leave out (Caller.Log).
+func (s *Server) confirmPassword(sent, account, ip, ua, method string) (string, error) {
 	if sent == "" {
-		return &ConfirmError{Message: confirmNeeded}
+		return "", &ConfirmError{Message: confirmNeeded}
 	}
 	pw, err := base64.StdEncoding.DecodeString(sent)
 	if err != nil || len(pw) == 0 {
-		return &ConfirmError{Message: "The password could not be read: type it again."}
+		return "", &ConfirmError{Message: "The password could not be read: type it again."}
 	}
 	if len(pw) > MaxPasswordBytes {
 		s.o.Log.Log(EventConfirmFailed, account, ip, ua, method+": password longer than the limit, not checked")
-		return &ConfirmError{Message: fmt.Sprintf("Passwords longer than %d bytes are not accepted here.", MaxPasswordBytes)}
+		return "", &ConfirmError{Message: fmt.Sprintf("Passwords longer than %d bytes are not accepted here.", MaxPasswordBytes)}
 	}
 	select {
 	case s.checks <- struct{}{}:
 	default:
-		return &ConfirmError{Message: "Other passwords are being checked. Please try again in a moment."}
+		return "", &ConfirmError{Message: "Other passwords are being checked. Please try again in a moment."}
 	}
 	if wait := s.lock.Begin(ip); wait > 0 {
 		<-s.checks
 		s.o.Log.Log(EventConfirmFailed, account, ip, ua, method+": refused while locked out")
-		return &ConfirmError{Message: fmt.Sprintf("Too many incorrect passwords. Please try again in %d seconds.", int(wait.Seconds())+1)}
+		return "", &ConfirmError{Message: fmt.Sprintf("Too many incorrect passwords. Please try again in %d seconds.", int(wait.Seconds())+1)}
 	}
 	got, err := s.o.Auth.Check(account, string(pw))
 	<-s.checks
@@ -568,7 +571,7 @@ func (s *Server) confirmPassword(sent, account, ip, ua, method string) error {
 		if errors.As(err, &un) {
 			s.lock.Cancel(ip)
 			s.o.Log.Log(EventConfirmFailed, account, ip, ua, method+": unavailable: "+un.Reason)
-			return &ConfirmError{Message: un.Reason}
+			return "", &ConfirmError{Message: un.Reason}
 		}
 		detail := "incorrect password"
 		var rf *Refusal
@@ -582,11 +585,11 @@ func (s *Server) confirmPassword(sent, account, ip, ua, method string) error {
 		if d := s.lock.End(ip, false); d > 0 {
 			s.o.Log.Log(EventLockout, account, ip, ua, fmt.Sprintf("paused for %s after repeated incorrect passwords", d))
 		}
-		return &ConfirmError{Message: "The password is incorrect, or this account is no longer permitted to make this change."}
+		return "", &ConfirmError{Message: "The password is incorrect, or this account is no longer permitted to make this change."}
 	}
 	s.lock.End(ip, true)
 	s.o.Log.Log(EventConfirm, account, ip, ua, method)
-	return nil
+	return string(pw), nil
 }
 
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {

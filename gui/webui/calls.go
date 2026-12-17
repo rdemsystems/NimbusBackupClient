@@ -30,15 +30,19 @@ const confirmNeeded = "Type your password again to make this change."
 // Caller is the signed in person making one call.
 type Caller struct {
 	Account, IP, UserAgent string
-	// confirm checks the password sent with this call (once).
-	confirm   func() error
+	// confirm checks the password sent with this call (once) and returns it.
+	confirm   func() (string, error)
 	confirmed bool
-	log       *AccessLog
+	// typed is the password typed again for this call, once confirmed: kept
+	// for the call only, so Log can take it out of what it writes.
+	typed string
+	log   *AccessLog
 }
 
 // NewCaller is a Caller whose password check is confirm (nil: never
-// confirmed), logging to log; for tests of a CallerFunc.
-func NewCaller(account, ip string, confirm func() error, log *AccessLog) *Caller {
+// confirmed; it returns the password it accepted), logging to log; for
+// tests of a CallerFunc.
+func NewCaller(account, ip string, confirm func() (string, error), log *AccessLog) *Caller {
 	return &Caller{Account: account, IP: ip, confirm: confirm, log: log}
 }
 
@@ -52,19 +56,26 @@ func (c *Caller) Confirm() error {
 	if c.confirmed {
 		return nil
 	}
-	if err := c.confirm(); err != nil {
+	pw, err := c.confirm()
+	if err != nil {
 		return err
 	}
-	c.confirmed = true
+	c.confirmed, c.typed = true, pw
 	return nil
 }
 
 // Log writes an event of this caller to the access log, with fields as
-// AccessLog.Log takes them.
+// AccessLog.Log takes them; the password typed again for this call is taken
+// out of them too.
 func (c *Caller) Log(event, detail string, fields ...string) {
-	if c != nil {
-		c.log.Log(event, c.Account, c.IP, c.UserAgent, detail, fields...)
+	if c == nil {
+		return
 	}
+	var extra []string
+	if c.typed != "" {
+		extra = []string{c.typed}
+	}
+	c.log.logScrubbed(extra, event, c.Account, c.IP, c.UserAgent, detail, fields...)
 }
 
 // Dispatcher runs the page's calls (window.go.main.App.X(...)) on the

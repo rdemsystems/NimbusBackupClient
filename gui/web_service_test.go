@@ -66,8 +66,8 @@ func TestWebJobCommands(t *testing.T) {
 	var lines []string
 	log := webui.NewAccessLog(func(l string) { lines = append(lines, l) })
 	checks := 0
-	right := webui.NewCaller("admin", "10.0.0.5", func() error { checks++; return nil }, log)
-	wrong := webui.NewCaller("admin", "10.0.0.5", func() error { checks++; return &webui.ConfirmError{Message: "wrong"} }, log)
+	right := webui.NewCaller("admin", "10.0.0.5", func() (string, error) { checks++; return "fake-typed", nil }, log)
+	wrong := webui.NewCaller("admin", "10.0.0.5", func() (string, error) { checks++; return "", &webui.ConfirmError{Message: "wrong"} }, log)
 	none := webui.NewCaller("admin", "10.0.0.5", nil, log)
 	commands := func(id string) (string, string) {
 		jobs, _ := a.GetScheduledJobs()
@@ -142,6 +142,58 @@ func TestWebJobCommands(t *testing.T) {
 	unknown.ID = "nope"
 	if err := webJobCall(a, right, arg(unknown), true); err == nil {
 		t.Fatal("an unknown set was changed")
+	}
+}
+
+// A set's commands saved from the page are logged without the passwords:
+// the one typed again, and every secret in the service's settings. (All
+// made up for the test.)
+func TestWebCommandsLoggedWithoutSecrets(t *testing.T) {
+	deployTestDir(t)
+	schedulerOn(t, false)
+	a := &App{}
+	stored := wakingSet("03:00")
+	if err := a.SaveScheduledJob(stored); err != nil {
+		t.Fatal(err)
+	}
+	secrets := []string{"fake-legacy-tok", "fake-srv-tok", "fake-srv-pw", "fake-key-pass", "fake-mail-pw", "fake-share-pw"}
+	a.config = &Config{Secret: secrets[0], SMTPPassword: secrets[4],
+		PBSServers:  map[string]*PBSServer{"p1": {ID: "p1", Secret: secrets[1], Password: secrets[2], EncryptionKeyPassphrase: secrets[3]}, "nil": nil},
+		ShareLogins: map[string]*ShareLogin{"nas": {Password: secrets[5]}, "none": nil}}
+	got := strings.Join(webLogSecrets(a), "\n")
+	for i, s := range secrets {
+		if !strings.Contains(got, s) {
+			t.Errorf("secret %d missing from webLogSecrets", i)
+		}
+	}
+	if webLogSecrets(&App{}) != nil {
+		t.Error("no settings: secrets")
+	}
+	var lines []string
+	log := webui.NewAccessLog(func(l string) { lines = append(lines, l) })
+	log.SetSecrets(func() []string { return webLogSecrets(a) })
+	typed := "Fake-Admin-PW"
+	right := webui.NewCaller("admin", "10.0.0.5", func() (string, error) { return typed, nil }, log)
+	changed := stored
+	changed.RunAppBefore = "/opt/pre.sh " + strings.Join(secrets, " ") + " " + typed
+	changed.RunAppAfter = "mysqldump --password=fake-other db"
+	b, _ := json.Marshal(changed)
+	if err := webJobCall(a, right, []json.RawMessage{b}, true); err != nil {
+		t.Fatal(err)
+	}
+	all := strings.Join(lines, "")
+	for i, s := range append(secrets, typed, "fake-other") {
+		if strings.Contains(all, s) {
+			t.Errorf("secret %d is in the access log", i)
+		}
+	}
+	if !strings.Contains(all, `before="/opt/pre.sh [password removed] [password removed]`) || !strings.Contains(all, `after="mysqldump --password=[password removed] db"`) {
+		t.Errorf("access log %q", all)
+	}
+	// The set itself keeps the commands as typed.
+	jobs, _ := a.GetScheduledJobs()
+	if len(jobs) != 1 || jobs[0].RunAppBefore != changed.RunAppBefore {
+		t.Error("the stored command changed")
 	}
 }
 

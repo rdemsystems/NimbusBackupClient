@@ -110,6 +110,9 @@ func startServiceWeb(app *App, apiServer *api.Server) {
 		writeDebugLog(fmt.Sprintf("Web interface: access log: %v", err))
 		w.accessLog = webui.NewAccessLog(func(line string) { writeDebugLog("[web access] " + strings.TrimSpace(line)) })
 	}
+	// A command from the page is logged without the passwords the service
+	// knows (and the one typed again for the change, see webui.Caller).
+	w.accessLog.SetSecrets(func() []string { return webLogSecrets(app) })
 	w.accessLog.Log(webui.EventServiceStart, "", "", "", "service version "+appVersion)
 	serviceWeb = w
 	// Before webControl is set, so setting it only saves it.
@@ -428,6 +431,29 @@ func webJobCall(a *App, c *webui.Caller, args []json.RawMessage, update bool) er
 	// The service log names the change only: it never holds the commands.
 	writeDebugLog(fmt.Sprintf("Web interface: Backup Set %q (%s): commands to run before or after it changed by %s from %s (web-access.log has them)", ch.job.Name, ch.job.ID, c.Account, c.IP))
 	return nil
+}
+
+// webLogSecrets are the secrets in the service's settings, for the access
+// log to take out of a command: every server's token or password and key
+// passphrase, the oldest settings' own, the mail password and the network
+// shares' passwords.
+func webLogSecrets(a *App) []string {
+	c := a.config
+	if c == nil {
+		return nil
+	}
+	out := []string{c.Secret, c.Password, c.EncryptionKeyPassphrase, c.SMTPPassword}
+	for _, p := range c.PBSServers {
+		if p != nil {
+			out = append(out, p.Secret, p.Password, p.EncryptionKeyPassphrase)
+		}
+	}
+	for _, l := range c.ShareLogins {
+		if l != nil {
+			out = append(out, l.Password)
+		}
+	}
+	return out
 }
 
 // webTestConfigArg is the server form the page tests. An empty secret

@@ -283,7 +283,8 @@ func TestCallConfirmPassword(t *testing.T) {
 			return nil, err
 		}
 		ran++
-		c.Log(EventCommands, "changed")
+		// The password just typed again, in the command: left out of the log.
+		c.Log(EventCommands, "changed", "before", "unlock right")
 		return "done", nil
 	}); err != nil {
 		t.Fatal(err)
@@ -311,6 +312,13 @@ func TestCallConfirmPassword(t *testing.T) {
 	if j := call("right"); j["result"] != "done" || ran != 1 || r.logged(EventConfirm) != 1 || r.logged(EventCommands) != 1 {
 		t.Fatalf("right password: %v, ran %d", j, ran)
 	}
+	r.mu.Lock()
+	for _, l := range r.lines {
+		if strings.Contains(l, "event="+EventCommands+" ") && (strings.Contains(l, "right") || !strings.Contains(l, `before="unlock [password removed]"`)) {
+			t.Errorf("the typed password is not left out of the commands line")
+		}
+	}
+	r.mu.Unlock()
 	// Not kept for the next call.
 	if j := call(""); j["confirm"] != true || ran != 1 {
 		t.Fatalf("next call without: %v", j)
@@ -333,16 +341,16 @@ func TestCallConfirmPassword(t *testing.T) {
 func TestConfirmOtherAccount(t *testing.T) {
 	r := newRig(t)
 	r.s.o.Auth = otherAuth{}
-	err := r.s.confirmPassword(base64.StdEncoding.EncodeToString([]byte("right")), "admin", "10.9.0.1", "ua", "Pair")
+	_, err := r.s.confirmPassword(base64.StdEncoding.EncodeToString([]byte("right")), "admin", "10.9.0.1", "ua", "Pair")
 	var ce *ConfirmError
 	if !errors.As(err, &ce) {
 		t.Fatalf("another account's password accepted: %v", err)
 	}
-	if err := r.s.confirmPassword("%%%", "admin", "10.9.0.1", "ua", "Pair"); !errors.As(err, &ce) {
+	if _, err := r.s.confirmPassword("%%%", "admin", "10.9.0.1", "ua", "Pair"); !errors.As(err, &ce) {
 		t.Fatalf("bad base64: %v", err)
 	}
 	long := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("x", MaxPasswordBytes+1)))
-	if err := r.s.confirmPassword(long, "admin", "10.9.0.1", "ua", "Pair"); !errors.As(err, &ce) {
+	if _, err := r.s.confirmPassword(long, "admin", "10.9.0.1", "ua", "Pair"); !errors.As(err, &ce) {
 		t.Fatalf("long: %v", err)
 	}
 }

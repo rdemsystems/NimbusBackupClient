@@ -15,11 +15,26 @@ type AccessLog struct {
 	mu    sync.Mutex
 	write func(line string)
 	now   func() time.Time
+	// secrets are the passwords the service knows (SetSecrets), taken out
+	// of every detail and field before a line is written.
+	secrets func() []string
 }
 
 // NewAccessLog writes through write (a rotating log file in the service).
 func NewAccessLog(write func(line string)) *AccessLog {
 	return &AccessLog{write: write, now: time.Now}
+}
+
+// SetSecrets gives the log the service's own secrets (its servers' tokens
+// and passwords, the mail password, the encryption key passphrases), read
+// at each line, so a command that holds one is logged without it (Scrub).
+func (l *AccessLog) SetSecrets(f func() []string) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	l.secrets = f
+	l.mu.Unlock()
 }
 
 // Access log events.
@@ -43,10 +58,29 @@ const (
 
 // Log writes one event. detail is free text (no secrets); fields are more
 // name and value pairs, each written as name="value" (a Backup Set's
-// commands, for example).
+// commands, for example). The detail and the values go through Scrub with
+// the service's secrets.
 func (l *AccessLog) Log(event, account, ip, userAgent, detail string, fields ...string) {
+	l.logScrubbed(nil, event, account, ip, userAgent, detail, fields...)
+}
+
+// logScrubbed is Log with more secrets to take out (extra: the password
+// typed again for this call).
+func (l *AccessLog) logScrubbed(extra []string, event, account, ip, userAgent, detail string, fields ...string) {
 	if l == nil || l.write == nil {
 		return
+	}
+	l.mu.Lock()
+	secretsOf := l.secrets
+	l.mu.Unlock()
+	secrets := extra
+	if secretsOf != nil {
+		secrets = append(append([]string(nil), extra...), secretsOf()...)
+	}
+	detail = Scrub(detail, secrets)
+	fields = append([]string(nil), fields...)
+	for i := 1; i < len(fields); i += 2 {
+		fields[i] = Scrub(fields[i], secrets)
 	}
 	var b strings.Builder
 	b.WriteString(l.now().Format("2006-01-02 15:04:05 -0700"))
