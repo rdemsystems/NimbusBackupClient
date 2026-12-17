@@ -1285,6 +1285,19 @@ Every run log ends with a `[RESULT]` line, for example:
 
 A Metadata run also logs how many unchanged files were reused, how many chunks were reused and how much padding that added. A machine backup logs one progress line per 1%.
 
+### Debug logging
+
+Debug logging adds detail to the logs for a problem report. Turn it on in Preferences, Message Log, Debug logging: on for 1 day, 7 days or 30 days, or until turned off. It turns itself off at that time, and the service's log says so. While it is on, lines marked `[DEBUG]` go into the same log files:
+
+* at the top of each backup and restore: the program's version, the operating system, kernel and architecture, whether it runs in a container, the Synology DSM or QNAP QTS version, the file system of each folder, the time zone and the locale, then the run's options;
+* whether each folder was read through a snapshot, each file backed up (read, or reused unchanged from the previous snapshot), each file or folder left out and why, and how long each stage took with the chunk counts;
+* the conversation with the server, with the token, ticket and CSRF token masked;
+* each restored file and folder: its mode, owner and time, the names of its extended attributes (not their values), its ACL and attributes, and what could not be put back;
+* the scheduler's reasons: why each Backup Set did or did not start, when it runs next, and runs held back or missed;
+* each request to the background service: what was asked, by which program, how long it took and the answer's code, never what was sent.
+
+Passwords, API token secrets, keys and passphrases are never written, as in the other lines. While it is on, the backup and service logs keep 20 old files instead of 5. With it off the logs are as before. The text-mode window has the same setting on its Backup options page, and `salvanza-cli debug` turns it on or off from the command line ([CLI.md](CLI.md#16-debug-logging-and-reporting-a-problem)). A background service whose environment has `SALVANZA_DEBUG=1` (a container, for example) logs this way whatever the setting says; the setting then says so. To send the logs with a problem report, see [Reporting a problem](#reporting-a-problem).
+
 ## 14. Preferences
 
 Open Preferences from the side menu or **Tools > Preferences…**. The dialog has **OK**, **Cancel** and **Help** at the bottom; each setting is saved as you change it (or with the tab's own **Save** button). **Help** opens this section of the manual.
@@ -1297,7 +1310,7 @@ Open Preferences from the side menu or **Tools > Preferences…**. The dialog ha
 | Theme | Amber, Classic Blue, Green, Red, Dark, or Custom… (your own Accent color, Accent (hover) and the two gradient ends, as 6-digit hex values, with a preview). **Dark** turns the whole app dark, pages, lists and dialogs, with grey buttons; the others are light with their own accent. A printed paper key and anything else printed stay light. Each user has their own theme: until they choose one it is Green, or after an upgrade the theme the computer had. A branded build (one whose program file carries a brand name the app knows) uses the brand's own colours and has no Theme tab |
 | Email | The SMTP account all Backup Sets use: SMTP server, Port, Username, Password, From address, and "Allow an unencrypted connection (not recommended)". For a relay that takes mail without a login, leave Username and Password empty and fill in From address. The From address may include a name, for example `Backups <backup@example.com>`. **Save**, then **Send test email** to an address to check it ("Sending..." with a wait bar while it goes). Each set picks its own recipient on its Before and after tab |
 | Export / Import Settings | **Export Settings...** saves your servers, the default server, theme, email account and Backup Sets to a `.json` file. Tick "Include passwords/tokens in the export" to include the PBS tokens and passwords, remembered key passphrases, the SMTP password and the network share passwords, in plain text, so keep that file safe. The network share logins' servers and user names are always included. Without it, none of them is written. Encryption key files are not included: copy them yourself (**Save a copy…** on the Encryption tab). **Import Settings...** loads such a file, for example from another computer. Servers and Backup Sets with the same ID are replaced, others are added, and nothing else is removed. With the background service, export and import go through the service, as every other change does. The same file sets up many computers at once when the Windows installer is given it (`CONFIGFILE`, see [installer/DEPLOYMENT.md](../../installer/DEPLOYMENT.md)): there, a set whose backup ID is the exporting computer's name backs up under each computer's own name |
-| Message Log | **Keep backup run logs:** how many weeks of backup run logs are kept, 4 to 260, default 52, or **Keep all** to never remove them ([section 13](#13-message-log-and-log-files)). **View Logs** opens the log folder |
+| Message Log | **Keep backup run logs:** how many weeks of backup run logs are kept, 4 to 260, default 52, or **Keep all** to never remove them ([section 13](#13-message-log-and-log-files)). **View Logs** opens the log folder. Debug logging: off, or on for 1 day, 7 days, 30 days or until turned off, for a problem report ([Debug logging](#debug-logging)) |
 | Advanced | **Run as Service** ([section 15](#15-background-service-tray-and-closing-the-window)) |
 
 ## 15. Background service, tray and closing the window
@@ -1453,6 +1466,16 @@ A Windows symbolic link or junction is stored as an ordinary symlink entry holdi
 On Linux the official client keeps extended attributes, POSIX ACLs, file capabilities, file attributes (such as immutable), quota project ids, hard links, FIFOs, sockets and device nodes inside the archive itself. From version 2.1 this client writes and reads them the same way, so they carry between the two clients in both directions ([CLI.md, Permissions, attributes and dates](CLI.md#permissions-attributes-and-dates) lists them); the details file above is still written for older versions. The SELinux label is not in the archive, as with the official client; this app restores it from the details file. Two differences: the official client does not put the no-dump attribute back and this client does, and a restore not run as root skips device nodes with that reason where the official client stops.
 
 ## 17. Troubleshooting
+
+### Reporting a problem
+
+1. Turn on debug logging: Preferences, Message Log, Debug logging, On for 1 day (longer if the problem only comes now and then).
+2. Make the problem happen again: run the backup or restore, or wait for the schedule.
+3. Save logs for a bug report (Preferences, Message Log, or View Full Logs). It saves one zip with the app's logs, the service's logs and a `debug-info.txt`: the program's version, the operating system, time zone and locale, the settings and the Backup Sets, with every password, token, key, e-mail address and command left out. The service adds its settings only when the app is connected to it.
+4. Look through the zip before posting it in public: the logs name your folders, files, servers and datastores. Attach it to the issue with what you did, what you expected and what happened.
+5. Turn debug logging off again, or let it turn itself off.
+
+From the command line, `salvanza-cli debug on -for 1d` and `salvanza-cli debug off` do the same ([CLI.md](CLI.md#16-debug-logging-and-reporting-a-problem)).
 
 **A USB or external source disk drops out during a backup.** The backup waits up to 2 minutes for the disk to come back, reopens the file and carries on, logging both events. If one file still cannot be read, only that file is affected: it is filled with zeros to its recorded size, marked incomplete in the log, and read again on the next run. If the disk does not come back within 2 minutes the backup fails. A recurring drop-out usually means a cable, port or hub problem; avoid chaining USB hubs.
 

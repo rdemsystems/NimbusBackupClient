@@ -19,6 +19,7 @@ This manual covers the command line, `salvanza-cli`. It applies to version 2.1 (
 13. [Managing snapshots, groups and namespaces](#13-managing-snapshots-groups-and-namespaces)
 14. [Keys and the master key](#14-keys-and-the-master-key)
 15. [The web interface](#15-the-web-interface)
+16. [Debug logging and reporting a problem](#16-debug-logging-and-reporting-a-problem)
 
 ## 1. salvanza-cli and its commands
 
@@ -37,6 +38,7 @@ The command line is one program, `salvanza-cli` (`salvanza-cli.exe` on Windows),
 | `salvanza-cli snapshot forget`, `snapshot notes`, `snapshot protected`, `snapshot upload-log`, `group`, `prune`, `garbage-collect`, `change-owner`, `namespace`, `status`, `task` | Manage what is on the server ([section 13](#13-managing-snapshots-groups-and-namespaces)) |
 | `salvanza-cli key` | Create and manage encryption keys and the RSA master key ([section 14](#14-keys-and-the-master-key)) |
 | `salvanza-cli webui` | As administrator or root: turns the background service's web interface on or off, shows it, and sets its password ([section 15](#15-the-web-interface)) |
+| `salvanza-cli debug` | Turns the background service's debug logging on or off, or shows it, as administrator or root ([section 16](#16-debug-logging-and-reporting-a-problem)) |
 | `salvanza-cli version` | Prints the version (also `-version`) |
 | `salvanza-cli help` | Lists the commands. `salvanza-cli <command> -help` (or `salvanza-cli help <command>`) lists a command's options |
 
@@ -214,6 +216,7 @@ Chunks sent in the lost session are sent again. The run prints when it starts ag
 | `-read-ahead <n>` | `0` (off) | Read up to `n` files of each folder (1 to 32) in the background, ahead of the one being archived: the app's **Multi-threaded backup reading**. It helps when reading the disk is the slow part (many small files, a network share), and the archive is the same either way. Each file read ahead, up to 128 MB, is held in memory until it is archived: at most `n` in a folder, plus those of the folders above it, which wait while it is backed up. `-disk-read-limit` counts these reads too |
 | `-progress` | off | Draw a progress bar (files, bytes, MB/s, ETA) on standard error while the backup runs. The folder is walked once beforehand to count its files and size, so the bar knows where it is; that pre-pass is skipped with `-backupstream`, whose size cannot be known, and its bar then shows the bytes read with a moving (indeterminate) bar. With the bar on, the per-chunk lines are left out and other messages are printed above it; when standard output is redirected it is left alone. Without a terminal the bar prints one summary line at the end instead |
 | `-verbose` | off | Show the protocol's trace (the HTTP upgrade to PBS, the index calls, the chunker's sizes) on standard error, above the bar with `-progress`. Left out, it is not shown. |
+| `-debug` | off | For a problem report: what `-verbose` shows, and lines starting `DEBUG:` on standard error ([section 16](#16-debug-logging-and-reporting-a-problem)) |
 | `-then <choice>` | `leave` | What the computer does once the backup has run, whether it worked or not, after the e-mail if one is sent; the exit code still says how it went. `leave`: it stays as it is, and its own sleep settings apply. `sleep`: it goes to sleep (Windows: as the Start menu's Sleep; Linux: `systemctl suspend`). `hibernate`: it hibernates (Windows: hibernation must be turned on, `powercfg /hibernate on`; Linux: `systemctl hibernate`, which needs a large enough swap area). `shutdown`: it turns off (Windows asks through the Windows API, and runs `shutdown.exe` if that fails; Linux runs `shutdown -h now`); programs still open are asked to close, not forced. Not when the run stops before it starts (wrong options, another backup running, held back for the battery). Needs the right to do it: an administrator, SYSTEM or root to shut down. A failure is printed on standard error and does not change the exit code. Unlike the app's option there is no "only if this backup woke the computer": whatever starts the command (Task Scheduler, a systemd timer) does the waking |
 | `-then-after <minutes>` | `0` | Wait this many minutes (0 to 240) before `-then`; 0 is at once. Ctrl+C during the wait ends the command and leaves the computer as it is |
 | `-shutdown-after` | off | The older name for `-then shutdown`, still accepted. With `-then`, it may only say `shutdown` too |
@@ -409,6 +412,7 @@ Points to know:
 | `-readfreespace` | off | Also read free space (a forensic copy), and on Windows the paging, hibernation and swap files. By default they go into the image as zeros without being read |
 | `-progress` | off | Draw a progress bar (files, bytes, MB/s, ETA) on standard error while the backup runs. Its percentage is the data actually read, as in the app: free space and partitions left out count as done at once, so a mostly empty disk is not measured by its size. Before the disk sizes are known the bar is indeterminate. With the bar on, the per-chunk lines are left out and other messages are printed above it; when standard output is redirected it is left alone. Without a terminal the bar prints one summary line at the end instead |
 | `-verbose` | off | Show the protocol's trace (the HTTP upgrade to PBS, the index calls, the chunker's sizes) on standard error, above the bar with `-progress`. Left out, it is not shown. |
+| `-debug` | off | For a problem report: what `-verbose` shows, and lines starting `DEBUG:` on standard error ([section 16](#16-debug-logging-and-reporting-a-problem)) |
 | `-skippartition <device>:<number>` | | Leave a partition out, e.g. `\\.\PhysicalDrive0:4` or `/dev/sda:3`. Repeat for more. It is not read or snapshotted and goes into the image as zeros: a restore gives it back in its place, empty and unformatted. A number the disk does not have prints a warning and leaves nothing out |
 | `-systray` | off | Does nothing: the tray icon was taken out of the command line. Still accepted, as is `"systray"` in a config file, so existing commands keep working; the run says it does nothing |
 | `-pbsusername`, `-pbspassword` | | User login instead of a token. Without `-pbspassword` the password comes from `PBS_PASSWORD`, or is asked for |
@@ -777,6 +781,7 @@ The restore is done by the same code as the app's, so it puts back what the app 
 | `-keyfile <file>`, `-keyfd <n>`, `-keyfile-passphrase` | The key of an encrypted snapshot. A signed snapshot's signature is checked against it, and a key that is not the snapshot's is refused, naming both fingerprints |
 | `-crypt-mode none` | Do not use a key given in the environment |
 | `-ignore-extract-device-errors`, `-ignore-missing-signature` | Taken for scripts written for the official client |
+| `-debug` | For a problem report: what `-verbose` shows, and lines starting `DEBUG:` on standard error with each restored file and folder ([section 16](#16-debug-logging-and-reporting-a-problem)) |
 
 Examples:
 
@@ -902,3 +907,34 @@ sudo salvanza-cli webui off
 ```
 
 The Windows installer has the same choice ([GUI.md](GUI.md#the-web-interface)). On Linux and macOS the packages ask nothing: use this command. On Windows the service opens the port in Windows Firewall itself while the web interface is on the network, and closes it again; elsewhere open it yourself if a firewall runs, such as `sudo ufw allow 18766/tcp` or `sudo firewall-cmd --permanent --add-port=18766/tcp` with `sudo firewall-cmd --reload` (macOS asks when the application firewall is on). In a container the environment decides (`SALVANZA_WEBUI=on`, `SALVANZA_WEBUI_ALLOW` and the others in [GUI.md](GUI.md#the-web-interface)), over what is set here. To reach the web interface from outside, use WireGuard or Tailscale rather than port forwarding or a DMZ.
+
+## 16. Debug logging and reporting a problem
+
+### The background service's debug logging
+
+```
+salvanza-cli debug status
+salvanza-cli debug on [-for 1d|7d|30d|forever]
+salvanza-cli debug off
+```
+
+`debug on` adds detail to the background service's logs for a problem report; `-for` says how long it stays on (7 days when left out; any number of days such as `3d`, a time such as `2h`, or `forever` for until it is turned off). It turns itself off at that time, and the service's log says so. `debug off` turns it off, and `debug status` says whether it is on and until when. Run them as administrator (an elevated prompt on Windows) or root: with the service running the change goes through it and applies at once, and with it stopped the setting is written into its `config.json` and used when it starts. `-token-file` names the service's token file when it is not in the usual place. It is the same setting as the app's Preferences, Message Log, Debug logging and the text-mode window's Backup options page ([GUI.md](GUI.md#debug-logging) says what the lines hold). In a container, `SALVANZA_DEBUG=1` in the service's environment keeps it on whatever the setting says.
+
+### -debug on backup-folder, backup-disk and restore
+
+`-debug` is for a run from the command line. It does what `-verbose` does (the protocol's trace on standard error) and adds lines starting `DEBUG:` on standard error; standard output is the same as without it, so a script that reads it is not upset:
+
+* all three: the program's version, the operating system, kernel and architecture, whether it runs in a container, the Synology DSM or QNAP QTS version, the time zone and locale, and the run's options;
+* `backup-folder`: the file system of each folder, each file backed up (read, or reused unchanged from the previous snapshot), each file or folder left out and why, and how long each stage took with the chunk counts;
+* `backup-disk`: how long the backup took, with its chunk counts;
+* `restore`: the target's file system and each restored file and folder: its mode, owner, time, the names of its extended attributes (not their values), ACL and attributes, and what was not put back.
+
+Passwords, API token secrets, tickets and keys are never shown, with or without `-debug`. To keep it in a file: `salvanza-cli backup-folder ... -debug 2> debug.txt`.
+
+### Reporting a problem
+
+1. Turn debug logging on for a day: `salvanza-cli debug on -for 1d` (or in the app or the text-mode window).
+2. Make the problem happen again, or wait for the scheduled run.
+3. Save the logs: Save logs for a bug report in the app (Preferences, Message Log, or View Full Logs), or Save logs on the text-mode window's Settings file page. The zip has the logs and a `debug-info.txt` with the system, the settings and the Backup Sets, without passwords, tokens, keys, e-mail addresses or the commands a set runs (the service adds its settings only for a program connected to it as administrator; for anyone else its part has the system alone). For a run from the command line, attach its output with `-debug` instead.
+4. Look through it before posting it in public: the logs name your folders, files, servers and datastores. Attach it to the issue with what you did, what you expected and what happened.
+5. `salvanza-cli debug off`, or let it turn itself off.
