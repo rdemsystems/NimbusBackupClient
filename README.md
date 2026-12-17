@@ -420,7 +420,7 @@ Snapshots can be encrypted before they leave the machine, using a Proxmox Backup
 ```shell
 salvanza-cli backup-folder -baseurl ... -backupdir "C:\data" -datastore store -keyfile "C:\keys\pbs-key.json" -keyfile-passphrase "..."
 ```
-`-keyfile-passphrase` (or `PBS_ENCRYPTION_PASSWORD`) is only needed for a protected key, and is prompted for when omitted. `salvanza-cli backup-disk` and `salvanza-cli attach-nbd` take the same flags. `attach-nbd` checks the key against the snapshot before touching the NBD device, so a wrong key fails at once.
+`-keyfile-passphrase` (or `PBS_ENCRYPTION_PASSWORD`) is only needed for a protected key, and is prompted for when omitted. `salvanza-cli backup-disk` and `salvanza-cli attach-nbd` take the same flags. `attach-nbd` checks the key against the snapshot before touching the NBD device, so an incorrect key fails at once.
 
 **Bare-metal restore:** the restore ISO asks for the key (none, a key file on a USB stick, or a typed path) and for the passphrase of a protected key. The key is never written to the ISO.
 

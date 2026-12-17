@@ -133,21 +133,21 @@ func parseKeyText(s string) (string, *pbscommon.KeyConfig, error) {
 	// saved as text the official client refuses.
 	raw, err := base64.StdEncoding.Strict().DecodeString(data)
 	if err != nil {
-		return "", nil, fmt.Errorf("the key data is not valid base64 (a character is wrong or missing): %v", err)
+		return "", nil, fmt.Errorf("the key data is not valid base64 (a character is incorrect or missing): %v", err)
 	}
 	if cfg.KDF == nil && len(raw) != 32 {
-		return "", nil, fmt.Errorf("the key data is %d bytes long instead of 32 (a character is wrong or missing)", len(raw))
+		return "", nil, fmt.Errorf("the key data is %d bytes long instead of 32 (a character is incorrect or missing)", len(raw))
 	}
 	if fp != "" {
 		if _, err := pbscommon.ParseFingerprint(fp); err != nil {
-			return "", nil, fmt.Errorf("the fingerprint is not valid (a character is wrong or missing): %v", err)
+			return "", nil, fmt.Errorf("the fingerprint is not valid (a character is incorrect or missing): %v", err)
 		}
 	}
 	salt := ""
 	if k := cfg.KDF; k != nil {
 		salt = strings.Join(strings.Fields(k.Salt), "")
 		if _, err := base64.StdEncoding.Strict().DecodeString(salt); err != nil {
-			return "", nil, fmt.Errorf("the passphrase salt is not valid base64 (a character is wrong or missing): %v", err)
+			return "", nil, fmt.Errorf("the passphrase salt is not valid base64 (a character is incorrect or missing): %v", err)
 		}
 		// proxmox-backup-client uses scrypt N=65536, r=8, p=1. Far larger
 		// values (from a damaged or crafted key) would take the memory or

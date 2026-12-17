@@ -265,7 +265,7 @@ func VerifyManifestSignature(raw []byte, crypt *CryptConfig) error {
 		return err
 	}
 	if hex.EncodeToString(crypt.ComputeAuthTag(canon)) != strings.ToLower(*m.Signature) {
-		return errors.New("wrong signature in manifest: the snapshot was not signed with this key, or it was changed")
+		return errors.New("invalid signature in manifest: the snapshot was not signed with this key, or it was changed")
 	}
 	return nil
 }

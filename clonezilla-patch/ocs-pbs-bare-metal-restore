@@ -933,7 +933,7 @@ if [ "$(blockdev --getsize64 "$NBDDEV" 2>/dev/null || echo 0)" -le 0 ]; then
     WHY="The backup server at ${PBS_HOST} did not open the backup within $((ATTACH_MAX / 60)) minutes. It may be busy, for example with a backup, verify or garbage collection job.\n\nStart the restore again, or wait until the server is less busy."
   elif grep -qiE 'resource busy|device busy|is busy|already in use|ebusy' "$ATTACH_LOG" 2>/dev/null; then
     WHY="The device the backup is read through (${NBDDEV}) is still held by an earlier attempt.\n\nStart the restore again. If this happens again, restart the computer from the restore stick and start the restore again."
-  elif [ "${#KEY_ARGS[@]}" -gt 0 ] && grep -qiE 'decrypt|cipher|message authentication|encryption|key ?file|fingerprint|wrong key' "$ATTACH_LOG" 2>/dev/null; then
+  elif [ "${#KEY_ARGS[@]}" -gt 0 ] && grep -qiE 'decrypt|cipher|message authentication|encryption|key ?file|fingerprint|wrong key|incorrect key' "$ATTACH_LOG" 2>/dev/null; then
     WHY="The backup could not be decrypted with the chosen key file.\n\nStart the restore again and choose the key file these backups were made with."
   elif grep -qiE 'decrypt|encrypted|needs a key|no key' "$ATTACH_LOG" 2>/dev/null; then
     WHY="This backup is encrypted.\n\nStart the restore again and answer Yes to the encryption key question, with the key file these backups were made with."

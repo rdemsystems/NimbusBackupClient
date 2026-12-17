@@ -270,7 +270,7 @@ func CheckManifestKey(m *BackupManifest, crypt *CryptConfig) error {
 	}
 	want := strings.ToLower(strings.TrimSpace(*m.Unprotected.KeyFingerprint))
 	if want != "" && want != crypt.Fingerprint() {
-		return fmt.Errorf("wrong key: the snapshot was made with the key %s, and the key given is %s", want, crypt.Fingerprint())
+		return fmt.Errorf("incorrect key: the snapshot was made with the key %s, and the key given is %s", want, crypt.Fingerprint())
 	}
 	return nil
 }

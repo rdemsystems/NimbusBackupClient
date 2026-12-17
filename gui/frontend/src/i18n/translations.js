@@ -1915,7 +1915,7 @@ const translations = {
       keyImportFailed: "The key could not be imported: {err}",
       keyImportNoQR: "No QR code could be read in this picture. Try a sharper picture, taken straight on in good light, with the whole QR code in it.",
       keyImportNotKey: "This is not a Proxmox Backup encryption key.",
-      keyImportDamaged: "This key has a mistake in it: a character is wrong or missing, so it does not match its fingerprint. Check it against the paper key.",
+      keyImportDamaged: "This key has a mistake in it: a character is incorrect or missing, so it does not match its fingerprint. Check it against the paper key.",
       keyImportBadPicture: "This picture cannot be read. Save it as JPEG or PNG and try again.",
       keyImportWrongPassphrase: "This passphrase does not unlock the key. Either the passphrase is incorrect, or the key text has a mistake in it.",
       keyImportPhotoWarning: "This key has no passphrase, so this picture is enough to read your encrypted backups. Once the key is imported, delete the picture from your phone, email and cloud storage.",

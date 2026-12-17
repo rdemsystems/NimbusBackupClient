@@ -145,7 +145,7 @@ passphrase in a hidden box. The key file is handed to `pbsnbd` as `-keyfile`,
 the passphrase in the `PBS_ENCRYPTION_PASSWORD` environment variable (and the
 PBS password in `PBS_PASSWORD`), so neither shows in `ps` on the live system.
 `pbsnbd` reads the first chunk of the
-image before it touches the NBD device, so a missing or wrong key fails
+image before it touches the NBD device, so a missing or incorrect key fails
 immediately with a clear message instead of leaving a dead `/dev/nbdN`. In the automated bare-metal restore a mistyped passphrase is asked for again, three attempts in total, before the helper stops; `ocs-pbs-nbd` stops at the first incorrect passphrase.
 The key is never written to the ISO.
 
@@ -261,7 +261,7 @@ When the automated flow runs:
    and waits for the device to report a size before continuing (the
    automated flow needs the device up, unlike `ocs-pbs-nbd`'s
    fork-and-return-to-menu design). If it does not attach within about 20
-   seconds, or `pbsnbd` exits (wrong key, server not answering), the last
+   seconds, or `pbsnbd` exits (incorrect key, server not answering), the last
    lines of the attach log are shown and the flow stops.
 4. Auto-detects the restore target: a local block device that is not
    `nbd*`/`loop*`/`sr*`/`ram*`/`zram*`/`dm-*`, not marked removable and not
