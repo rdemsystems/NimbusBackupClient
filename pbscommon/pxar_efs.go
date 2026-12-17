@@ -36,7 +36,7 @@ func (a *PXARArchive) writeEFSFile(path, basename string, fileInfo os.FileInfo, 
 			n.NoteEFS(path)
 		}
 		if err := a.MetaCollector.Collect(path, fileInfo, false); err != nil {
-			a.SkippedFiles = append(a.SkippedFiles,
+			a.skip(
 				fmt.Sprintf("Metadata collect failed for file %s: %v", path, err))
 		}
 	}

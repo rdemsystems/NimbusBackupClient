@@ -487,6 +487,14 @@ type PXARArchive struct {
 	// source_wait.go).
 	OnNotice func(msg string)
 
+	// OnDebug, when set, receives the walk's decisions one line at a time:
+	// each folder and file backed up (and whether its content was read or
+	// reused), each entry left out and why. The app's debug logging and the
+	// command line's -debug set it; nil (the default) costs nothing.
+	OnDebug func(msg string)
+	// debugReused: the file WriteFile just wrote was reused (for OnDebug).
+	debugReused bool
+
 	// EFSFiles counts the encrypted (EFS) files archived in their encrypted
 	// form (raw exports), Windows only.
 	EFSFiles int
@@ -740,6 +748,9 @@ func (a *PXARArchive) tryReuseFile(path, basename string, fileInfo os.FileInfo, 
 	// a change too (official: metadata == previous metadata, create.rs).
 	pf, ok := a.Reuse.Lookup(a.archivePath(path), uint32(mode), uid, gid, int64(secs), nanos, size, meta.ReuseKey())
 	if !ok {
+		if a.OnDebug != nil {
+			a.debugf("new, or changed since the previous snapshot, so read: %s", path)
+		}
 		return CatalogFile{}, false, nil
 	}
 	// Everything written so far must be with the chunk layer before chunks
@@ -749,13 +760,17 @@ func (a *PXARArchive) tryReuseFile(path, basename string, fileInfo os.FileInfo, 
 	}
 	newOffset, injected, ok, err := a.Reuse.Reuse(pf, a.payloadPos)
 	if err != nil || !ok {
+		if err == nil && a.OnDebug != nil {
+			a.debugf("unchanged but read anyway, to limit padding: %s", path)
+		}
 		return CatalogFile{}, false, err
 	}
 	a.payloadPos += injected
+	a.debugReused = true
 
 	if a.MetaCollector != nil {
 		if err := a.MetaCollector.Collect(path, fileInfo, false); err != nil {
-			a.SkippedFiles = append(a.SkippedFiles,
+			a.skip(
 				fmt.Sprintf("Metadata collect failed for file %s: %v", path, err))
 		}
 	}
@@ -957,7 +972,7 @@ func specialFileKind(m os.FileMode) string {
 // to both SkippedFiles (display) and ReadErrors (which downgrades the backup
 // outcome below verified_success). Expected skips append to SkippedFiles directly.
 func (a *PXARArchive) addReadError(msg string) {
-	a.SkippedFiles = append(a.SkippedFiles, msg)
+	a.skip(msg)
 	a.ReadErrors = append(a.ReadErrors, msg)
 }
 
@@ -1154,7 +1169,7 @@ func (a *PXARArchive) WriteDir(path string, dirname string, toplevel bool) (Cata
 	// Skip directory junction points to avoid infinite loops and access errors
 	if !toplevel && isLinkEntry(path, fileInfo) {
 		skipMsg := fmt.Sprintf("%s (skipped): %s", linkKind(fileInfo), path)
-		a.SkippedFiles = append(a.SkippedFiles, skipMsg)
+		a.skip(skipMsg)
 		return CatalogDir{}, nil // Return nil error to continue backup
 	}
 
@@ -1194,6 +1209,9 @@ func (a *PXARArchive) WriteDir(path string, dirname string, toplevel bool) (Cata
 		// then the patterns, chattr +d and the like leave entries out.
 		defer a.readPxarExclude(path)()
 		files = a.filterChildren(path, files)
+		a.debugf("folder: %s (%d entries after exclusions)", path, len(files))
+	} else {
+		a.debugf("folder kept empty, its contents are not backed up: %s", path)
 	}
 
 	//Avoid writing filename entry on root
@@ -1263,7 +1281,7 @@ func (a *PXARArchive) WriteDir(path string, dirname string, toplevel bool) (Cata
 	// Capture per-directory metadata (NTFS ACLs on Windows). Best-effort.
 	if a.MetaCollector != nil {
 		if err := a.MetaCollector.Collect(path, fileInfo, true); err != nil {
-			a.SkippedFiles = append(a.SkippedFiles,
+			a.skip(
 				fmt.Sprintf("Metadata collect failed for dir %s: %v", path, err))
 		}
 	}
@@ -1323,7 +1341,7 @@ func (a *PXARArchive) WriteDir(path string, dirname string, toplevel bool) (Cata
 			// Skip Windows system folders (VSS snapshots, recycle bin, etc.)
 			if shouldSkipSystemFolderAt(file.Name(), path == a.root && IsVolumeRoot(a.logicalRoot())) {
 				skipMsg := fmt.Sprintf("System folder (auto-excluded): %s", filepath.Join(path, file.Name()))
-				a.SkippedFiles = append(a.SkippedFiles, skipMsg)
+				a.skip(skipMsg)
 				continue
 			}
 
@@ -1346,11 +1364,12 @@ func (a *PXARArchive) WriteDir(path string, dirname string, toplevel bool) (Cata
 			// Skip Windows system files (pagefile, hiberfil, etc.)
 			if shouldSkipSystemFile(file.Name()) {
 				skipMsg := fmt.Sprintf("System file (auto-excluded): %s", filepath.Join(path, file.Name()))
-				a.SkippedFiles = append(a.SkippedFiles, skipMsg)
+				a.skip(skipMsg)
 				continue
 			}
 
 			fullPath := filepath.Join(path, file.Name())
+			a.debugReused = false
 			F, err := a.WriteFile(fullPath, file.Name(), prefetch.entry(fullPath))
 			if err != nil {
 				return CatalogDir{}, err
@@ -1360,6 +1379,13 @@ func (a *PXARArchive) WriteDir(path string, dirname string, toplevel bool) (Cata
 				// WriteFile skipped this entry (unreadable/junction): nothing was
 				// written, so don't add a phantom zero-value catalog/goodbye entry (M-06).
 				continue
+			}
+			if a.OnDebug != nil {
+				how := "content read"
+				if a.debugReused {
+					how = "unchanged, content reused from the previous snapshot without reading"
+				}
+				a.debugf("backed up: %s (%d bytes, %s)", fullPath, F.Size, how)
 			}
 
 			catalog_files = append(catalog_files, F)
@@ -1619,7 +1645,7 @@ func (a *PXARArchive) WriteFile(path string, basename string, prefetched *prefet
 	// Any other link is skipped.
 	if isLinkEntry(path, fileInfo) {
 		skipMsg := fmt.Sprintf("%s (skipped): %s", linkKind(fileInfo), path)
-		a.SkippedFiles = append(a.SkippedFiles, skipMsg)
+		a.skip(skipMsg)
 		return CatalogFile{}, nil // Return nil error to continue backup
 	}
 
@@ -1635,7 +1661,7 @@ func (a *PXARArchive) WriteFile(path string, basename string, prefetched *prefet
 			// (an ENTRY, and a DEVICE record for a device node), never opened.
 			return a.writeSpecial(basename, fileInfo, specialKind(fileInfo.Mode()))
 		}
-		a.SkippedFiles = append(a.SkippedFiles,
+		a.skip(
 			fmt.Sprintf("%s (skipped, holds no file data): %s", kind, path))
 		return CatalogFile{}, nil
 	}
@@ -1733,7 +1759,7 @@ func (a *PXARArchive) WriteFile(path string, basename string, prefetched *prefet
 	// Capture per-file metadata (NTFS ACLs on Windows). Best-effort.
 	if a.MetaCollector != nil {
 		if err := a.MetaCollector.Collect(path, fileInfo, false); err != nil {
-			a.SkippedFiles = append(a.SkippedFiles,
+			a.skip(
 				fmt.Sprintf("Metadata collect failed for file %s: %v", path, err))
 		}
 	}

@@ -239,7 +239,7 @@ func (a *PXARArchive) writeWindowsLink(path, basename string, info os.FileInfo) 
 	}
 	if a.MetaCollector != nil {
 		if err := a.MetaCollector.Collect(path, info, false); err != nil {
-			a.SkippedFiles = append(a.SkippedFiles,
+			a.skip(
 				fmt.Sprintf("Metadata collect failed for link %s: %v", path, err))
 		}
 	}

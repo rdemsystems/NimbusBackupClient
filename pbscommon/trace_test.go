@@ -43,3 +43,19 @@ func TestProtocolTrace(t *testing.T) {
 		t.Errorf("verbose: %v, want standard error", ProtocolTrace)
 	}
 }
+
+// A client with its own Trace writes its trace there and nowhere else; one
+// without it follows ProtocolTrace.
+func TestClientTrace(t *testing.T) {
+	defer func(w io.Writer) { ProtocolTrace = w }(ProtocolTrace)
+	var global, own bytes.Buffer
+	ProtocolTrace = &global
+	(&PBSClient{Trace: &own}).tracef("Writer id:  %v\n", 3)
+	if own.String() != "Writer id:  3\n" || global.Len() != 0 {
+		t.Errorf("own trace %q, global %q", own.String(), global.String())
+	}
+	(&PBSClient{}).tracef("Writer id:  %v\n", 4)
+	if global.String() != "Writer id:  4\n" {
+		t.Errorf("without Trace: global %q", global.String())
+	}
+}

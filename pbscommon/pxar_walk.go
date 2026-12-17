@@ -113,6 +113,32 @@ func (a *PXARArchive) noticef(format string, args ...any) {
 	a.notice(fmt.Sprintf(format, args...))
 }
 
+// debugf passes one line to OnDebug, if set. The arguments are formatted only
+// then.
+func (a *PXARArchive) debugf(format string, args ...any) {
+	if a.OnDebug != nil {
+		a.OnDebug(fmt.Sprintf(format, args...))
+	}
+}
+
+// skip records an entry that is not backed up, or not wholly, and why
+// (SkippedFiles), and tells OnDebug.
+func (a *PXARArchive) skip(msg string) {
+	a.SkippedFiles = append(a.SkippedFiles, msg)
+	if a.OnDebug != nil {
+		a.OnDebug("skipped: " + msg)
+	}
+}
+
+// excluded records an entry left out by choice (ExcludedFiles) and tells
+// OnDebug why.
+func (a *PXARArchive) excluded(path, why string) {
+	a.ExcludedFiles = append(a.ExcludedFiles, path)
+	if a.OnDebug != nil {
+		a.OnDebug("excluded (" + why + "): " + path)
+	}
+}
+
 // beginWalk sets up the walk of the folder at root (info: its lstat).
 func (a *PXARArchive) beginWalk(root string, info os.FileInfo) error {
 	a.walk = walkState{}
@@ -215,13 +241,14 @@ func (a *PXARArchive) enterDir(path string, info os.FileInfo) (skip bool, leave 
 	a.walk.curDev = dev
 	leave = func() { a.walk.curDev = old }
 	if name, err := virtualFileSystemAt(path); err == nil && name != "" {
-		a.SkippedFiles = append(a.SkippedFiles, fmt.Sprintf("Mount point of a virtual file system (%s), contents not backed up: %s", name, path))
+		a.skip(fmt.Sprintf("Mount point of a virtual file system (%s), contents not backed up: %s", name, path))
 		return true, leave
 	}
 	if a.walk.devices != nil && !a.walk.devices[dev] {
-		a.SkippedFiles = append(a.SkippedFiles, fmt.Sprintf("Mount point of another file system, contents not backed up: %s", path))
+		a.skip(fmt.Sprintf("Mount point of another file system, contents not backed up: %s", path))
 		return true, leave
 	}
+	a.debugf("entering another file system, which is included: %s", path)
 	return false, leave
 }
 
@@ -282,18 +309,18 @@ func (a *PXARArchive) filterChildren(dir string, files []os.DirEntry) []os.DirEn
 			continue // the official client's own file, never archived
 		}
 		if ours && isExcluded(relExcludePath(a.root, child), name, a.ExcludeRoot, a.ExcludeList, f.IsDir()) {
-			a.ExcludedFiles = append(a.ExcludedFiles, child)
+			a.excluded(child, "an exclusion pattern of the settings")
 			continue
 		}
 		if len(a.walk.patterns) > 0 {
 			if matched, excluded := matchPxPatterns(a.walk.patterns, "/"+a.archivePath(child), f.IsDir()); matched && excluded {
-				a.ExcludedFiles = append(a.ExcludedFiles, child)
+				a.excluded(child, "a pattern: the settings', a .pxarexclude file's or lost+found")
 				continue
 			}
 		}
 		if a.SkipNoDump {
 			if info, err := f.Info(); err == nil && hasNoDumpFlag(child, info) {
-				a.ExcludedFiles = append(a.ExcludedFiles, child)
+				a.excluded(child, "marked no dump, chattr +d")
 				continue
 			}
 		}
@@ -388,7 +415,7 @@ func (a *PXARArchive) surveyDir(path string, info os.FileInfo, toplevel bool, su
 		if toplevel {
 			return fmt.Errorf("cannot read backup root directory: %s: %w", path, err)
 		}
-		a.SkippedFiles = append(a.SkippedFiles, fmt.Sprintf("Cannot read directory: %s (Error: %v)", path, err))
+		a.skip(fmt.Sprintf("Cannot read directory: %s (Error: %v)", path, err))
 		return nil
 	}
 	defer a.readPxarExclude(path)()
@@ -396,16 +423,16 @@ func (a *PXARArchive) surveyDir(path string, info os.FileInfo, toplevel bool, su
 		child := filepath.Join(path, f.Name())
 		fi, err := f.Info()
 		if err != nil {
-			a.SkippedFiles = append(a.SkippedFiles, fmt.Sprintf("Cannot stat: %s (Error: %v)", child, err))
+			a.skip(fmt.Sprintf("Cannot stat: %s (Error: %v)", child, err))
 			continue
 		}
 		if f.IsDir() {
 			if shouldSkipSystemFolderAt(f.Name(), path == a.root && IsVolumeRoot(a.logicalRoot())) {
-				a.SkippedFiles = append(a.SkippedFiles, fmt.Sprintf("System folder (auto-excluded): %s", child))
+				a.skip(fmt.Sprintf("System folder (auto-excluded): %s", child))
 				continue
 			}
 			if isLinkEntry(child, fi) {
-				a.SkippedFiles = append(a.SkippedFiles, fmt.Sprintf("%s (skipped): %s", linkKind(fi), child))
+				a.skip(fmt.Sprintf("%s (skipped): %s", linkKind(fi), child))
 				continue
 			}
 			sum.Folders++
@@ -418,7 +445,7 @@ func (a *PXARArchive) surveyDir(path string, info os.FileInfo, toplevel bool, su
 			continue
 		}
 		if shouldSkipSystemFile(f.Name()) {
-			a.SkippedFiles = append(a.SkippedFiles, fmt.Sprintf("System file (auto-excluded): %s", child))
+			a.skip(fmt.Sprintf("System file (auto-excluded): %s", child))
 			continue
 		}
 		sum.Files++

@@ -33,10 +33,10 @@ func (a *PXARArchive) entryDetails(path string, info os.FileInfo, parentDir stri
 		var p *EntryMetaProblems
 		if errors.As(err, &p) {
 			for _, n := range p.Notes {
-				a.SkippedFiles = append(a.SkippedFiles, fmt.Sprintf("Details partly recorded for %s: %s", path, n))
+				a.skip(fmt.Sprintf("Details partly recorded for %s: %s", path, n))
 			}
 		} else {
-			a.SkippedFiles = append(a.SkippedFiles, fmt.Sprintf("Details not recorded for %s: %v", path, err))
+			a.skip(fmt.Sprintf("Details not recorded for %s: %v", path, err))
 		}
 	}
 	if m == nil {
@@ -45,7 +45,7 @@ func (a *PXARArchive) entryDetails(path string, info os.FileInfo, parentDir stri
 	kept := m.Xattrs[:0]
 	for _, x := range m.Xattrs {
 		if len(x.Name)+1+len(x.Value) > maxXattrLen {
-			a.SkippedFiles = append(a.SkippedFiles, fmt.Sprintf("Extended attribute %s of %s is too large for the archive, not recorded", x.Name, path))
+			a.skip(fmt.Sprintf("Extended attribute %s of %s is too large for the archive, not recorded", x.Name, path))
 			continue
 		}
 		kept = append(kept, x)
