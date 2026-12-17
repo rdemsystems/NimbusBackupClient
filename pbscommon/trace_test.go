@@ -28,7 +28,7 @@ func TestProtocolTrace(t *testing.T) {
 	ProtocolTrace = nil
 	tracef("to standard output\n")
 	os.Stdout = saved
-	w.Close()
+	_ = w.Close()
 	out, _ := io.ReadAll(r)
 	if string(out) != "to standard output\n" {
 		t.Errorf("unset: got %q on standard output", out)

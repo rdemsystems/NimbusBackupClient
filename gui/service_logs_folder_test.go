@@ -236,8 +236,8 @@ func TestSaveLogsTakesTheServicesLogsFromTheService(t *testing.T) {
 		t.Fatal(err)
 	}
 	names := zipNames(t, data)
-	if len(names) != 4 || names["app/service-gui.log"] == nil || names["service/backup-service.log"] == nil ||
-		names["service/info-service.txt"] == nil || names["info.txt"] == nil {
+	if len(names) != 5 || names["app/service-gui.log"] == nil || names["service/backup-service.log"] == nil ||
+		names["service/info-service.txt"] == nil || names["info.txt"] == nil || names["debug-info.txt"] == nil {
 		t.Fatalf("zip entries: %v", zipKeys(names))
 	}
 	if got := zipText(t, names["service/backup-service.log"]); !strings.Contains(got, "from the service") {

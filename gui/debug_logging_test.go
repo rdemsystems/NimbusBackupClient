@@ -127,7 +127,7 @@ func TestWriteDebugDetail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer logger.Close()
+	defer func() { _ = logger.Close() }()
 	ctx := withRun(context.Background(), nil, logger)
 	writeDebugDetail(ctx, "not written %d", 1)
 	debugEnv.Store(true)

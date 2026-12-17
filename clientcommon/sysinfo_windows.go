@@ -16,7 +16,7 @@ func osName() string {
 	if err != nil {
 		return "Windows"
 	}
-	defer k.Close()
+	defer func() { _ = k.Close() }()
 	name, _, _ := k.GetStringValue("ProductName")
 	display, _, _ := k.GetStringValue("DisplayVersion")
 	edition, _, _ := k.GetStringValue("EditionID")
@@ -53,7 +53,7 @@ func systemZone() string {
 	if err != nil {
 		return ""
 	}
-	defer k.Close()
+	defer func() { _ = k.Close() }()
 	name, _, _ := k.GetStringValue("TimeZoneKeyName")
 	return name
 }

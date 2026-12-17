@@ -18,6 +18,9 @@ import (
 // and version name the program; sources are the folders a run backs up (their
 // file system types are listed), none for a header without a run.
 func SystemReport(product, version string, sources []string) []string {
+	if version == "" {
+		version = "(no version)"
+	}
 	lines := []string{
 		fmt.Sprintf("Program: %s %s%s, built with %s", product, version, buildCommit(), runtime.Version()),
 		"Operating system: " + osName(),
@@ -120,7 +123,7 @@ func keyValues(path string) map[string]string {
 	if err != nil {
 		return nil
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	out := map[string]string{}
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
@@ -165,7 +168,7 @@ func qnapVersion() string {
 	if err != nil {
 		return ""
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	return qnapVersionFrom(bufio.NewScanner(f))
 }
 

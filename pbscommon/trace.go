@@ -31,14 +31,14 @@ func tracef(format string, args ...any) {
 	if w == nil {
 		w = os.Stdout
 	}
-	fmt.Fprintf(w, format, args...)
+	_, _ = fmt.Fprintf(w, format, args...)
 }
 
 // tracef writes one line of this client's protocol trace: to its Trace when
 // set (the app's debug logging), otherwise as the package's tracef.
 func (pbs *PBSClient) tracef(format string, args ...any) {
 	if pbs != nil && pbs.Trace != nil {
-		fmt.Fprintf(pbs.Trace, format, args...)
+		_, _ = fmt.Fprintf(pbs.Trace, format, args...)
 		return
 	}
 	tracef(format, args...)

@@ -91,7 +91,7 @@ func debugFatal(err error) {
 func debugStatusMain(name string, args []string) {
 	fs, tokenFile := debugFlags(name)
 	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "Usage: salvanza-cli debug status [-token-file <file>]\n\nShows whether the service's debug logging is on, and until when.\nRun as administrator (Windows) or root.")
+		_, _ = fmt.Fprintln(fs.Output(), "Usage: salvanza-cli debug status [-token-file <file>]\n\nShows whether the service's debug logging is on, and until when.\nRun as administrator (Windows) or root.")
 	}
 	_ = fs.Parse(args)
 	t, err := openDebugTarget(*tokenFile)
@@ -118,7 +118,7 @@ func debugOnMain(name string, args []string) {
 	fs, tokenFile := debugFlags(name)
 	forFlag := fs.String("for", "7d", "how long it stays on: 1d, 7d, 30d, a time such as 2h, or forever (until turned off)")
 	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "Usage: salvanza-cli debug on [-for 1d|7d|30d|forever] [-token-file <file>]\n\nTurns the service's debug logging on. It turns itself off after the time\ngiven (7 days when none is). Run as administrator (Windows) or root.\n\nOptions:")
+		_, _ = fmt.Fprintln(fs.Output(), "Usage: salvanza-cli debug on [-for 1d|7d|30d|forever] [-token-file <file>]\n\nTurns the service's debug logging on. It turns itself off after the time\ngiven (7 days when none is). Run as administrator (Windows) or root.\n\nOptions:")
 		fs.PrintDefaults()
 	}
 	_ = fs.Parse(args)
@@ -136,7 +136,7 @@ func debugOnMain(name string, args []string) {
 func debugOffMain(name string, args []string) {
 	fs, tokenFile := debugFlags(name)
 	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "Usage: salvanza-cli debug off [-token-file <file>]\n\nTurns the service's debug logging off. Run as administrator (Windows) or root.")
+		_, _ = fmt.Fprintln(fs.Output(), "Usage: salvanza-cli debug off [-token-file <file>]\n\nTurns the service's debug logging off. Run as administrator (Windows) or root.")
 	}
 	_ = fs.Parse(args)
 	if fs.NArg() > 0 {
@@ -177,10 +177,11 @@ func debugChange(tokenFile string, on bool, d time.Duration) {
 
 // printDebugStatus writes the state as the app's Preferences show it.
 func printDebugStatus(w io.Writer, st api.DebugStatus, now time.Time) {
-	fmt.Fprintln(w, "Debug logging: "+debugStateLine(st, now))
 	if st.Env {
-		fmt.Fprintf(w, "The service's environment sets %s, which keeps it on whatever the setting says.\n", api.DebugEnv)
+		_, _ = fmt.Fprintf(w, "Debug logging: on, as the service's environment sets %s (the setting: %s)\n", api.DebugEnv, debugStateLine(st, now))
+		return
 	}
+	_, _ = fmt.Fprintln(w, "Debug logging: "+debugStateLine(st, now))
 }
 
 // debugStateLine is the setting in words: off, on until a time, or on until
