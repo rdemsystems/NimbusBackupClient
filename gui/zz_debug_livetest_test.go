@@ -78,9 +78,19 @@ func TestDebugLoggingLive(t *testing.T) {
 		"backed up: " + filepath.Join(src, "docs", "a.txt") + " (5 bytes",
 		"PBS: === SENDING HTTP REQUEST TO PBS ===", "Timing " + src,
 		"Restored file: ", "a.txt, 5 bytes", "Restore options: ",
+		"Debug logging is on: this run's detail is in " + debugLogName(),
+		"Debug logging is on: this restore's detail is in " + debugLogName(),
 	} {
 		if !strings.Contains(logs, want) {
 			t.Errorf("the logs have no %q", want)
+		}
+	}
+	// The debug lines are all in the debug log: the run and backup logs,
+	// which any user may read through the service, have none.
+	others, _ := filepath.Glob(filepath.Join(logDir, "backup-*"))
+	for _, p := range others {
+		if strings.Contains(readAllLogs(t, t.TempDir(), p), "[DEBUG]") {
+			t.Errorf("%s has debug lines", filepath.Base(p))
 		}
 	}
 	for name, secret := range map[string]string{

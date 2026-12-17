@@ -83,9 +83,15 @@ func TestDebugInfoWithoutTheTokenHasNoSettings(t *testing.T) {
 
 func TestServiceBundleHasDebugInfo(t *testing.T) {
 	a := debugInfoApp(t)
-	withLogDir(t, t.TempDir())
-	for _, withSettings := range []bool{false, true} {
-		data, err := a.LogBundleWithInfoForAPI(0, withSettings)
+	dir := t.TempDir()
+	withLogDir(t, dir)
+	for _, n := range []string{"backup-service.log", "debug-service.log", "debug-service.log.20261201-010203.gz"} {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte("[INFO] x\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, full := range []bool{false, true} {
+		data, err := a.LogBundleWithInfoForAPI(0, full, a.DebugInfoForAPI(full))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -94,8 +100,48 @@ func TestServiceBundleHasDebugInfo(t *testing.T) {
 		if f == nil {
 			t.Fatalf("the bundle lacks %s: %v", debugInfoName, zipKeys(names))
 		}
-		if got := strings.Contains(zipText(t, f), `"Documents"`); got != withSettings {
-			t.Errorf("with settings %v: the Backup Set listed is %v", withSettings, got)
+		if got := strings.Contains(zipText(t, f), `"Documents"`); got != full {
+			t.Errorf("with the token %v: the Backup Set listed is %v", full, got)
 		}
+		// The debug log only with the token; the others always.
+		if names["backup-service.log"] == nil {
+			t.Errorf("with the token %v: no backup log: %v", full, zipKeys(names))
+		}
+		for _, n := range []string{"debug-service.log", "debug-service.log.20261201-010203.gz"} {
+			if got := names[n] != nil; got != full {
+				t.Errorf("with the token %v: %s in the bundle is %v", full, n, got)
+			}
+		}
+	}
+}
+
+// Without the token the debug log is neither listed nor read.
+func TestDebugLogOnlyWithTheToken(t *testing.T) {
+	a := &App{config: &Config{PBSServers: map[string]*PBSServer{}}, isServiceProcess: true}
+	dir := t.TempDir()
+	withLogDir(t, dir)
+	for _, n := range []string{"backup-service.log", "debug-service.log"} {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte("[INFO] x\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, full := range []bool{false, true} {
+		raw, err := a.ListLogsForAPIAs(full)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(string(raw), "debug-service.log"); got != full {
+			t.Errorf("with the token %v: listed %v: %s", full, got, raw)
+		}
+		_, err = a.ReadLogForAPIAs(json.RawMessage(`{"folder":0,"name":"debug-service.log"}`), full)
+		if (err == nil) != full {
+			t.Errorf("with the token %v: read: %v", full, err)
+		}
+		if _, err := a.ReadLogForAPIAs(json.RawMessage(`{"folder":0,"name":"backup-service.log"}`), full); err != nil {
+			t.Errorf("with the token %v: the backup log: %v", full, err)
+		}
+	}
+	if raw, _ := a.ListLogsForAPI(); strings.Contains(string(raw), "debug-") {
+		t.Errorf("the plain list has the debug log: %s", raw)
 	}
 }

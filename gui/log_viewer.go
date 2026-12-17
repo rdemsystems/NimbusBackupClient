@@ -27,7 +27,7 @@ import (
 type LogFileInfo struct {
 	Folder     int    `json:"folder"`             // index into logFolders()
 	Name       string `json:"name"`               // file name in that folder
-	Kind       string `json:"kind"`               // "run" (one backup), "backup" (backups and restores), "app"
+	Kind       string `json:"kind"`               // "run" (one backup), "backup" (backups and restores), "app", "debug" (debug_log.go)
 	BackupID   string `json:"backupId,omitempty"` // a run log's backup-id
 	Started    int64  `json:"started,omitempty"`  // a run log's start, Unix ms
 	Size       int64  `json:"size"`
@@ -125,6 +125,8 @@ func classifyLog(name string) (kind, backupID string, started int64, ok bool) {
 		}
 	}
 	switch {
+	case isDebugLogName(name):
+		return debugLogKind, "", 0, true
 	case strings.HasPrefix(name, "backup-"):
 		return "backup", "", 0, true
 	case strings.HasPrefix(name, "service-"):

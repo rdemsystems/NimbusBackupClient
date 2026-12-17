@@ -249,22 +249,10 @@ func (l *RotatingLogger) reopenOrDie() {
 // the writer. WaitCompressed waits for every one started.
 func (l *RotatingLogger) compressInBackground(rotatedPath string) {
 	l.compressing.Add(1)
-	keep := l.maxFiles // read under l.mu: SetMaxFiles changes it
 	go func() {
 		defer l.compressing.Done()
-		l.compressAndCleanup(rotatedPath, keep)
+		l.compressAndCleanup(rotatedPath)
 	}()
-}
-
-// SetMaxFiles changes how many rotated parts are kept (from the next
-// rotation): more while debug logging is on (debug_logging.go).
-func (l *RotatingLogger) SetMaxFiles(n int) {
-	if l == nil {
-		return
-	}
-	l.mu.Lock()
-	l.maxFiles = n
-	l.mu.Unlock()
 }
 
 // WaitCompressed returns when every part rotated out so far is compressed.
@@ -274,11 +262,11 @@ func (l *RotatingLogger) SetMaxFiles(n int) {
 func (l *RotatingLogger) WaitCompressed() { l.compressing.Wait() }
 
 // compressAndCleanup compresses a rotated log file and cleans up old logs
-func (l *RotatingLogger) compressAndCleanup(rotatedPath string, keep int) {
+func (l *RotatingLogger) compressAndCleanup(rotatedPath string) {
 	if err := compressLogFile(rotatedPath); err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to compress log %s: %v\n", rotatedPath, err)
 	}
-	if err := cleanupOldLogs(l.path, keep); err != nil {
+	if err := cleanupOldLogs(l.path, l.maxFiles); err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to cleanup old logs: %v\n", err)
 	}
 }

@@ -235,20 +235,50 @@ func (a *App) GetScheduledJobsFullForAPI() ([]map[string]interface{}, error) {
 	return out, err
 }
 
-// ListLogsForAPI lists the service's logs.
+// ListLogsForAPI lists the service's logs, as for a caller without the
+// token (ListLogsForAPIAs).
 func (a *App) ListLogsForAPI() (json.RawMessage, error) {
+	return a.ListLogsForAPIAs(false)
+}
+
+// ListLogsForAPIAs lists the service's logs; the debug log only for a caller
+// with the token (full): debug_log.go.
+func (a *App) ListLogsForAPIAs(full bool) (json.RawMessage, error) {
 	files, err := a.ListLogFiles()
 	if err != nil {
 		return nil, err
 	}
+	if !full {
+		kept := files[:0]
+		for _, f := range files {
+			if f.Kind != debugLogKind {
+				kept = append(kept, f)
+			}
+		}
+		files = kept
+	}
 	return json.Marshal(files)
 }
 
-// ReadLogForAPI reads part of one of the service's logs.
+// ReadLogForAPI reads part of one of the service's logs, as for a caller
+// without the token (ReadLogForAPIAs).
 func (a *App) ReadLogForAPI(query json.RawMessage) (json.RawMessage, error) {
+	return a.ReadLogForAPIAs(query, false)
+}
+
+// errDebugLogTokenOnly is what a caller without the token gets for the
+// debug log.
+var errDebugLogTokenOnly = fmt.Errorf("no such log file: the debug log is given only with the service's token")
+
+// ReadLogForAPIAs reads part of one of the service's logs; the debug log
+// only for a caller with the token (full).
+func (a *App) ReadLogForAPIAs(query json.RawMessage, full bool) (json.RawMessage, error) {
 	var q LogQuery
 	if err := json.Unmarshal(query, &q); err != nil {
 		return nil, fmt.Errorf("log query: %w", err)
+	}
+	if !full && isDebugLogName(q.Name) {
+		return nil, errDebugLogTokenOnly
 	}
 	v, err := a.ReadLog(q)
 	if err != nil {

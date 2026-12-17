@@ -88,10 +88,22 @@ type LogBundleAPI interface {
 	LogBundleForAPI(days int) ([]byte, error)
 }
 
-// LogBundleWithInfoAPI is a LogBundleAPI whose bundle's debug-info.txt has
-// the settings and Backup Sets (without secrets) when withSettings is set.
+// LogAccessAPI is a LogAPI that knows who asks: full is set for a caller
+// that holds the service's token, which also gets the debug log. Without
+// it, the debug log is neither listed nor read.
+type LogAccessAPI interface {
+	ListLogsForAPIAs(full bool) (json.RawMessage, error)
+	ReadLogForAPIAs(query json.RawMessage, full bool) (json.RawMessage, error)
+}
+
+// LogBundleWithInfoAPI is a LogBundleAPI that knows who asks: for a caller
+// with the token (full) the bundle has the debug log, and its debug-info.txt
+// the settings and Backup Sets (without secrets). DebugInfoForAPI builds that
+// text before the bundle, outside the lock the log requests share, as it
+// may look up the file systems of the sets' folders.
 type LogBundleWithInfoAPI interface {
-	LogBundleWithInfoForAPI(days int, withSettings bool) ([]byte, error)
+	DebugInfoForAPI(full bool) string
+	LogBundleWithInfoForAPI(days int, full bool, info string) ([]byte, error)
 }
 
 // SettingsAPI exports and imports the settings.
@@ -365,8 +377,15 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 	if !s.method(w, r, http.MethodGet) {
 		return
 	}
+	full := s.tokenAccepted(requestToken(r))
 	s.oneLogRequest(w, func() {
-		list, err := l.ListLogsForAPI()
+		var list json.RawMessage
+		var err error
+		if la, ok := s.app.(LogAccessAPI); ok {
+			list, err = la.ListLogsForAPIAs(full)
+		} else {
+			list, err = l.ListLogsForAPI()
+		}
 		if err != nil {
 			s.writeError(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -388,8 +407,15 @@ func (s *Server) handleLogRead(w http.ResponseWriter, r *http.Request) {
 	if !s.decodeBody(w, r, &q) {
 		return
 	}
+	full := s.tokenAccepted(requestToken(r))
 	s.oneLogRequest(w, func() {
-		view, err := l.ReadLogForAPI(q)
+		var view json.RawMessage
+		var err error
+		if la, ok := s.app.(LogAccessAPI); ok {
+			view, err = la.ReadLogForAPIAs(q, full)
+		} else {
+			view, err = l.ReadLogForAPI(q)
+		}
 		if err != nil {
 			s.writeError(w, err.Error(), http.StatusBadRequest)
 			return
@@ -438,14 +464,20 @@ func (s *Server) handleLogBundle(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, "days must be between 0 and 365", http.StatusBadRequest)
 		return
 	}
-	// The bundle's debug-info.txt has the settings (without secrets) only
-	// for a caller that holds the token: the logs are given to any user.
-	withSettings := s.tokenAccepted(requestToken(r))
+	// The debug log, and the settings (without secrets) in debug-info.txt,
+	// only for a caller that holds the token: the other logs are given to
+	// any user.
+	full := s.tokenAccepted(requestToken(r))
+	wi, withInfo := s.app.(LogBundleWithInfoAPI)
+	info := ""
+	if withInfo {
+		info = wi.DebugInfoForAPI(full)
+	}
 	s.oneLogRequest(w, func() {
 		var data []byte
 		var err error
-		if wi, ok := s.app.(LogBundleWithInfoAPI); ok {
-			data, err = wi.LogBundleWithInfoForAPI(req.Days, withSettings)
+		if withInfo {
+			data, err = wi.LogBundleWithInfoForAPI(req.Days, full, info)
 		} else {
 			data, err = b.LogBundleForAPI(req.Days)
 		}

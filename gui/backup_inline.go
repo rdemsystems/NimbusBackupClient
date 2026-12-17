@@ -1085,6 +1085,9 @@ func RunBackupInline(opts BackupOptions) (returnErr error) {
 		runLog(opts.Ctx, fmt.Sprintf("Running alongside %d other backup(s) in this process", others))
 	}
 	if debugOn() {
+		if label := debugLabel(opts.Ctx); label != "" {
+			runLog(opts.Ctx, "Debug logging is on: this run's detail is in "+debugLogName()+", its lines marked ["+label+"]")
+		}
 		logDebugHeader(func(l string) { writeDebugDetail(opts.Ctx, "%s", l) }, opts.BackupObjects)
 		writeDebugDetail(opts.Ctx, "Run options: kind %q, backup id %q, type %q, sources %q, VSS %v, change detection %q, compression %q, %d exclusion patterns, walk %+v, upload threads %d, read-ahead workers %d, encrypted %v",
 			opts.Kind, opts.BackupID, opts.BackupType, opts.BackupObjects, opts.UseVSS, opts.ChangeDetectionMode, opts.Compression,
@@ -2533,7 +2536,7 @@ func backupReal(ctx context.Context, client *pbscommon.PBSClient, newchunk, reus
 			if vssUsed && backupdir != originalPath {
 				msg = strings.ReplaceAll(msg, backupdir, originalPath)
 			}
-			writeDebugDetail(ctx, "%s", msg)
+			writeDebugEntry(ctx, msg)
 		}
 		writeDebugDetail(ctx, "Folder %s: archive %s, file system %s", originalPath, archiveName, clientcommon.FileSystemOf(backupdir))
 	}

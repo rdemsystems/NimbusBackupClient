@@ -1427,6 +1427,10 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 		opts.SnapshotTime.Format("2006-01-02T15:04:05Z"), mode, opts.DestPath, len(opts.IncludePaths), opts.Overwrite, opts.AllowCrossHost,
 		security.SanitizeURL(opts.BaseURL), opts.Datastore, opts.Namespace))
 	if debugOn() {
+		// Its lines in the debug log, marked with the restore and counted
+		// against its own limit.
+		opts.Ctx = withDebugBudget(opts.Ctx, "restore "+opts.BackupID+" "+time.Now().Format("20060102-150405"))
+		writeBackupLog("Debug logging is on: this restore's detail is in " + debugLogName() + ", its lines marked [" + debugLabel(opts.Ctx) + "]")
 		dest := []string{}
 		if opts.DestPath != "" {
 			dest = append(dest, opts.DestPath)
@@ -2162,7 +2166,7 @@ func finishExtraction(opts RestoreOptions, extracted pbscommon.RestoredFiles, ex
 	dbg := debugOn()
 	if err := extracted.Each(func(_ int, f *pbscommon.PXARExtractedFile) bool {
 		if dbg {
-			writeDebugDetail(opts.Ctx, "%s", f.DebugLine())
+			writeDebugEntry(opts.Ctx, f.DebugLine())
 		}
 		if f.Skipped {
 			if f.Expected {

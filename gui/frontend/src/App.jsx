@@ -5461,7 +5461,7 @@ function App() {
                           </div>
                         )}
                         <div className="info-box" style={{marginTop: '10px'}}>
-                          <Icon name="info" /> {tl('debugLoggingHint', 'Adds detail to the logs for a problem report: each file backed up or restored, timings, the scheduler\'s reasons and the server\'s replies, never a password, token or key. It turns itself off after the time chosen. Then use Save logs for a bug report.')}
+                          <Icon name="info" /> {tl('debugLoggingHint', 'Writes detail for a problem report to a debug log of its own: each file backed up or restored (up to 50 MB of it a run), timings, the scheduler\'s reasons and the server\'s replies, never a password, token or key. It turns itself off after the time chosen, and the debug log is removed a week after its last line. Only an administrator, or the app with the service\'s token, can read it. Then use Save logs for a bug report.')}
                         </div>
                       </div>
                     )}

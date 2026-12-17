@@ -100,9 +100,11 @@ export default function LogsPage({ t, language, active, request, onOpenFolder, o
   const pick = (f) => { setSel({ folder: f.folder, name: f.name }); setAround(''); setNotice(''); setLines(2000) }
 
   const label = (f) => {
+    const debugLabel = t('logsKindDebug')
     const base = f.kind === 'run' ? t('logsKindRun', { id: f.backupId })
       : f.kind === 'backup' ? t('logsKindBackup')
-        : t('logsKindApp')
+        : f.kind === 'debug' ? (debugLabel === 'logsKindDebug' ? 'Debug logging' : debugLabel)
+          : t('logsKindApp')
     return f.service ? `${base} (${t('logsService')})` : base
   }
   // As Reports shows times: the computer's own format.

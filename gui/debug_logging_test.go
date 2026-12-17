@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -183,11 +186,51 @@ func TestDebugEnvironment(t *testing.T) {
 	}
 }
 
-// Debug lines go to the run's own log, marked [DEBUG], scrubbed, one line
-// each; off, nothing is written; the protocol trace comes whole lines.
+// debugLogDir points the logs at a new folder, with the debug log let go
+// after the test.
+func debugLogDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	withLogDir(t, dir)
+	t.Cleanup(closeDebugLog)
+	return dir
+}
+
+// readLogText is a log file's text, a compressed part unpacked.
+func readLogText(t *testing.T, p string) string {
+	t.Helper()
+	data, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(p, ".gz") {
+		return string(data)
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("%s: %v", p, err)
+	}
+	out, err := io.ReadAll(zr)
+	if err != nil {
+		t.Fatalf("%s: %v", p, err)
+	}
+	return string(out)
+}
+
+// readDebugLog is the debug log's current file.
+func readDebugLog(t *testing.T, dir string) string {
+	t.Helper()
+	data, _ := os.ReadFile(filepath.Join(dir, debugLogName()))
+	return string(data)
+}
+
+// Debug lines go to the debug log, not the run's own log, marked [DEBUG]
+// and with the run, scrubbed, one line each; off, nothing is written; the
+// protocol trace comes whole lines.
 func TestWriteDebugDetail(t *testing.T) {
 	debugOff(t)
-	path := filepath.Join(t.TempDir(), "run.log")
+	dir := debugLogDir(t)
+	path := filepath.Join(dir, "backup-20261217-101500-host1.log")
 	logger, err := NewRotatingLogger(path, MaxLogSize, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -203,13 +246,16 @@ func TestWriteDebugDetail(t *testing.T) {
 	_, _ = w.Write([]byte("der: x\n"))
 	writeDebugDetail(ctx, `{"password": "hunter2", "secret":"s3cr3t", "passphrase=pp1"}`)
 	writeDebugDetail(ctx, "Cookie: PBSAuthCookie=PBS:ticket-value; CSRFPreventionToken: csrf-value")
-	data, _ := os.ReadFile(path)
-	got := string(data)
+	if run, _ := os.ReadFile(path); len(run) > 0 {
+		t.Errorf("the run log has debug lines:\n%s", run)
+	}
+	got := readDebugLog(t, dir)
 	if strings.Contains(got, "not written") {
 		t.Error("written while off")
 	}
-	for _, want := range []string{"] file a.txt: read\n", "] two\n", "] lines\n",
-		"] PBS: Authorization: PBSAPIToken=user@pbs!tok:<redacted>\n", "] PBS: Header: x\n"} {
+	tag := "] [backup-20261217-101500-host1] "
+	for _, want := range []string{tag + "file a.txt: read\n", tag + "two\n", tag + "lines\n",
+		tag + "PBS: Authorization: PBSAPIToken=user@pbs!tok:<redacted>\n", tag + "PBS: Header: x\n"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in:\n%s", want, got)
 		}
@@ -226,6 +272,94 @@ func TestWriteDebugDetail(t *testing.T) {
 	}
 	if logLineTime(strings.SplitN(got, "\n", 2)[0]) == "" {
 		t.Error("the log viewer cannot read a debug line's time")
+	}
+	if kind, _, _, ok := classifyLog(debugLogName()); !ok || kind != debugLogKind {
+		t.Errorf("the debug log is listed as %q %v", kind, ok)
+	}
+}
+
+// A run writes per-entry detail up to its limit, then one line that says
+// so; its few run lines still go in; the next run has a limit of its own,
+// and a restore one apart from both.
+func TestDebugRunDetailLimit(t *testing.T) {
+	debugOff(t)
+	dir := debugLogDir(t)
+	debugEnv.Store(true)
+	runA, err := NewRotatingLogger(filepath.Join(dir, "backup-20261217-101500-a.log"), MaxLogSize, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = runA.Close() }()
+	ctxA := withRun(context.Background(), nil, runA)
+	line := strings.Repeat("x", 1<<20)
+	for i := 0; i < debugRunDetailLimit>>20+5; i++ {
+		writeDebugEntry(ctxA, line)
+	}
+	writeDebugDetail(ctxA, "Timing: run lines still go in")
+	writeDebugEntry(ctxA, "entry after the limit")
+	ctxR := withDebugBudget(context.Background(), "restore r1")
+	writeDebugEntry(ctxR, "restored entry")
+	forgetDebugRun(runA)
+	writeDebugEntry(withRun(context.Background(), nil, runA), "a new run on the same log")
+	closeDebugLog()
+	var all strings.Builder
+	paths, _ := filepath.Glob(filepath.Join(dir, "debug-*"))
+	for _, p := range paths {
+		all.WriteString(readLogText(t, p))
+	}
+	got := all.String()
+	if n := strings.Count(got, "Per-entry detail stopped at 50 MB for this run"); n != 1 {
+		t.Errorf("the limit line %d times", n)
+	}
+	if n := strings.Count(got, line); n < debugRunDetailLimit>>20 || n > debugRunDetailLimit>>20+1 {
+		t.Errorf("%d lines of 1 MB written", n)
+	}
+	for _, want := range []string{"Timing: run lines still go in", "] [restore r1] restored entry", "a new run on the same log"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q", want)
+		}
+	}
+	if strings.Contains(got, "entry after the limit") {
+		t.Error("an entry after the limit was written")
+	}
+	if len(paths) > debugLogParts+1 {
+		t.Errorf("%d debug log files", len(paths))
+	}
+}
+
+// Turning off (here by its time) lets go of the debug log but keeps its
+// files, and the normal logs keep their own parts; a week after its last
+// line a file is removed.
+func TestDebugAutoOffKeepsTheDebugLog(t *testing.T) {
+	strictHome(t)
+	debugOff(t)
+	dir := debugLogDir(t)
+	d := api.NewDebugSettings(true, time.Hour, time.Now())
+	a := &App{config: &Config{PBSServers: map[string]*PBSServer{}, Debug: &d}}
+	applyDebugLogging(a.config)
+	writeDebugDetail(context.Background(), "a line while on")
+	old := filepath.Join(dir, "debug-service.log.20261101-010203.gz")
+	if err := os.WriteFile(old, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	weekAgo := time.Now().Add(-debugLogKeep - time.Hour)
+	if err := os.Chtimes(old, weekAgo, weekAgo); err != nil {
+		t.Fatal(err)
+	}
+	lastDebugPrune.Store(0)
+	a.debugAutoOff(time.Now().Add(2 * time.Hour))
+	if debugOn() {
+		t.Fatal("still on")
+	}
+	if !strings.Contains(readDebugLog(t, dir), "a line while on") {
+		t.Error("the debug log is gone at auto off")
+	}
+	if _, err := os.Stat(old); err == nil {
+		t.Error("a debug log file a week old was kept")
+	}
+	pruneDebugLogs(dir, time.Now().Add(debugLogKeep+time.Hour))
+	if _, err := os.Stat(filepath.Join(dir, debugLogName())); err == nil {
+		t.Error("the debug log was kept past its week")
 	}
 }
 

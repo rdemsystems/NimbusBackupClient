@@ -40,6 +40,12 @@ type bundleFile struct {
 // newest first, until maxBytes is reached; leftOut counts the ones that did
 // not fit (older ones, so a bundle always has the newest logs).
 func collectLogs(dirs []string, days int, maxBytes int64) (files []bundleFile, leftOut int) {
+	return collectLogsFor(dirs, days, maxBytes, true)
+}
+
+// collectLogsFor is collectLogs with the debug log's files or without them
+// (withDebug unset: they neither go in nor take up the size limit).
+func collectLogsFor(dirs []string, days int, maxBytes int64, withDebug bool) (files []bundleFile, leftOut int) {
 	cutoff := time.Now().AddDate(0, 0, -days)
 	var all []bundleFile
 	for _, dir := range dirs {
@@ -51,7 +57,7 @@ func collectLogs(dirs []string, days int, maxBytes int64) (files []bundleFile, l
 			if e.IsDir() {
 				continue
 			}
-			if _, _, _, ok := classifyLog(e.Name()); !ok {
+			if _, _, _, ok := classifyLog(e.Name()); !ok || (!withDebug && isDebugLogName(e.Name())) {
 				continue
 			}
 			info, err := e.Info()
@@ -131,24 +137,24 @@ func bundleInfo(part string, days int, files []bundleFile, leftOut int, skipped 
 // localLogBundle is a zip of this program's own log files (the service's, when
 // the service builds it for the app: LogBundleForAPI).
 func (a *App) localLogBundle(days int) ([]byte, error) {
-	return a.localLogBundleWith(days, false)
+	return a.localLogBundleWith(days, false, a.debugInfoText(false))
 }
 
-// localLogBundleWith is localLogBundle with a debug-info.txt that has the
-// settings and Backup Sets (without secrets) when withSettings is set: the
-// asker holds the service's token, so could read them anyway.
-func (a *App) localLogBundleWith(days int, withSettings bool) ([]byte, error) {
+// localLogBundleWith is localLogBundle for a caller that holds the
+// service's token (full) or not, with info as its debug-info.txt. Only with
+// the token does it have the debug log (debug_log.go).
+func (a *App) localLogBundleWith(days int, full bool, info string) ([]byte, error) {
 	if days <= 0 {
 		days = logBundleDays
 	}
-	files, leftOut := collectLogs(logFolders(), days, logBundleMaxBytes)
+	files, leftOut := collectLogsFor(logFolders(), days, logBundleMaxBytes, full)
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
 	skipped, err := addLogFiles(zw, "", files)
 	if err != nil {
 		return nil, err
 	}
-	if err := addZipText(zw, debugInfoName, a.debugInfoText(withSettings)); err != nil {
+	if err := addZipText(zw, debugInfoName, info); err != nil {
 		return nil, err
 	}
 	if err := addZipText(zw, "info.txt", bundleInfo("service", days, files, leftOut, skipped, "")); err != nil {
@@ -179,10 +185,18 @@ func (a *App) LogBundleForAPI(days int) ([]byte, error) {
 	return a.localLogBundle(days)
 }
 
-// LogBundleWithInfoForAPI is LogBundleForAPI for a request that may (it holds
-// the token) or may not have the settings in the bundle's debug-info.txt.
-func (a *App) LogBundleWithInfoForAPI(days int, withSettings bool) ([]byte, error) {
-	return a.localLogBundleWith(days, withSettings)
+// DebugInfoForAPI is the bundle's debug-info.txt, with the settings and
+// Backup Sets (without secrets) for a caller with the token (full), who
+// could read them anyway. Built before the bundle, outside the lock of the
+// log requests: it looks up the sets' file systems (debugHeaderLines).
+func (a *App) DebugInfoForAPI(full bool) string {
+	return a.debugInfoText(full)
+}
+
+// LogBundleWithInfoForAPI is LogBundleForAPI for a caller that holds the
+// token (full: with the debug log) or not, info its debug-info.txt.
+func (a *App) LogBundleWithInfoForAPI(days int, full bool, info string) ([]byte, error) {
+	return a.localLogBundleWith(days, full, info)
 }
 
 // noServiceLogsNote is the line of a bundle's info.txt that says why none of

@@ -1,12 +1,12 @@
 package main
 
 // Debug logging (Preferences > Message Log, the text window, salvanza-cli
-// debug, SALVANZA_DEBUG): while it is on, the logs get lines marked [DEBUG]
-// with what a tester needs to report a problem: a system header, each file's
-// decision, the PBS protocol trace (redacted), each restored file's details,
-// the scheduler's reasons and the API's requests. Off (the default), nothing
-// is formatted: callers ask debugOn() first, or call writeDebugDetail, which
-// does.
+// debug, SALVANZA_DEBUG): while it is on, lines marked [DEBUG] with what a
+// tester needs to report a problem go into a log of their own (debug_log.go):
+// a system header, each file's decision, the PBS protocol trace (redacted),
+// each restored file's details, the scheduler's reasons and the API's
+// requests. Off (the default), nothing is formatted: callers ask debugOn()
+// first, or call writeDebugDetail, which does.
 //
 // The setting is the service's (config.json key "debug", api.DebugSettings)
 // and turns itself off at its time (debugAutoOff, from the scheduler).
@@ -28,14 +28,9 @@ import (
 	"github.com/salvanza/salvanza_client/gui/api"
 )
 
-// debugLogFiles is how many rotated parts of the service and backup logs are
-// kept while debug logging is on (MaxLogFiles otherwise): the debug lines
-// fill a 10 MB part much sooner.
-const debugLogFiles = 20
-
 var (
 	debugFlag  atomic.Bool  // the setting is on
-	debugUntil atomic.Int64 // when it turns itself off (Unix seconds), 0 for never
+	debugUntil atomic.Int64 // when it turns itself off (Unix seconds), MaxInt64 for never
 	debugEnv   atomic.Bool  // SALVANZA_DEBUG is set
 )
 
@@ -102,18 +97,11 @@ func applyDebugLogging(c *Config) {
 	debugUntil.Store(until)
 	debugFlag.Store(d.On)
 	debugConfig.Store(c)
-	applyDebugRotation()
-}
-
-// applyDebugRotation keeps more parts of the service and backup logs while
-// debug logging is on.
-func applyDebugRotation() {
-	n := MaxLogFiles
-	if debugOn() {
-		n = debugLogFiles
+	if !debugOn() {
+		// Its files stay (debug_log.go removes them a week after their last
+		// line); the open one is let go.
+		closeDebugLog()
 	}
-	serviceLogger.SetMaxFiles(n)
-	backupLogger.SetMaxFiles(n)
 }
 
 // debugStatus is the state of c's setting and the environment.
@@ -198,6 +186,8 @@ func debugStateText(c *Config) string {
 // in the logs. The scheduler of the program that keeps the settings calls it
 // at each tick.
 func (a *App) debugAutoOff(now time.Time) {
+	// And the debug log's files, a week after their last line.
+	pruneDebugLogsHourly(now)
 	debugSettingsMu.Lock()
 	defer debugSettingsMu.Unlock()
 	c := a.config
@@ -214,7 +204,7 @@ func (a *App) debugAutoOff(now time.Time) {
 		configSaveMu.Unlock()
 	}
 	applyDebugLogging(c)
-	msg := "Debug logging turned off automatically: it was on until " + until
+	msg := "Debug logging turned off automatically: it was on until " + until + ". Its log, " + debugLogName() + ", is kept for 7 days after its last line"
 	writeDebugLog(msg)
 	writeBackupLog(msg)
 }
@@ -242,24 +232,32 @@ func debugScrub(s string) string {
 	return s
 }
 
-// writeDebugLines writes msg (each of its lines) to logger as [DEBUG] lines,
-// scrubbed. Only to the file: the debug lines would swamp the journal or a
-// container's log, which keep the service's other lines.
-func writeDebugLines(logger *RotatingLogger, msg string) {
+// writeDebugLines writes msg (each of its lines) to the debug log as [DEBUG]
+// lines, scrubbed, each with label (the run or restore it belongs to) when
+// there is one; it returns how many bytes that was. Only to the file: the
+// debug lines would swamp the journal or a container's log, which keep the
+// service's other lines.
+func writeDebugLines(label, msg string) int {
+	logger := debugLog()
 	if logger == nil {
-		return
+		return 0
 	}
 	ts := time.Now().Format("2006-01-02 15:04:05")
+	tag := ""
+	if label != "" {
+		tag = "[" + label + "] "
+	}
 	var b strings.Builder
 	for _, line := range strings.Split(strings.TrimRight(msg, "\r\n"), "\n") {
-		fmt.Fprintf(&b, "[DEBUG] [%s] %s\n", ts, debugScrub(strings.TrimRight(line, "\r")))
+		fmt.Fprintf(&b, "[DEBUG] [%s] %s%s\n", ts, tag, debugScrub(strings.TrimRight(line, "\r")))
 	}
 	_ = logger.Write(b.String())
+	return b.Len()
 }
 
-// writeDebugDetail writes a debug line, while debug logging is on: to the
-// log of the run ctx belongs to, else to the backup log (restores,
-// browsing).
+// writeDebugDetail writes a debug line, while debug logging is on, marked
+// with the run or restore ctx belongs to: the few lines of a run (its
+// header, options, snapshots, timings), which every run keeps whole.
 func writeDebugDetail(ctx context.Context, format string, args ...any) {
 	if !debugOn() {
 		return
@@ -268,24 +266,36 @@ func writeDebugDetail(ctx context.Context, format string, args ...any) {
 	if len(args) > 0 {
 		msg = fmt.Sprintf(format, args...)
 	}
-	if v, ok := runFromCtx(ctx); ok && v.log != nil {
-		writeDebugLines(v.log, msg)
-		return
-	}
-	writeDebugLines(backupLogger, msg)
+	writeDebugLines(debugLabel(ctx), msg)
 }
 
-// debugServiceLine writes a debug line to the service log (scheduler, API).
+// writeDebugEntry writes one of the many lines of a run or restore (a file
+// read, reused or left out, a restored entry, the protocol trace), while
+// debug logging is on, up to debugRunDetailLimit for each run (debug_log.go).
+func writeDebugEntry(ctx context.Context, msg string) {
+	if !debugOn() {
+		return
+	}
+	b := debugBudgetOf(ctx)
+	if b.stopped.Load() {
+		return
+	}
+	if b.used.Add(int64(writeDebugLines(debugLabel(ctx), msg))) >= debugRunDetailLimit && b.stopped.CompareAndSwap(false, true) {
+		writeDebugLines(debugLabel(ctx), fmt.Sprintf("Per-entry detail stopped at %d MB for this run: the rest of it has no debug lines for each file", debugRunDetailLimit>>20))
+	}
+}
+
+// debugServiceLine writes a debug line of the scheduler or the API.
 func debugServiceLine(msg string) {
 	if debugOn() {
-		writeDebugLines(serviceLogger, msg)
+		writeDebugLines("", msg)
 	}
 }
 
 // debugServicef is debugServiceLine with formatting, done only while on.
 func debugServicef(format string, args ...any) {
 	if debugOn() {
-		writeDebugLines(serviceLogger, fmt.Sprintf(format, args...))
+		writeDebugLines("", fmt.Sprintf(format, args...))
 	}
 }
 
@@ -321,7 +331,7 @@ func debugTrace(ctx context.Context) io.Writer {
 	if !debugOn() {
 		return nil
 	}
-	return &debugWriter{emit: func(line string) { writeDebugDetail(ctx, "PBS: %s", line) }}
+	return &debugWriter{emit: func(line string) { writeDebugEntry(ctx, "PBS: "+line) }}
 }
 
 // debugHeaderLines is the system header: the program, the system, and the

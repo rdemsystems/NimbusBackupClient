@@ -117,6 +117,7 @@ func EndBackupRunLog(logger *RotatingLogger) {
 	}
 
 	path := logger.path
+	forgetDebugRun(logger)
 	_ = logger.Close()
 	logger.WaitCompressed()
 
