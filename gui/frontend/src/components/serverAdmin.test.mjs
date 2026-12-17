@@ -1,12 +1,22 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  ownsGroup, whyNoForget, whyNoEdit, whyNoUploadLog, whyNoRead, whyNoModify, whyNoParentModify,
+  ownsGroup, whyNoForget, whyNoEdit, whyNoUploadLog, whyNoRead, whyNoModify, whyNoParentModify, rightsNote,
   keepRulesEmpty, keepRulesFrom, pruneSummary, namespacesBelow, nsLabel, isBlob, snapshotLabel,
   taskTitle, decodeWorkerId, taskState, formatBytes,
 } from './serverAdmin.mjs'
 
 const tl = (_k, en) => en
+
+test('the rights note says what a login cannot manage', () => {
+  assert.equal(rightsNote(null, tl), '')
+  assert.equal(rightsNote({ known: false }, tl), '')
+  assert.equal(rightsNote({ known: true, modify: true, prune: true }, tl), '')
+  assert.match(rightsNote({ known: true, prune: true, backup: true }, tl), /only the groups it owns/)
+  assert.match(rightsNote({ known: true, backup: true }, tl), /cannot prune or remove/)
+  assert.match(rightsNote({ known: true, audit: true }, tl), /cannot prune or remove/)
+  assert.match(rightsNote({ known: true }, tl), /no rights/)
+})
 
 test('a user acts for its tokens\' groups, a token not for its user\'s', () => {
   assert.equal(ownsGroup('a@pbs', 'a@pbs'), true)

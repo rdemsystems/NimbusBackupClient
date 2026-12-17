@@ -4,7 +4,7 @@ import Icon from './Icon'
 import TabStrip from './TabStrip'
 import { askConfirm, showNotice } from './ConfirmDialog'
 import {
-  whyNoForget, whyNoEdit, whyNoUploadLog, whyNoRead, whyNoModify, whyNoParentModify,
+  whyNoForget, whyNoEdit, whyNoUploadLog, whyNoRead, whyNoModify, whyNoParentModify, rightsNote,
   keepRulesEmpty, keepRulesFrom, pruneSummary, namespacesBelow, nsLabel, isBlob, snapshotLabel,
   taskTitle, taskState, formatBytes,
 } from './serverAdmin.mjs'
@@ -254,6 +254,9 @@ export default function ServerAdmin({ active, pbsServers, defaultPBSID }) {
           {rights && rights.known && <> · {tl('mgRightsLine', 'rights here: {list}', { list: ['audit', 'read', 'backup', 'prune', 'modify'].filter(k => rights[k]).map(k => k[0].toUpperCase() + k.slice(1)).join(', ') || tl('mgNone', 'none') })}</>}
           {overview.namespacesError && <> · {tl('mgNsError', 'namespaces could not be listed: {e}', { e: overview.namespacesError })}</>}
         </div>
+      )}
+      {overview && rightsNote(rights, tl) && (
+        <div className="info-box" style={{ marginBottom: '10px' }}><Icon name="warning" /> {rightsNote(rights, tl)}</div>
       )}
 
       {err && <div className="status error visible" style={{ marginBottom: '8px' }}><Icon name="cross" /> {err}</div>}

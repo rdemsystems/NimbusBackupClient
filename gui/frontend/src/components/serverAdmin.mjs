@@ -51,6 +51,20 @@ export function whyNoParentModify(rights, tl) {
   return tl('mgWhyNoParentModify', 'This login has no Modify right on the namespace above this one.')
 }
 
+// rightsNote is the note above the Manage page when the login may manage
+// little or nothing in this namespace: '' with Modify (or rights unknown),
+// else what it can and cannot do and which PBS role would let it manage.
+export function rightsNote(rights, tl) {
+  if (unknown(rights) || rights.modify) return ''
+  if (rights.prune) {
+    return tl('mgNoteOwnOnly', 'This login can prune and remove only the groups it owns here. To manage every group from the app, give it the DatastoreAdmin role on the backup server.')
+  }
+  if (rights.backup || rights.read || rights.audit) {
+    return tl('mgNoteNoManage', 'This login can look at the backups here but cannot prune or remove them. To manage them from the app, give it more rights on the backup server: DatastorePowerUser for its own groups, or DatastoreAdmin for every group.')
+  }
+  return tl('mgNoteNoRights', 'This login has no rights on this datastore or namespace. To manage it from the app, give it a role on the backup server, such as DatastorePowerUser or DatastoreAdmin.')
+}
+
 // keepRulesEmpty: prune with no keep rule would remove every snapshot.
 export function keepRulesEmpty(k) {
   return !k || !['Last', 'Hourly', 'Daily', 'Weekly', 'Monthly', 'Yearly'].some(n => Number(k[n]) > 0)
