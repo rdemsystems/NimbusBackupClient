@@ -116,6 +116,26 @@ func TestPrintAllow(t *testing.T) {
 	}
 }
 
+// A card name with spaces is quoted in the printed command so it can be
+// pasted as it stands.
+func TestQuoteCardName(t *testing.T) {
+	for in, want := range map[string]string{
+		"docker0":                       "docker0",
+		"VMware Network Adapter VMnet1": `"VMware Network Adapter VMnet1"`,
+		`odd "name"`:                    `"odd \"name\""`,
+	} {
+		if got := quoteCardName(in); got != want {
+			t.Errorf("quoteCardName(%q) = %s, want %s", in, got, want)
+		}
+	}
+	cards := []api.NetworkCard{{Name: "VMware Network Adapter VMnet1", Range: mustPrefix(t, "192.168.56.0/24"), Kind: api.CardVM}}
+	var b bytes.Buffer
+	printAllow(&b, api.DescribeAllow(api.WebAllow{}, cards), true)
+	if !strings.Contains(b.String(), `salvanza-cli webui allow card "VMware Network Adapter VMnet1" on)`) {
+		t.Errorf("hint not quoted: %s", b.String())
+	}
+}
+
 // On Windows, status says whether the firewall rule is there, and warns.
 func TestPrintWebStatusFirewall(t *testing.T) {
 	st := &api.WebStatus{Effective: api.WebSettings{Enabled: true, Network: true}, Running: true,

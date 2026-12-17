@@ -351,6 +351,17 @@ func webCards() []api.NetworkCard {
 	return cards
 }
 
+// quoteCardName puts a card name in double quotes when it holds a space or
+// a quote, so the printed command can be pasted as it stands (for example
+// "VMware Network Adapter VMnet1"). Double quotes work in cmd, PowerShell
+// and POSIX shells alike.
+func quoteCardName(name string) string {
+	if !strings.ContainsAny(name, " \t\"'") {
+		return name
+	}
+	return `"` + strings.ReplaceAll(name, `"`, `\"`) + `"`
+}
+
 // printAllow prints who may reach the web interface, each range as first
 // to last address and how many.
 func printAllow(w io.Writer, v api.AllowView, network bool) {
@@ -367,7 +378,7 @@ func printAllow(w io.Writer, v api.AllowView, network bool) {
 			switch {
 			case c.On:
 			case c.DefaultOff == "internal":
-				fmt.Fprintf(w, "  (not included, internal: %s, %s; salvanza-cli webui allow card %s on)\n", c.Label, c.Display, c.Name)
+				fmt.Fprintf(w, "  (not included, internal: %s, %s; salvanza-cli webui allow card %s on)\n", c.Label, c.Display, quoteCardName(c.Name))
 			case c.DefaultOff != "":
 				// A public or very wide range (not recommended): taken in by
 				// its range only.
