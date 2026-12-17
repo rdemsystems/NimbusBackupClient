@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 )
 
@@ -86,18 +87,29 @@ func mustPrefix(s string) netip.Prefix { return netip.MustParsePrefix(s) }
 var testCards = []NetworkCard{
 	{Name: "eth0", Range: mustPrefix("192.168.0.0/16")},
 	{Name: "eth0", Range: mustPrefix("fd00:1::/64")},
-	{Name: "docker0", Range: mustPrefix("172.17.0.0/16")},
+	{Name: "docker0", Range: mustPrefix("172.17.0.0/16"), Kind: CardContainer},
 }
 
 func TestCardOn(t *testing.T) {
-	a := WebAllow{SameNetwork: true, CardsOff: []string{"DOCKER0", "fd00:1::/64"}}
-	want := []bool{true, false, false}
+	// The default: the real cards, not the container network.
+	want := []bool{true, true, false}
+	for i, c := range testCards {
+		if got := (WebAllow{}).CardOn(c); got != want[i] {
+			t.Errorf("default, card %d: %v", i, got)
+		}
+	}
+	a := WebAllow{CardsOff: []string{"eth0x", "fd00:1::/64"}, CardsOn: []string{"DOCKER0"}}
+	want = []bool{true, false, true}
 	for i, c := range testCards {
 		if got := a.CardOn(c); got != want[i] {
 			t.Errorf("card %d: %v", i, got)
 		}
 	}
-	a.SameNetwork = false
+	// Left out wins over taken in.
+	if (WebAllow{CardsOff: []string{"docker0"}, CardsOn: []string{"172.17.0.0/16"}}).CardOn(testCards[2]) {
+		t.Error("docker0 on while left out")
+	}
+	a.SameNetworkOff = true
 	for i, c := range testCards {
 		if a.CardOn(c) {
 			t.Errorf("card %d on with same network off", i)
@@ -105,13 +117,107 @@ func TestCardOn(t *testing.T) {
 	}
 }
 
+func TestEffectiveAllow(t *testing.T) {
+	if a := EffectiveAllow(WebSettings{Enabled: true}); a.SameNetwork() || len(a.Ranges) != 0 || a.Any {
+		t.Errorf("not on the network: %+v", a)
+	}
+	if a := EffectiveAllow(WebSettings{Enabled: true, Network: true}); !a.SameNetwork() {
+		t.Errorf("network on, nothing chosen: %+v", a)
+	}
+	if a := EffectiveAllow(WebSettings{Network: true, Allow: LocalOnly}); a.SameNetwork() {
+		t.Errorf("this computer only: %+v", a)
+	}
+}
+
+func TestCardKind(t *testing.T) {
+	marks := map[string]string{"mynet": CardContainer, "vmbr1": CardVM}
+	cases := []struct{ name, r, want string }{
+		{"eth0", "192.168.0.0/24", ""},
+		{"enp3s0", "192.168.0.0/24", ""},
+		{"wlan0", "192.168.0.0/24", ""},
+		{"vmbr0", "192.168.0.0/24", ""},
+		{"vmbr1", "10.10.0.0/24", ""}, // a LAN bridge, whatever the marks
+		{"br0", "192.168.0.0/24", ""},
+		{"bond0", "192.168.0.0/24", ""},
+		{"Ethernet", "192.168.0.0/24", ""},
+		{"vEthernet (External)", "192.168.0.0/24", ""},
+		{"wg0", "10.8.0.0/24", ""},
+		{"docker0", "172.17.0.0/16", CardContainer},
+		{"br-8ead7d563db6", "172.18.0.0/16", CardContainer},
+		{"docker_gwbridge", "172.19.0.0/16", CardContainer},
+		{"podman1", "10.89.0.0/24", CardContainer},
+		{"cni-podman0", "10.88.0.0/16", CardContainer},
+		{"veth1234", "169.254.1.0/24", CardContainer},
+		{"lxcbr0", "10.0.3.0/24", CardContainer},
+		{"lxdbr0", "10.1.1.0/24", CardContainer},
+		{"cali123", "10.2.0.0/24", CardContainer},
+		{"vEthernet (nat)", "172.20.0.0/16", CardContainer},
+		{"virbr0", "192.168.122.0/24", CardVM},
+		{"vnet3", "192.168.122.0/24", CardVM},
+		{"vboxnet0", "192.168.56.0/24", CardVM},
+		{"VirtualBox Host-Only Network", "192.168.56.0/24", CardVM},
+		{"VMware Network Adapter VMnet8", "192.168.80.0/24", CardVM},
+		{"vEthernet (WSL (Hyper-V firewall))", "172.25.0.0/20", CardVM},
+		{"vEthernet (Default Switch)", "172.30.0.0/20", CardVM},
+		{"bridge100", "192.168.64.0/24", CardVM},
+		{"tailscale0", "100.101.1.2/32", CardTailscale},
+		{"Tailscale", "100.101.1.2/32", CardTailscale},
+		{"utun4", "100.101.1.2/32", CardTailscale},
+		{"utun4", "10.8.0.0/24", ""},
+		{"mynet", "172.21.0.0/16", CardContainer}, // from a mark
+	}
+	for _, c := range cases {
+		if got := CardKind(c.name, mustPrefix(c.r), marks); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+	if l := (NetworkCard{Name: "docker0", Kind: CardContainer}).Label(); l != "docker0 (container network)" {
+		t.Errorf("label %q", l)
+	}
+	if l := (NetworkCard{Name: "eth0"}).Label(); l != "eth0" {
+		t.Errorf("label %q", l)
+	}
+}
+
+func TestCardMarks(t *testing.T) {
+	root := fstest.MapFS{
+		"etc/containers/networks/podman.json": {Data: []byte(`{"name":"podman","network_interface":"podman0"}`)},
+		"etc/containers/networks/web.json":    {Data: []byte(`{"name":"web","network_interface":"mybr7"}`)},
+		"etc/cni/net.d/87-podman.conflist":    {Data: []byte(`{"plugins":[{"type":"bridge","bridge":"cnibr9"}]}`)},
+		"etc/libvirt/qemu/networks/default.xml": {Data: []byte(`<network><name>default</name><forward mode='nat'/>` +
+			`<bridge name='lvnat0' stp='on'/></network>`)},
+		"etc/libvirt/qemu/networks/host.xml": {Data: []byte(`<network><forward mode="bridge"/><bridge name="br0"/></network>`)},
+		// A Docker network with its own bridge name, its ports all veth.
+		"sys/class/net/appnet/brif/veth1a":   {},
+		"sys/class/net/appnet/brif/veth2b":   {},
+		"sys/class/net/vmbr0/brif/eno1":      {},
+		"sys/class/net/vmbr0/brif/veth100i0": {},
+		"sys/class/net/eno1/address":         {},
+	}
+	m := cardMarks(root)
+	want := map[string]string{"podman0": CardContainer, "mybr7": CardContainer, "cnibr9": CardContainer, "lvnat0": CardVM, "appnet": CardContainer}
+	if len(m) != len(want) {
+		t.Errorf("marks %v", m)
+	}
+	for k, v := range want {
+		if m[k] != v {
+			t.Errorf("%s: %q, want %q (all %v)", k, m[k], v, m)
+		}
+	}
+	if CardKind("appnet", mustPrefix("172.22.0.0/16"), m) != CardContainer || CardKind("vmbr0", mustPrefix("192.168.0.0/24"), m) != "" {
+		t.Error("kinds from marks")
+	}
+}
+
 func TestValidateNormalize(t *testing.T) {
-	a := WebAllow{Ranges: []string{"192.168.0.7/24", "192.168.0.0/24", "::ffff:10.0.0.1"}, CardsOff: []string{"eth0", "ETH0", "192.168.0.9/24"}}
+	a := WebAllow{Ranges: []string{"192.168.0.7/24", "192.168.0.0/24", "::ffff:10.0.0.1"}, CardsOff: []string{"eth0", "ETH0", "192.168.0.9/24"},
+		CardsOn: []string{" docker0", "Docker0", "172.17.3.4/16"}}
 	n, err := a.Normalized()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(n.Ranges, ",") != "192.168.0.0/24,10.0.0.1" || strings.Join(n.CardsOff, ",") != "eth0,192.168.0.0/24" {
+	if strings.Join(n.Ranges, ",") != "192.168.0.0/24,10.0.0.1" || strings.Join(n.CardsOff, ",") != "eth0,192.168.0.0/24" ||
+		strings.Join(n.CardsOn, ",") != "docker0,172.17.0.0/16" {
 		t.Errorf("normalized %+v", n)
 	}
 	if err := (WebSettings{Allow: WebAllow{Ranges: []string{"nope"}}}).Validate(); err == nil {
@@ -132,18 +238,32 @@ func TestWebAllowJSON(t *testing.T) {
 	if strings.Contains(string(b), "allow") {
 		t.Errorf("empty allow written: %s", b)
 	}
-	b, _ = json.Marshal(WebSettings{Allow: WebAllow{SameNetwork: true, Ranges: []string{"10.0.0.0/8"}}})
-	if !strings.Contains(string(b), `"allow":{"same_network":true,"ranges":["10.0.0.0/8"]}`) {
+	b, _ = json.Marshal(WebSettings{Allow: WebAllow{CardsOn: []string{"docker0"}, Ranges: []string{"10.0.0.0/8"}}})
+	if !strings.Contains(string(b), `"allow":{"cards_on":["docker0"],"ranges":["10.0.0.0/8"]}`) {
 		t.Errorf("allow: %s", b)
+	}
+	b, _ = json.Marshal(WebSettings{Allow: LocalOnly})
+	if !strings.Contains(string(b), `"allow":{"same_network_off":true}`) {
+		t.Errorf("this computer only: %s", b)
 	}
 }
 
 func TestDescribeAllow(t *testing.T) {
-	v := DescribeAllow(WebAllow{}, testCards)
+	v := DescribeAllow(LocalOnly, testCards)
 	if len(v.Lines) != 1 || v.Lines[0] != "This computer (always)" || len(v.Cards) != 3 || v.Cards[0].On {
-		t.Errorf("default: %+v", v)
+		t.Errorf("this computer only: %+v", v)
 	}
-	v = DescribeAllow(WebAllow{SameNetwork: true, CardsOff: []string{"docker0"}, Ranges: []string{"8.8.8.0/24", "100.64.0.0/10"}}, testCards)
+	v = DescribeAllow(WebAllow{CardsOn: []string{"docker0"}}, testCards)
+	if len(v.Lines) != 4 || v.Lines[3] != "Same network, docker0 (container network): 172.17.0.0/16: 172.17.0.0 to 172.17.255.255 (65,536 addresses)" ||
+		v.Cards[2].Label != "docker0 (container network)" || v.Cards[2].Kind != CardContainer {
+		t.Errorf("docker0 taken in: %+v", v)
+	}
+	// Only internal cards: same network has nothing yet.
+	v = DescribeAllow(WebAllow{}, testCards[2:])
+	if len(v.Lines) != 2 || v.Lines[1] != "Same network: no network card has an address now" || v.Cards[0].On {
+		t.Errorf("only docker0: %+v", v)
+	}
+	v = DescribeAllow(WebAllow{Ranges: []string{"8.8.8.0/24", "100.64.0.0/10"}}, testCards)
 	want := []string{
 		"This computer (always)",
 		"Same network, eth0: 192.168.0.0/16: 192.168.0.0 to 192.168.255.255 (65,536 addresses)",
@@ -157,39 +277,43 @@ func TestDescribeAllow(t *testing.T) {
 	if v.Cards[2].On || !v.Cards[0].On || !v.Ranges[0].Public || v.Ranges[1].Public {
 		t.Errorf("views: %+v", v)
 	}
-	v = DescribeAllow(WebAllow{Any: true}, nil)
+	v = DescribeAllow(WebAllow{Any: true, SameNetworkOff: true}, nil)
 	if len(v.Lines) != 2 || v.Lines[1] != DescribeAny {
 		t.Errorf("any: %v", v.Lines)
 	}
 }
 
 func TestAllowWidening(t *testing.T) {
-	none := WebAllow{}
-	same := WebAllow{SameNetwork: true}
+	none := LocalOnly
+	same := WebAllow{}
 	if w := AllowWidening(none, none, testCards); len(w) != 0 {
 		t.Errorf("no change warned: %v", w)
 	}
 	w := AllowWidening(none, same, testCards)
-	if len(w) != 3 || !strings.HasPrefix(w[0], "Computers in 192.168.0.0/16") {
+	if len(w) != 2 || !strings.HasPrefix(w[0], "Computers in 192.168.0.0/16") {
 		t.Errorf("same network on: %v", w)
 	}
+	w = AllowWidening(same, WebAllow{CardsOn: []string{"docker0"}}, testCards)
+	if len(w) != 1 || !strings.Contains(w[0], "(same network, docker0 (container network))") {
+		t.Errorf("docker0 taken in: %v", w)
+	}
 	// Narrowing: nothing.
-	if w := AllowWidening(same, WebAllow{SameNetwork: true, CardsOff: []string{"docker0"}}, testCards); len(w) != 0 {
+	if w := AllowWidening(same, WebAllow{CardsOff: []string{"eth0"}}, testCards); len(w) != 0 {
 		t.Errorf("narrowing warned: %v", w)
 	}
 	if w := AllowWidening(same, none, testCards); len(w) != 0 {
 		t.Errorf("turning off warned: %v", w)
 	}
 	// A range inside a card already on: nothing new.
-	if w := AllowWidening(same, WebAllow{SameNetwork: true, Ranges: []string{"192.168.4.0/24"}}, testCards); len(w) != 0 {
+	if w := AllowWidening(same, WebAllow{Ranges: []string{"192.168.4.0/24"}}, testCards); len(w) != 0 {
 		t.Errorf("covered range warned: %v", w)
 	}
 	// A public range: the strong warning.
-	w = AllowWidening(none, WebAllow{Ranges: []string{"81.2.0.0/16"}}, testCards)
+	w = AllowWidening(none, WebAllow{SameNetworkOff: true, Ranges: []string{"81.2.0.0/16"}}, testCards)
 	if len(w) != 1 || !strings.HasPrefix(w[0], "Not recommended") || !strings.Contains(w[0], "WireGuard or Tailscale") {
 		t.Errorf("public: %v", w)
 	}
-	w = AllowWidening(none, WebAllow{Ranges: TailscaleRanges}, testCards)
+	w = AllowWidening(none, WebAllow{SameNetworkOff: true, Ranges: TailscaleRanges}, testCards)
 	if len(w) != 2 || strings.HasPrefix(w[0], "Not recommended") {
 		t.Errorf("tailscale: %v", w)
 	}
@@ -235,11 +359,12 @@ func TestAllowMatcherLevels(t *testing.T) {
 		}
 	}
 	local := []string{"127.0.0.1", "::1", "192.168.0.10", "::ffff:192.168.0.10", "fe80::1", "172.17.0.1", "fd00:1::10"}
-	check("this computer", WebAllow{}, local, []string{"192.168.0.11", "192.168.200.1", "fd00:1::11", "8.8.8.8", "::ffff:8.8.8.8", "100.100.1.1"})
-	check("same network", WebAllow{SameNetwork: true}, append(local, "192.168.0.11", "192.168.200.1", "::ffff:192.168.7.7", "fd00:1::abcd", "172.17.5.5"),
-		[]string{"192.169.0.1", "fd00:2::1", "8.8.8.8", "fe80::2"})
-	check("same network, docker0 off", WebAllow{SameNetwork: true, CardsOff: []string{"docker0"}}, []string{"192.168.3.3"}, []string{"172.17.5.5"})
-	check("listed only", WebAllow{Ranges: append([]string{"192.168.0.50"}, TailscaleRanges...)},
+	check("this computer", LocalOnly, local, []string{"192.168.0.11", "192.168.200.1", "fd00:1::11", "8.8.8.8", "::ffff:8.8.8.8", "100.100.1.1", "172.17.5.5"})
+	check("same network", WebAllow{}, append(local, "192.168.0.11", "192.168.200.1", "::ffff:192.168.7.7", "fd00:1::abcd"),
+		[]string{"192.169.0.1", "fd00:2::1", "8.8.8.8", "fe80::2", "172.17.5.5"})
+	check("same network, docker0 taken in", WebAllow{CardsOn: []string{"docker0"}}, []string{"192.168.3.3", "172.17.5.5"}, nil)
+	check("same network, eth0 off", WebAllow{CardsOff: []string{"eth0"}}, nil, []string{"192.168.3.3", "172.17.5.5"})
+	check("listed only", WebAllow{SameNetworkOff: true, Ranges: append([]string{"192.168.0.50"}, TailscaleRanges...)},
 		append(local, "192.168.0.50", "::ffff:192.168.0.50", "100.100.1.1", "fd7a:115c:a1e0::5"), []string{"192.168.0.51", "100.128.0.1", "fd7a:115c:a1e1::5"})
 	check("any", WebAllow{Any: true}, []string{"8.8.8.8", "2001:db8::1", "192.168.0.11"}, nil)
 }
@@ -250,7 +375,7 @@ func TestAllowMatcherLevels(t *testing.T) {
 func TestAllowMatcherFollowsCards(t *testing.T) {
 	net := &fakeNet{cards: []NetworkCard{{Name: "eth0", Range: mustPrefix("192.168.0.0/24")}}}
 	clock := time.Unix(1000, 0)
-	m := newAllowMatcher(WebAllow{SameNetwork: true}, false, net.read, func() time.Time { return clock })
+	m := newAllowMatcher(WebAllow{}, false, net.read, func() time.Time { return clock })
 	if !m.Allowed(addr("192.168.0.20")) || m.Allowed(addr("10.9.0.20")) {
 		t.Fatal("first read")
 	}
@@ -284,7 +409,7 @@ func TestAllowMatcherFollowsCards(t *testing.T) {
 func TestBridgeGateway(t *testing.T) {
 	net := &fakeNet{cards: []NetworkCard{{Name: "eth0", Range: mustPrefix("172.17.0.0/16")}}, own: []netip.Addr{addr("172.17.0.2")}}
 	now := func() time.Time { return time.Unix(1000, 0) }
-	m := newAllowMatcher(WebAllow{}, true, net.read, now)
+	m := newAllowMatcher(LocalOnly, true, net.read, now)
 	if !m.BridgeGateway(addr("172.17.0.1")) || !m.BridgeGateway(addr("::ffff:172.17.0.1")) {
 		t.Error("gateway not seen")
 	}

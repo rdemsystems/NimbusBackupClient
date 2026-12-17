@@ -27,7 +27,7 @@ func (d *demoBackend) WebInterface() (*api.WebStatus, error) {
 // demoCards are the demo computer's network cards (made up).
 var demoCards = []api.NetworkCard{
 	{Name: "eth0", Range: netip.MustParsePrefix("192.168.1.0/24")},
-	{Name: "docker0", Range: netip.MustParsePrefix("172.17.0.0/16")},
+	{Name: "docker0", Range: netip.MustParsePrefix("172.17.0.0/16"), Kind: api.CardContainer},
 }
 
 func (d *demoBackend) webStatusLocked() *api.WebStatus {

@@ -117,27 +117,34 @@ func effectiveWebSettings(stored *api.WebSettings, getenv func(string) string) (
 
 // parseEnvAllow reads SALVANZA_WEBUI_ALLOW, which replaces the stored
 // allow list: commas between ranges (CIDR) and single addresses, and the
-// words same-network (the cards' own ranges), tailscale (its two ranges),
-// any (every address), local (this computer only, the same as nothing
-// else), and !card or !range to leave a card or one of its ranges out of
-// same-network.
+// words same-network (the real cards' own ranges), tailscale (its two
+// ranges), any (every address), local (this computer only, the same as
+// nothing else), !card or !range to leave a card or one of its ranges out
+// of same-network, and +card or +range to take in an internal one (a
+// container or virtual machine network). The list is all of it: same
+// network only when it says same-network, !card or +card.
 func parseEnvAllow(v string) (api.WebAllow, error) {
-	var a api.WebAllow
+	a := api.LocalOnly
 	for _, f := range api.ParseAllowList(v) {
 		switch strings.ToLower(f) {
 		case "same-network", "same_network", "samenetwork":
-			a.SameNetwork = true
+			a.SameNetworkOff = false
 		case "any", "all", "every-address":
 			a.Any = true
 		case "tailscale":
 			a.Ranges = append(a.Ranges, api.TailscaleRanges...)
 		case "local", "this-computer":
 		default:
-			if strings.HasPrefix(f, "!") {
+			switch {
+			case strings.HasPrefix(f, "!"):
+				a.SameNetworkOff = false
 				a.CardsOff = append(a.CardsOff, strings.TrimPrefix(f, "!"))
-				continue
+			case strings.HasPrefix(f, "+"):
+				a.SameNetworkOff = false
+				a.CardsOn = append(a.CardsOn, strings.TrimPrefix(f, "+"))
+			default:
+				a.Ranges = append(a.Ranges, f)
 			}
-			a.Ranges = append(a.Ranges, f)
 		}
 	}
 	return a.Normalized()
@@ -214,9 +221,11 @@ func (a *App) PreviewWebAllow(next api.WebAllow) (*api.AllowPreview, error) {
 		return nil, err
 	}
 	webSettingsMu.Lock()
-	var old api.WebAllow
+	// Against who may reach it now: this computer only when it is not on
+	// the network.
+	old := api.LocalOnly
 	if a.config != nil && a.config.WebInterface != nil {
-		old = a.config.WebInterface.Allow
+		old = api.EffectiveAllow(*a.config.WebInterface)
 	}
 	webSettingsMu.Unlock()
 	cards := webCards()
@@ -259,9 +268,9 @@ func (a *App) SetWebInterface(w api.WebSettings) (*api.WebStatus, error) {
 		return nil, errors.New("web interface: set the web password first (salvanza-cli webui password, or the text window)")
 	}
 	old := a.config.WebInterface
-	var oldAllow api.WebAllow
+	oldAllow := api.LocalOnly
 	if old != nil {
-		oldAllow = old.Allow
+		oldAllow = api.EffectiveAllow(*old)
 	}
 	a.config.WebInterface = &w
 	if err := a.config.Save(); err != nil {
@@ -270,8 +279,8 @@ func (a *App) SetWebInterface(w api.WebSettings) (*api.WebStatus, error) {
 	}
 	cards := webCards()
 	writeDebugLog(fmt.Sprintf("Web interface setting changed: on %v, port %d, network %v, sign-in %s, own certificate %v, allowed: %s",
-		w.Enabled, w.PortOrDefault(), w.Network, w.AuthMode(), w.CertFile != "", strings.Join(api.DescribeAllow(w.Allow, cards).Lines, "; ")))
-	for _, warn := range api.AllowWidening(oldAllow, w.Allow, cards) {
+		w.Enabled, w.PortOrDefault(), w.Network, w.AuthMode(), w.CertFile != "", strings.Join(api.DescribeAllow(api.EffectiveAllow(w), cards).Lines, "; ")))
+	for _, warn := range api.AllowWidening(oldAllow, api.EffectiveAllow(w), cards) {
 		writeDebugLog("Web interface: " + warn)
 	}
 	if webControl != nil {

@@ -9,18 +9,22 @@ import { askConfirm } from './ConfirmDialog'
 const IN_WEB_PAGE = typeof window !== 'undefined' && !!window.__SALVANZA_WEB__
 const TAILSCALE = ['100.64.0.0/10', 'fd7a:115c:a1e0::/48']
 
-const emptyAllow = { same_network: false, cards_off: [], ranges: [], any: false }
+// Nothing chosen is the same network (each real card's own range).
+const emptyAllow = { same_network_off: false, cards_off: [], cards_on: [], ranges: [], any: false }
 
 function normalAllow(a) {
   return {
-    same_network: !!(a && a.same_network),
+    same_network_off: !!(a && a.same_network_off),
     cards_off: (a && a.cards_off) || [],
+    cards_on: (a && a.cards_on) || [],
     ranges: (a && a.ranges) || [],
     any: !!(a && a.any),
   }
 }
 
 const sameText = (a, b) => String(a).toLowerCase() === String(b).toLowerCase()
+// Whether a card (its name or this range) is in a list.
+const listed = (list, c) => list.some((o) => sameText(o, c.name) || o === c.range)
 
 export default function WebInterfaceSettings({ t, showStatus }) {
   const tl = (k, en) => { const v = t ? t(k) : k; return v === k ? en : v }
@@ -71,8 +75,18 @@ export default function WebInterfaceSettings({ t, showStatus }) {
   const onNetwork = network || !!(status && status.effective && status.effective.network)
   const allowLocked = locked || !onNetwork
 
-  const cardOn = (c) => allow.same_network && !allow.cards_off.some((o) => sameText(o, c.name) || o === c.range)
+  const sameOn = !allow.same_network_off
+  // Container and virtual machine networks, and Tailscale's card (c.kind),
+  // are only on when taken in.
+  const cardOn = (c) => sameOn && !listed(allow.cards_off, c) && (!c.kind || listed(allow.cards_on, c))
   const setCard = (c, on) => {
+    if (c.kind) {
+      const off = allow.cards_off.filter((o) => o !== c.range && !sameText(o, c.name))
+      const taken = allow.cards_on.filter((o) => o !== c.range && !sameText(o, c.name))
+      if (on) taken.push(c.range)
+      setAllow({ ...allow, cards_off: off, cards_on: taken })
+      return
+    }
     let off = allow.cards_off.filter((o) => o !== c.range)
     if (on && off.some((o) => sameText(o, c.name))) {
       // The whole card was left out: keep its other ranges out.
@@ -168,23 +182,26 @@ export default function WebInterfaceSettings({ t, showStatus }) {
 
           <fieldset className="webui-allow" disabled={allowLocked}>
             <legend>{tl('webuiAllowTitle', 'Who may reach it on the network')}</legend>
-            {!onNetwork && <p className="webui-note">{tl('webuiAllowOff', 'Used when other computers may reach it: now only this computer can.')}</p>}
+            {!onNetwork && <p className="webui-note">{tl('webuiAllowOff2', 'Used when other computers may reach it: now only this computer can. Turned on with nothing changed here, the same network may reach it.')}</p>}
             <label className="tick-row">
               <input type="checkbox" checked readOnly disabled />
               <span>{tl('webuiThisComputer', 'This computer (always)')}</span>
             </label>
             <label className="tick-row">
-              <input type="checkbox" checked={allow.same_network} onChange={(e) => setAllow({ ...allow, same_network: e.target.checked })} />
+              <input type="checkbox" checked={sameOn} onChange={(e) => setAllow({ ...allow, same_network_off: !e.target.checked })} />
               <span>{tl('webuiSameNetwork', 'Same network: the range each network card is set to (followed as the cards change)')}</span>
             </label>
             <div className="webui-cards">
               {(view.cards || []).length === 0 && <p className="webui-note">{tl('webuiNoCards', 'No network card has an address now.')}</p>}
               {(view.cards || []).map((c) => (
                 <label className="tick-row" key={c.name + ' ' + c.range}>
-                  <input type="checkbox" checked={cardOn(c)} disabled={!allow.same_network} onChange={(e) => setCard(c, e.target.checked)} />
-                  <span>{c.name}: {c.display}{c.public && <em className="webui-public"> {tl('webuiPublic', 'public range: not recommended')}</em>}</span>
+                  <input type="checkbox" checked={cardOn(c)} disabled={!sameOn} onChange={(e) => setCard(c, e.target.checked)} />
+                  <span>{c.label || c.name}: {c.display}{c.public && <em className="webui-public"> {tl('webuiPublic', 'public range: not recommended')}</em>}</span>
                 </label>
               ))}
+              {(view.cards || []).some((c) => c.kind) && (
+                <p className="webui-note">{tl('webuiInternalCards', 'Container and virtual machine networks, and Tailscale’s own card, are not part of the same network unless ticked here. Add Tailscale below covers Tailscale.')}</p>
+              )}
             </div>
             <div className="webui-ranges">
               <div className="webui-subhead">{tl('webuiRanges', 'Also these ranges and addresses')}</div>

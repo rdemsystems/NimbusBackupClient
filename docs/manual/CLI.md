@@ -884,18 +884,17 @@ The background service can show the app's screens in a browser, over HTTPS, to t
 | Command | Does |
 |---|---|
 | `webui status` | Shows whether it is on, its port, where it listens, who may reach it (each range as first to last address and how many), the certificate, how people sign in, and whether it runs now with its address and certificate fingerprint |
-| `webui on` | Turns it on. `-network` listens on every address, so the computers `webui allow` lets in can reach it; `-local` goes back to this computer only (127.0.0.1, the default). `-port` changes the port (18766). `-cert` and `-key` give your own certificate and key (PEM files); `-self-signed` goes back to the service's own. `-auth password` signs in with the web password instead of the computer's administrators, in a container only (it is refused elsewhere), `-auth system` goes back. `-hosts name1,name2` lists other host names browsers use to reach it, such as a reverse proxy's (`-hosts=` removes them). Options not given keep the value set before |
+| `webui on` | Turns it on. `-network` listens on every address, so the computers `webui allow` lets in can reach it: with nothing else chosen, those on the same network; `-local` goes back to this computer only (127.0.0.1, the default). `-port` changes the port (18766). `-cert` and `-key` give your own certificate and key (PEM files); `-self-signed` goes back to the service's own. `-auth password` signs in with the web password instead of the computer's administrators, in a container only (it is refused elsewhere), `-auth system` goes back. `-hosts name1,name2` lists other host names browsers use to reach it, such as a reverse proxy's (`-hosts=` removes them). Options not given keep the value set before |
 | `webui off` | Turns it off; the other settings are kept |
 | `webui password` | Sets the web password, asked for twice (at least 12 characters), or from `SALVANZA_WEBUI_PASSWORD` in its `_FILE`, `_FD` and `_CMD` forms. `-remove` removes it. The service keeps only its hash, so it must be running |
-| `webui allow` | Who may reach it on the network; with nothing more, or `list`, shows it. This computer always may. `add <range or address>...` adds ranges (`192.168.10.0/24`, `fd00::/64`) and single addresses, `tailscale` adding Tailscale's two ranges; `remove <...>` takes them away. `same-network on` allows the range each network card is set to, followed as the cards change; `card <name or range> off` leaves one card, or one of its ranges, out (`on` puts it back). `any on` allows every address (not recommended). `local` goes back to this computer only (the default). Allowing more than before prints a warning, the strongest for every address and for a public range |
+| `webui allow` | Who may reach it on the network; with nothing more, or `list`, shows it. This computer always may. `add <range or address>...` adds ranges (`192.168.10.0/24`, `fd00::/64`) and single addresses, `tailscale` adding Tailscale's two ranges; `remove <...>` takes them away. Same network, the range each network card is set to (followed as the cards change), is on by default; `same-network off` turns it off and `on` back on. Container and virtual machine networks (`docker0`, `virbr0` and the like) and Tailscale's own card are listed but not part of it. `card <name or range> off` leaves one card, or one of its ranges, out; `on` puts it back, or takes an internal one in. `any on` allows every address (not recommended). `local` is this computer only, nothing else. Allowing more than before prints a warning, the strongest for every address and for a public range |
 
 With the service running, the change applies at once: the service restarts its web interface, and a browser signed in to it has to sign in again. With the service stopped, the setting is saved in the service's settings and used when it starts.
 
 ```bash
 sudo salvanza-cli webui on                 # this computer only: https://localhost:18766/
-sudo salvanza-cli webui on -network        # listen on the network
-sudo salvanza-cli webui allow same-network on    # the computers on this computer's own networks
-sudo salvanza-cli webui allow card docker0 off   # but not Docker's bridge
+sudo salvanza-cli webui on -network        # the network: the computers on this computer's own networks
+sudo salvanza-cli webui allow card eth1 off      # but not those on eth1
 sudo salvanza-cli webui allow add tailscale      # and Tailscale
 sudo salvanza-cli webui status
 sudo salvanza-cli webui off

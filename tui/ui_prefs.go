@@ -43,10 +43,10 @@ type prefsView struct {
 	webPass                  *tview.InputField
 	webOld                   api.WebSettings
 	// Who may reach it on the network
-	webAllowState          *tview.TextView
-	webSame, webAny        *tview.Checkbox
-	webRanges, webCardsOff *tview.InputField
-	webCards               []api.NetworkCard
+	webAllowState                      *tview.TextView
+	webSame, webAny                    *tview.Checkbox
+	webRanges, webCardsOff, webCardsOn *tview.InputField
+	webCards                           []api.NetworkCard
 }
 
 func (a *App) buildPrefs() tview.Primitive {

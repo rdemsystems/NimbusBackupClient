@@ -110,7 +110,7 @@ func webStatusMain(name string, args []string) {
 func webOnMain(name string, args []string) {
 	fs, tokenFile := webFlags(name)
 	port := fs.Int("port", 0, fmt.Sprintf("HTTPS port (default %d, or the one set before)", api.DefaultWebPort))
-	network := fs.Bool("network", false, "listen on every address, so other computers can reach it (the default is this computer only)")
+	network := fs.Bool("network", false, "listen on every address, so other computers can reach it: those on the same network unless salvanza-cli webui allow says otherwise (without it, this computer only)")
 	local := fs.Bool("local", false, "listen on 127.0.0.1 only (this computer)")
 	cert := fs.String("cert", "", "your own certificate (PEM), with -key; without them the service makes a self-signed one")
 	key := fs.String("key", "", "the private key (PEM) of -cert")
@@ -353,8 +353,12 @@ func printAllow(w io.Writer, v api.AllowView, network bool) {
 	}
 	if v.SameNetwork {
 		for _, c := range v.Cards {
-			if !c.On {
-				fmt.Fprintf(w, "  (left out: %s, %s)\n", c.Name, c.Display)
+			switch {
+			case c.On:
+			case c.Kind != "":
+				fmt.Fprintf(w, "  (not included, internal: %s, %s; salvanza-cli webui allow card %s on)\n", c.Label, c.Display, c.Name)
+			default:
+				fmt.Fprintf(w, "  (left out: %s, %s)\n", c.Label, c.Display)
 			}
 		}
 	}
@@ -401,11 +405,14 @@ func webAllowMain(name string, args []string) {
        salvanza-cli webui allow local
 
 Who may reach the web interface when it is on the network. This computer
-always may. same-network adds the range each network card is set to (read
-again as the cards change); card leaves one card, or one of its ranges, out
-or puts it back; add lists more ranges (192.168.10.0/24, fd00::/64) and
-single addresses, and tailscale adds Tailscale's two ranges; any allows
-every address (not recommended); local goes back to this computer only.
+always may. same-network, on unless turned off, is the range each network
+card is set to (read again as the cards change); container and virtual
+machine networks (docker0, virbr0 and the like) and Tailscale's own card
+are listed but not included unless taken in with card. card leaves one
+card, or one of its ranges, out or takes it in; add lists more ranges
+(192.168.10.0/24, fd00::/64) and single addresses, and tailscale adds
+Tailscale's two ranges; any allows every address (not recommended); local
+is this computer only, nothing else.
 Each range is shown as its first and last address and how many it holds.
 To reach the web interface from outside, use WireGuard or Tailscale rather
 than port forwarding or a DMZ.
@@ -561,7 +568,7 @@ func webAllowChange(args []string) (func(api.WebAllow) (api.WebAllow, error), er
 		if err != nil {
 			return nil, err
 		}
-		return func(a api.WebAllow) (api.WebAllow, error) { a.SameNetwork = on; return a, nil }, nil
+		return func(a api.WebAllow) (api.WebAllow, error) { a.SameNetworkOff = !on; return a, nil }, nil
 	case "any":
 		on, err := onOff(1)
 		if err != nil {
@@ -580,24 +587,31 @@ func webAllowChange(args []string) (func(api.WebAllow) (api.WebAllow, error), er
 		if p, err := api.ParseAllowEntry(card); err == nil && strings.Contains(card, "/") {
 			card = p.String()
 		}
-		return func(a api.WebAllow) (api.WebAllow, error) {
-			var off []string
-			for _, c := range a.CardsOff {
+		without := func(list []string) []string {
+			var out []string
+			for _, c := range list {
 				if !strings.EqualFold(c, card) {
-					off = append(off, c)
+					out = append(out, c)
 				}
 			}
-			if !on {
-				off = append(off, card)
+			return out
+		}
+		return func(a api.WebAllow) (api.WebAllow, error) {
+			// On takes an internal card in too (CardsOn); it does no harm
+			// for a real one.
+			a.CardsOff, a.CardsOn = without(a.CardsOff), without(a.CardsOn)
+			if on {
+				a.CardsOn = append(a.CardsOn, card)
+			} else {
+				a.CardsOff = append(a.CardsOff, card)
 			}
-			a.CardsOff = off
 			return a, nil
 		}, nil
 	case "local":
 		if len(args) != 1 {
 			return nil, errors.New("local: nothing more is given")
 		}
-		return func(api.WebAllow) (api.WebAllow, error) { return api.WebAllow{}, nil }, nil
+		return func(api.WebAllow) (api.WebAllow, error) { return api.LocalOnly, nil }, nil
 	}
 	return nil, fmt.Errorf("%q is not list, add, remove, same-network, card, any or local", args[0])
 }

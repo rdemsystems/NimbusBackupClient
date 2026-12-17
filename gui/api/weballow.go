@@ -20,14 +20,21 @@ import (
 
 // WebAllow is who may reach the web interface when it is on the network
 // (WebSettings.Network). This computer (its loopback and its own addresses)
-// always may. Nothing else set: only this computer.
+// always may. Nothing set: the same network (each card's own range), the
+// default once network access is on. Not on the network at all, only this
+// computer (EffectiveAllow).
 type WebAllow struct {
-	// SameNetwork: the range each network card of the computer is set to,
-	// as it is set now (read again as cards change), less CardsOff.
-	SameNetwork bool `json:"same_network,omitempty"`
+	// SameNetworkOff leaves out the same network: the range each network
+	// card of the computer is set to, as it is set now (read again as cards
+	// change), less CardsOff. On unless this is set.
+	SameNetworkOff bool `json:"same_network_off,omitempty"`
 	// CardsOff are the card ranges left out: a card's name (all its ranges)
 	// or one range as the card shows it (192.168.0.0/24).
 	CardsOff []string `json:"cards_off,omitempty"`
+	// CardsOn are the internal cards (container and virtual machine
+	// networks, Tailscale: NetworkCard.Kind) taken in, named the same way.
+	// They are left out unless listed here.
+	CardsOn []string `json:"cards_on,omitempty"`
 	// Ranges are more ranges (CIDR) and single addresses, on top.
 	Ranges []string `json:"ranges,omitempty"`
 	// Any: every address (not recommended).
@@ -96,20 +103,38 @@ func ParseAllowList(s string) []string {
 
 // Validate checks the ranges and the cards left out.
 func (a WebAllow) Validate() error {
-	if len(a.Ranges) > MaxAllowEntries || len(a.CardsOff) > MaxAllowEntries {
-		return fmt.Errorf("web interface: at most %d addresses or ranges, and %d cards left out", MaxAllowEntries, MaxAllowEntries)
+	if len(a.Ranges) > MaxAllowEntries || len(a.CardsOff) > MaxAllowEntries || len(a.CardsOn) > MaxAllowEntries {
+		return fmt.Errorf("web interface: at most %d addresses or ranges, and %d cards left out or taken in", MaxAllowEntries, MaxAllowEntries)
 	}
 	for _, r := range a.Ranges {
 		if _, err := ParseAllowEntry(r); err != nil {
 			return fmt.Errorf("web interface: %w", err)
 		}
 	}
-	for _, c := range a.CardsOff {
+	for _, c := range append(append([]string(nil), a.CardsOff...), a.CardsOn...) {
 		if c == "" || len(c) > 128 || strings.ContainsAny(c, "\r\n\t") {
 			return fmt.Errorf("web interface: %q is not a card's name or range", c)
 		}
 	}
 	return nil
+}
+
+// normalCards is a list of card names and ranges without repeats, each
+// range in the form it is kept.
+func normalCards(in []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, c := range in {
+		c = strings.TrimSpace(c)
+		if p, err := ParseAllowEntry(c); err == nil && strings.Contains(c, "/") {
+			c = p.String()
+		}
+		if k := strings.ToLower(c); c != "" && !seen[k] {
+			seen[k] = true
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // Normalized has each range in the form it is kept, without repeats, and
@@ -118,7 +143,7 @@ func (a WebAllow) Normalized() (WebAllow, error) {
 	if err := a.Validate(); err != nil {
 		return a, err
 	}
-	out := WebAllow{SameNetwork: a.SameNetwork, Any: a.Any}
+	out := WebAllow{SameNetworkOff: a.SameNetworkOff, Any: a.Any}
 	seen := map[string]bool{}
 	for _, r := range a.Ranges {
 		p, _ := ParseAllowEntry(r)
@@ -128,17 +153,8 @@ func (a WebAllow) Normalized() (WebAllow, error) {
 			out.Ranges = append(out.Ranges, s)
 		}
 	}
-	seen = map[string]bool{}
-	for _, c := range a.CardsOff {
-		c = strings.TrimSpace(c)
-		if p, err := ParseAllowEntry(c); err == nil && strings.Contains(c, "/") {
-			c = p.String()
-		}
-		if k := strings.ToLower(c); c != "" && !seen[k] {
-			seen[k] = true
-			out.CardsOff = append(out.CardsOff, c)
-		}
-	}
+	out.CardsOff = normalCards(a.CardsOff)
+	out.CardsOn = normalCards(a.CardsOn)
 	return out, nil
 }
 
@@ -282,6 +298,21 @@ func allowWarning(shown string, public bool) string {
 type NetworkCard struct {
 	Name  string       `json:"name"`
 	Range netip.Prefix `json:"range"`
+	// Kind is empty for a card on a real network (a LAN card, a LAN bridge
+	// or bond), else CardContainer, CardVM or CardTailscale (CardKind).
+	Kind string `json:"kind,omitempty"`
+}
+
+// Internal reports whether the card is a container or virtual machine
+// network, or Tailscale: not part of the same network unless taken in.
+func (c NetworkCard) Internal() bool { return c.Kind != "" }
+
+// Label is the card's name with its kind: "docker0 (container network)".
+func (c NetworkCard) Label() string {
+	if l := cardKindLabel[c.Kind]; l != "" {
+		return c.Name + " (" + l + ")"
+	}
+	return c.Name
 }
 
 // SystemNetwork reads the computer's network cards that are up: each
@@ -293,6 +324,7 @@ func SystemNetwork() (cards []NetworkCard, own []netip.Addr) {
 		return nil, nil
 	}
 	seen := map[string]bool{}
+	marks := readCardMarks()
 	for _, ifc := range ifs {
 		if ifc.Flags&net.FlagUp == 0 {
 			continue
@@ -323,7 +355,7 @@ func SystemNetwork() (cards []NetworkCard, own []netip.Addr) {
 			key := ifc.Name + " " + p.String()
 			if !seen[key] {
 				seen[key] = true
-				cards = append(cards, NetworkCard{Name: ifc.Name, Range: p})
+				cards = append(cards, NetworkCard{Name: ifc.Name, Range: p, Kind: CardKind(ifc.Name, p, marks)})
 			}
 		}
 	}
@@ -336,28 +368,56 @@ func SystemNetwork() (cards []NetworkCard, own []netip.Addr) {
 	return cards, own
 }
 
-// CardOn reports whether a card range is allowed: same network is on and
-// neither the card's name nor this range is left out.
+// SameNetwork reports whether the cards' own ranges are allowed (the
+// default).
+func (a WebAllow) SameNetwork() bool { return !a.SameNetworkOff }
+
+// LocalOnly is this computer only: no card ranges, nothing listed.
+var LocalOnly = WebAllow{SameNetworkOff: true}
+
+// EffectiveAllow is who may reach the web interface with w: its allow list
+// on the network, this computer only when it is not on the network.
+func EffectiveAllow(w WebSettings) WebAllow {
+	if !w.Network {
+		return LocalOnly
+	}
+	return w.Allow
+}
+
+// CardOn reports whether a card range is allowed: same network is on,
+// neither the card's name nor this range is left out, and an internal card
+// is taken in (CardsOn).
 func (a WebAllow) CardOn(c NetworkCard) bool {
-	if !a.SameNetwork {
+	if !a.SameNetwork() || cardListed(a.CardsOff, c) {
 		return false
 	}
-	for _, off := range a.CardsOff {
-		off = strings.TrimSpace(off)
-		if strings.EqualFold(off, c.Name) {
-			return false
-		}
-		if p, err := ParseAllowEntry(off); err == nil && strings.Contains(off, "/") && p == c.Range.Masked() {
-			return false
-		}
+	if c.Internal() {
+		return cardListed(a.CardsOn, c)
 	}
 	return true
 }
 
+// cardListed reports whether the card's name or this range is in list.
+func cardListed(list []string, c NetworkCard) bool {
+	for _, e := range list {
+		e = strings.TrimSpace(e)
+		if strings.EqualFold(e, c.Name) {
+			return true
+		}
+		if p, err := ParseAllowEntry(e); err == nil && strings.Contains(e, "/") && p == c.Range.Masked() {
+			return true
+		}
+	}
+	return false
+}
+
 // AllowCardView is one card range as the settings show it.
 type AllowCardView struct {
-	Name    string `json:"name"`
-	Range   string `json:"range"`
+	Name  string `json:"name"`
+	Range string `json:"range"`
+	// Kind and Label as NetworkCard has them.
+	Kind    string `json:"kind,omitempty"`
+	Label   string `json:"label"`
 	Display string `json:"display"`
 	On      bool   `json:"on"`
 	Public  bool   `json:"public,omitempty"`
@@ -383,19 +443,25 @@ type AllowView struct {
 
 // DescribeAllow shows a as it applies with these cards.
 func DescribeAllow(a WebAllow, cards []NetworkCard) AllowView {
-	v := AllowView{Any: a.Any, SameNetwork: a.SameNetwork}
+	v := AllowView{Any: a.Any, SameNetwork: a.SameNetwork()}
 	v.Lines = append(v.Lines, "This computer (always)")
 	if a.Any {
 		v.Lines = append(v.Lines, DescribeAny)
 	}
 	for _, c := range cards {
-		cv := AllowCardView{Name: c.Name, Range: c.Range.String(), Display: DescribeRange(c.Range), On: a.CardOn(c), Public: IsPublicRange(c.Range)}
+		cv := AllowCardView{Name: c.Name, Range: c.Range.String(), Kind: c.Kind, Label: c.Label(), Display: DescribeRange(c.Range), On: a.CardOn(c), Public: IsPublicRange(c.Range)}
 		v.Cards = append(v.Cards, cv)
 		if cv.On {
-			v.Lines = append(v.Lines, "Same network, "+c.Name+": "+cv.Display+publicMark(cv.Public))
+			v.Lines = append(v.Lines, "Same network, "+cv.Label+": "+cv.Display+publicMark(cv.Public))
 		}
 	}
-	if a.SameNetwork && len(cards) == 0 {
+	lan := 0
+	for _, c := range cards {
+		if !c.Internal() {
+			lan++
+		}
+	}
+	if a.SameNetwork() && lan == 0 {
 		v.Lines = append(v.Lines, "Same network: no network card has an address now")
 	}
 	for _, r := range a.Ranges {
@@ -445,7 +511,7 @@ func AllowWidening(old, next WebAllow, cards []NetworkCard) []string {
 	}
 	for _, c := range cards {
 		if next.CardOn(c) && !covered(c.Range) {
-			out = append(out, allowWarning(DescribeRange(c.Range)+" (same network, "+c.Name+")", IsPublicRange(c.Range)))
+			out = append(out, allowWarning(DescribeRange(c.Range)+" (same network, "+c.Label()+")", IsPublicRange(c.Range)))
 		}
 	}
 	for _, r := range next.Ranges {

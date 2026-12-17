@@ -279,12 +279,9 @@ func (w *webService) startLocked(eff api.WebSettings) error {
 	}
 	addr := net.JoinHostPort(host, strconv.Itoa(eff.PortOrDefault()))
 	// Every request's address is checked first: this computer always, the
-	// rest as the allow list says (on the network only).
-	allow := api.WebAllow{}
-	if eff.Network {
-		allow = eff.Allow
-	}
-	matcher := api.NewAllowMatcher(allow, webContainer() != "")
+	// rest as the allow list says (on the network only; with nothing chosen,
+	// the same network).
+	matcher := api.NewAllowMatcher(api.EffectiveAllow(eff), webContainer() != "")
 	srv, err := webui.New(webui.Options{
 		Addr: addr, Network: eff.Network, ExtraHosts: eff.ExtraHosts, TLS: conf, Auth: auth, Calls: calls, Assets: dist,
 		Log: w.accessLog, Debug: writeDebugLog, Title: product().Title,
@@ -305,7 +302,7 @@ func (w *webService) startLocked(eff api.WebSettings) error {
 	go w.watchRuns(srv, w.watchStop)
 	where := "this computer only (127.0.0.1)"
 	if eff.Network {
-		where = "the network, allowed: " + strings.Join(api.DescribeAllow(allow, matcher.Cards()).Lines, "; ")
+		where = "the network, allowed: " + strings.Join(api.DescribeAllow(eff.Allow, matcher.Cards()).Lines, "; ")
 	}
 	if len(eff.ExtraHosts) > 0 {
 		where += ", also as " + strings.Join(eff.ExtraHosts, ", ")

@@ -25,7 +25,7 @@ func (p *prefsView) buildWebForm() *tview.Form {
 	p.webHosts = tview.NewInputField().SetLabel("Other host names, such as a reverse proxy's (commas between) ").SetFieldWidth(40)
 	f := styleForm(tview.NewForm()).AddFormItem(p.webOn).AddFormItem(p.webNetwork).AddFormItem(p.webPort).
 		AddFormItem(p.webAuth).AddFormItem(p.webCert).AddFormItem(p.webKey).AddFormItem(p.webPass).AddFormItem(p.webHosts)
-	addHint(f, tag(colDim)+"The service shows the app's screens in a browser, over HTTPS, to one signed in administrator at a time. Saving restarts it: a signed in browser signs in again. The web password (at least 12 characters) is only for containers: the service refuses it on a computer with its own accounts. Set web password saves only that. Who may reach it on the network: next page.", 7)
+	addHint(f, tag(colDim)+"The service shows the app's screens in a browser, over HTTPS, to one signed in administrator at a time. Saving restarts it: a signed in browser signs in again. The web password (at least 12 characters) is only for containers: the service refuses it on a computer with its own accounts. Set web password saves only that. On the network, the same network may reach it unless the next page says otherwise.", 7)
 	f.SetTitle(" Web interface ")
 	return f
 }
@@ -36,10 +36,11 @@ func (p *prefsView) buildWebAllowForm() *tview.Form {
 	p.webAllowState = tview.NewTextView().SetDynamicColors(true).SetWrap(true)
 	p.webSame = tview.NewCheckbox().SetLabel("Same network (each network card's own range) ")
 	p.webCardsOff = tview.NewInputField().SetLabel("Leave out these cards or card ranges (commas between) ").SetFieldWidth(40)
+	p.webCardsOn = tview.NewInputField().SetLabel("Take in these container or VM networks (commas between) ").SetFieldWidth(40)
 	p.webRanges = tview.NewInputField().SetLabel("Also these ranges and addresses (commas; tailscale adds its ranges) ").SetFieldWidth(50)
 	p.webAny = tview.NewCheckbox().SetLabel("Every address (not recommended) ")
-	f := styleForm(tview.NewForm()).AddFormItem(p.webSame).AddFormItem(p.webCardsOff).AddFormItem(p.webRanges).AddFormItem(p.webAny)
-	addHint(f, tag(colDim)+"This computer always may. Each range is shown at the top as its first and last address and how many. Allowing more asks first. To reach the web interface from outside, use WireGuard or Tailscale rather than port forwarding or a DMZ.", 3)
+	f := styleForm(tview.NewForm()).AddFormItem(p.webSame).AddFormItem(p.webCardsOff).AddFormItem(p.webCardsOn).AddFormItem(p.webRanges).AddFormItem(p.webAny)
+	addHint(f, tag(colDim)+"This computer always may; with network access on and nothing else chosen, the same network may too. Container and virtual machine networks (docker0, virbr0) and Tailscale's card are not part of it unless taken in. Allowing more asks first. To reach the web interface from outside, use WireGuard or Tailscale rather than port forwarding or a DMZ.", 4)
 	f.SetTitle(" Web access ")
 	return f
 }
@@ -59,14 +60,15 @@ func (p *prefsView) fillWeb(st *api.WebStatus) {
 	p.webKey.SetText(w.KeyFile)
 	p.webPass.SetText("")
 	p.webHosts.SetText(strings.Join(w.ExtraHosts, ", "))
-	p.webSame.SetChecked(w.Allow.SameNetwork)
+	p.webSame.SetChecked(w.Allow.SameNetwork())
 	p.webCardsOff.SetText(strings.Join(w.Allow.CardsOff, ", "))
+	p.webCardsOn.SetText(strings.Join(w.Allow.CardsOn, ", "))
 	p.webRanges.SetText(strings.Join(w.Allow.Ranges, ", "))
 	p.webAny.SetChecked(w.Allow.Any)
 	p.webCards = nil
 	for _, c := range st.Allow.Cards {
 		if r, err := api.ParseAllowEntry(c.Range); err == nil {
-			p.webCards = append(p.webCards, api.NetworkCard{Name: c.Name, Range: r})
+			p.webCards = append(p.webCards, api.NetworkCard{Name: c.Name, Range: r, Kind: c.Kind})
 		}
 	}
 	var b strings.Builder
@@ -114,16 +116,18 @@ func webAllowText(st *api.WebStatus) string {
 		}
 	}
 	if len(st.Allow.Cards) > 0 {
-		b.WriteString("\n" + tag(colDim) + "Cards: ")
-		for i, c := range st.Allow.Cards {
-			if i > 0 {
-				b.WriteString("; ")
-			}
+		b.WriteString("\n" + tag(colDim) + "Cards:")
+		for _, c := range st.Allow.Cards {
+			b.WriteString("\n  ")
 			mark := "off"
 			if c.On {
 				mark = "on"
 			}
-			b.WriteString(tview.Escape(c.Name + " " + c.Display + " (" + mark + ")"))
+			label := c.Label
+			if label == "" {
+				label = c.Name
+			}
+			b.WriteString(tview.Escape(label + " " + c.Display + " (" + mark + ")"))
 		}
 		b.WriteString(tag(colText))
 	}
@@ -155,7 +159,7 @@ func (p *prefsView) saveWeb() {
 	}
 	w.CertFile, w.KeyFile = strings.TrimSpace(p.webCert.GetText()), strings.TrimSpace(p.webKey.GetText())
 	w.ExtraHosts = api.ParseHostList(p.webHosts.GetText())
-	allow, err := webAllowFromForm(p.webSame.IsChecked(), p.webAny.IsChecked(), p.webCardsOff.GetText(), p.webRanges.GetText())
+	allow, err := webAllowFromForm(p.webSame.IsChecked(), p.webAny.IsChecked(), p.webCardsOff.GetText(), p.webCardsOn.GetText(), p.webRanges.GetText())
 	if err != nil {
 		p.a.errorBox(err.Error())
 		return
@@ -165,8 +169,9 @@ func (p *prefsView) saveWeb() {
 	save := func() {
 		p.saveWebNow(w, pw)
 	}
-	// Widening asks first, and says why it is not recommended when it is not.
-	if warnings := api.AllowWidening(p.webOld.Allow, allow, p.webCards); len(warnings) > 0 {
+	// Widening (turning network access on too) asks first, and says why it
+	// is not recommended when it is not.
+	if warnings := api.AllowWidening(api.EffectiveAllow(p.webOld), api.EffectiveAllow(w), p.webCards); len(warnings) > 0 {
 		p.a.confirm(strings.Join(warnings, "\n\n")+"\n\nSave?", save)
 		return
 	}
@@ -174,8 +179,8 @@ func (p *prefsView) saveWeb() {
 }
 
 // webAllowFromForm reads the allow list from the form's fields.
-func webAllowFromForm(same, anyAddr bool, cardsOff, ranges string) (api.WebAllow, error) {
-	a := api.WebAllow{SameNetwork: same, Any: anyAddr, CardsOff: api.ParseAllowList(cardsOff)}
+func webAllowFromForm(same, anyAddr bool, cardsOff, cardsOn, ranges string) (api.WebAllow, error) {
+	a := api.WebAllow{SameNetworkOff: !same, Any: anyAddr, CardsOff: api.ParseAllowList(cardsOff), CardsOn: api.ParseAllowList(cardsOn)}
 	for _, r := range api.ParseAllowList(ranges) {
 		if strings.EqualFold(r, "tailscale") {
 			a.Ranges = append(a.Ranges, api.TailscaleRanges...)
