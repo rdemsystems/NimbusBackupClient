@@ -116,7 +116,7 @@ var hostPattern = regexp.MustCompile(`^(\[[0-9A-Fa-f:.%a-zA-Z]+\]|[A-Za-z0-9.-]+
 
 // redirectPlain answers one plain HTTP request on the HTTPS port.
 func (s *Server) redirectPlain(c net.Conn, br *bufio.Reader) {
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	_ = c.SetDeadline(time.Now().Add(sniffTimeout))
 	ip, ipOK := connAddr(c)
 	req, err := http.ReadRequest(bufio.NewReader(io.LimitReader(br, maxLoginBody)))

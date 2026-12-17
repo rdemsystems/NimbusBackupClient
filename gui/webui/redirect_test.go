@@ -41,7 +41,7 @@ func plainGet(t *testing.T, addr, req string) (string, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
 	if _, err := io.WriteString(c, req); err != nil {
 		t.Fatal(err)
