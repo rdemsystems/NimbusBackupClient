@@ -116,6 +116,23 @@ func TestPrintAllow(t *testing.T) {
 	}
 }
 
+// On Windows, status says whether the firewall rule is there, and warns.
+func TestPrintWebStatusFirewall(t *testing.T) {
+	st := &api.WebStatus{Effective: api.WebSettings{Enabled: true, Network: true}, Running: true,
+		Firewall: &api.WebFirewall{Name: "Salvanza web interface", Rule: true, Note: "it lets TCP port 18766 in", Warning: "a group policy ignores it"}}
+	var b bytes.Buffer
+	printWebStatus(&b, st)
+	if !strings.Contains(b.String(), "Firewall:      rule present (it lets TCP port 18766 in)\n") || !strings.Contains(b.String(), "Warning:       a group policy ignores it\n") {
+		t.Errorf("status:\n%s", b.String())
+	}
+	st.Firewall = nil
+	b.Reset()
+	printWebStatus(&b, st)
+	if strings.Contains(b.String(), "Firewall:") {
+		t.Errorf("no firewall:\n%s", b.String())
+	}
+}
+
 func mustPrefix(t *testing.T, s string) netip.Prefix {
 	t.Helper()
 	p, err := api.ParseAllowEntry(s)

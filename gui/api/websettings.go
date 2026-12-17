@@ -166,6 +166,25 @@ type WebStatus struct {
 	// loopback and the container network's gateway count only when listed
 	// (ContainerAllowNote).
 	ContainerNote string `json:"container_note,omitempty"`
+	// Firewall: on Windows, with the web interface on the network, whether
+	// the service's inbound rule in Windows Firewall is there.
+	Firewall *WebFirewall `json:"firewall,omitempty"`
+}
+
+// WebFirewall is the state of the Windows Firewall rule that lets other
+// computers reach the web interface's port (the allow list still decides
+// who may).
+type WebFirewall struct {
+	// Name is the rule's name ("Salvanza web interface").
+	Name string `json:"name"`
+	// Rule: the rule is there, as the service set it.
+	Rule bool `json:"rule"`
+	// Note says what the rule does, or why there is none.
+	Note string `json:"note,omitempty"`
+	// Warning: something still keeps other computers out (the rule could
+	// not be made, a group policy ignores local rules, all incoming
+	// connections are blocked on the active network).
+	Warning string `json:"warning,omitempty"`
 }
 
 // AllowPreview is the answer of PreviewWebAllow: a changed allow list as it

@@ -169,6 +169,8 @@ export default function WebInterfaceSettings({ t, showStatus }) {
           )}
           {st.sign_in_note && <p className="webui-note">{st.sign_in_note}</p>}
           {st.container_note && <p className="webui-note">{st.container_note}</p>}
+          {st.firewall && st.firewall.note && <p className="webui-note">{st.firewall.note}</p>}
+          {st.firewall && st.firewall.warning && <div className="webui-warning" role="alert">{st.firewall.warning}</div>}
           {st.nat_warning && <div className="webui-warning" role="alert">{st.nat_warning}</div>}
 
           <div className="form-group">

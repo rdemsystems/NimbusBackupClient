@@ -403,6 +403,16 @@ func printWebStatus(w io.Writer, st *api.WebStatus) {
 	if st.ContainerNote != "" {
 		fmt.Fprintln(w, "Note:          "+st.ContainerNote)
 	}
+	if fw := st.Firewall; fw != nil {
+		rule := "no rule"
+		if fw.Rule {
+			rule = "rule present"
+		}
+		fmt.Fprintf(w, "Firewall:      %s (%s)\n", rule, fw.Note)
+		if fw.Warning != "" {
+			fmt.Fprintln(w, "Warning:       "+fw.Warning)
+		}
+	}
 	if st.NATWarning != "" {
 		fmt.Fprintln(w, "Warning:       "+st.NATWarning)
 	}

@@ -94,6 +94,12 @@ func (p *prefsView) fillWeb(st *api.WebStatus) {
 	if st.ContainerNote != "" {
 		b.WriteString("\n" + tag(colDim) + tview.Escape(st.ContainerNote) + tag(colText))
 	}
+	if fw := st.Firewall; fw != nil {
+		b.WriteString("\n" + tag(colDim) + tview.Escape(fw.Note) + tag(colText))
+		if fw.Warning != "" {
+			b.WriteString("\n" + tag(colErr) + "Warning: " + tag(colText) + tview.Escape(fw.Warning))
+		}
+	}
 	if st.NATWarning != "" {
 		b.WriteString("\n" + tag(colErr) + "Warning: " + tag(colText) + tview.Escape(st.NATWarning))
 	}

@@ -516,6 +516,19 @@
                   Execute="deferred"
                   Impersonate="no"
                   Return="check" />
+    <!-- With the web interface on the network, the service keeps an inbound
+         Windows Firewall rule for its port (gui/web_firewall.go). The
+         installed service program, run as SYSTEM, removes it on every
+         removal, an upgrade's removal of the old version included: the new
+         version's service makes it again when it starts, so an upgrade never
+         leaves two. Return="ignore": a firewall that cannot be reached does
+         not stop the removal. -->
+    <CustomAction Id="RemoveWebFirewall"
+                  FileKey="SvcExe"
+                  ExeCommand='-remove-web-firewall'
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore" />
     <!-- The current setting, for the check boxes: the service mirrors it from
          config.json into SOFTWARE\<Folder>\WebUI (Enabled, Network: DWORD,
          read raw as #1 or #0) at every start and change (gui/api
@@ -621,6 +634,9 @@
       <Custom Action="ApplyWebInterface" Before="ApplyDeploySettings"><![CDATA[(WEBUI="0" OR WEBUI="1" OR WEBUI_NETWORK="0" OR WEBUI_NETWORK="1") AND NOT (REMOVE="ALL") AND NOT REINSTALL AND (NOT Installed OR AdminUser)]]></Custom>
       <Custom Action="SetServiceDemandStart" After="StartServices">
         SERVICEAUTOSTART = "0"
+      </Custom>
+      <Custom Action="RemoveWebFirewall" After="StopServices">
+        REMOVE="ALL"
       </Custom>
       <Custom Action="DeleteConfigFolder" Before="RemoveFiles">
         (REMOVE="ALL") AND NOT UPGRADINGPRODUCTCODE AND (KEEP_CONFIG="0")

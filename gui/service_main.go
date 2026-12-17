@@ -30,6 +30,15 @@ func main() {
 		}
 		os.Exit(runWebInstall(on, network))
 	}
+	// -remove-web-firewall: the uninstaller removes the web interface's
+	// Windows Firewall rule (web_firewall.go).
+	if ok, err := removeWebFirewallArg(os.Args[1:]); ok {
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		os.Exit(runRemoveWebFirewall())
+	}
 	// -list-sets, -undelete, -rollback: a command-line run, not the service.
 	if runSetCLI(os.Args[1:]) {
 		return

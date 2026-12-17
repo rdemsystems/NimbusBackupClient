@@ -97,6 +97,8 @@ type webService struct {
 	accessLog *webui.AccessLog
 	logger    *RotatingLogger
 	watchStop chan struct{}
+	// fwErr is the last firewall rule change that failed (web_firewall.go).
+	fwErr string
 }
 
 // serviceWeb is the service's web interface (nil until the service starts).
@@ -196,6 +198,7 @@ func (w *webService) Status(cfg *Config) api.WebStatus {
 		cards = webCards()
 	}
 	st.Allow = api.DescribeAllow(eff.Allow, cards)
+	st.Firewall = w.firewallStatusLocked(eff)
 	if eff.AuthMode() == api.WebAuthSystem {
 		st.SignInNote = webui.SystemSignInNote()
 	}
@@ -227,6 +230,8 @@ func (w *webService) Apply(cfg *Config) api.WebStatus {
 			writeDebugLog("Web interface: " + w.lastErr)
 		}
 	}
+	// Windows Firewall lets the port in while it runs on the network.
+	w.syncFirewall(eff)
 	w.mu.Unlock()
 	return w.Status(cfg)
 }
