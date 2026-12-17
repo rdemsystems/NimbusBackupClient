@@ -477,6 +477,20 @@ var apiCalls = map[string]func(a *App, args []json.RawMessage) (interface{}, err
 		}
 		return nil, a.SetLogRetention(weeks)
 	},
+	"GetDebugLogging": func(a *App, _ []json.RawMessage) (interface{}, error) {
+		return a.GetDebugLogging()
+	},
+	"SetDebugLogging": func(a *App, args []json.RawMessage) (interface{}, error) {
+		var on bool
+		var seconds int64
+		if err := arg(args, 0, &on); err != nil {
+			return nil, err
+		}
+		if err := arg(args, 1, &seconds); err != nil {
+			return nil, err
+		}
+		return a.SetDebugLogging(on, seconds)
+	},
 	"SetCompressionLevel": func(a *App, args []json.RawMessage) (interface{}, error) {
 		var level string
 		if err := arg(args, 0, &level); err != nil {

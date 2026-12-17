@@ -46,6 +46,9 @@ func (a *App) SaveConfig(config *Config) error {
 		// The web interface changes only through SetWebInterface (never from
 		// the settings form, nor from the web page, which calls this too).
 		config.WebInterface = a.config.WebInterface
+		// Debug logging changes only through SetDebugLogging (and turns
+		// itself off): a window's copy of the settings may be older.
+		config.Debug = a.config.Debug
 		// Not part of the settings form either: "Compress encrypted backups"
 		// of the single server of older settings (it follows the default
 		// server's), and that the switches have their start values.

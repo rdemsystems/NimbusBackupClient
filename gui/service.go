@@ -73,6 +73,17 @@ func (s *BackupService) run() {
 	// of 3 whatever Maximum Concurrent Backups was set to.
 	s.app.useRunLimitFromConfig()
 	applySpeedLimits(s.app.config)
+	// Debug logging: the system header, and the API's requests while it is on.
+	if debugOn() {
+		writeDebugLog("Debug logging " + debugStateText(s.app.config))
+		logDebugHeader(debugServiceLine, nil)
+	}
+	api.SetRequestLog(func() func(string) {
+		if !debugOn() {
+			return nil
+		}
+		return debugServiceLine
+	})
 
 	// Load configuration (service will read config from file when needed)
 	configMap := s.app.GetConfigWithHostname()

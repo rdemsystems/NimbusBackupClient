@@ -162,7 +162,7 @@ func (s *Server) setupRoutes() {
 
 // Handler is the API with its token check, as Start serves it (tests).
 func (s *Server) Handler() http.Handler {
-	return s.authMiddleware(s.mux)
+	return logRequests(s.authMiddleware(s.mux))
 }
 
 // The time limits of the API's connections. Any program on the computer may
@@ -184,7 +184,7 @@ const apiMaxHeaderBytes = 64 << 10
 func (s *Server) httpServer() *http.Server {
 	return &http.Server{
 		Addr:              s.addr,
-		Handler:           s.authMiddleware(s.mux),
+		Handler:           logRequests(s.authMiddleware(s.mux)),
 		ReadHeaderTimeout: apiReadHeaderTimeout,
 		ReadTimeout:       apiReadTimeout,
 		IdleTimeout:       apiIdleTimeout,

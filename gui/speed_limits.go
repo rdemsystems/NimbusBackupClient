@@ -38,6 +38,8 @@ func applySpeedLimits(c *Config) {
 	pbscommon.SetChunkStallTimeout(time.Duration(chunk) * time.Second)
 	// And how many weeks of run logs are kept (log_weekly.go).
 	applyLogRetention(c)
+	// And debug logging (debug_logging.go).
+	applyDebugLogging(c)
 }
 
 // mbpsToBytes turns a setting in MB/s into bytes per second; anything out of

@@ -1,0 +1,312 @@
+package main
+
+// Debug logging (Preferences > Message Log, the text window, salvanza-cli
+// debug, SALVANZA_DEBUG): while it is on, the logs get lines marked [DEBUG]
+// with what a tester needs to report a problem: a system header, each file's
+// decision, the PBS protocol trace (redacted), each restored file's details,
+// the scheduler's reasons and the API's requests. Off (the default), nothing
+// is formatted: callers ask debugOn() first, or call writeDebugDetail, which
+// does.
+//
+// The setting is the service's (config.json key "debug", api.DebugSettings)
+// and turns itself off at its time (debugAutoOff, from the scheduler).
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"regexp"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"clientcommon"
+
+	"github.com/salvanza/salvanza_client/gui/api"
+)
+
+// debugLogFiles is how many rotated parts of the service and backup logs are
+// kept while debug logging is on (MaxLogFiles otherwise): the debug lines
+// fill a 10 MB part much sooner.
+const debugLogFiles = 20
+
+var (
+	debugFlag  atomic.Bool  // the setting is on
+	debugUntil atomic.Int64 // when it turns itself off (Unix seconds), 0 for never
+	debugEnv   atomic.Bool  // SALVANZA_DEBUG is set
+)
+
+func init() { debugEnv.Store(api.DebugFromEnv(os.Getenv(api.DebugEnv))) }
+
+// debugOn reports whether debug lines are written now. Cheap: ask it before
+// formatting anything.
+func debugOn() bool {
+	if debugEnv.Load() {
+		return true
+	}
+	if !debugFlag.Load() {
+		return false
+	}
+	u := debugUntil.Load()
+	return u == 0 || time.Now().Unix() < u
+}
+
+// applyDebugLogging takes the setting of c (called wherever the settings are
+// loaded or replaced, with the speed limits).
+func applyDebugLogging(c *Config) {
+	var d api.DebugSettings
+	if c != nil && c.Debug != nil {
+		d = *c.Debug
+	}
+	until := int64(0)
+	if t, ok := d.UntilTime(); ok {
+		until = t.Unix()
+	}
+	debugUntil.Store(until)
+	debugFlag.Store(d.On)
+	debugConfig.Store(c)
+	applyDebugRotation()
+}
+
+// applyDebugRotation keeps more parts of the service and backup logs while
+// debug logging is on.
+func applyDebugRotation() {
+	n := MaxLogFiles
+	if debugOn() {
+		n = debugLogFiles
+	}
+	serviceLogger.SetMaxFiles(n)
+	backupLogger.SetMaxFiles(n)
+}
+
+// debugStatus is the state of c's setting and the environment.
+func debugStatus(c *Config) *api.DebugStatus {
+	st := &api.DebugStatus{Env: debugEnv.Load(), Active: debugOn()}
+	if c != nil && c.Debug != nil {
+		st.Setting = *c.Debug
+	}
+	return st
+}
+
+// GetDebugLogging returns debug logging's state (the service's when the app
+// works on the service's settings).
+func (a *App) GetDebugLogging() (*api.DebugStatus, error) {
+	if a.delegated() {
+		var st api.DebugStatus
+		if err := a.apiClient.Call("GetDebugLogging", &st); err != nil {
+			return nil, err
+		}
+		return &st, nil
+	}
+	return debugStatus(a.config), nil
+}
+
+// maxDebugSeconds is the longest time debug logging can be turned on for
+// (ten years); 0 is until it is turned off.
+const maxDebugSeconds = 3650 * 24 * 3600
+
+// SetDebugLogging turns debug logging on, for seconds (0: until it is
+// turned off), or off.
+func (a *App) SetDebugLogging(on bool, seconds int64) (*api.DebugStatus, error) {
+	if seconds < 0 || seconds > maxDebugSeconds {
+		return nil, fmt.Errorf("debug logging is turned on for up to %d days, or until it is turned off", maxDebugSeconds/86400)
+	}
+	if a.delegated() {
+		var st api.DebugStatus
+		if err := a.apiClient.Call("SetDebugLogging", &st, on, seconds); err != nil {
+			return nil, err
+		}
+		if err := a.hydrateFromService(); err != nil {
+			writeDebugLog(fmt.Sprintf("[Service] reading the settings back after SetDebugLogging: %v", err))
+		}
+		return &st, nil
+	}
+	was := debugOn()
+	old := a.config.Debug
+	if on {
+		d := api.NewDebugSettings(true, time.Duration(seconds)*time.Second, time.Now())
+		a.config.Debug = &d
+	} else {
+		a.config.Debug = nil
+	}
+	if err := a.config.Save(); err != nil {
+		a.config.Debug = old
+		return nil, fmt.Errorf("failed to save the debug logging setting: %w", err)
+	}
+	applyDebugLogging(a.config)
+	writeDebugLog("Debug logging " + debugStateText(a.config))
+	if debugOn() && !was {
+		logDebugHeader(debugServiceLine, nil)
+	}
+	return debugStatus(a.config), nil
+}
+
+// debugStateText says how debug logging stands, for the logs.
+func debugStateText(c *Config) string {
+	st := debugStatus(c)
+	var s string
+	switch {
+	case st.Setting.On && st.Setting.Until == "":
+		s = "on until it is turned off"
+	case st.Setting.On:
+		t, _ := st.Setting.UntilTime()
+		s = "on until " + t.Local().Format("2006-01-02 15:04")
+	default:
+		s = "off"
+	}
+	if st.Env {
+		s += " (on anyway while " + api.DebugEnv + " is set)"
+	}
+	return s
+}
+
+// debugAutoOff turns the setting off once its time is up, saved, and says so
+// in the logs. The scheduler of the program that keeps the settings calls it
+// at each tick.
+func (a *App) debugAutoOff(now time.Time) {
+	c := a.config
+	if c == nil || c.Debug == nil || !c.Debug.On || c.Debug.ActiveAt(now) {
+		return
+	}
+	until := c.Debug.Until
+	c.Debug = nil
+	if err := c.Save(); err != nil {
+		writeDebugLog(fmt.Sprintf("Debug logging: its time (%s) is up, but the setting could not be saved off: %v", until, err))
+	}
+	applyDebugLogging(c)
+	msg := "Debug logging turned off automatically: it was on until " + until
+	writeDebugLog(msg)
+	writeBackupLog(msg)
+}
+
+// debugScrub takes out of a debug line anything that looks like a secret the
+// code before it should already have left out: a PBS token's secret, a
+// ticket, a CSRF token, a password, secret or passphrase value.
+var debugScrubbers = []struct {
+	re   *regexp.Regexp
+	with string
+}{
+	{regexp.MustCompile(`(PBSAPIToken[= ][^:\s]+:)[^\s"',]+`), "${1}<redacted>"},
+	{regexp.MustCompile(`(PBSAuthCookie=)[^;\s"']+`), "${1}<redacted>"},
+	{regexp.MustCompile(`(?i)(CSRFPreventionToken"?\s*[:=]\s*"?)[^\s"',;]+`), "${1}<redacted>"},
+	{regexp.MustCompile(`(?i)((?:password|passphrase|secret)"?\s*[:=]\s*"?)[^\s"',;&]+`), "${1}<redacted>"},
+}
+
+func debugScrub(s string) string {
+	if !strings.ContainsAny(s, "=:") {
+		return s
+	}
+	for _, sc := range debugScrubbers {
+		s = sc.re.ReplaceAllString(s, sc.with)
+	}
+	return s
+}
+
+// writeDebugLines writes msg (each of its lines) to logger as [DEBUG] lines,
+// scrubbed. Only to the file: the debug lines would swamp the journal or a
+// container's log, which keep the service's other lines.
+func writeDebugLines(logger *RotatingLogger, msg string) {
+	if logger == nil {
+		return
+	}
+	ts := time.Now().Format("2006-01-02 15:04:05")
+	var b strings.Builder
+	for _, line := range strings.Split(strings.TrimRight(msg, "\r\n"), "\n") {
+		fmt.Fprintf(&b, "[DEBUG] [%s] %s\n", ts, debugScrub(strings.TrimRight(line, "\r")))
+	}
+	_ = logger.Write(b.String())
+}
+
+// writeDebugDetail writes a debug line, while debug logging is on: to the
+// log of the run ctx belongs to, else to the backup log (restores,
+// browsing).
+func writeDebugDetail(ctx context.Context, format string, args ...any) {
+	if !debugOn() {
+		return
+	}
+	msg := format
+	if len(args) > 0 {
+		msg = fmt.Sprintf(format, args...)
+	}
+	if v, ok := runFromCtx(ctx); ok && v.log != nil {
+		writeDebugLines(v.log, msg)
+		return
+	}
+	writeDebugLines(backupLogger, msg)
+}
+
+// debugServiceLine writes a debug line to the service log (scheduler, API).
+func debugServiceLine(msg string) {
+	if debugOn() {
+		writeDebugLines(serviceLogger, msg)
+	}
+}
+
+// debugServicef is debugServiceLine with formatting, done only while on.
+func debugServicef(format string, args ...any) {
+	if debugOn() {
+		writeDebugLines(serviceLogger, fmt.Sprintf(format, args...))
+	}
+}
+
+// debugWriter is an io.Writer of debug lines (the PBS protocol trace): it
+// writes each whole line with emit, keeping a part line for the next Write.
+type debugWriter struct {
+	mu   sync.Mutex
+	part []byte
+	emit func(string)
+}
+
+func (w *debugWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.part = append(w.part, p...)
+	for {
+		i := strings.IndexByte(string(w.part), '\n')
+		if i < 0 {
+			break
+		}
+		if line := strings.TrimRight(string(w.part[:i]), "\r"); line != "" {
+			w.emit(line)
+		}
+		w.part = w.part[i+1:]
+	}
+	return len(p), nil
+}
+
+// debugTrace is the protocol trace writer for a PBS client of the run ctx
+// belongs to (or of a restore), nil while debug logging is off: a client
+// without one traces nowhere in the app.
+func debugTrace(ctx context.Context) io.Writer {
+	if !debugOn() {
+		return nil
+	}
+	return &debugWriter{emit: func(line string) { writeDebugDetail(ctx, "PBS: %s", line) }}
+}
+
+// debugHeaderLines is the system header: the program, the system, and the
+// file systems of sources (none outside a run).
+func debugHeaderLines(sources []string) []string {
+	role := "app"
+	if serviceBuild {
+		role = "service"
+	}
+	lines := []string{"==== debug logging is " + debugStateText(currentDebugConfig()) + " ===="}
+	lines = append(lines, clientcommon.SystemReport(product().Title+" "+role, versionLabel(), sources)...)
+	return lines
+}
+
+// debugConfig is the settings debugStateText reads for the header: the ones
+// applyDebugLogging was last given.
+var debugConfig atomic.Pointer[Config]
+
+func currentDebugConfig() *Config { return debugConfig.Load() }
+
+// logDebugHeader writes the system header with write, one line at a time.
+func logDebugHeader(write func(string), sources []string) {
+	for _, l := range debugHeaderLines(sources) {
+		write(l)
+	}
+}

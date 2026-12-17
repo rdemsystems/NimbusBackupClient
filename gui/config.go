@@ -177,6 +177,10 @@ type Config struct {
 	// (log_weekly.go): nil for the default of 52, 0 to keep them all.
 	LogRetentionWeeks *int `json:"log_retention_weeks,omitempty"`
 
+	// Debug is the debug logging setting (debug_logging.go): nil or off for
+	// none. It changes only through SetDebugLogging and turns itself off.
+	Debug *api.DebugSettings `json:"debug,omitempty"`
+
 	// ShareLogins are the logins for network shares, by server in lower
 	// case (share_logins.go): what the service connects to a share with.
 	ShareLogins map[string]*ShareLogin `json:"share_logins,omitempty"`

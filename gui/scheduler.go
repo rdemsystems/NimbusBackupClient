@@ -1004,6 +1004,8 @@ func (a *App) StartScheduler() {
 			started = "after the service started"
 		}
 		noteResume(lastTick, started)
+		// Debug logging turns itself off at its time (debug_logging.go).
+		a.debugAutoOff(lastTick)
 
 		for {
 			select {
@@ -1011,6 +1013,7 @@ func (a *App) StartScheduler() {
 				now := time.Now()
 				resumed := noteSchedulerTick(lastTick, now)
 				lastTick = now
+				a.debugAutoOff(now)
 				a.checkAndRunScheduledJobs(resumed)
 				a.RefreshIdleTooltip()
 				a.refreshWakeTimer()
