@@ -40,14 +40,36 @@ func SystemReport(product, version string, sources []string) []string {
 	}
 	lines = append(lines, "Time zone: "+timeZone(), "Locale: "+locale())
 	for _, s := range sources {
-		lines = append(lines, fmt.Sprintf("File system of %s: %s", s, fileSystemOf(s)))
+		lines = append(lines, fmt.Sprintf("File system of %s: %s", s, FileSystemOf(s)))
 	}
 	return lines
 }
 
+// fsLookupTimeout is how long FileSystemOf waits for the system's answer: a
+// share whose server is gone can keep a lookup waiting for minutes.
+var fsLookupTimeout = 3 * time.Second
+
+// fileSystemLookup is fileSystemOf; a test puts one that does not answer.
+var fileSystemLookup = fileSystemOf
+
 // FileSystemOf names the file system path is on (its type, and where it is
-// mounted or which volume it is).
-func FileSystemOf(path string) string { return fileSystemOf(path) }
+// mounted or which volume it is). A network path (\\server\share or
+// //server/share) is not looked up, and a lookup that takes longer than
+// fsLookupTimeout is given up (it goes on in the background).
+func FileSystemOf(path string) string {
+	if strings.HasPrefix(path, `\\`) || strings.HasPrefix(path, "//") {
+		return "a network share (not looked up)"
+	}
+	lookup := fileSystemLookup
+	done := make(chan string, 1)
+	go func() { done <- lookup(path) }()
+	select {
+	case s := <-done:
+		return s
+	case <-time.After(fsLookupTimeout):
+		return fmt.Sprintf("unknown (no answer in %s: a network share that does not answer?)", fsLookupTimeout)
+	}
+}
 
 // buildCommit is ", commit <hash>" from the build's version control stamp,
 // or "" when the build has none.

@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestSystemReport(t *testing.T) {
@@ -17,6 +19,39 @@ func TestSystemReport(t *testing.T) {
 		}
 	}
 	t.Logf("\n%s", all)
+}
+
+// A network path is not looked up, and a lookup that does not answer is
+// given up after its time.
+func TestFileSystemOfDoesNotWaitForAShare(t *testing.T) {
+	old, oldWait := fileSystemLookup, fsLookupTimeout
+	block := make(chan struct{})
+	t.Cleanup(func() {
+		close(block)
+		fileSystemLookup, fsLookupTimeout = old, oldWait
+	})
+	var asked atomic.Int32
+	fileSystemLookup = func(string) string {
+		asked.Add(1)
+		<-block
+		return "never"
+	}
+	fsLookupTimeout = 50 * time.Millisecond
+	for _, p := range []string{`\\nas\share\docs`, "//nas/share/docs"} {
+		if got := FileSystemOf(p); !strings.Contains(got, "network share") {
+			t.Errorf("%s: %q", p, got)
+		}
+	}
+	start := time.Now()
+	if got := FileSystemOf("/mnt/gone"); !strings.Contains(got, "no answer in 50ms") {
+		t.Errorf("hung lookup: %q", got)
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("waited %s", d)
+	}
+	if n := asked.Load(); n != 1 {
+		t.Errorf("looked up %d times", n)
+	}
 }
 
 func TestSynologyAndQnapVersions(t *testing.T) {
