@@ -519,6 +519,7 @@ func LoadConfig() *Config {
 	if config.PBSServers == nil {
 		config.PBSServers = make(map[string]*PBSServer)
 	}
+	publishConfigSecrets(config)
 
 	// "Compress encrypted backups", the first time this version reads the
 	// settings of an earlier one (compress_encrypted.go). Saved, so it is
@@ -541,6 +542,8 @@ func (c *Config) Save() error {
 	// Runs that finish together save from their own goroutines.
 	configSaveMu.Lock()
 	defer configSaveMu.Unlock()
+	// The secrets as they are now, for the web interface's access log.
+	publishConfigSecrets(c)
 	configPath, err := getConfigPath()
 	if err != nil {
 		return err

@@ -162,6 +162,10 @@ type WebStatus struct {
 	// NATWarning: in a container, many different browsers all seem to come
 	// from the container network's gateway, which hides their addresses.
 	NATWarning string `json:"nat_warning,omitempty"`
+	// ContainerNote: in an application container on the network, that
+	// loopback and the container network's gateway count only when listed
+	// (ContainerAllowNote).
+	ContainerNote string `json:"container_note,omitempty"`
 }
 
 // AllowPreview is the answer of PreviewWebAllow: a changed allow list as it

@@ -122,16 +122,42 @@ func containerName(s string) string {
 	return b.String()
 }
 
-// ErrWebPasswordNotHere refuses the web password outside a container.
-var ErrWebPasswordNotHere = errors.New("sign-in with the web password is only for a container, where the computer's accounts mean nothing: " +
-	"on this computer its administrators sign in with their own accounts (salvanza-cli webui on -auth system)")
+// ApplicationContainer reports whether container (as Detect names it) is an
+// application container: Docker, Podman, Kubernetes (and the engines under
+// it: containerd, CRI-O, OCI) or a Windows container. These hold one
+// program and have no accounts of their own that mean anything, and usually
+// a network of their own behind the engine's NAT. A system container (LXC,
+// LXD, a Proxmox CT, systemd-nspawn) is a whole computer with real accounts
+// and its own address on the network, so it counts as a computer.
+func ApplicationContainer(container string) bool {
+	switch strings.ToLower(strings.TrimSpace(container)) {
+	case "docker", "podman", "libpod", "kubernetes", "kubepods", "containerd", "crio", "cri-o", "oci", "windows container":
+		return true
+	}
+	return false
+}
+
+// DetectApplicationContainer names the application container this program
+// runs in ("" for none, and for a system container).
+func DetectApplicationContainer() string {
+	if c := DetectContainer(); ApplicationContainer(c) {
+		return c
+	}
+	return ""
+}
+
+// ErrWebPasswordNotHere refuses the web password outside an application
+// container.
+var ErrWebPasswordNotHere = errors.New("sign-in with the web password is only for an application container (Docker, Podman, Kubernetes, a Windows container), where the computer's accounts mean nothing: " +
+	"on this computer, a system container (LXC, LXD, a Proxmox CT, systemd-nspawn) included, its administrators sign in with their own accounts (salvanza-cli webui on -auth system)")
 
 // WebPasswordAllowed says whether the web password may be the sign-in:
-// only in a container (container is what DetectContainer found), never on
-// a computer with accounts of its own, even one whose accounts this build
-// cannot check (there nobody can sign in outside a container).
+// only in an application container (container is what DetectContainer
+// found), never on a computer with accounts of its own, a system container
+// included, even one whose accounts this build cannot check (there nobody
+// can sign in outside an application container).
 func WebPasswordAllowed(container string) error {
-	if container != "" {
+	if ApplicationContainer(container) {
 		return nil
 	}
 	return ErrWebPasswordNotHere

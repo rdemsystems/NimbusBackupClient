@@ -1,7 +1,8 @@
 package api
 
 // Which of the computer's network cards are internal: a container or
-// virtual machine network, or Tailscale. These are listed with the others
+// virtual machine network, Tailscale, or another tunnel or VPN (by name, and
+// on Windows by the card's description). These are listed with the others
 // but are not part of "same network" unless taken in (WebAllow.CardsOn), so
 // "same network" means the real network the computer is on. LAN bridges and
 // bonds (Proxmox vmbr0, br0, bond0) are real network cards.
@@ -20,13 +21,36 @@ import (
 const (
 	CardContainer = "container"
 	CardVM        = "vm"
+	CardVPN       = "vpn"
 	CardTailscale = "tailscale"
 )
 
 var cardKindLabel = map[string]string{
 	CardContainer: "container network",
 	CardVM:        "virtual machine network",
+	CardVPN:       "tunnel or VPN",
 	CardTailscale: "Tailscale",
+}
+
+// vpnName is a tunnel or VPN card's name: tun0, tap0, wg0, zt..., utun3,
+// ppp0 (Proxmox's VM taps, tap100i0, carry no address anyway).
+var vpnName = regexp.MustCompile(`^(tun|tap|wg|zt|utun|ppp|ipsec|gre|nordlynx|proton)`)
+
+// cardKindFromDescription is the kind of a Windows adapter from its
+// description ("" when it says nothing): OpenVPN's TAP and data channel
+// adapters, WireGuard and Wintun ones, Tailscale's.
+func cardKindFromDescription(desc string) string {
+	d := strings.ToLower(desc)
+	switch {
+	case d == "":
+		return ""
+	case strings.Contains(d, "tailscale"):
+		return CardTailscale
+	case strings.Contains(d, "wireguard"), strings.Contains(d, "wintun"), strings.Contains(d, "openvpn"),
+		strings.Contains(d, "tap-windows"), strings.Contains(d, "tap-win32"), strings.Contains(d, "zerotier"):
+		return CardVPN
+	}
+	return ""
 }
 
 var (
@@ -57,6 +81,13 @@ func CardKind(name string, r netip.Prefix, marks map[string]string) string {
 	}
 	if strings.HasPrefix(n, "utun") && inTailscale(r) {
 		return CardTailscale
+	}
+	if vpnName.MatchString(n) {
+		return CardVPN
+	}
+	if k := cardKindFromDescription(name); k != "" {
+		// Windows names some adapters after their driver.
+		return k
 	}
 	if cardLAN.MatchString(n) {
 		return ""

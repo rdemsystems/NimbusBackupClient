@@ -160,18 +160,25 @@ func TestWebCommandsLoggedWithoutSecrets(t *testing.T) {
 	a.config = &Config{Secret: secrets[0], SMTPPassword: secrets[4],
 		PBSServers:  map[string]*PBSServer{"p1": {ID: "p1", Secret: secrets[1], Password: secrets[2], EncryptionKeyPassphrase: secrets[3]}, "nil": nil},
 		ShareLogins: map[string]*ShareLogin{"nas": {Password: secrets[5]}, "none": nil}}
-	got := strings.Join(webLogSecrets(a), "\n")
+	got := strings.Join(configSecretList(a.config), "\n")
 	for i, s := range secrets {
 		if !strings.Contains(got, s) {
-			t.Errorf("secret %d missing from webLogSecrets", i)
+			t.Errorf("secret %d missing from configSecretList", i)
 		}
 	}
-	if webLogSecrets(&App{}) != nil {
+	if configSecretList(nil) != nil || configSecretList(&Config{}) != nil {
 		t.Error("no settings: secrets")
+	}
+	// Saving publishes them.
+	if err := a.config.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(knownConfigSecrets(), "\n") == "" {
+		t.Fatal("nothing published")
 	}
 	var lines []string
 	log := webui.NewAccessLog(func(l string) { lines = append(lines, l) })
-	log.SetSecrets(func() []string { return webLogSecrets(a) })
+	log.SetSecrets(knownConfigSecrets)
 	typed := "Fake-Admin-PW"
 	right := webui.NewCaller("admin", "10.0.0.5", func() (string, error) { return typed, nil }, log)
 	changed := stored
@@ -218,7 +225,7 @@ func TestWebPasswordStartRefusedOutsideContainer(t *testing.T) {
 		webSettingsMu.Lock()
 		st := w.Apply(cfg)
 		webSettingsMu.Unlock()
-		if st.Running || !strings.Contains(st.Error, "only for a container") {
+		if st.Running || !strings.Contains(st.Error, "only for an application container") {
 			t.Errorf("%s: running %v, error %q", name, st.Running, st.Error)
 		}
 	}

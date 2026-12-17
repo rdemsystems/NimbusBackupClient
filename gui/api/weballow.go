@@ -89,11 +89,12 @@ func AllowEntryString(p netip.Prefix) string {
 	return p.String()
 }
 
-// ParseAllowList splits a list of entries given as one string (commas or
-// spaces between).
+// ParseAllowList splits a list of entries given as one string: commas,
+// semicolons or new lines between, not spaces, as a card's name can hold
+// them ("Ethernet 2" on Windows).
 func ParseAllowList(s string) []string {
 	var out []string
-	for _, f := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' || r == ';' }) {
+	for _, f := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ';' || r == '\n' || r == '\r' }) {
 		if f = strings.TrimSpace(f); f != "" {
 			out = append(out, f)
 		}
@@ -299,13 +300,60 @@ type NetworkCard struct {
 	Name  string       `json:"name"`
 	Range netip.Prefix `json:"range"`
 	// Kind is empty for a card on a real network (a LAN card, a LAN bridge
-	// or bond), else CardContainer, CardVM or CardTailscale (CardKind).
+	// or bond), else CardContainer, CardVM, CardVPN or CardTailscale
+	// (CardKind).
 	Kind string `json:"kind,omitempty"`
 }
 
 // Internal reports whether the card is a container or virtual machine
-// network, or Tailscale: not part of the same network unless taken in.
+// network, a tunnel or VPN, or Tailscale: not part of the same network
+// unless taken in.
 func (c NetworkCard) Internal() bool { return c.Kind != "" }
+
+// The widest card range that is part of the same network by default.
+const (
+	minCardBits4 = 8
+	minCardBits6 = 32
+	// onLinkBits6 is the longest IPv6 prefix a global range can have and
+	// still be a network's own on-link prefix (SLAAC uses /64).
+	onLinkBits6 = 64
+)
+
+// CardPublic reports whether the card's range is public in the sense of
+// the warnings: IsPublicRange, except a real card's global IPv6 prefix of
+// /64 or longer, which is its own network's on-link prefix (only the
+// computers on that network have those addresses).
+func (c NetworkCard) CardPublic() bool {
+	r := c.Range.Masked()
+	if !IsPublicRange(r) {
+		return false
+	}
+	return !(r.Addr().Is6() && !c.Internal() && r.Bits() >= onLinkBits6)
+}
+
+// Wide reports whether the card's range is wider than /8 (IPv4) or /32
+// (IPv6).
+func (c NetworkCard) Wide() bool {
+	if c.Range.Addr().Is4() {
+		return c.Range.Bits() < minCardBits4
+	}
+	return c.Range.Bits() < minCardBits6
+}
+
+// DefaultOff says why a card range is not part of the same network unless
+// taken in (WebAllow.CardsOn), "" when it is: an internal card, a public
+// range, a very wide one.
+func (c NetworkCard) DefaultOff() string {
+	switch {
+	case c.Internal():
+		return "internal"
+	case c.Wide():
+		return "wide"
+	case c.CardPublic():
+		return "public"
+	}
+	return ""
+}
 
 // Label is the card's name with its kind: "docker0 (container network)".
 func (c NetworkCard) Label() string {
@@ -325,6 +373,7 @@ func SystemNetwork() (cards []NetworkCard, own []netip.Addr) {
 	}
 	seen := map[string]bool{}
 	marks := readCardMarks()
+	desc := cardDescriptions()
 	for _, ifc := range ifs {
 		if ifc.Flags&net.FlagUp == 0 {
 			continue
@@ -347,15 +396,18 @@ func SystemNetwork() (cards []NetworkCard, own []netip.Addr) {
 			if ifc.Flags&net.FlagLoopback != 0 || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
 				continue
 			}
-			ones, _ := ipn.Mask.Size()
-			if ip.Is4() && ones > 32 {
-				ones -= 96
+			p, ok := cardPrefix(ip, ipn.Mask)
+			if !ok {
+				continue
 			}
-			p := netip.PrefixFrom(ip, ones).Masked()
 			key := ifc.Name + " " + p.String()
 			if !seen[key] {
 				seen[key] = true
-				cards = append(cards, NetworkCard{Name: ifc.Name, Range: p, Kind: CardKind(ifc.Name, p, marks)})
+				kind := CardKind(ifc.Name, p, marks)
+				if kind == "" {
+					kind = cardKindFromDescription(desc[ifc.Index])
+				}
+				cards = append(cards, NetworkCard{Name: ifc.Name, Range: p, Kind: kind})
 			}
 		}
 	}
@@ -366,6 +418,28 @@ func SystemNetwork() (cards []NetworkCard, own []netip.Addr) {
 		return cards[i].Range.Addr().Is4() && !cards[j].Range.Addr().Is4()
 	})
 	return cards, own
+}
+
+// cardPrefix is the range of a card's address with its mask. A mask that
+// is not a run of ones, or of no bits at all, gives none: a card never
+// becomes 0.0.0.0/0 or ::/0.
+func cardPrefix(ip netip.Addr, mask net.IPMask) (netip.Prefix, bool) {
+	ones, bits := mask.Size()
+	if bits == 0 {
+		return netip.Prefix{}, false
+	}
+	if ip.Is4() && bits == 128 {
+		if ones < 96 {
+			return netip.Prefix{}, false
+		}
+		ones -= 96
+		bits = 32
+	}
+	if bits != ip.BitLen() || ones <= 0 {
+		return netip.Prefix{}, false
+	}
+	p := netip.PrefixFrom(ip, ones).Masked()
+	return p, p.IsValid()
 }
 
 // SameNetwork reports whether the cards' own ranges are allowed (the
@@ -385,13 +459,14 @@ func EffectiveAllow(w WebSettings) WebAllow {
 }
 
 // CardOn reports whether a card range is allowed: same network is on,
-// neither the card's name nor this range is left out, and an internal card
-// is taken in (CardsOn).
+// neither the card's name nor this range is left out, and a range off by
+// default (DefaultOff: internal, public or very wide) is taken in
+// (CardsOn).
 func (a WebAllow) CardOn(c NetworkCard) bool {
 	if !a.SameNetwork() || cardListed(a.CardsOff, c) {
 		return false
 	}
-	if c.Internal() {
+	if c.DefaultOff() != "" {
 		return cardListed(a.CardsOn, c)
 	}
 	return true
@@ -420,7 +495,20 @@ type AllowCardView struct {
 	Label   string `json:"label"`
 	Display string `json:"display"`
 	On      bool   `json:"on"`
-	Public  bool   `json:"public,omitempty"`
+	// Public as NetworkCard.CardPublic, Wide as NetworkCard.Wide.
+	Public bool `json:"public,omitempty"`
+	Wide   bool `json:"wide,omitempty"`
+	// DefaultOff as NetworkCard.DefaultOff (internal, public, wide): off
+	// unless ticked; Note says why in words.
+	DefaultOff string `json:"default_off,omitempty"`
+	Note       string `json:"note,omitempty"`
+}
+
+// cardOffNote is why a card range is off by default, in words.
+var cardOffNote = map[string]string{
+	"internal": "not part of the same network unless ticked",
+	"public":   "a public range: not part of the same network unless ticked (not recommended)",
+	"wide":     "a very wide range: not part of the same network unless ticked (not recommended)",
 }
 
 // AllowRangeView is one listed range or address as the settings show it.
@@ -449,15 +537,17 @@ func DescribeAllow(a WebAllow, cards []NetworkCard) AllowView {
 		v.Lines = append(v.Lines, DescribeAny)
 	}
 	for _, c := range cards {
-		cv := AllowCardView{Name: c.Name, Range: c.Range.String(), Kind: c.Kind, Label: c.Label(), Display: DescribeRange(c.Range), On: a.CardOn(c), Public: IsPublicRange(c.Range)}
+		off := c.DefaultOff()
+		cv := AllowCardView{Name: c.Name, Range: c.Range.String(), Kind: c.Kind, Label: c.Label(), Display: DescribeRange(c.Range), On: a.CardOn(c),
+			Public: c.CardPublic(), Wide: c.Wide(), DefaultOff: off, Note: cardOffNote[off]}
 		v.Cards = append(v.Cards, cv)
 		if cv.On {
-			v.Lines = append(v.Lines, "Same network, "+cv.Label+": "+cv.Display+publicMark(cv.Public))
+			v.Lines = append(v.Lines, "Same network, "+cv.Label+": "+cv.Display+publicMark(cv.Public)+wideMark(cv.Wide))
 		}
 	}
 	lan := 0
 	for _, c := range cards {
-		if !c.Internal() {
+		if c.DefaultOff() == "" {
 			lan++
 		}
 	}
@@ -479,6 +569,13 @@ func DescribeAllow(a WebAllow, cards []NetworkCard) AllowView {
 func publicMark(public bool) string {
 	if public {
 		return " [public range: not recommended]"
+	}
+	return ""
+}
+
+func wideMark(wide bool) string {
+	if wide {
+		return " [very wide range: not recommended]"
 	}
 	return ""
 }
@@ -511,7 +608,12 @@ func AllowWidening(old, next WebAllow, cards []NetworkCard) []string {
 	}
 	for _, c := range cards {
 		if next.CardOn(c) && !covered(c.Range) {
-			out = append(out, allowWarning(DescribeRange(c.Range)+" (same network, "+c.Label()+")", IsPublicRange(c.Range)))
+			shown := DescribeRange(c.Range) + " (same network, " + c.Label() + ")"
+			if c.Wide() {
+				out = append(out, "Not recommended: "+shown+" is a very wide range, so a great many computers could reach the sign-in page. "+allowOutside)
+				continue
+			}
+			out = append(out, allowWarning(shown, c.CardPublic()))
 		}
 	}
 	for _, r := range next.Ranges {
@@ -528,12 +630,24 @@ func AllowWidening(old, next WebAllow, cards []NetworkCard) []string {
 // cards are read again every CardsEvery, and at once (at most every
 // CardsRetry) when an address is refused, so a range follows its card when
 // the card changes.
+//
+// This computer may always reach it, except in an application container
+// on the network: there a port forwarder (rootless Docker or Podman, a
+// proxy in the container) can make any client seem to come from loopback
+// or the container's own address, so loopback counts only when listed (or
+// every address is allowed) and the container's own addresses only as any
+// other address does. The gateway of a container's own network
+// (BridgeGateway), which Docker's proxy hands every client over from, is
+// likewise refused unless a listed range or every address covers it.
 type AllowMatcher struct {
 	allow  WebAllow
 	ranges []netip.Prefix
-	// Container: the service runs in one (DetectContainer), for
-	// BridgeGateway.
-	container bool
+	// Container: the service runs in an application container
+	// (ApplicationContainer), for BridgeGateway. Network: it listens on
+	// the network, not on loopback only.
+	container, network bool
+	// logf, when set, is told when the same network's ranges change.
+	logf func(string)
 
 	mu       sync.Mutex
 	read     func() ([]NetworkCard, []netip.Addr)
@@ -542,6 +656,7 @@ type AllowMatcher struct {
 	cards    []NetworkCard
 	own      map[netip.Addr]bool
 	cardsTry time.Time
+	onRanges string
 }
 
 // How often the cards are read again.
@@ -551,13 +666,20 @@ const (
 )
 
 // NewAllowMatcher is the check for a; container says the service runs in
-// one.
-func NewAllowMatcher(a WebAllow, container bool) *AllowMatcher {
-	return newAllowMatcher(a, container, SystemNetwork, time.Now)
+// an application container, network that it listens on the network.
+func NewAllowMatcher(a WebAllow, container, network bool) *AllowMatcher {
+	return newAllowMatcher(a, container, network, SystemNetwork, time.Now)
 }
 
-func newAllowMatcher(a WebAllow, container bool, read func() ([]NetworkCard, []netip.Addr), now func() time.Time) *AllowMatcher {
-	m := &AllowMatcher{allow: a, container: container, read: read, now: now}
+// NewAllowMatcherFrom is NewAllowMatcher with the cards and this computer's
+// own addresses from read, and the time from now: for tests, here and in
+// the web server's, which check requests through the real matcher.
+func NewAllowMatcherFrom(a WebAllow, container, network bool, read func() ([]NetworkCard, []netip.Addr), now func() time.Time) *AllowMatcher {
+	return newAllowMatcher(a, container, network, read, now)
+}
+
+func newAllowMatcher(a WebAllow, container, network bool, read func() ([]NetworkCard, []netip.Addr), now func() time.Time) *AllowMatcher {
+	m := &AllowMatcher{allow: a, container: container, network: network, read: read, now: now}
 	for _, r := range a.Ranges {
 		if p, err := ParseAllowEntry(r); err == nil {
 			m.ranges = append(m.ranges, p)
@@ -566,8 +688,17 @@ func newAllowMatcher(a WebAllow, container bool, read func() ([]NetworkCard, []n
 	return m
 }
 
+// SetLog sets where a change of the same network's ranges is told (once
+// per change, after the first reading).
+func (m *AllowMatcher) SetLog(logf func(string)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.logf = logf
+}
+
 // refreshLocked reads the cards again.
 func (m *AllowMatcher) refreshLocked() {
+	first := m.readAt.IsZero()
 	cards, own := m.read()
 	m.cards = cards
 	m.own = make(map[netip.Addr]bool, len(own))
@@ -575,7 +706,27 @@ func (m *AllowMatcher) refreshLocked() {
 		m.own[a.Unmap().WithZone("")] = true
 	}
 	m.readAt = m.now()
+	var on []string
+	for _, c := range cards {
+		if m.allow.CardOn(c) {
+			on = append(on, c.Name+" "+c.Range.String())
+		}
+	}
+	sig := strings.Join(on, ", ")
+	if !first && sig != m.onRanges && m.logf != nil {
+		if sig == "" {
+			m.logf("Web interface: the network cards changed; the same network now has no ranges")
+		} else {
+			m.logf("Web interface: the network cards changed; the same network is now " + sig)
+		}
+	}
+	m.onRanges = sig
 }
+
+// trustsLocal reports whether loopback and this computer's own addresses
+// are allowed without being listed: always, except in an application
+// container that listens on the network.
+func (m *AllowMatcher) trustsLocal() bool { return !(m.container && m.network) }
 
 // Cards is the card ranges as last read (read now when never read or old).
 func (m *AllowMatcher) Cards() []NetworkCard {
@@ -593,13 +744,17 @@ func (m *AllowMatcher) Allowed(ip netip.Addr) bool {
 	if !ip.IsValid() {
 		return false
 	}
-	if ip.IsLoopback() || m.allow.Any {
+	// Every address, and what is listed, cover everything.
+	if m.allow.Any {
 		return true
 	}
 	for _, p := range m.ranges {
 		if p.Contains(ip) {
 			return true
 		}
+	}
+	if ip.IsLoopback() {
+		return m.trustsLocal()
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -620,8 +775,15 @@ func (m *AllowMatcher) Allowed(ip netip.Addr) bool {
 }
 
 func (m *AllowMatcher) matchCardsLocked(ip netip.Addr) bool {
-	if m.own[ip] {
+	// This computer's own addresses; in an application container on the
+	// network they count only as any other address does (the same network
+	// or listed), as a forwarder in the container can use them.
+	if m.own[ip] && m.trustsLocal() {
 		return true
+	}
+	// The container network's gateway only when listed (checked before).
+	if m.gatewayLocked(ip) {
+		return false
 	}
 	for _, c := range m.cards {
 		if m.allow.CardOn(c) && c.Range.Contains(ip) {
@@ -645,6 +807,18 @@ func (m *AllowMatcher) BridgeGateway(ip netip.Addr) bool {
 		return false
 	}
 	ip = ip.Unmap().WithZone("")
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.readAt.IsZero() {
+		m.refreshLocked()
+	}
+	return m.gatewayLocked(ip)
+}
+
+func (m *AllowMatcher) gatewayLocked(ip netip.Addr) bool {
+	if !m.container || !ip.Is4() || m.own[ip] {
+		return false
+	}
 	pool := false
 	for _, p := range containerPools {
 		if p.Contains(ip) {
@@ -654,18 +828,49 @@ func (m *AllowMatcher) BridgeGateway(ip netip.Addr) bool {
 	if !pool {
 		return false
 	}
+	for _, c := range m.cards {
+		if c.Range.Addr().Is4() && c.Range.Bits() < 31 && c.Range.Masked().Addr().Next() == ip {
+			return true
+		}
+	}
+	return false
+}
+
+// Gateways are, in an application container, the gateways of its own
+// networks (BridgeGateway), for the status.
+func (m *AllowMatcher) Gateways() []netip.Addr {
+	if !m.container {
+		return nil
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.readAt.IsZero() {
 		m.refreshLocked()
 	}
-	if m.own[ip] {
-		return false
-	}
+	var out []netip.Addr
 	for _, c := range m.cards {
-		if c.Range.Addr().Is4() && ip.Is4() && c.Range.Bits() < 31 && c.Range.Masked().Addr().Next() == ip {
-			return true
+		if !c.Range.Addr().Is4() || c.Range.Bits() >= 31 {
+			continue
+		}
+		if g := c.Range.Masked().Addr().Next(); m.gatewayLocked(g) {
+			out = append(out, g)
 		}
 	}
-	return false
+	return out
+}
+
+// ContainerAllowNote is what the status says in an application container
+// on the network: loopback counts only when listed, and the gateways of the
+// container's networks are refused unless listed.
+func ContainerAllowNote(gateways []netip.Addr) string {
+	note := "In this container, loopback (127.0.0.1, ::1) counts only when listed: a port forwarder can make any client look local."
+	if len(gateways) == 0 {
+		return note
+	}
+	var s []string
+	for _, g := range gateways {
+		s = append(s, g.String())
+	}
+	return note + " Requests from " + strings.Join(s, ", ") + ", the gateway of the container's network, are refused unless a listed address or range, or every address, covers them: " +
+		"Docker's proxy hands clients over from there (IPv6 clients, the computer itself through a published port, Docker Desktop), which hides who they are. Use host networking (network_mode: host) so the real addresses arrive."
 }

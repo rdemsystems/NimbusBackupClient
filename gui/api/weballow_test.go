@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"net"
 	"net/netip"
 	"strings"
 	"testing"
@@ -141,7 +142,13 @@ func TestCardKind(t *testing.T) {
 		{"bond0", "192.168.0.0/24", ""},
 		{"Ethernet", "192.168.0.0/24", ""},
 		{"vEthernet (External)", "192.168.0.0/24", ""},
-		{"wg0", "10.8.0.0/24", ""},
+		{"wg0", "10.8.0.0/24", CardVPN},
+		{"tun0", "10.8.0.0/24", CardVPN},
+		{"tap0", "10.8.0.0/24", CardVPN},
+		{"ztabcdef12", "10.147.17.0/24", CardVPN},
+		{"ppp0", "81.2.3.4/32", CardVPN},
+		{"OpenVPN Data Channel Offload", "10.8.0.0/24", CardVPN},
+		{"Ethernet 2", "192.168.0.0/24", ""},
 		{"docker0", "172.17.0.0/16", CardContainer},
 		{"br-8ead7d563db6", "172.18.0.0/16", CardContainer},
 		{"docker_gwbridge", "172.19.0.0/16", CardContainer},
@@ -163,7 +170,7 @@ func TestCardKind(t *testing.T) {
 		{"tailscale0", "100.101.1.2/32", CardTailscale},
 		{"Tailscale", "100.101.1.2/32", CardTailscale},
 		{"utun4", "100.101.1.2/32", CardTailscale},
-		{"utun4", "10.8.0.0/24", ""},
+		{"utun4", "10.8.0.0/24", CardVPN},
 		{"mynet", "172.21.0.0/16", CardContainer}, // from a mark
 	}
 	for _, c := range cases {
@@ -176,6 +183,107 @@ func TestCardKind(t *testing.T) {
 	}
 	if l := (NetworkCard{Name: "eth0"}).Label(); l != "eth0" {
 		t.Errorf("label %q", l)
+	}
+	for desc, want := range map[string]string{"TAP-Windows Adapter V9": CardVPN, "WireGuard Tunnel": CardVPN, "Wintun Userspace Tunnel": CardVPN,
+		"Tailscale Tunnel": CardTailscale, "Intel(R) Ethernet Connection I219-V": "", "": ""} {
+		if got := cardKindFromDescription(desc); got != want {
+			t.Errorf("description %q: %q, want %q", desc, got, want)
+		}
+	}
+}
+
+// Public, very wide and internal card ranges are listed but off unless
+// taken in; a real card's global IPv6 /64 is its own network.
+func TestCardDefaultOff(t *testing.T) {
+	cases := []struct {
+		card       NetworkCard
+		off        string
+		public     bool
+		onDefault  bool
+		onTakenIn  bool
+		takenInVia string
+	}{
+		{NetworkCard{Name: "eth0", Range: mustPrefix("192.168.0.0/24")}, "", false, true, true, ""},
+		{NetworkCard{Name: "eth0", Range: mustPrefix("81.2.3.0/24")}, "public", true, false, true, "81.2.3.0/24"},
+		{NetworkCard{Name: "eth0", Range: mustPrefix("2001:db8:1:2::/64")}, "", false, true, true, ""},
+		{NetworkCard{Name: "eth0", Range: mustPrefix("2001:db8:1:2::/80")}, "", false, true, true, ""},
+		{NetworkCard{Name: "eth0", Range: mustPrefix("2001:db8::/48")}, "public", true, false, true, "eth0"},
+		{NetworkCard{Name: "eth0", Range: mustPrefix("10.0.0.0/7")}, "wide", true, false, true, "eth0"},
+		{NetworkCard{Name: "eth0", Range: mustPrefix("fd00::/24")}, "wide", false, false, true, "fd00::/24"},
+		{NetworkCard{Name: "wg0", Range: mustPrefix("10.8.0.0/24"), Kind: CardVPN}, "internal", false, false, true, "wg0"},
+		{NetworkCard{Name: "wg0", Range: mustPrefix("2001:db8:5::/64"), Kind: CardVPN}, "internal", true, false, true, "wg0"},
+	}
+	for _, c := range cases {
+		if got := c.card.DefaultOff(); got != c.off {
+			t.Errorf("%s %s: off %q, want %q", c.card.Name, c.card.Range, got, c.off)
+		}
+		if got := c.card.CardPublic(); got != c.public {
+			t.Errorf("%s %s: public %v", c.card.Name, c.card.Range, got)
+		}
+		if got := (WebAllow{}).CardOn(c.card); got != c.onDefault {
+			t.Errorf("%s %s: on by default %v", c.card.Name, c.card.Range, got)
+		}
+		in := WebAllow{}
+		if c.takenInVia != "" {
+			in.CardsOn = []string{c.takenInVia}
+		}
+		if got := in.CardOn(c.card); got != c.onTakenIn {
+			t.Errorf("%s %s: on when taken in %v", c.card.Name, c.card.Range, got)
+		}
+	}
+	v := DescribeAllow(WebAllow{}, []NetworkCard{{Name: "eth0", Range: mustPrefix("81.2.3.0/24")}, {Name: "eth1", Range: mustPrefix("10.0.0.0/7")}})
+	if len(v.Lines) != 2 || v.Cards[0].On || !v.Cards[0].Public || v.Cards[0].DefaultOff != "public" || !strings.Contains(v.Cards[0].Note, "public range") ||
+		!v.Cards[1].Wide || !strings.Contains(v.Cards[1].Note, "very wide") {
+		t.Errorf("view %+v", v)
+	}
+	w := AllowWidening(LocalOnly, WebAllow{CardsOn: []string{"eth1"}}, []NetworkCard{{Name: "eth1", Range: mustPrefix("10.0.0.0/7")}})
+	if len(w) != 1 || !strings.HasPrefix(w[0], "Not recommended") || !strings.Contains(w[0], "very wide") {
+		t.Errorf("wide widening %v", w)
+	}
+}
+
+// A mask of no bits, or not a run of ones, gives no range.
+func TestCardPrefix(t *testing.T) {
+	v4 := netip.MustParseAddr("192.168.0.7")
+	v6 := netip.MustParseAddr("2001:db8::7")
+	cases := []struct {
+		ip   netip.Addr
+		mask net.IPMask
+		want string
+	}{
+		{v4, net.CIDRMask(24, 32), "192.168.0.0/24"},
+		{v4, net.CIDRMask(120, 128), "192.168.0.0/24"},
+		{v4, net.CIDRMask(0, 32), ""},
+		{v4, net.CIDRMask(96, 128), ""},
+		{v4, net.CIDRMask(64, 128), ""},
+		{v4, net.IPMask{255, 0, 255, 0}, ""},
+		{v6, net.CIDRMask(64, 128), "2001:db8::/64"},
+		{v6, net.CIDRMask(0, 128), ""},
+		{v6, net.CIDRMask(24, 32), ""},
+	}
+	for _, c := range cases {
+		p, ok := cardPrefix(c.ip, c.mask)
+		got := ""
+		if ok {
+			got = p.String()
+		}
+		if got != c.want {
+			t.Errorf("%s %v: %q, want %q", c.ip, c.mask, got, c.want)
+		}
+	}
+}
+
+// Spaces belong to a card's name: only commas, semicolons and new lines
+// part entries.
+func TestParseAllowList(t *testing.T) {
+	got := ParseAllowList(" Ethernet 2, vEthernet (WSL);192.168.0.0/24\nwg0\r\n , ")
+	want := []string{"Ethernet 2", "vEthernet (WSL)", "192.168.0.0/24", "wg0"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("%q", got)
+	}
+	a := WebAllow{CardsOff: ParseAllowList("Ethernet 2")}
+	if a.CardOn(NetworkCard{Name: "Ethernet 2", Range: mustPrefix("192.168.5.0/24")}) || !a.CardOn(NetworkCard{Name: "Ethernet", Range: mustPrefix("192.168.6.0/24")}) {
+		t.Error("card names with spaces")
 	}
 }
 
@@ -346,7 +454,7 @@ func TestAllowMatcherLevels(t *testing.T) {
 	now := func() time.Time { return clock }
 	check := func(name string, a WebAllow, allowed, refused []string) {
 		t.Helper()
-		m := newAllowMatcher(a, false, net.read, now)
+		m := newAllowMatcher(a, false, true, net.read, now)
 		for _, s := range allowed {
 			if !m.Allowed(addr(s)) {
 				t.Errorf("%s: %s refused", name, s)
@@ -375,9 +483,14 @@ func TestAllowMatcherLevels(t *testing.T) {
 func TestAllowMatcherFollowsCards(t *testing.T) {
 	net := &fakeNet{cards: []NetworkCard{{Name: "eth0", Range: mustPrefix("192.168.0.0/24")}}}
 	clock := time.Unix(1000, 0)
-	m := newAllowMatcher(WebAllow{}, false, net.read, func() time.Time { return clock })
+	m := newAllowMatcher(WebAllow{}, false, true, net.read, func() time.Time { return clock })
+	var logged []string
+	m.SetLog(func(s string) { logged = append(logged, s) })
 	if !m.Allowed(addr("192.168.0.20")) || m.Allowed(addr("10.9.0.20")) {
 		t.Fatal("first read")
+	}
+	if len(logged) != 0 {
+		t.Errorf("first read logged: %v", logged)
 	}
 	net.cards = []NetworkCard{{Name: "eth0", Range: mustPrefix("10.9.0.0/16")}}
 	reads := net.reads
@@ -390,6 +503,9 @@ func TestAllowMatcherFollowsCards(t *testing.T) {
 	}
 	if net.reads != reads+1 {
 		t.Errorf("reads %d, want %d", net.reads, reads+1)
+	}
+	if len(logged) != 1 || !strings.Contains(logged[0], "the same network is now eth0 10.9.0.0/16") {
+		t.Errorf("change logged: %v", logged)
 	}
 	// The old range goes at the next regular read.
 	clock = clock.Add(CardsEvery)
@@ -404,25 +520,77 @@ func TestAllowMatcherFollowsCards(t *testing.T) {
 	if net.reads > reads+1 {
 		t.Errorf("%d reads for 50 refusals", net.reads-reads)
 	}
+	if len(logged) != 1 {
+		t.Errorf("unchanged cards logged: %v", logged)
+	}
+}
+
+// In an application container on the network: loopback only when listed,
+// the bridge gateway only when listed (or every address), the container's
+// own address as any other; on loopback only (not on the network) loopback
+// is trusted as always.
+func TestAllowMatcherContainer(t *testing.T) {
+	net := &fakeNet{cards: []NetworkCard{{Name: "eth0", Range: mustPrefix("172.17.0.0/16")}}, own: []netip.Addr{addr("172.17.0.2"), addr("127.0.0.1"), addr("::1")}}
+	now := func() time.Time { return time.Unix(1000, 0) }
+	m := newAllowMatcher(WebAllow{}, true, true, net.read, now)
+	for _, s := range []string{"127.0.0.1", "::1", "::ffff:127.0.0.1", "172.17.0.1"} {
+		if m.Allowed(addr(s)) {
+			t.Errorf("%s allowed in a container on the network", s)
+		}
+	}
+	for _, s := range []string{"172.17.0.2", "172.17.0.9"} {
+		if !m.Allowed(addr(s)) {
+			t.Errorf("%s (same network) refused", s)
+		}
+	}
+	// Own addresses outside the same network are not trusted there.
+	if newAllowMatcher(LocalOnly, true, true, net.read, now).Allowed(addr("172.17.0.2")) {
+		t.Error("own address trusted in a container on the network")
+	}
+	listed := newAllowMatcher(WebAllow{Ranges: []string{"127.0.0.1", "172.17.0.1"}}, true, true, net.read, now)
+	if !listed.Allowed(addr("127.0.0.1")) || !listed.Allowed(addr("172.17.0.1")) || listed.Allowed(addr("::1")) {
+		t.Error("listed loopback and gateway")
+	}
+	if any := newAllowMatcher(WebAllow{Any: true}, true, true, net.read, now); !any.Allowed(addr("172.17.0.1")) || !any.Allowed(addr("::1")) {
+		t.Error("every address")
+	}
+	// Loopback only: loopback is all there is, and trusted.
+	if !newAllowMatcher(LocalOnly, true, false, net.read, now).Allowed(addr("127.0.0.1")) {
+		t.Error("loopback refused when listening on loopback")
+	}
+	// Not a container: loopback and own addresses always.
+	plain := newAllowMatcher(LocalOnly, false, true, net.read, now)
+	if !plain.Allowed(addr("127.0.0.1")) || !plain.Allowed(addr("172.17.0.2")) || plain.Allowed(addr("172.17.0.1")) {
+		t.Error("outside a container")
+	}
+	if g := m.Gateways(); len(g) != 1 || g[0] != addr("172.17.0.1") {
+		t.Errorf("gateways %v", g)
+	}
+	if n := ContainerAllowNote(m.Gateways()); !strings.Contains(n, "172.17.0.1") || !strings.Contains(n, "loopback") {
+		t.Errorf("note %q", n)
+	}
+	if len(plain.Gateways()) != 0 {
+		t.Error("gateways outside a container")
+	}
 }
 
 func TestBridgeGateway(t *testing.T) {
 	net := &fakeNet{cards: []NetworkCard{{Name: "eth0", Range: mustPrefix("172.17.0.0/16")}}, own: []netip.Addr{addr("172.17.0.2")}}
 	now := func() time.Time { return time.Unix(1000, 0) }
-	m := newAllowMatcher(LocalOnly, true, net.read, now)
+	m := newAllowMatcher(LocalOnly, true, true, net.read, now)
 	if !m.BridgeGateway(addr("172.17.0.1")) || !m.BridgeGateway(addr("::ffff:172.17.0.1")) {
 		t.Error("gateway not seen")
 	}
 	if m.BridgeGateway(addr("172.17.0.2")) || m.BridgeGateway(addr("172.17.0.3")) || m.BridgeGateway(addr("192.168.0.1")) {
 		t.Error("not the gateway")
 	}
-	if newAllowMatcher(WebAllow{}, false, net.read, now).BridgeGateway(addr("172.17.0.1")) {
+	if newAllowMatcher(WebAllow{}, false, true, net.read, now).BridgeGateway(addr("172.17.0.1")) {
 		t.Error("outside a container")
 	}
 	// A host network container sees the LAN: its router is not a gateway
 	// of a container network.
 	lan := &fakeNet{cards: []NetworkCard{{Name: "eth0", Range: mustPrefix("192.168.0.0/24")}}, own: []netip.Addr{addr("192.168.0.102")}}
-	if newAllowMatcher(WebAllow{}, true, lan.read, now).BridgeGateway(addr("192.168.0.1")) {
+	if newAllowMatcher(WebAllow{}, true, true, lan.read, now).BridgeGateway(addr("192.168.0.1")) {
 		t.Error("the LAN's router")
 	}
 }

@@ -40,6 +40,12 @@ type refusals struct {
 // allowLine says whether a refusal of ip at now gets a line, and how many
 // were left out before it.
 func (r *refusals) allowLine(ip netip.Addr, now time.Time) (bool, int) {
+	// One IPv6 computer can use a whole /64: it counts as one address.
+	if ip.Is6() && !ip.Is4In6() {
+		if p, err := ip.Prefix(64); err == nil {
+			ip = p.Addr()
+		}
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.last == nil || len(r.last) >= refusedRemember {
@@ -97,6 +103,9 @@ func (s *Server) allowed(w http.ResponseWriter, r *http.Request) bool {
 	}
 	if line, dropped := s.refused.allowLine(ip, s.o.Now()); line {
 		detail := "not on the allow list: " + r.Method + " " + r.URL.Path
+		if ok && s.o.Gateway != nil && s.o.Gateway(ip) {
+			detail = "the container network's gateway, which hides the browser's address (use host networking, or list it): " + r.Method + " " + r.URL.Path
+		}
 		if dropped > 0 {
 			detail += fmt.Sprintf(" (%d more refused requests not logged)", dropped)
 		}
@@ -109,6 +118,27 @@ func (s *Server) allowed(w http.ResponseWriter, r *http.Request) bool {
 	h.Set("Connection", "close")
 	w.WriteHeader(http.StatusForbidden)
 	_, _ = w.Write([]byte(RefusedPage))
+	return false
+}
+
+// stillAllowed checks an open request's address again (an event stream's,
+// as the allow list can narrow while it is open). The refusal goes to the
+// access log as any other.
+func (s *Server) stillAllowed(r *http.Request) bool {
+	if s.o.Allow == nil {
+		return true
+	}
+	ip, ok := requestAddr(r)
+	if ok && s.o.Allow(ip) {
+		return true
+	}
+	if line, dropped := s.refused.allowLine(ip, s.o.Now()); line {
+		detail := "no longer on the allow list: event stream closed"
+		if dropped > 0 {
+			detail += fmt.Sprintf(" (%d more refused requests not logged)", dropped)
+		}
+		s.o.Log.Log(EventRefused, "", clientIP(r), r.UserAgent(), detail)
+	}
 	return false
 }
 

@@ -53,9 +53,10 @@ func TestWebAllowFromEnv(t *testing.T) {
 			return ""
 		}
 	}
-	eff, used, err := effectiveWebSettings(stored, env("same-network, !eth1, +docker0, 192.168.7.9/24 tailscale,192.168.0.50"))
+	// Commas between the items (a card's name can have a space in it).
+	eff, used, err := effectiveWebSettings(stored, env("same-network, !Ethernet 2, +docker0, 192.168.7.9/24, tailscale,192.168.0.50"))
 	a := eff.Allow
-	if err != nil || len(used) != 1 || !a.SameNetwork() || a.Any || len(a.CardsOff) != 1 || a.CardsOff[0] != "eth1" ||
+	if err != nil || len(used) != 1 || !a.SameNetwork() || a.Any || len(a.CardsOff) != 1 || a.CardsOff[0] != "Ethernet 2" ||
 		len(a.CardsOn) != 1 || a.CardsOn[0] != "docker0" ||
 		len(a.Ranges) != 4 || a.Ranges[0] != "192.168.7.0/24" || a.Ranges[1] != api.TailscaleRanges[0] || a.Ranges[3] != "192.168.0.50" {
 		t.Fatalf("%+v %v %v", a, used, err)

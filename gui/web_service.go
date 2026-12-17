@@ -114,8 +114,10 @@ func startServiceWeb(app *App, apiServer *api.Server) {
 		w.accessLog = webui.NewAccessLog(func(line string) { writeDebugLog("[web access] " + strings.TrimSpace(line)) })
 	}
 	// A command from the page is logged without the passwords the service
-	// knows (and the one typed again for the change, see webui.Caller).
-	w.accessLog.SetSecrets(func() []string { return webLogSecrets(app) })
+	// knows (and the one typed again for the change, see webui.Caller). The
+	// list is the one published as the settings were loaded or saved
+	// (knownConfigSecrets): the log never reads the settings' maps itself.
+	w.accessLog.SetSecrets(knownConfigSecrets)
 	w.accessLog.Log(webui.EventServiceStart, "", "", "", "service version "+appVersion)
 	serviceWeb = w
 	// Before webControl is set, so setting it only saves it.
@@ -187,6 +189,9 @@ func (w *webService) Status(cfg *Config) api.WebStatus {
 		st.URL, st.Fingerprint = w.url, w.fp
 		st.NATWarning = w.srv.NATWarning()
 		cards = w.allow.Cards()
+		if eff.Network && api.ApplicationContainer(webContainer()) {
+			st.ContainerNote = api.ContainerAllowNote(w.allow.Gateways())
+		}
 	} else {
 		cards = webCards()
 	}
@@ -281,7 +286,8 @@ func (w *webService) startLocked(eff api.WebSettings) error {
 	// Every request's address is checked first: this computer always, the
 	// rest as the allow list says (on the network only; with nothing chosen,
 	// the same network).
-	matcher := api.NewAllowMatcher(api.EffectiveAllow(eff), webContainer() != "")
+	matcher := api.NewAllowMatcher(api.EffectiveAllow(eff), api.ApplicationContainer(webContainer()), eff.Network)
+	matcher.SetLog(writeDebugLog)
 	srv, err := webui.New(webui.Options{
 		Addr: addr, Network: eff.Network, ExtraHosts: eff.ExtraHosts, TLS: conf, Auth: auth, Calls: calls, Assets: dist,
 		Log: w.accessLog, Debug: writeDebugLog, Title: product().Title,
@@ -457,29 +463,6 @@ func webJobCall(a *App, c *webui.Caller, args []json.RawMessage, update bool) er
 	// The service log names the change only: it never holds the commands.
 	writeDebugLog(fmt.Sprintf("Web interface: Backup Set %q (%s): commands to run before or after it changed by %s from %s (web-access.log has them)", ch.job.Name, ch.job.ID, c.Account, c.IP))
 	return nil
-}
-
-// webLogSecrets are the secrets in the service's settings, for the access
-// log to take out of a command: every server's token or password and key
-// passphrase, the oldest settings' own, the mail password and the network
-// shares' passwords.
-func webLogSecrets(a *App) []string {
-	c := a.config
-	if c == nil {
-		return nil
-	}
-	out := []string{c.Secret, c.Password, c.EncryptionKeyPassphrase, c.SMTPPassword}
-	for _, p := range c.PBSServers {
-		if p != nil {
-			out = append(out, p.Secret, p.Password, p.EncryptionKeyPassphrase)
-		}
-	}
-	for _, l := range c.ShareLogins {
-		if l != nil {
-			out = append(out, l.Password)
-		}
-	}
-	return out
 }
 
 // webTestConfigArg is the server form the page tests. An empty secret

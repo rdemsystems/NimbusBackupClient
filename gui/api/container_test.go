@@ -68,12 +68,20 @@ func TestDetectContainer(t *testing.T) {
 	_ = DetectContainer()
 }
 
-// The web password: only in a container.
+// The web password: only in an application container; a system container
+// (LXC, LXD, a Proxmox CT, systemd-nspawn) has real accounts.
 func TestWebPasswordAllowed(t *testing.T) {
-	if err := WebPasswordAllowed(""); !errors.Is(err, ErrWebPasswordNotHere) {
-		t.Errorf("normal install: %v", err)
+	for _, c := range []string{"", "lxc", "lxc-libvirt", "lxd", "systemd-nspawn", "wsl", "container"} {
+		if err := WebPasswordAllowed(c); !errors.Is(err, ErrWebPasswordNotHere) {
+			t.Errorf("%q: %v", c, err)
+		}
+		if ApplicationContainer(c) {
+			t.Errorf("%q counted as an application container", c)
+		}
 	}
-	if err := WebPasswordAllowed("docker"); err != nil {
-		t.Errorf("container: %v", err)
+	for _, c := range []string{"docker", "podman", "libpod", "kubernetes", "kubepods", "containerd", "crio", "oci", "windows container", "Docker"} {
+		if err := WebPasswordAllowed(c); err != nil {
+			t.Errorf("%q: %v", c, err)
+		}
 	}
 }

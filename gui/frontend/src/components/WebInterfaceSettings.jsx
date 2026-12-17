@@ -76,11 +76,12 @@ export default function WebInterfaceSettings({ t, showStatus }) {
   const allowLocked = locked || !onNetwork
 
   const sameOn = !allow.same_network_off
-  // Container and virtual machine networks, and Tailscale's card (c.kind),
-  // are only on when taken in.
-  const cardOn = (c) => sameOn && !listed(allow.cards_off, c) && (!c.kind || listed(allow.cards_on, c))
+  // Ranges off by default (c.default_off: container and virtual machine
+  // networks, Tailscale and other tunnels, public and very wide ranges) are
+  // only on when taken in, by their range.
+  const cardOn = (c) => sameOn && !listed(allow.cards_off, c) && (!c.default_off || listed(allow.cards_on, c))
   const setCard = (c, on) => {
-    if (c.kind) {
+    if (c.default_off) {
       const off = allow.cards_off.filter((o) => o !== c.range && !sameText(o, c.name))
       const taken = allow.cards_on.filter((o) => o !== c.range && !sameText(o, c.name))
       if (on) taken.push(c.range)
@@ -167,6 +168,7 @@ export default function WebInterfaceSettings({ t, showStatus }) {
             <p className="webui-note">{tl('webuiEnv', 'The service’s environment overrides this setting:')} {st.env_overrides.join(', ')}</p>
           )}
           {st.sign_in_note && <p className="webui-note">{st.sign_in_note}</p>}
+          {st.container_note && <p className="webui-note">{st.container_note}</p>}
           {st.nat_warning && <div className="webui-warning" role="alert">{st.nat_warning}</div>}
 
           <div className="form-group">
@@ -196,11 +198,15 @@ export default function WebInterfaceSettings({ t, showStatus }) {
               {(view.cards || []).map((c) => (
                 <label className="tick-row" key={c.name + ' ' + c.range}>
                   <input type="checkbox" checked={cardOn(c)} disabled={!sameOn} onChange={(e) => setCard(c, e.target.checked)} />
-                  <span>{c.label || c.name}: {c.display}{c.public && <em className="webui-public"> {tl('webuiPublic', 'public range: not recommended')}</em>}</span>
+                  <span>
+                    {c.label || c.name}: {c.display}
+                    {c.default_off === 'wide' && <em className="webui-public"> {tl('webuiWide', 'very wide range: not recommended')}</em>}
+                    {c.default_off !== 'wide' && c.public && <em className="webui-public"> {tl('webuiPublic', 'public range: not recommended')}</em>}
+                  </span>
                 </label>
               ))}
-              {(view.cards || []).some((c) => c.kind) && (
-                <p className="webui-note">{tl('webuiInternalCards', 'Container and virtual machine networks, and Tailscale’s own card, are not part of the same network unless ticked here. Add Tailscale below covers Tailscale.')}</p>
+              {(view.cards || []).some((c) => c.default_off) && (
+                <p className="webui-note">{tl('webuiInternalCards2', 'Container and virtual machine networks, Tailscale’s card and other tunnels and VPNs, public ranges and very wide ones are not part of the same network unless ticked here. Add Tailscale below covers Tailscale.')}</p>
               )}
             </div>
             <div className="webui-ranges">

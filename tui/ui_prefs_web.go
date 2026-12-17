@@ -25,7 +25,7 @@ func (p *prefsView) buildWebForm() *tview.Form {
 	p.webHosts = tview.NewInputField().SetLabel("Other host names, such as a reverse proxy's (commas between) ").SetFieldWidth(40)
 	f := styleForm(tview.NewForm()).AddFormItem(p.webOn).AddFormItem(p.webNetwork).AddFormItem(p.webPort).
 		AddFormItem(p.webAuth).AddFormItem(p.webCert).AddFormItem(p.webKey).AddFormItem(p.webPass).AddFormItem(p.webHosts)
-	addHint(f, tag(colDim)+"The service shows the app's screens in a browser, over HTTPS, to one signed in administrator at a time. Saving restarts it: a signed in browser signs in again. The web password (at least 12 characters) is only for containers: the service refuses it on a computer with its own accounts. Set web password saves only that. On the network, the same network may reach it unless the next page says otherwise.", 7)
+	addHint(f, tag(colDim)+"The service shows the app's screens in a browser, over HTTPS, to one signed in administrator at a time. Saving restarts it: a signed in browser signs in again. The web password (at least 12 characters) is only for application containers (Docker, Podman, Kubernetes, a Windows container): the service refuses it on a computer with its own accounts, an LXC, LXD, Proxmox or systemd-nspawn container included. Set web password saves only that. On the network, the same network may reach it unless the next page says otherwise.", 7)
 	f.SetTitle(" Web interface ")
 	return f
 }
@@ -36,11 +36,11 @@ func (p *prefsView) buildWebAllowForm() *tview.Form {
 	p.webAllowState = tview.NewTextView().SetDynamicColors(true).SetWrap(true)
 	p.webSame = tview.NewCheckbox().SetLabel("Same network (each network card's own range) ")
 	p.webCardsOff = tview.NewInputField().SetLabel("Leave out these cards or card ranges (commas between) ").SetFieldWidth(40)
-	p.webCardsOn = tview.NewInputField().SetLabel("Take in these container or VM networks (commas between) ").SetFieldWidth(40)
+	p.webCardsOn = tview.NewInputField().SetLabel("Take in these cards or ranges, off unless taken in (commas between) ").SetFieldWidth(40)
 	p.webRanges = tview.NewInputField().SetLabel("Also these ranges and addresses (commas; tailscale adds its ranges) ").SetFieldWidth(50)
 	p.webAny = tview.NewCheckbox().SetLabel("Every address (not recommended) ")
 	f := styleForm(tview.NewForm()).AddFormItem(p.webSame).AddFormItem(p.webCardsOff).AddFormItem(p.webCardsOn).AddFormItem(p.webRanges).AddFormItem(p.webAny)
-	addHint(f, tag(colDim)+"This computer always may; with network access on and nothing else chosen, the same network may too. Container and virtual machine networks (docker0, virbr0) and Tailscale's card are not part of it unless taken in. Allowing more asks first. To reach the web interface from outside, use WireGuard or Tailscale rather than port forwarding or a DMZ.", 4)
+	addHint(f, tag(colDim)+"This computer always may; with network access on and nothing else chosen, the same network may too. Container and virtual machine networks (docker0, virbr0), Tailscale's card and other tunnels and VPNs (wg0, tun0), public ranges and very wide ones are not part of it unless taken in (a public or very wide range by its range). Allowing more asks first. To reach the web interface from outside, use WireGuard or Tailscale rather than port forwarding or a DMZ.", 4)
 	f.SetTitle(" Web access ")
 	return f
 }
@@ -91,6 +91,9 @@ func (p *prefsView) fillWeb(st *api.WebStatus) {
 	if st.SignInNote != "" {
 		b.WriteString("\n" + tag(colDim) + tview.Escape(st.SignInNote) + tag(colText))
 	}
+	if st.ContainerNote != "" {
+		b.WriteString("\n" + tag(colDim) + tview.Escape(st.ContainerNote) + tag(colText))
+	}
 	if st.NATWarning != "" {
 		b.WriteString("\n" + tag(colErr) + "Warning: " + tag(colText) + tview.Escape(st.NATWarning))
 	}
@@ -109,7 +112,7 @@ func webAllowText(st *api.WebStatus) string {
 	b.WriteString(head + ":")
 	for _, l := range st.Allow.Lines {
 		b.WriteString("\n  ")
-		if strings.HasSuffix(l, "[public range: not recommended]") || l == api.DescribeAny {
+		if strings.HasSuffix(l, "[public range: not recommended]") || strings.HasSuffix(l, "[very wide range: not recommended]") || l == api.DescribeAny {
 			b.WriteString(tag(colErr) + tview.Escape(l) + tag(colText))
 		} else {
 			b.WriteString(tview.Escape(l))
@@ -120,8 +123,13 @@ func webAllowText(st *api.WebStatus) string {
 		for _, c := range st.Allow.Cards {
 			b.WriteString("\n  ")
 			mark := "off"
-			if c.On {
+			switch {
+			case c.On:
 				mark = "on"
+			case c.DefaultOff == "public":
+				mark = "off, public range: not recommended"
+			case c.DefaultOff == "wide":
+				mark = "off, very wide range: not recommended"
 			}
 			label := c.Label
 			if label == "" {

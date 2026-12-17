@@ -92,6 +92,84 @@ func TestScrubPatterns(t *testing.T) {
 	}
 }
 
+// The gaps a review found: names with the word inside, more programs, a
+// password in quotes or in a command given in quotes to another.
+func TestScrubMorePatterns(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"AWS_SECRET_ACCESS_KEY=fakeaws1 aws s3 ls", "AWS_SECRET_ACCESS_KEY=[password removed] aws s3 ls"},
+		{"aws configure set aws_secret_access_key fakeaws1", "aws configure set aws_secret_access_key [password removed]"},
+		{"aws configure set region eu-west-2", "aws configure set region eu-west-2"},
+		{"tool --secret-access-key fakeaws1 --region x", "tool --secret-access-key [password removed] --region x"},
+		{"tool --secret-access-key=fakeaws1", "tool --secret-access-key=[password removed]"},
+		{"GITHUB_TOKEN=faketok1 gh release", "GITHUB_TOKEN=[password removed] gh release"},
+		{"export STORAGE_KEY=fakekey1", "export STORAGE_KEY=[password removed]"},
+		{"$env:STORAGE_KEY = 'fakekey1'", "$env:STORAGE_KEY = '[password removed]'"},
+		{"SSH_PRIVATE_KEY=fakekey1 run", "SSH_PRIVATE_KEY=[password removed] run"},
+		{`{"clientSecret": "fakesec1", "SecretAccessKey": "fakesec2"}`, `{"clientSecret": "[password removed]", "SecretAccessKey": "[password removed]"}`},
+		{"net use Z: \\\\nas\\share fakepw1 /user:nas\\backup", "net use Z: \\\\nas\\share [password removed] /user:nas\\backup"},
+		{"net use \\\\nas\\share /user:backup fakepw1 /persistent:no", "net use \\\\nas\\share /user:backup [password removed] /persistent:no"},
+		{"NET USE * \\\\nas\\share \"two words\"", "NET USE * \\\\nas\\share \"[password removed]\""},
+		{"net use Z: /delete", "net use Z: /delete"},
+		{"net stop svc fakeword", "net stop svc fakeword"},
+		{"sqlcmd -S db -U sa -P fakepw1 -Q x", "sqlcmd -S db -U sa -P [password removed] -Q x"},
+		{"sqlcmd -S db -U sa -Pfakepw1", "sqlcmd -S db -U sa -P[password removed]"},
+		{"lftp -u backup,fakepw1 sftp://nas", "lftp -u backup,[password removed] sftp://nas"},
+		{`lftp -c "open -u backup,fakepw1 sftp://nas; mirror x"`, `lftp -c "open -u backup,[password removed] sftp://nas; mirror x"`},
+		{"rar a -hpfakepw1 b.rar d", "rar a -hp[password removed] b.rar d"},
+		{`mysqldump "-pfakepw1" db`, `mysqldump "-p[password removed]" db`},
+		{`cmd /c "mysqldump -pfakepw1 db > d.sql"`, `cmd /c "mysqldump -p[password removed] db > d.sql"`},
+		{`sh -c 'mysql -u root -pfakepw1 -e x' && mkdir -p y`, `sh -c 'mysql -u root -p[password removed] -e x' && mkdir -p y`},
+		{`ssh host "smbclient //nas/x -U u%fakepw1"`, `ssh host "smbclient //nas/x -U u%[password removed]"`},
+		// Left as they are.
+		{"tool --password-file /etc/x.pw --token-path /t", "tool --password-file /etc/x.pw --token-path /t"},
+		{"kubectl --secret-name x", "kubectl --secret-name x"},
+		{`sh -c "mkdir -p /x; cp -p a b"`, `sh -c "mkdir -p /x; cp -p a b"`},
+		{"PRIMARY_DB=x tool", "PRIMARY_DB=x tool"},
+	}
+	for _, c := range cases {
+		if got := Scrub(c.in, nil); got != c.want {
+			t.Errorf("%q:\n got %q\nwant %q", c.in, got, c.want)
+		}
+	}
+}
+
+// A known secret in the forms a command writes it in: escaped for a shell,
+// cmd or PowerShell, with its quotes doubled, URL-encoded in lower case hex.
+// A secret shorter than 4 characters only as a whole word.
+func TestScrubSecretForms(t *testing.T) {
+	sec := `fake'p$w"x&y`
+	cases := map[string]string{
+		`echo fake\'p\$w\"x\&y`:                  `echo [password removed]`,
+		`echo 'fake'\''p$w"x&y'`:                 `echo '[password removed]'`,
+		`echo 'fake'"'"'p$w"x&y'`:                `echo '[password removed]'`,
+		`echo "fake'p$w""x&y"`:                   `echo "[password removed]"`,
+		`echo 'fake''p$w"x&y'`:                   `echo '[password removed]'`,
+		"echo fake`'p`$w`\"x&y":                  "echo [password removed]",
+		`echo fake'p$w^"x^&y`:                    `echo [password removed]`,
+		`curl https://x/?p=fake%27p%24w%22x%26y`: `curl https://x/?p=[password removed]`,
+	}
+	for in, want := range cases {
+		if got := Scrub(in, []string{sec}); got != want {
+			t.Errorf("%q:\n got %q\nwant %q", in, got, want)
+		}
+	}
+	if got := Scrub(`curl https://x/?p=fake%2fq`, []string{"fake/q"}); got != `curl https://x/?p=[password removed]` {
+		t.Errorf("lower case hex: %q", got)
+	}
+	// Short: only a whole word.
+	short := map[string]string{
+		"run ab now":           "run [password removed] now",
+		"label=ab;":            "label=[password removed];",
+		"tab cab about ab1 ab": "tab cab about ab1 [password removed]",
+		"ab":                   "[password removed]",
+	}
+	for in, want := range short {
+		if got := Scrub(in, []string{"ab"}); got != want {
+			t.Errorf("short %q: %q, want %q", in, got, want)
+		}
+	}
+}
+
 // The access log takes the service's secrets and the password typed again
 // for the call out of every detail and field; the account and address stay.
 func TestAccessLogLeavesSecretsOut(t *testing.T) {

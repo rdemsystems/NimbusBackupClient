@@ -607,6 +607,10 @@ func (s *Server) confirmPassword(sent, account, ip, ua, method string) (string, 
 	return string(pw), nil
 }
 
+// eventsPing is how often an open event stream is pinged, and its session
+// and address checked again.
+var eventsPing = 20 * time.Second
+
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	cur := s.session(w, r)
 	if cur == nil {
@@ -632,7 +636,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	if now, _, _ := s.sess.Lookup(cur.ID); now == nil {
 		return
 	}
-	ping := time.NewTicker(20 * time.Second)
+	ping := time.NewTicker(eventsPing)
 	defer ping.Stop()
 	for {
 		select {
@@ -651,6 +655,11 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		case <-ping.C:
 			if now, _, _ := s.sess.Lookup(cur.ID); now == nil {
 				s.checkIdle()
+				return
+			}
+			// The allow list can narrow while the stream is open (a card
+			// changed): a stream from an address no longer allowed ends.
+			if !s.stillAllowed(r) {
 				return
 			}
 			if _, err := io.WriteString(w, ": ping\n\n"); err != nil {

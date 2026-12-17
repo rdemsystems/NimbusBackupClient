@@ -25,7 +25,7 @@ func webMain() {
 		{"status", "show whether it is on, where, and how people sign in", webStatusMain},
 		{"on", "turn it on (-network for other computers, -port, -cert and -key, -auth, -hosts)", webOnMain},
 		{"off", "turn it off", webOffMain},
-		{"password", "set the web password (sign-in for containers, -auth password)", webPasswordMain},
+		{"password", "set the web password (sign-in in Docker, Podman or Kubernetes, -auth password)", webPasswordMain},
 		{"allow", "who may reach it on the network: list, add, remove, same-network, card, any, local", webAllowMain},
 	})
 }
@@ -153,7 +153,13 @@ func webOnMain(name string, args []string) {
 			*p = abs
 		}
 	}
+	var warnings []string
 	change := func(w *api.WebSettings) error {
+		old := api.LocalOnly // off: nobody, so warn as from this computer only
+		if w.Enabled {
+			old = api.EffectiveAllow(*w)
+		}
+		defer func() { warnings = api.AllowWidening(old, api.EffectiveAllow(*w), webCards()) }()
 		w.Enabled = true
 		if *port != 0 {
 			w.Port = *port
@@ -179,6 +185,11 @@ func webOnMain(name string, args []string) {
 		return nil
 	}
 	webChange(*tokenFile, change)
+	// -network widens who may reach it from this computer only to the
+	// allow list: what is new is warned of, as webui allow does.
+	for _, warn := range warnings {
+		fmt.Println("Warning: " + warn)
+	}
 }
 
 func webOffMain(name string, args []string) {
@@ -250,7 +261,7 @@ func webPasswordMain(name string, args []string) {
 	fs, tokenFile := webFlags(name)
 	clear := fs.Bool("remove", false, "remove the web password")
 	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "Usage: salvanza-cli webui password [-remove] [-token-file <file>]\n\nSets the web password, which signs in to the web interface when it is set to\n-auth password (in a container only: refused on a computer with its own accounts).\nAsked for on the terminal, twice; for scripts it can come from\nSALVANZA_WEBUI_PASSWORD (or its _FILE, _FD and _CMD forms). At least 12\ncharacters. The service keeps only its hash, and must be running.")
+		fmt.Fprintln(fs.Output(), "Usage: salvanza-cli webui password [-remove] [-token-file <file>]\n\nSets the web password, which signs in to the web interface when it is set to\n-auth password (in an application container only: Docker, Podman, Kubernetes or\na Windows container; refused on a computer with its own accounts, an LXC, LXD,\nProxmox or systemd-nspawn container included).\nAsked for on the terminal, twice; for scripts it can come from\nSALVANZA_WEBUI_PASSWORD (or its _FILE, _FD and _CMD forms). At least 12\ncharacters. The service keeps only its hash, and must be running.")
 		fs.PrintDefaults()
 	}
 	_ = fs.Parse(args)
@@ -355,8 +366,16 @@ func printAllow(w io.Writer, v api.AllowView, network bool) {
 		for _, c := range v.Cards {
 			switch {
 			case c.On:
-			case c.Kind != "":
+			case c.DefaultOff == "internal":
 				fmt.Fprintf(w, "  (not included, internal: %s, %s; salvanza-cli webui allow card %s on)\n", c.Label, c.Display, c.Name)
+			case c.DefaultOff != "":
+				// A public or very wide range (not recommended): taken in by
+				// its range only.
+				kind := "public range"
+				if c.DefaultOff == "wide" {
+					kind = "very wide range"
+				}
+				fmt.Fprintf(w, "  (not included, %s, not recommended: %s, %s; salvanza-cli webui allow card %s on)\n", kind, c.Label, c.Display, c.Range)
 			default:
 				fmt.Fprintf(w, "  (left out: %s, %s)\n", c.Label, c.Display)
 			}
@@ -380,6 +399,9 @@ func printWebStatus(w io.Writer, st *api.WebStatus) {
 	}
 	if st.SignInNote != "" {
 		fmt.Fprintln(w, "Note:          "+st.SignInNote)
+	}
+	if st.ContainerNote != "" {
+		fmt.Fprintln(w, "Note:          "+st.ContainerNote)
 	}
 	if st.NATWarning != "" {
 		fmt.Fprintln(w, "Warning:       "+st.NATWarning)
@@ -405,14 +427,16 @@ func webAllowMain(name string, args []string) {
        salvanza-cli webui allow local
 
 Who may reach the web interface when it is on the network. This computer
-always may. same-network, on unless turned off, is the range each network
+always may (in a Docker, Podman or Kubernetes container on the network, only
+when listed). same-network, on unless turned off, is the range each network
 card is set to (read again as the cards change); container and virtual
-machine networks (docker0, virbr0 and the like) and Tailscale's own card
-are listed but not included unless taken in with card. card leaves one
-card, or one of its ranges, out or takes it in; add lists more ranges
-(192.168.10.0/24, fd00::/64) and single addresses, and tailscale adds
-Tailscale's two ranges; any allows every address (not recommended); local
-is this computer only, nothing else.
+machine networks (docker0, virbr0 and the like), Tailscale's card and other
+tunnels and VPNs (tun0, wg0, OpenVPN, WireGuard), public ranges and very
+wide ones are listed but not included unless taken in with card (a public or
+very wide range by its range). card leaves one card, or one of its ranges,
+out or takes it in; add lists more ranges (192.168.10.0/24, fd00::/64) and
+single addresses, and tailscale adds Tailscale's two ranges; any allows
+every address (not recommended); local is this computer only, nothing else.
 Each range is shown as its first and last address and how many it holds.
 To reach the web interface from outside, use WireGuard or Tailscale rather
 than port forwarding or a DMZ.
@@ -430,17 +454,20 @@ Options:`)
 		webAllowList(*tokenFile)
 		return
 	}
-	change, err := webAllowChange(rest)
+	cards := webCards()
+	change, err := webAllowChange(rest, cards)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "salvanza-cli webui allow:", err)
 		fs.Usage()
 		os.Exit(2)
 	}
-	var warnings []string
+	var warnings, notes []string
 	var network bool
 	webChange(*tokenFile, func(w *api.WebSettings) error {
-		old := w.Allow
-		next, err := change(old)
+		// Against who may reach it now (this computer only when it is not on
+		// the network), so the warnings are of what is new.
+		old := api.EffectiveAllow(*w)
+		next, n, err := change(w.Allow)
 		if err != nil {
 			return err
 		}
@@ -448,12 +475,16 @@ Options:`)
 			return err
 		}
 		w.Allow = next
-		warnings = api.AllowWidening(old, next, webCards())
+		warnings = api.AllowWidening(old, api.EffectiveAllow(*w), cards)
+		notes = n
 		network = w.Network
 		return nil
 	})
 	for _, warn := range warnings {
 		fmt.Println("Warning: " + warn)
+	}
+	for _, n := range notes {
+		fmt.Println("Note: " + n)
 	}
 	if !network {
 		fmt.Println("The web interface is not on the network now, so this applies once it is (salvanza-cli webui on -network).")
@@ -488,8 +519,20 @@ func webAllowList(tokenFile string) {
 	printAllow(os.Stdout, api.DescribeAllow(w.Allow, webCards()), w.Network)
 }
 
-// webAllowChange reads an allow command's words into the change it makes.
-func webAllowChange(args []string) (func(api.WebAllow) (api.WebAllow, error), error) {
+// allowChange is a change to the allow list, with notes on what it does.
+type allowChange func(api.WebAllow) (api.WebAllow, []string, error)
+
+// plain is an allowChange without notes.
+func plain(f func(api.WebAllow) (api.WebAllow, error)) allowChange {
+	return func(a api.WebAllow) (api.WebAllow, []string, error) {
+		a, err := f(a)
+		return a, nil, err
+	}
+}
+
+// webAllowChange reads an allow command's words into the change it makes;
+// cards are this computer's network cards (for card on).
+func webAllowChange(args []string, cards []api.NetworkCard) (allowChange, error) {
 	onOff := func(i int) (bool, error) {
 		if len(args) != i+1 {
 			return false, errors.New(args[0] + ": give on or off")
@@ -528,16 +571,16 @@ func webAllowChange(args []string) (func(api.WebAllow) (api.WebAllow, error), er
 		if err != nil {
 			return nil, err
 		}
-		return func(a api.WebAllow) (api.WebAllow, error) {
+		return plain(func(a api.WebAllow) (api.WebAllow, error) {
 			a.Ranges = append(append([]string(nil), a.Ranges...), add...)
 			return a, nil
-		}, nil
+		}), nil
 	case "remove":
 		rm, err := entries()
 		if err != nil {
 			return nil, err
 		}
-		return func(a api.WebAllow) (api.WebAllow, error) {
+		return plain(func(a api.WebAllow) (api.WebAllow, error) {
 			gone := map[string]bool{}
 			for _, r := range rm {
 				gone[r] = true
@@ -562,19 +605,19 @@ func webAllowChange(args []string) (func(api.WebAllow) (api.WebAllow, error), er
 			}
 			a.Ranges = keep
 			return a, nil
-		}, nil
+		}), nil
 	case "same-network":
 		on, err := onOff(1)
 		if err != nil {
 			return nil, err
 		}
-		return func(a api.WebAllow) (api.WebAllow, error) { a.SameNetworkOff = !on; return a, nil }, nil
+		return plain(func(a api.WebAllow) (api.WebAllow, error) { a.SameNetworkOff = !on; return a, nil }), nil
 	case "any":
 		on, err := onOff(1)
 		if err != nil {
 			return nil, err
 		}
-		return func(a api.WebAllow) (api.WebAllow, error) { a.Any = on; return a, nil }, nil
+		return plain(func(a api.WebAllow) (api.WebAllow, error) { a.Any = on; return a, nil }), nil
 	case "card":
 		if len(args) < 2 {
 			return nil, errors.New("card: give a card's name or range, then on or off")
@@ -596,22 +639,46 @@ func webAllowChange(args []string) (func(api.WebAllow) (api.WebAllow, error), er
 			}
 			return out
 		}
-		return func(a api.WebAllow) (api.WebAllow, error) {
-			// On takes an internal card in too (CardsOn); it does no harm
-			// for a real one.
+		return func(a api.WebAllow) (api.WebAllow, []string, error) {
 			a.CardsOff, a.CardsOn = without(a.CardsOff), without(a.CardsOn)
-			if on {
-				a.CardsOn = append(a.CardsOn, card)
-			} else {
+			if !on {
 				a.CardsOff = append(a.CardsOff, card)
+				return a, nil, nil
 			}
-			return a, nil
+			var notes []string
+			// On takes in a range off by default (an internal card, a public
+			// or very wide range) by its name or range. For a card that also
+			// has ranges of the same network, on only stops leaving it out:
+			// its ranges off by default stay out unless named one by one.
+			var real, off []api.NetworkCard
+			for _, c := range cards {
+				if strings.EqualFold(c.Name, card) || c.Range.Masked().String() == card {
+					if c.DefaultOff() == "" {
+						real = append(real, c)
+					} else {
+						off = append(off, c)
+					}
+				}
+			}
+			if len(real) == 0 {
+				a.CardsOn = append(a.CardsOn, card)
+			}
+			if len(real) > 0 {
+				for _, c := range off {
+					notes = append(notes, fmt.Sprintf("%s on %s stays out (%s): salvanza-cli webui allow card %s on takes it in.",
+						c.Range.Masked(), c.Name, c.DefaultOff(), c.Range.Masked()))
+				}
+			}
+			if a.SameNetworkOff {
+				notes = append(notes, "same network is off, so no card is included until salvanza-cli webui allow same-network on.")
+			}
+			return a, notes, nil
 		}, nil
 	case "local":
 		if len(args) != 1 {
 			return nil, errors.New("local: nothing more is given")
 		}
-		return func(api.WebAllow) (api.WebAllow, error) { return api.LocalOnly, nil }, nil
+		return plain(func(api.WebAllow) (api.WebAllow, error) { return api.LocalOnly, nil }), nil
 	}
 	return nil, fmt.Errorf("%q is not list, add, remove, same-network, card, any or local", args[0])
 }
