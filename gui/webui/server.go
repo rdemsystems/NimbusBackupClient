@@ -175,7 +175,8 @@ func (s *Server) ServeListener(ln net.Listener) error {
 		MaxHeaderBytes:    64 << 10,
 		ErrorLog:          nil,
 	}
-	tl := tls.NewListener(ln, s.o.TLS)
+	// http:// on this port gets a redirect to https:// (redirect.go).
+	tl := tls.NewListener(s.newRedirectListener(ln), s.o.TLS)
 	go func() {
 		if err := s.srv.Serve(tl); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			s.debug(fmt.Sprintf("web interface: %v", err))
