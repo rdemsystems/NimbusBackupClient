@@ -44,6 +44,8 @@ services:
       # so a Backup Set's folders read like the NAS's own (/volume1/photos).
       # QNAP: /share/CACHEDEV1_DATA:/share/CACHEDEV1_DATA:ro
       - /volume1:/volume1:ro
-      # Where restores go (the only folder the container may write to).
+      # Where restores go (the only folder the container may write to). On
+      # Synology, make it a shared folder first (Control Panel, Shared Folder),
+      # so restored files get their Synology permissions back.
       - /volume1/salvanza-restore:/restore
       # - ./ui-password:/run/salvanza-ui-password:ro
