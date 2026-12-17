@@ -28,6 +28,9 @@ type demoBackend struct {
 	shares   []ShareLogin
 	testNote string // what TestServer warns of, set by tests
 
+	web         api.WebSettings // the web interface setting (backend_web.go)
+	webPassword string
+
 	wake        WakeInfo // what the power plan allows, set by tests
 	wakeEnabled []string // the scopes EnableWakeTimers was asked for
 }

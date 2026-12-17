@@ -49,8 +49,8 @@ func TestSettingsFilePageSavesLogsFromTheWindow(t *testing.T) {
 		h.key(tcell.KeyPgDn, 0)
 	}
 	h.waitFor("Include passwords and secrets")
-	// the buttons: Previous page, Export, Import, Save logs (Tab: secrets box, then these)
-	for i := 0; i < 5; i++ {
+	// the buttons: Previous page, Next page, Export, Import, Save logs (Tab: secrets box, then these)
+	for i := 0; i < 6; i++ {
 		h.key(tcell.KeyTab, 0)
 	}
 	h.key(tcell.KeyEnter, 0)
@@ -83,7 +83,7 @@ func TestSaveLogsDialogCanBeCancelled(t *testing.T) {
 		h.key(tcell.KeyPgDn, 0)
 	}
 	h.waitFor("Include passwords and secrets")
-	for i := 0; i < 5; i++ {
+	for i := 0; i < 6; i++ {
 		h.key(tcell.KeyTab, 0)
 	}
 	h.key(tcell.KeyEnter, 0)

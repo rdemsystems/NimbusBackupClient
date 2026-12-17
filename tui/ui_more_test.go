@@ -251,8 +251,8 @@ func TestSettingsFileExportImport(t *testing.T) {
 	h.waitFor("Include passwords and secrets")
 	path := t.TempDir() + "/settings.json"
 	h.typeText(path)
-	// Tab: the secrets box, then Previous page, Export
-	for i := 0; i < 3; i++ {
+	// Tab: the secrets box, then Previous page, Next page, Export
+	for i := 0; i < 4; i++ {
 		h.key(tcell.KeyTab, 0)
 	}
 	h.key(tcell.KeyEnter, 0)

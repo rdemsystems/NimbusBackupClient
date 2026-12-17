@@ -6,6 +6,7 @@ import (
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
+	"github.com/salvanza/salvanza_client/gui/api"
 )
 
 var compressionLevels = []string{"default", "none", "fastest", "better", "best"}
@@ -32,6 +33,14 @@ type prefsView struct {
 	shareServer, shareUser, sharePass, shareTest *tview.InputField
 	setFile                                      *tview.InputField
 	setSecrets                                   *tview.Checkbox
+
+	// The web interface page (ui_prefs_web.go)
+	webState                 *tview.TextView
+	webOn, webNetwork        *tview.Checkbox
+	webPort, webCert, webKey *tview.InputField
+	webAuth                  *tview.DropDown
+	webPass                  *tview.InputField
+	webOld                   api.WebSettings
 }
 
 func (a *App) buildPrefs() tview.Primitive {
@@ -83,10 +92,11 @@ func (a *App) buildPrefs() tview.Primitive {
 	f4 := styleForm(tview.NewForm()).AddFormItem(p.setFile).AddFormItem(p.setSecrets)
 	addHint(f4, tag(colDim)+"Export writes the Backup Sets, servers and preferences to a new file (never over an existing one; with secrets it is readable only by you). Import merges such a file into this computer's settings, in the service. Save logs asks for a file and writes the service's logs of the last two weeks into one zip, to attach to a bug report.", 4)
 	f4.SetTitle(" Settings file ")
+	f5 := p.buildWebForm()
 
 	p.title = tview.NewTextView().SetDynamicColors(true)
 	p.pages = tview.NewPages()
-	forms := []*tview.Form{f1, f2, f3, f4}
+	forms := []*tview.Form{f1, f2, f3, f4, f5}
 	for i, f := range forms {
 		i := i
 		if i > 0 {
@@ -110,6 +120,10 @@ func (a *App) buildPrefs() tview.Primitive {
 			f.AddButton("Export", p.exportSettings)
 			f.AddButton("Import", p.importSettings)
 			f.AddButton("Save logs", p.saveLogs)
+		case 4:
+			f.AddButton("Save", p.saveWeb)
+			f.AddButton("Set web password", p.setWebPassword)
+			f.AddButton("Revert", p.loadWeb)
 		}
 		f.SetInputCapture(func(ev *tcell.EventKey) *tcell.EventKey {
 			if d := altStep(ev); d != 0 {
@@ -135,6 +149,8 @@ func (a *App) buildPrefs() tview.Primitive {
 					p.save()
 				case 2:
 					p.saveShare()
+				case 4:
+					p.saveWeb()
 				}
 				return nil
 			}
@@ -144,6 +160,9 @@ func (a *App) buildPrefs() tview.Primitive {
 		if i == 2 {
 			page = tview.NewFlex().SetDirection(tview.FlexRow).AddItem(p.shareList, 6, 0, false).AddItem(f, 0, 1, true)
 		}
+		if i == 4 {
+			page = tview.NewFlex().SetDirection(tview.FlexRow).AddItem(p.webState, 5, 0, false).AddItem(f, 0, 1, true)
+		}
 		p.pages.AddPage(strconv.Itoa(i), page, true, i == 0)
 	}
 	p.root = tview.NewFlex().SetDirection(tview.FlexRow).AddItem(p.title, 1, 0, false).AddItem(p.pages, 0, 1, true)
@@ -152,7 +171,7 @@ func (a *App) buildPrefs() tview.Primitive {
 }
 
 func (p *prefsView) renderTitle() {
-	p.title.SetText(withHint(p.a.width(), stepBar([]string{"Backup options", "E-mail", "Network shares", "Settings file"}, p.step, false),
+	p.title.SetText(withHint(p.a.width(), stepBar([]string{"Backup options", "E-mail", "Network shares", "Settings file", "Web interface"}, p.step, false),
 		"Tab next field, PgDn and PgUp switch page, Ctrl+S save, F1 to F9 other screens",
 		"Tab next field, PgDn/PgUp page, Ctrl+S save",
 		"PgDn/PgUp page, Ctrl+S save",
@@ -171,6 +190,7 @@ func (p *prefsView) show(step int) {
 func (p *prefsView) enter() {
 	p.load()
 	p.loadShares()
+	p.loadWeb()
 	p.show(p.step)
 }
 

@@ -64,6 +64,11 @@ type Backend interface {
 	// SaveLogs writes the service's logs of the last two weeks into one new zip
 	// file (never over an existing one), for a bug report.
 	SaveLogs(path string) error
+	// The service's web interface (backend_web.go): its setting and state,
+	// a change of it (the service applies it at once), and the web password.
+	WebInterface() (*api.WebStatus, error)
+	SetWebInterface(w api.WebSettings) (*api.WebStatus, error)
+	SetWebPassword(password string) error
 	// RunSetTool runs the service program's Undelete or Roll back command line
 	// (args as in the GUI manual), calling line for each line of its output.
 	RunSetTool(args []string, line func(string)) error
