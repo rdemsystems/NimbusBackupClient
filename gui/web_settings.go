@@ -38,6 +38,7 @@ const (
 	envWebListen       = "SALVANZA_WEBUI_LISTEN"        // network | local
 	envWebAuth         = "SALVANZA_WEBUI_AUTH"          // password | system
 	envWebHosts        = "SALVANZA_WEBUI_HOSTS"         // other host names, commas between
+	envWebAllow        = "SALVANZA_WEBUI_ALLOW"         // who may reach it (parseEnvAllow)
 	envWebPassword     = "SALVANZA_WEBUI_PASSWORD"      // the first web password
 	envWebPasswordFile = "SALVANZA_WEBUI_PASSWORD_FILE" // a file holding it
 )
@@ -100,10 +101,52 @@ func effectiveWebSettings(stored *api.WebSettings, getenv func(string) string) (
 		}
 		used = append(used, envWebHosts)
 	}
+	if v := strings.TrimSpace(getenv(envWebAllow)); v != "" {
+		if a, err := parseEnvAllow(v); err != nil {
+			problems = append(problems, envWebAllow+" ("+err.Error()+")")
+		} else {
+			w.Allow = a
+		}
+		used = append(used, envWebAllow)
+	}
 	if len(problems) > 0 {
 		return w, used, fmt.Errorf("web interface: environment not understood: %s", strings.Join(problems, ", "))
 	}
 	return w, used, nil
+}
+
+// parseEnvAllow reads SALVANZA_WEBUI_ALLOW, which replaces the stored
+// allow list: commas between ranges (CIDR) and single addresses, and the
+// words same-network (the cards' own ranges), tailscale (its two ranges),
+// any (every address), local (this computer only, the same as nothing
+// else), and !card or !range to leave a card or one of its ranges out of
+// same-network.
+func parseEnvAllow(v string) (api.WebAllow, error) {
+	var a api.WebAllow
+	for _, f := range api.ParseAllowList(v) {
+		switch strings.ToLower(f) {
+		case "same-network", "same_network", "samenetwork":
+			a.SameNetwork = true
+		case "any", "all", "every-address":
+			a.Any = true
+		case "tailscale":
+			a.Ranges = append(a.Ranges, api.TailscaleRanges...)
+		case "local", "this-computer":
+		default:
+			if strings.HasPrefix(f, "!") {
+				a.CardsOff = append(a.CardsOff, strings.TrimPrefix(f, "!"))
+				continue
+			}
+			a.Ranges = append(a.Ranges, f)
+		}
+	}
+	return a.Normalized()
+}
+
+// webCards reads this computer's network cards (a variable for tests).
+var webCards = func() []api.NetworkCard {
+	cards, _ := api.SystemNetwork()
+	return cards
 }
 
 // webContainer finds the container the service runs in ("" for none); a
@@ -151,11 +194,33 @@ func (a *App) webStatusLocked() *api.WebStatus {
 		stored = *a.config.WebInterface
 	}
 	eff, used, err := effectiveWebSettings(&stored, os.Getenv)
-	st := &api.WebStatus{Stored: stored.Public(), Effective: eff.Public(), EnvOverrides: used}
+	st := &api.WebStatus{Stored: stored.Public(), Effective: eff.Public(), EnvOverrides: used,
+		Allow: api.DescribeAllow(eff.Allow, webCards())}
 	if err != nil {
 		st.Error = err.Error()
 	}
 	return st
+}
+
+// PreviewWebAllow shows a changed allow list as it would apply on this
+// computer, with the warnings for what it widens against the stored one.
+// Nothing is changed.
+func (a *App) PreviewWebAllow(next api.WebAllow) (*api.AllowPreview, error) {
+	if a.delegated() {
+		return a.apiClient.PreviewWebAllow(next)
+	}
+	n, err := next.Normalized()
+	if err != nil {
+		return nil, err
+	}
+	webSettingsMu.Lock()
+	var old api.WebAllow
+	if a.config != nil && a.config.WebInterface != nil {
+		old = a.config.WebInterface.Allow
+	}
+	webSettingsMu.Unlock()
+	cards := webCards()
+	return &api.AllowPreview{Allow: n, View: api.DescribeAllow(n, cards), Warnings: api.AllowWidening(old, n, cards)}, nil
 }
 
 // SetWebInterface changes the web interface setting; the service starts,
@@ -168,6 +233,11 @@ func (a *App) SetWebInterface(w api.WebSettings) (*api.WebStatus, error) {
 	if err := w.Validate(); err != nil {
 		return nil, err
 	}
+	allow, err := w.Allow.Normalized()
+	if err != nil {
+		return nil, err
+	}
+	w.Allow = allow
 	// Only turning it on is refused: off must always work.
 	if w.Enabled && w.AuthMode() == api.WebAuthPassword {
 		if err := webPasswordHere(); err != nil {
@@ -189,13 +259,21 @@ func (a *App) SetWebInterface(w api.WebSettings) (*api.WebStatus, error) {
 		return nil, errors.New("web interface: set the web password first (salvanza-cli webui password, or the text window)")
 	}
 	old := a.config.WebInterface
+	var oldAllow api.WebAllow
+	if old != nil {
+		oldAllow = old.Allow
+	}
 	a.config.WebInterface = &w
 	if err := a.config.Save(); err != nil {
 		a.config.WebInterface = old
 		return nil, fmt.Errorf("web interface: saving the setting: %w", err)
 	}
-	writeDebugLog(fmt.Sprintf("Web interface setting changed: on %v, port %d, network %v, sign-in %s, own certificate %v",
-		w.Enabled, w.PortOrDefault(), w.Network, w.AuthMode(), w.CertFile != ""))
+	cards := webCards()
+	writeDebugLog(fmt.Sprintf("Web interface setting changed: on %v, port %d, network %v, sign-in %s, own certificate %v, allowed: %s",
+		w.Enabled, w.PortOrDefault(), w.Network, w.AuthMode(), w.CertFile != "", strings.Join(api.DescribeAllow(w.Allow, cards).Lines, "; ")))
+	for _, warn := range api.AllowWidening(oldAllow, w.Allow, cards) {
+		writeDebugLog("Web interface: " + warn)
+	}
 	if webControl != nil {
 		st := webControl.Apply(a.config)
 		return &st, nil
@@ -256,6 +334,13 @@ func init() {
 			return nil, err
 		}
 		return a.SetWebInterface(w)
+	}
+	apiCalls["PreviewWebAllow"] = func(a *App, args []json.RawMessage) (interface{}, error) {
+		var w api.WebAllow
+		if err := arg(args, 0, &w); err != nil {
+			return nil, err
+		}
+		return a.PreviewWebAllow(w)
 	}
 	apiCalls["SetWebPassword"] = func(a *App, args []json.RawMessage) (interface{}, error) {
 		var pw string

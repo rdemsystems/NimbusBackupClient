@@ -36,6 +36,9 @@ type WebSettings struct {
 	// addresses need not be listed; a name not known is refused (DNS
 	// rebinding).
 	ExtraHosts []string `json:"extra_hosts,omitempty"`
+	// Allow is who may reach it when Network is on (WebAllow); without it
+	// only this computer.
+	Allow WebAllow `json:"allow,omitzero"`
 	// PasswordHash is the web password's Argon2id hash. Never sent out:
 	// PasswordSet says whether there is one.
 	PasswordHash string `json:"password_hash,omitempty"`
@@ -86,7 +89,7 @@ func (w WebSettings) Validate() error {
 			return fmt.Errorf("web interface: %q is not a host name (letters, digits, dots and hyphens)", h)
 		}
 	}
-	return nil
+	return w.Allow.Validate()
 }
 
 // MaxExtraHosts is how many other host names WebSettings may list.
@@ -153,6 +156,30 @@ type WebStatus struct {
 	// SignInNote: why the computer's accounts cannot sign in here (macOS),
 	// when that is so.
 	SignInNote string `json:"sign_in_note,omitempty"`
+	// Allow is who may reach it (Effective.Allow with this computer's
+	// cards), as it is shown.
+	Allow AllowView `json:"allow"`
+	// NATWarning: in a container, many different browsers all seem to come
+	// from the container network's gateway, which hides their addresses.
+	NATWarning string `json:"nat_warning,omitempty"`
+}
+
+// AllowPreview is the answer of PreviewWebAllow: a changed allow list as it
+// would be shown, and the warnings for what it widens.
+type AllowPreview struct {
+	Allow    WebAllow  `json:"allow"`
+	View     AllowView `json:"view"`
+	Warnings []string  `json:"warnings,omitempty"`
+}
+
+// PreviewWebAllow asks the service how a changed allow list would be shown
+// and what it widens.
+func (c *Client) PreviewWebAllow(a WebAllow) (*AllowPreview, error) {
+	var p AllowPreview
+	if err := c.Call("PreviewWebAllow", &p, a); err != nil {
+		return nil, err
+	}
+	return &p, nil
 }
 
 // webSettingsKey is the setting's name in config.json.

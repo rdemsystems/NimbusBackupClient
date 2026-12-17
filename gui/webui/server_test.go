@@ -105,6 +105,10 @@ func (r *rig) do(b *browser, method, path, body string, hdr map[string]string) *
 		req.AddCookie(&http.Cookie{Name: cookieName, Value: b.cookie})
 	}
 	for k, v := range hdr {
+		if k == "Host" {
+			req.Host = v
+			continue
+		}
 		if v == "" {
 			req.Header.Del(k)
 		} else {

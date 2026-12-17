@@ -18,6 +18,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -38,9 +39,17 @@ type Options struct {
 	// (a reverse proxy's or a DNS alias), besides the computer's own names
 	// and addresses.
 	ExtraHosts []string
-	TLS        *tls.Config
-	Auth       Authenticator
-	Calls      *Dispatcher
+	// Allow, when set, is asked first about every request's address, before
+	// sign-in and every other check: a refused address gets a plain 403 page
+	// (RefusedPage) and a line in the access log (not more than one each
+	// 10 minutes for one address, and 20 a minute in all).
+	Allow func(netip.Addr) bool
+	// Gateway, when set, says an address is the gateway of a container's
+	// network: many different browsers from it give NATWarning.
+	Gateway func(netip.Addr) bool
+	TLS     *tls.Config
+	Auth    Authenticator
+	Calls   *Dispatcher
 	// Assets is the built frontend (index.html at its root).
 	Assets fs.FS
 	// Log is the access log; Debug, if set, takes other notes (errors).
@@ -70,6 +79,8 @@ type Server struct {
 	srv      *http.Server
 	stopOnce sync.Once
 	stop     chan struct{}
+	refused  refusals
+	nat      natWatch
 }
 
 const (
@@ -233,6 +244,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /index.html", s.handlePage)
 	mux.HandleFunc("GET /", s.handleAsset)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The address first, before anything else.
+		if !s.allowed(w, r) {
+			return
+		}
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")

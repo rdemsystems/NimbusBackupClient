@@ -2,6 +2,7 @@ package tui
 
 import (
 	"errors"
+	"net/netip"
 	"strconv"
 
 	"github.com/salvanza/salvanza_client/gui/api"
@@ -23,10 +24,16 @@ func (d *demoBackend) WebInterface() (*api.WebStatus, error) {
 	return d.webStatusLocked(), nil
 }
 
+// demoCards are the demo computer's network cards (made up).
+var demoCards = []api.NetworkCard{
+	{Name: "eth0", Range: netip.MustParsePrefix("192.168.1.0/24")},
+	{Name: "docker0", Range: netip.MustParsePrefix("172.17.0.0/16")},
+}
+
 func (d *demoBackend) webStatusLocked() *api.WebStatus {
 	w := d.web
 	w.PasswordSet = d.webPassword != ""
-	st := &api.WebStatus{Stored: w, Effective: w, Running: w.Enabled}
+	st := &api.WebStatus{Stored: w, Effective: w, Running: w.Enabled, Allow: api.DescribeAllow(w.Allow, demoCards)}
 	if w.Enabled {
 		st.URL = "https://localhost:" + strconv.Itoa(w.PortOrDefault()) + "/"
 		st.Fingerprint = "AA:BB:CC:DD (demo)"

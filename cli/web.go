@@ -26,6 +26,7 @@ func webMain() {
 		{"on", "turn it on (-network for other computers, -port, -cert and -key, -auth, -hosts)", webOnMain},
 		{"off", "turn it off", webOffMain},
 		{"password", "set the web password (sign-in for containers, -auth password)", webPasswordMain},
+		{"allow", "who may reach it on the network: list, add, remove, same-network, card, any, local", webAllowMain},
 	})
 }
 
@@ -95,7 +96,7 @@ func webStatusMain(name string, args []string) {
 		if err != nil {
 			fatal(webCallErr(err))
 		}
-		printWebSettings(os.Stdout, w.Public(), nil)
+		printWebSettings(os.Stdout, w.Public(), nil, nil)
 		fmt.Println("The service is not running: nothing is served now.")
 		return
 	}
@@ -241,7 +242,7 @@ func webChange(tokenFile string, change func(*api.WebSettings) error) {
 	if err := api.MirrorWebSettings(filepath.Base(filepath.Dir(t.configPath)), saved); err != nil {
 		fmt.Fprintln(os.Stderr, "note:", err)
 	}
-	printWebSettings(os.Stdout, saved.Public(), nil)
+	printWebSettings(os.Stdout, saved.Public(), nil, nil)
 	fmt.Println("The service is not running: the setting is saved in " + t.configPath + " and used when it starts.")
 }
 
@@ -297,14 +298,14 @@ func webPasswordInput() (string, error) {
 	return pw, nil
 }
 
-func printWebSettings(w io.Writer, s api.WebSettings, env []string) {
+func printWebSettings(w io.Writer, s api.WebSettings, env []string, allow *api.AllowView) {
 	state := "off"
 	if s.Enabled {
 		state = "on"
 	}
 	where := "this computer only (127.0.0.1)"
 	if s.Network {
-		where = "the network (every address)"
+		where = "the network"
 	}
 	cert := "self-signed, made by the service"
 	if s.CertFile != "" {
@@ -323,13 +324,48 @@ func printWebSettings(w io.Writer, s api.WebSettings, env []string) {
 	if len(s.ExtraHosts) > 0 {
 		fmt.Fprintf(w, "Other names:   %s\n", strings.Join(s.ExtraHosts, ", "))
 	}
+	if allow == nil {
+		v := api.DescribeAllow(s.Allow, webCards())
+		allow = &v
+	}
+	printAllow(w, *allow, s.Network)
 	if len(env) > 0 {
 		fmt.Fprintf(w, "Overridden by: %s (the service's environment)\n", strings.Join(env, ", "))
 	}
 }
 
+// webCards reads this computer's network cards.
+func webCards() []api.NetworkCard {
+	cards, _ := api.SystemNetwork()
+	return cards
+}
+
+// printAllow prints who may reach the web interface, each range as first
+// to last address and how many.
+func printAllow(w io.Writer, v api.AllowView, network bool) {
+	note := ""
+	if !network {
+		note = " (used when it is on the network: salvanza-cli webui on -network)"
+	}
+	fmt.Fprintf(w, "Allowed from:%s\n", note)
+	for _, l := range v.Lines {
+		fmt.Fprintln(w, "  "+l)
+	}
+	if v.SameNetwork {
+		for _, c := range v.Cards {
+			if !c.On {
+				fmt.Fprintf(w, "  (left out: %s, %s)\n", c.Name, c.Display)
+			}
+		}
+	}
+}
+
 func printWebStatus(w io.Writer, st *api.WebStatus) {
-	printWebSettings(w, st.Effective, st.EnvOverrides)
+	var allow *api.AllowView
+	if len(st.Allow.Lines) > 0 {
+		allow = &st.Allow
+	}
+	printWebSettings(w, st.Effective, st.EnvOverrides, allow)
 	switch {
 	case st.Running:
 		fmt.Fprintf(w, "Running:       yes, %s\nFingerprint:   %s\n", st.URL, st.Fingerprint)
@@ -341,9 +377,229 @@ func printWebStatus(w io.Writer, st *api.WebStatus) {
 	if st.SignInNote != "" {
 		fmt.Fprintln(w, "Note:          "+st.SignInNote)
 	}
-	if st.Running && st.Effective.Network {
-		fmt.Fprintln(w, "Anyone who can reach this computer can open the sign-in page; only administrators can sign in.")
+	if st.NATWarning != "" {
+		fmt.Fprintln(w, "Warning:       "+st.NATWarning)
 	}
+	if st.Running && st.Effective.Network {
+		if st.Effective.Allow.Any {
+			fmt.Fprintln(w, "Anyone who can reach this computer can open the sign-in page; only administrators can sign in.")
+		} else {
+			fmt.Fprintln(w, "Only the addresses above can open the sign-in page; only administrators can sign in.")
+		}
+	}
+}
+
+func webAllowMain(name string, args []string) {
+	fs, tokenFile := webFlags(name)
+	fs.Usage = func() {
+		fmt.Fprintln(fs.Output(), `Usage: salvanza-cli webui allow [-token-file <file>] [list]
+       salvanza-cli webui allow add <range|address|tailscale>...
+       salvanza-cli webui allow remove <range|address|tailscale>...
+       salvanza-cli webui allow same-network on|off
+       salvanza-cli webui allow card <card name|card range> on|off
+       salvanza-cli webui allow any on|off
+       salvanza-cli webui allow local
+
+Who may reach the web interface when it is on the network. This computer
+always may. same-network adds the range each network card is set to (read
+again as the cards change); card leaves one card, or one of its ranges, out
+or puts it back; add lists more ranges (192.168.10.0/24, fd00::/64) and
+single addresses, and tailscale adds Tailscale's two ranges; any allows
+every address (not recommended); local goes back to this computer only.
+Each range is shown as its first and last address and how many it holds.
+To reach the web interface from outside, use WireGuard or Tailscale rather
+than port forwarding or a DMZ.
+
+Options:`)
+		fs.PrintDefaults()
+	}
+	_ = fs.Parse(args)
+	rest := fs.Args()
+	if len(rest) == 0 || rest[0] == "list" {
+		if len(rest) > 1 {
+			fs.Usage()
+			os.Exit(2)
+		}
+		webAllowList(*tokenFile)
+		return
+	}
+	change, err := webAllowChange(rest)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "salvanza-cli webui allow:", err)
+		fs.Usage()
+		os.Exit(2)
+	}
+	var warnings []string
+	var network bool
+	webChange(*tokenFile, func(w *api.WebSettings) error {
+		old := w.Allow
+		next, err := change(old)
+		if err != nil {
+			return err
+		}
+		if next, err = next.Normalized(); err != nil {
+			return err
+		}
+		w.Allow = next
+		warnings = api.AllowWidening(old, next, webCards())
+		network = w.Network
+		return nil
+	})
+	for _, warn := range warnings {
+		fmt.Println("Warning: " + warn)
+	}
+	if !network {
+		fmt.Println("The web interface is not on the network now, so this applies once it is (salvanza-cli webui on -network).")
+	}
+}
+
+// webAllowList prints who may reach the web interface.
+func webAllowList(tokenFile string) {
+	t, err := openWebTarget(tokenFile)
+	if err != nil {
+		fatal(err)
+	}
+	if t.running {
+		st, err := t.client.GetWebInterface()
+		if err != nil {
+			fatal(webCallErr(err))
+		}
+		v := st.Allow
+		if len(v.Lines) == 0 {
+			v = api.DescribeAllow(st.Effective.Allow, webCards())
+		}
+		printAllow(os.Stdout, v, st.Effective.Network)
+		if len(st.EnvOverrides) > 0 {
+			fmt.Printf("Overridden by: %s (the service's environment)\n", strings.Join(st.EnvOverrides, ", "))
+		}
+		return
+	}
+	w, err := api.ReadWebSettingsFile(t.configPath)
+	if err != nil {
+		fatal(webCallErr(err))
+	}
+	printAllow(os.Stdout, api.DescribeAllow(w.Allow, webCards()), w.Network)
+}
+
+// webAllowChange reads an allow command's words into the change it makes.
+func webAllowChange(args []string) (func(api.WebAllow) (api.WebAllow, error), error) {
+	onOff := func(i int) (bool, error) {
+		if len(args) != i+1 {
+			return false, errors.New(args[0] + ": give on or off")
+		}
+		switch strings.ToLower(args[i]) {
+		case "on":
+			return true, nil
+		case "off":
+			return false, nil
+		}
+		return false, fmt.Errorf("%s: %q is not on or off", args[0], args[i])
+	}
+	entries := func() ([]string, error) {
+		if len(args) < 2 {
+			return nil, errors.New(args[0] + ": give at least one range or address")
+		}
+		var out []string
+		for _, a := range args[1:] {
+			for _, f := range api.ParseAllowList(a) {
+				if strings.EqualFold(f, "tailscale") {
+					out = append(out, api.TailscaleRanges...)
+					continue
+				}
+				p, err := api.ParseAllowEntry(f)
+				if err != nil {
+					return nil, err
+				}
+				out = append(out, api.AllowEntryString(p))
+			}
+		}
+		return out, nil
+	}
+	switch strings.ToLower(args[0]) {
+	case "add":
+		add, err := entries()
+		if err != nil {
+			return nil, err
+		}
+		return func(a api.WebAllow) (api.WebAllow, error) {
+			a.Ranges = append(append([]string(nil), a.Ranges...), add...)
+			return a, nil
+		}, nil
+	case "remove":
+		rm, err := entries()
+		if err != nil {
+			return nil, err
+		}
+		return func(a api.WebAllow) (api.WebAllow, error) {
+			gone := map[string]bool{}
+			for _, r := range rm {
+				gone[r] = true
+			}
+			var keep []string
+			found := map[string]bool{}
+			for _, r := range a.Ranges {
+				s := r
+				if p, err := api.ParseAllowEntry(r); err == nil {
+					s = api.AllowEntryString(p)
+				}
+				if gone[s] {
+					found[s] = true
+					continue
+				}
+				keep = append(keep, r)
+			}
+			for _, r := range rm {
+				if !found[r] {
+					return a, fmt.Errorf("%s is not on the list", r)
+				}
+			}
+			a.Ranges = keep
+			return a, nil
+		}, nil
+	case "same-network":
+		on, err := onOff(1)
+		if err != nil {
+			return nil, err
+		}
+		return func(a api.WebAllow) (api.WebAllow, error) { a.SameNetwork = on; return a, nil }, nil
+	case "any":
+		on, err := onOff(1)
+		if err != nil {
+			return nil, err
+		}
+		return func(a api.WebAllow) (api.WebAllow, error) { a.Any = on; return a, nil }, nil
+	case "card":
+		if len(args) < 2 {
+			return nil, errors.New("card: give a card's name or range, then on or off")
+		}
+		on, err := onOff(2)
+		if err != nil {
+			return nil, err
+		}
+		card := args[1]
+		if p, err := api.ParseAllowEntry(card); err == nil && strings.Contains(card, "/") {
+			card = p.String()
+		}
+		return func(a api.WebAllow) (api.WebAllow, error) {
+			var off []string
+			for _, c := range a.CardsOff {
+				if !strings.EqualFold(c, card) {
+					off = append(off, c)
+				}
+			}
+			if !on {
+				off = append(off, card)
+			}
+			a.CardsOff = off
+			return a, nil
+		}, nil
+	case "local":
+		if len(args) != 1 {
+			return nil, errors.New("local: nothing more is given")
+		}
+		return func(api.WebAllow) (api.WebAllow, error) { return api.WebAllow{}, nil }, nil
+	}
+	return nil, fmt.Errorf("%q is not list, add, remove, same-network, card, any or local", args[0])
 }
 
 func fatal(err error) {

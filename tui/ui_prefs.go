@@ -42,6 +42,11 @@ type prefsView struct {
 	webAuth                  *tview.DropDown
 	webPass                  *tview.InputField
 	webOld                   api.WebSettings
+	// Who may reach it on the network
+	webAllowState          *tview.TextView
+	webSame, webAny        *tview.Checkbox
+	webRanges, webCardsOff *tview.InputField
+	webCards               []api.NetworkCard
 }
 
 func (a *App) buildPrefs() tview.Primitive {
@@ -94,10 +99,11 @@ func (a *App) buildPrefs() tview.Primitive {
 	addHint(f4, tag(colDim)+"Export writes the Backup Sets, servers and preferences to a new file (never over an existing one; with secrets it is readable only by you). Import merges such a file into this computer's settings, in the service. Save logs asks for a file and writes the service's logs of the last two weeks into one zip, to attach to a bug report.", 4)
 	f4.SetTitle(" Settings file ")
 	f5 := p.buildWebForm()
+	f6 := p.buildWebAllowForm()
 
 	p.title = tview.NewTextView().SetDynamicColors(true)
 	p.pages = tview.NewPages()
-	forms := []*tview.Form{f1, f2, f3, f4, f5}
+	forms := []*tview.Form{f1, f2, f3, f4, f5, f6}
 	for i, f := range forms {
 		i := i
 		if i > 0 {
@@ -125,6 +131,9 @@ func (a *App) buildPrefs() tview.Primitive {
 			f.AddButton("Save", p.saveWeb)
 			f.AddButton("Set web password", p.setWebPassword)
 			f.AddButton("Revert", p.loadWeb)
+		case 5:
+			f.AddButton("Save", p.saveWeb)
+			f.AddButton("Revert", p.loadWeb)
 		}
 		f.SetInputCapture(func(ev *tcell.EventKey) *tcell.EventKey {
 			if d := altStep(ev); d != 0 {
@@ -150,7 +159,7 @@ func (a *App) buildPrefs() tview.Primitive {
 					p.save()
 				case 2:
 					p.saveShare()
-				case 4:
+				case 4, 5:
 					p.saveWeb()
 				}
 				return nil
@@ -164,6 +173,9 @@ func (a *App) buildPrefs() tview.Primitive {
 		if i == 4 {
 			page = tview.NewFlex().SetDirection(tview.FlexRow).AddItem(p.webState, 5, 0, false).AddItem(f, 0, 1, true)
 		}
+		if i == 5 {
+			page = tview.NewFlex().SetDirection(tview.FlexRow).AddItem(p.webAllowState, 9, 0, false).AddItem(f, 0, 1, true)
+		}
 		p.pages.AddPage(strconv.Itoa(i), page, true, i == 0)
 	}
 	p.root = tview.NewFlex().SetDirection(tview.FlexRow).AddItem(p.title, 1, 0, false).AddItem(p.pages, 0, 1, true)
@@ -172,7 +184,7 @@ func (a *App) buildPrefs() tview.Primitive {
 }
 
 func (p *prefsView) renderTitle() {
-	p.title.SetText(withHint(p.a.width(), stepBar([]string{"Backup options", "E-mail", "Network shares", "Settings file", "Web interface"}, p.step, false),
+	p.title.SetText(withHint(p.a.width(), stepBar([]string{"Backup options", "E-mail", "Network shares", "Settings file", "Web interface", "Web access"}, p.step, false),
 		"Tab next field, PgDn and PgUp switch page, Ctrl+S save, F1 to F9 other screens",
 		"Tab next field, PgDn/PgUp page, Ctrl+S save",
 		"PgDn/PgUp page, Ctrl+S save",

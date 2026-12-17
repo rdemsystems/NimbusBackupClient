@@ -54,6 +54,10 @@ const (
 	EventConfirm       = "password-confirmed"
 	EventConfirmFailed = "confirm-failed"
 	EventCommands      = "commands-changed"
+	// An address not on the allow list (Options.Allow), and the warning
+	// that a container's network hides the browsers' addresses.
+	EventRefused    = "address-refused"
+	EventNATWarning = "nat-warning"
 )
 
 // Log writes one event. detail is free text (no secrets); fields are more

@@ -16,6 +16,7 @@ import TabStrip from './components/TabStrip'
 import ThemePicker, { hasStoredTheme, applyStoredTheme, heroFromAccent, setDark } from './components/ThemePicker'
 import EncryptionKeyField from './components/EncryptionKeyField'
 import { UndeletePage, RollbackPage, ServiceControl } from './components/SetTools'
+import WebInterfaceSettings from './components/WebInterfaceSettings'
 import { WizardSteps, WizardSummary, WizardNav } from './components/WizardSteps.jsx'
 import { openSteps, clampStep, restoreReached } from './components/stepRules.mjs'
 import { ListPagerBar, ListPagerFoot, useListShow } from './components/ListPager.jsx'
@@ -4658,6 +4659,9 @@ function App() {
                 <button className={`tabhead ${prefsTab === 'advanced' ? 'active' : ''}`} onClick={() => setPrefsTab('advanced')}>
                   {t('prefsAdvanced')}
                 </button>
+                <button className={`tabhead ${prefsTab === 'webui' ? 'active' : ''}`} onClick={() => setPrefsTab('webui')}>
+                  {tl('prefsWebInterface', 'Web interface')}
+                </button>
               </TabStrip>
 
               <div style={{padding: '22px 26px', overflowY: 'auto', flex: '1 1 auto'}}>
@@ -4973,6 +4977,7 @@ function App() {
                     <ServiceControl ui={setToolsUi} />
                   </>
                 )}
+                {prefsTab === 'webui' && <WebInterfaceSettings t={t} showStatus={showStatus} />}
                 {prefsTab === 'backupoptions' && (
                   <>
                     <h2 style={{marginTop: 0}}>{t('prefsBackupOptions')}</h2>

@@ -70,6 +70,8 @@ var webCallNames = []string{
 	"ListSetSnapshots", "ListRollbacks", "PreviewRollback", "ScanUndelete", "CancelSetScan",
 	"AdminOverview", "AdminStatus", "AdminRights", "AdminListGroups", "AdminListSnapshots", "AdminSnapshotFiles",
 	"AdminGetNotes", "AdminListTasks", "AdminTaskLog", "AdminViewBlob",
+	// The web interface's own setting, to see (never to change)
+	"GetWebInterface",
 }
 
 // webKeyCalls go through the service API's versions, which refuse a path
@@ -86,6 +88,7 @@ type webService struct {
 	app       *App
 	runs      func() api.RunsResponse
 	srv       *webui.Server
+	allow     *api.AllowMatcher
 	running   api.WebSettings
 	url       string
 	fp        string
@@ -179,9 +182,15 @@ func (w *webService) Status(cfg *Config) api.WebStatus {
 	defer w.mu.Unlock()
 	st := api.WebStatus{Stored: stored.Public(), Effective: eff.Public(), EnvOverrides: used,
 		Running: w.srv != nil, Error: w.lastErr}
+	var cards []api.NetworkCard
 	if w.srv != nil {
 		st.URL, st.Fingerprint = w.url, w.fp
+		st.NATWarning = w.srv.NATWarning()
+		cards = w.allow.Cards()
+	} else {
+		cards = webCards()
 	}
+	st.Allow = api.DescribeAllow(eff.Allow, cards)
 	if eff.AuthMode() == api.WebAuthSystem {
 		st.SignInNote = webui.SystemSignInNote()
 	}
@@ -227,6 +236,7 @@ func (w *webService) stopLocked() {
 	}
 	w.srv.Close()
 	w.srv = nil
+	w.allow = nil
 	w.accessLog.Log(webui.EventWebStop, "", "", "", "")
 	writeDebugLog("Web interface stopped")
 }
@@ -268,9 +278,17 @@ func (w *webService) startLocked(eff api.WebSettings) error {
 		host = ""
 	}
 	addr := net.JoinHostPort(host, strconv.Itoa(eff.PortOrDefault()))
+	// Every request's address is checked first: this computer always, the
+	// rest as the allow list says (on the network only).
+	allow := api.WebAllow{}
+	if eff.Network {
+		allow = eff.Allow
+	}
+	matcher := api.NewAllowMatcher(allow, webContainer() != "")
 	srv, err := webui.New(webui.Options{
 		Addr: addr, Network: eff.Network, ExtraHosts: eff.ExtraHosts, TLS: conf, Auth: auth, Calls: calls, Assets: dist,
 		Log: w.accessLog, Debug: writeDebugLog, Title: product().Title,
+		Allow: matcher.Allowed, Gateway: matcher.BridgeGateway,
 	})
 	if err != nil {
 		return err
@@ -279,6 +297,7 @@ func (w *webService) startLocked(eff api.WebSettings) error {
 		return fmt.Errorf("cannot listen on %s: %w", addr, err)
 	}
 	w.srv = srv
+	w.allow = matcher
 	w.url = fmt.Sprintf("https://localhost:%d/", eff.PortOrDefault())
 	w.fp = fp
 	w.running = eff
@@ -286,7 +305,7 @@ func (w *webService) startLocked(eff api.WebSettings) error {
 	go w.watchRuns(srv, w.watchStop)
 	where := "this computer only (127.0.0.1)"
 	if eff.Network {
-		where = "the network (every address)"
+		where = "the network, allowed: " + strings.Join(api.DescribeAllow(allow, matcher.Cards()).Lines, "; ")
 	}
 	if len(eff.ExtraHosts) > 0 {
 		where += ", also as " + strings.Join(eff.ExtraHosts, ", ")

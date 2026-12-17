@@ -676,6 +676,37 @@ body {
     border: 1px solid var(--accent);
 }
 
+/* Preferences, Web interface: who may reach it on the network. */
+.webui-settings .webui-state { font-weight: 600; margin: 4px 0 10px; }
+.webui-settings .tick-row { display: flex; align-items: flex-start; gap: 8px; margin: 6px 0; }
+.webui-settings .tick-row input[type="checkbox"] { margin-top: 3px; flex: 0 0 auto; }
+.webui-settings .webui-note { font-size: 13px; opacity: 0.8; margin: 4px 0 8px; }
+.webui-settings fieldset.webui-allow {
+    border: 1px solid var(--border-d0d7de, #d0d7de);
+    border-radius: 6px;
+    padding: 10px 14px 12px;
+    margin: 14px 0 0;
+}
+.webui-settings fieldset.webui-allow:disabled { opacity: 0.6; }
+.webui-settings legend { font-weight: 600; padding: 0 6px; }
+.webui-settings .webui-cards { margin: 0 0 8px 26px; }
+.webui-settings .webui-subhead { font-weight: 600; margin: 10px 0 6px; }
+.webui-settings .webui-range { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 3px 0; }
+.webui-settings .webui-add { display: flex; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
+.webui-settings .webui-add input { flex: 1 1 260px; min-width: 0; }
+.webui-settings .webui-public, .webui-settings .webui-any span { color: var(--danger, #b42318); font-style: normal; }
+.webui-settings .webui-error { color: var(--danger, #b42318); margin: 6px 0 0; }
+.webui-settings .webui-summary ul { margin: 4px 0 0; padding-left: 20px; }
+.webui-settings .webui-summary li { margin: 2px 0; word-break: break-word; }
+.webui-settings .webui-warning {
+    border: 1px solid var(--danger, #b42318);
+    background: rgba(180, 35, 24, 0.08);
+    border-radius: 6px;
+    padding: 10px 14px;
+    margin-top: 12px;
+}
+.webui-settings .webui-warning p { margin: 4px 0; }
+
 /* A warning banner at the top of the page, with its button beside the text
    (the background service is not running). */
 .info-box.banner-warning {

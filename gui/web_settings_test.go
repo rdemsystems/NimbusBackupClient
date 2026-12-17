@@ -2,8 +2,10 @@ package main
 
 import (
 	"errors"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -37,6 +39,67 @@ func TestEffectiveWebSettings(t *testing.T) {
 		}); err == nil {
 			t.Errorf("%s=%s accepted", k, v)
 		}
+	}
+}
+
+// SALVANZA_WEBUI_ALLOW replaces the stored allow list.
+func TestWebAllowFromEnv(t *testing.T) {
+	stored := &api.WebSettings{Network: true, Allow: api.WebAllow{Ranges: []string{"10.0.0.0/8"}}}
+	env := func(v string) func(string) string {
+		return func(k string) string {
+			if k == envWebAllow {
+				return v
+			}
+			return ""
+		}
+	}
+	eff, used, err := effectiveWebSettings(stored, env("same-network, !docker0, 192.168.7.9/24 tailscale,192.168.0.50"))
+	a := eff.Allow
+	if err != nil || len(used) != 1 || !a.SameNetwork || a.Any || len(a.CardsOff) != 1 || a.CardsOff[0] != "docker0" ||
+		len(a.Ranges) != 4 || a.Ranges[0] != "192.168.7.0/24" || a.Ranges[1] != api.TailscaleRanges[0] || a.Ranges[3] != "192.168.0.50" {
+		t.Fatalf("%+v %v %v", a, used, err)
+	}
+	if eff, _, err = effectiveWebSettings(stored, env("any")); err != nil || !eff.Allow.Any || len(eff.Allow.Ranges) != 0 {
+		t.Errorf("any: %+v %v", eff.Allow, err)
+	}
+	if eff, _, err = effectiveWebSettings(stored, env("local")); err != nil || eff.Allow.SameNetwork || len(eff.Allow.Ranges) != 0 {
+		t.Errorf("local: %+v %v", eff.Allow, err)
+	}
+	if _, _, err = effectiveWebSettings(stored, env("192.168.0.0/33")); err == nil {
+		t.Error("a bad range accepted")
+	}
+	if len(stored.Allow.Ranges) != 1 {
+		t.Error("the stored setting was changed")
+	}
+}
+
+// PreviewWebAllow shows a changed list and warns of what it widens, not of
+// what it narrows; SetWebInterface keeps the list in its normal form.
+func TestPreviewAndSetWebAllow(t *testing.T) {
+	deployTestDir(t)
+	saved := webCards
+	t.Cleanup(func() { webCards = saved })
+	webCards = func() []api.NetworkCard {
+		return []api.NetworkCard{{Name: "eth0", Range: netip.MustParsePrefix("192.168.0.0/16")}}
+	}
+	a := &App{config: &Config{}}
+	p, err := a.PreviewWebAllow(api.WebAllow{SameNetwork: true, Ranges: []string{"81.2.3.4/16"}})
+	if err != nil || len(p.Warnings) != 2 || !strings.HasPrefix(p.Warnings[1], "Not recommended") ||
+		p.Allow.Ranges[0] != "81.2.0.0/16" || len(p.View.Cards) != 1 || !p.View.Cards[0].On {
+		t.Fatalf("%+v %v", p, err)
+	}
+	st, err := a.SetWebInterface(api.WebSettings{Network: true, Allow: api.WebAllow{SameNetwork: true, Ranges: []string{"10.1.2.3/8"}}})
+	if err != nil || a.config.WebInterface.Allow.Ranges[0] != "10.0.0.0/8" {
+		t.Fatalf("set: %v %+v", err, a.config.WebInterface)
+	}
+	if len(st.Allow.Lines) != 3 || !strings.Contains(st.Allow.Lines[1], "192.168.0.0/16: 192.168.0.0 to 192.168.255.255 (65,536 addresses)") {
+		t.Errorf("status lines %v", st.Allow.Lines)
+	}
+	if p, _ = a.PreviewWebAllow(api.WebAllow{Ranges: []string{"10.0.0.0/8"}}); len(p.Warnings) != 0 {
+		t.Errorf("narrowing warned: %v", p.Warnings)
+	}
+	if p, _ = a.PreviewWebAllow(api.WebAllow{Any: true}); len(p.Warnings) != 1 || !strings.Contains(p.Warnings[0], "every address") {
+		t.Errorf("any: %v", p.Warnings)
 	}
 }
 
