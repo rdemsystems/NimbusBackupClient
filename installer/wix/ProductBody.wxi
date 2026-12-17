@@ -501,11 +501,14 @@
          (off on a new install). The installed service program, run as SYSTEM
          before the service starts, changes the setting in the settings
          folder (-web-interface, -web-network: gui/web_install.go), the same
-         setting salvanza-cli web changes. The UI's page (WebUIDlg) sets them
-         from its two check boxes, unticked unless given. Secure: a value set
+         setting salvanza-cli web changes. The Start at sign-in page
+         (AutoStartDlg) sets them from its two check boxes, unticked unless
+         given. Applied on an install or upgrade only (see the sequence). Secure: a value set
          in the UI must reach the elevated install. -->
     <Property Id="WEBUI" Secure="yes" />
     <Property Id="WEBUI_NETWORK" Secure="yes" />
+    <!-- A value other than 1 or 0 stops the install before anything changes. -->
+    <CustomAction Id="BadWebUIValue" Error="WEBUI and WEBUI_NETWORK take 1 (on, network) or 0 (off, this computer only)." />
     <CustomAction Id="ApplyWebInterface"
                   FileKey="SvcExe"
                   ExeCommand='-web-interface "[WEBUI]" -web-network "[WEBUI_NETWORK]"'
@@ -572,12 +575,17 @@
       <Custom Action="KillOtherApps" Before="StopServices">
         NOT (REMOVE="ALL")
       </Custom>
+      <!-- CONFIGFILE and WEBUI change what the service runs as SYSTEM. A
+           repair (REINSTALL) can be started by any user of a computer the
+           product is installed on, and Secure properties reach it, so these
+           run only on an install or upgrade (a new version is a new product),
+           or when an administrator runs the installer again, never on a
+           repair. -->
+      <Custom Action="BadWebUIValue" After="CostFinalize"><![CDATA[NOT (REMOVE="ALL") AND ((WEBUI AND WEBUI<>"0" AND WEBUI<>"1") OR (WEBUI_NETWORK AND WEBUI_NETWORK<>"0" AND WEBUI_NETWORK<>"1"))]]></Custom>
       <Custom Action="ApplyDeploySettings" Before="StartServices">
-        CONFIGFILE AND NOT (REMOVE="ALL")
+        CONFIGFILE AND NOT (REMOVE="ALL") AND NOT REINSTALL AND (NOT Installed OR AdminUser)
       </Custom>
-      <Custom Action="ApplyWebInterface" Before="ApplyDeploySettings">
-        (WEBUI OR WEBUI_NETWORK) AND NOT (REMOVE="ALL")
-      </Custom>
+      <Custom Action="ApplyWebInterface" Before="ApplyDeploySettings"><![CDATA[(WEBUI="0" OR WEBUI="1" OR WEBUI_NETWORK="0" OR WEBUI_NETWORK="1") AND NOT (REMOVE="ALL") AND NOT REINSTALL AND (NOT Installed OR AdminUser)]]></Custom>
       <Custom Action="SetServiceDemandStart" After="StartServices">
         SERVICEAUTOSTART = "0"
       </Custom>
@@ -596,12 +604,14 @@
           <Publish Property="AUTOSTART" Value="1" Order="1">PBCAUTOSTARTBOX = "1"</Publish>
           <Publish Property="AUTOSTART" Value="0" Order="2"><![CDATA[PBCAUTOSTARTBOX <> "1"]]></Publish>
           <!-- Web interface ticked: on, and network as its box says (unticked
-               = this computer only). Unticked: no change to the setting. -->
-          <Publish Property="WEBUI" Value="1" Order="3">PBCWEBUIBOX = "1"</Publish>
-          <Publish Property="WEBUI" Value="{}" Order="4"><![CDATA[PBCWEBUIBOX <> "1"]]></Publish>
-          <Publish Property="WEBUI_NETWORK" Value="1" Order="5">PBCWEBUIBOX = "1" AND PBCWEBUINETBOX = "1"</Publish>
-          <Publish Property="WEBUI_NETWORK" Value="0" Order="6"><![CDATA[PBCWEBUIBOX = "1" AND PBCWEBUINETBOX <> "1"]]></Publish>
-          <Publish Property="WEBUI_NETWORK" Value="{}" Order="7"><![CDATA[PBCWEBUIBOX <> "1"]]></Publish>
+               = this computer only). Unticked: no change to the setting,
+               except that a box ticked by WEBUI=1 and then unticked takes
+               that back; WEBUI=0 or WEBUI_NETWORK given alone stay as given. -->
+          <Publish Property="WEBUI_NETWORK" Value="{}" Order="3"><![CDATA[PBCWEBUIBOX <> "1" AND WEBUI = "1"]]></Publish>
+          <Publish Property="WEBUI" Value="{}" Order="4"><![CDATA[PBCWEBUIBOX <> "1" AND WEBUI = "1"]]></Publish>
+          <Publish Property="WEBUI" Value="1" Order="5">PBCWEBUIBOX = "1"</Publish>
+          <Publish Property="WEBUI_NETWORK" Value="1" Order="6">PBCWEBUIBOX = "1" AND PBCWEBUINETBOX = "1"</Publish>
+          <Publish Property="WEBUI_NETWORK" Value="0" Order="7"><![CDATA[PBCWEBUIBOX = "1" AND PBCWEBUINETBOX <> "1"]]></Publish>
           <?if $(var.Win7) = "yes" ?>
           <Publish Event="NewDialog" Value="VerifyReadyDlg" Order="8">NOT PBCWEBVIEW2WARN</Publish>
           <Publish Event="NewDialog" Value="WebView2Dlg" Order="9">PBCWEBVIEW2WARN</Publish>

@@ -28,7 +28,11 @@ before it shows or changes any setting).
 `CONFIGFILE` is the full path of a settings file made with **Preferences > Export**. Before
 the service starts, the installer runs the service program (as SYSTEM) to merge the file
 into `C:\ProgramData\Salvanza`, the way **Preferences > Import** does (on a computer that
-had Proxmox Backup Client, after its settings have been taken over):
+had Proxmox Backup Client, after its settings have been taken over). This happens when the
+installer installs or upgrades, or when an administrator runs it again, never on a repair:
+any user can start a repair, and a settings file can hold commands the service runs as
+SYSTEM. `WEBUI` and `WEBUI_NETWORK` (the web interface, see the GUI manual) follow the same
+rule.
 
 - PBS servers and Backup Sets are added, or replaced when one with the same ID is already
   there. Anything else already on the computer stays, and so does a token, password or key
