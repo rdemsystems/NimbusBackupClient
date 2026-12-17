@@ -210,26 +210,62 @@ func (a *App) debugAutoOff(now time.Time) {
 }
 
 // debugScrub takes out of a debug line anything that looks like a secret the
-// code before it should already have left out: a PBS token's secret, a
-// ticket, a CSRF token, a password, secret or passphrase value.
+// code before it should already have left out (defence in depth): a PBS
+// token's secret (also percent-encoded), a ticket or its cookie, a CSRF
+// token, an Authorization header's credentials, the user and password of a
+// URL, and the value of any name that ends in password, passphrase, passwd,
+// pwd, secret, token, ticket, key, apikey or cookie. A quoted value is taken
+// to its closing quote (spaces and escaped quotes in it too).
 var debugScrubbers = []struct {
 	re   *regexp.Regexp
 	with string
 }{
-	{regexp.MustCompile(`(PBSAPIToken[= ][^:\s]+:)[^\s"',]+`), "${1}<redacted>"},
-	{regexp.MustCompile(`(PBSAuthCookie=)[^;\s"']+`), "${1}<redacted>"},
-	{regexp.MustCompile(`(?i)(CSRFPreventionToken"?\s*[:=]\s*"?)[^\s"',;]+`), "${1}<redacted>"},
-	{regexp.MustCompile(`(?i)((?:password|passphrase|secret)"?\s*[:=]\s*"?)[^\s"',;&]+`), "${1}<redacted>"},
+	// scheme://user:password@host: the user too, it may be an e-mail address.
+	{regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)[^/\s"'<>]+@`), "${1}<redacted>@"},
+	// The token's user stays: it names the token, not its secret.
+	{regexp.MustCompile(`(PBSAPIToken(?:[= ]|%3[Dd]|%20)[^:\s"']+?(?::|%3[Aa]))[^\s"',;&]+`), "${1}<redacted>"},
+	{regexp.MustCompile(`(PBSAuthCookie(?:=|%3[Dd]))[^;\s"'&]+`), "${1}<redacted>"},
+	{regexp.MustCompile(`(?i)(authorization"?\s*[:=]\s*"?(?:basic|bearer)\s+)[^\s"',;]+`), "${1}<redacted>"},
+	{regexp.MustCompile(`(?i)(\bbearer\s+)[A-Za-z0-9._~+/=-]{16,}`), "${1}<redacted>"},
 }
 
+// debugSecretValue is a name that holds a secret, its separator, and its
+// value: quoted (to the closing quote that is not escaped) or bare.
+var debugSecretValue = regexp.MustCompile(`(?i)([a-z0-9_.-]*(?:password|passphrase|passwd|pwd|secret|token|ticket|apikey|key|cookie)"?\s*(?:[:=]|%3d)\s*)("(?:[^"\\]|\\.)*"?|'(?:[^'\\]|\\.)*'?|[^\s"',;&]+)`)
+
+// debugScrubWords are the words a line with a secret has (lower case): a
+// line with none of them, most of them, is left as it is without a regular
+// expression looking at it.
+var debugScrubWords = []string{"pass", "pwd", "secret", "token", "ticket", "key", "cookie", "authorization", "bearer", "://", "csrf"}
+
 func debugScrub(s string) string {
-	if !strings.ContainsAny(s, "=:") {
+	lower := strings.ToLower(s)
+	found := false
+	for _, w := range debugScrubWords {
+		if strings.Contains(lower, w) {
+			found = true
+			break
+		}
+	}
+	if !found {
 		return s
 	}
 	for _, sc := range debugScrubbers {
 		s = sc.re.ReplaceAllString(s, sc.with)
 	}
-	return s
+	return debugSecretValue.ReplaceAllStringFunc(s, func(m string) string {
+		sub := debugSecretValue.FindStringSubmatch(m)
+		name, value := sub[1], sub[2]
+		switch {
+		case strings.Contains(value, "<redacted>"):
+			return m // a rule above took the secret out, and left what names it
+		case strings.HasPrefix(value, `"`):
+			return name + `"<redacted>"`
+		case strings.HasPrefix(value, `'`):
+			return name + `'<redacted>'`
+		}
+		return name + "<redacted>"
+	})
 }
 
 // writeDebugLines writes msg (each of its lines) to the debug log as [DEBUG]

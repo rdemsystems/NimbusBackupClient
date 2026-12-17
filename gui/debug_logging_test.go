@@ -363,6 +363,38 @@ func TestDebugAutoOffKeepsTheDebugLog(t *testing.T) {
 	}
 }
 
+// The scrubber takes each kind of secret out, whole, and leaves lines
+// without one as they were.
+func TestDebugScrub(t *testing.T) {
+	for _, c := range []struct{ in, want, secret string }{
+		{`{"password": "two words \"and\" quotes", "x": 1}`, `{"password": "<redacted>", "x": 1}`, "two words"},
+		{`{"secret":'single quoted value'}`, `{"secret":'<redacted>'}`, "single quoted"},
+		{`{"data":{"ticket":"PBS:root@pam:6767:ABC::sig/xyz==","CSRFPreventionToken":"6767:abc"}}`,
+			`{"data":{"ticket":"<redacted>","CSRFPreventionToken":"<redacted>"}}`, "sig/xyz"},
+		{"Authorization: PBSAPIToken=user@pbs!tok:0123-secret", "Authorization: PBSAPIToken=user@pbs!tok:<redacted>", "0123-secret"},
+		{"GET /x?auth=PBSAPIToken%3Duser%40pbs%21tok%3Aenc-secret", "GET /x?auth=PBSAPIToken%3Duser%40pbs%21tok%3A<redacted>", "enc-secret"},
+		{"Cookie: PBSAuthCookie%3DPBS%3Aticket-enc", "Cookie: PBSAuthCookie%3D<redacted>", "ticket-enc"},
+		{"Authorization: Basic dXNlcjpwYXNz", "Authorization: Basic <redacted>", "dXNlcjpwYXNz"},
+		{`"authorization": "Bearer eyJhbGciOi.payload.sig"`, `"authorization": "Bearer <redacted>"`, "eyJhbGciOi"},
+		{"sent bearer abcdefghijklmnopqrstuvwxyz", "sent bearer <redacted>", "abcdefghijkl"},
+		{"url https://me@example.com:pa55@pbs.example:8007/api2", "url https://<redacted>@pbs.example:8007/api2", "pa55"},
+		{"smb://DOMAIN;user:pw@nas/share", "smb://<redacted>@nas/share", "pw@"},
+		{"api_token=abc123 apikey: k1 X-Api-Key=k2 pwd=p1 passwd:p2 key=k3", "api_token=<redacted> apikey: <redacted> X-Api-Key=<redacted> pwd=<redacted> passwd:<redacted> key=<redacted>", "abc123"},
+		{"form password%3Dpct-secret&x=1", "form password%3D<redacted>&x=1", "pct-secret"},
+		{"SMTPPassword:hunter2 EncryptionKeyPassphrase:pp", "SMTPPassword:<redacted> EncryptionKeyPassphrase:<redacted>", "hunter2"},
+		{`C:\Users\me\Documents\report.docx backed up (5 bytes)`, `C:\Users\me\Documents\report.docx backed up (5 bytes)`, ""},
+		{"/srv/keys/server.pem: read, 3 KB", "/srv/keys/server.pem: read, 3 KB", ""},
+	} {
+		got := debugScrub(c.in)
+		if got != c.want {
+			t.Errorf("debugScrub(%q)\n got %q\nwant %q", c.in, got, c.want)
+		}
+		if c.secret != "" && strings.Contains(got, c.secret) {
+			t.Errorf("%q left in %q", c.secret, got)
+		}
+	}
+}
+
 // The service runs GetDebugLogging and SetDebugLogging for the app.
 func TestDebugLoggingServiceCalls(t *testing.T) {
 	debugOff(t)
