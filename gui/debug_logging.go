@@ -153,11 +153,13 @@ func debugStateText(c *Config) string {
 	case st.Setting.On:
 		t, _ := st.Setting.UntilTime()
 		s = "on until " + t.Local().Format("2006-01-02 15:04")
+	case st.Env:
+		return "on while " + api.DebugEnv + " is set"
 	default:
 		s = "off"
 	}
 	if st.Env {
-		s += " (on anyway while " + api.DebugEnv + " is set)"
+		s += ", and while " + api.DebugEnv + " is set"
 	}
 	return s
 }

@@ -42,6 +42,10 @@ func SystemReport(product, version string, sources []string) []string {
 	return lines
 }
 
+// FileSystemOf names the file system path is on (its type, and where it is
+// mounted or which volume it is).
+func FileSystemOf(path string) string { return fileSystemOf(path) }
+
 // buildCommit is ", commit <hash>" from the build's version control stamp,
 // or "" when the build has none.
 func buildCommit() string {

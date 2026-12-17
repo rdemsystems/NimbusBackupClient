@@ -90,6 +90,7 @@ func checkRestoreKey(opts RestoreOptions) error {
 		Datastore: opts.Datastore, Namespace: opts.Namespace, Insecure: opts.CertFingerprint != "",
 		Crypt:    opts.Crypt,
 		Manifest: pbscommon.BackupManifest{BackupID: opts.BackupID, BackupTime: opts.SnapshotTime.Unix()},
+		Trace:    debugTrace(opts.Ctx), // debug logging: into the backup log
 	}
 	c.Connect(true, opts.backupType())
 	defer c.Close()

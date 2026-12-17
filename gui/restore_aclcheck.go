@@ -31,6 +31,7 @@ func (a *App) CheckRestoreACLs(pbsID, backupID string, snapshotUnix int64) (*pbs
 		Datastore: opts.Datastore, Namespace: opts.Namespace, Insecure: opts.CertFingerprint != "",
 		Crypt:    opts.Crypt,
 		Manifest: pbscommon.BackupManifest{BackupID: opts.BackupID, BackupTime: opts.SnapshotTime.Unix()},
+		Trace:    debugTrace(opts.Ctx), // debug logging: into the backup log
 	}
 	client.Connect(true, opts.backupType())
 	defer client.Close()

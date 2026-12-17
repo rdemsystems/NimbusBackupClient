@@ -1156,13 +1156,20 @@ func (a *App) checkAndRunScheduledJobs(resumed bool) {
 		writeDebugLog(fmt.Sprintf("[Scheduler] Checking %d jobs at %s", len(jobs), now.Format("15:04:05")))
 	}
 
+	dbg := debugOn()
 	for _, job := range jobs {
 		if !job.Enabled {
+			if dbg {
+				debugServicef("[Scheduler] %s: not started, the set is turned off", job.Name)
+			}
 			continue
 		}
 
 		// Parse next run time
 		if job.NextRun == "" {
+			if dbg {
+				debugServicef("[Scheduler] %s: no next run time (no schedule, or run by events only)", job.Name)
+			}
 			a.retryHeldStartupRun(job)
 			continue
 		}
@@ -1189,11 +1196,27 @@ func (a *App) checkAndRunScheduledJobs(resumed bool) {
 				job.Name, nextRun.Format("15:04:05"), now.Format("15:04:05"), shouldRun))
 		}
 
+		if dbg {
+			if shouldRun {
+				debugServicef("[Scheduler] %s: due since %s (%s late)", job.Name,
+					nextRun.Local().Format("2006-01-02 15:04:05"), now.Sub(nextRun).Round(time.Second))
+			} else {
+				debugServicef("[Scheduler] %s: next run %s, in %s", job.Name,
+					nextRun.Local().Format("2006-01-02 15:04:05"), nextRun.Sub(now).Round(time.Second))
+			}
+		}
 		if shouldRun {
 			// A run missed while the computer was off or asleep may be
 			// skipped, as its schedule says (missed_run.go).
 			if !a.dueRunGoesAhead(job, nextRun, now) {
+				if dbg {
+					debugServicef("[Scheduler] %s: not started, a missed run its schedule skips", job.Name)
+				}
 				continue
+			}
+			if dbg {
+				trig, held := batteryHeld(job.ID)
+				debugServicef("[Scheduler] %s: starting (held for the battery %v %s, waiting for its server %q)", job.Name, held, trig, job.WaitingForServer)
 			}
 			// A run held back for the battery is due on every tick until the
 			// computer is plugged in: said once a quarter of an hour, not
@@ -1239,6 +1262,7 @@ func (a *App) executeScheduledJob(job ScheduledJob, trigger string) {
 	// On a Modern Standby computer the set's run waits for the screen to come
 	// on (standby_defer.go): not tried again on every tick meanwhile.
 	if trigger != "manual" && waitingForScreen(job.ID) {
+		debugServicef("[Scheduler] %s (%s): not started, waiting for the screen to come on (Modern Standby)", job.Name, trigger)
 		return
 	}
 	// Check if job is already running
@@ -1263,6 +1287,7 @@ func (a *App) executeScheduledJob(job ScheduledJob, trigger string) {
 	// next run is left as it is, so the run is not lost.
 	battery, mayStart := a.batteryGate(job, trigger, time.Now())
 	if !mayStart {
+		debugServicef("[Scheduler] %s (%s): not started, held back by its On battery rule", job.Name, trigger)
 		return
 	}
 	if trigger == "scheduled" {
@@ -1272,6 +1297,7 @@ func (a *App) executeScheduledJob(job ScheduledJob, trigger string) {
 		// The schedule's server and network choices: the run may wait for
 		// its server, or be skipped on another network (server_trigger.go).
 		if !a.serverGate(job, battery, time.Now()) {
+			debugServicef("[Scheduler] %s: not started now, its server or network rule (waits for the server, or another network)", job.Name)
 			return
 		}
 	}
@@ -1303,10 +1329,12 @@ func (a *App) executeScheduledJob(job ScheduledJob, trigger string) {
 	// Let go when the screen came on, long after its time: a schedule that
 	// skips missed runs skips it now (missed_run.go).
 	if waitedForScreen && !expired && trigger == "scheduled" && a.skipAfterScreenWait(job, time.Now()) {
+		debugServicef("[Scheduler] %s: not started, too late after waiting for the screen and its schedule skips missed runs", job.Name)
 		endAwake()
 		return
 	}
 	if !expired && !a.standbyCheck(job, trigger) {
+		debugServicef("[Scheduler] %s (%s): not started now, its server does not answer in Modern Standby: waits for the screen", job.Name, trigger)
 		endAwake()
 		return
 	}

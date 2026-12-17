@@ -343,6 +343,7 @@ func nextRunFor(job ScheduledJob, now time.Time) (string, string) {
 func setNextRun(job *ScheduledJob, now time.Time) {
 	job.NextRun, job.NextRunBy = nextRunFor(*job, now)
 	job.FoundInTime = ""
+	debugServicef("[Scheduler] %s: next run set to %q (by schedule %q)", job.Name, job.NextRun, job.NextRunBy)
 }
 
 // next returns the schedule's first run strictly after `after`. It walks

@@ -18,6 +18,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"clientcommon"
+
 	"github.com/alphadose/haxmap"
 	"machinebackuplib"
 	"pbscommon"
@@ -1082,6 +1084,12 @@ func RunBackupInline(opts BackupOptions) (returnErr error) {
 	if others := len(activeBackupRuns()) - 1; others > 0 {
 		runLog(opts.Ctx, fmt.Sprintf("Running alongside %d other backup(s) in this process", others))
 	}
+	if debugOn() {
+		logDebugHeader(func(l string) { writeDebugDetail(opts.Ctx, "%s", l) }, opts.BackupObjects)
+		writeDebugDetail(opts.Ctx, "Run options: kind %q, backup id %q, type %q, sources %q, VSS %v, change detection %q, compression %q, %d exclusion patterns, walk %+v, upload threads %d, read-ahead workers %d, encrypted %v",
+			opts.Kind, opts.BackupID, opts.BackupType, opts.BackupObjects, opts.UseVSS, opts.ChangeDetectionMode, opts.Compression,
+			len(opts.ExcludeList), opts.Walk, pbscommon.UploadThreads(), opts.PrefetchWorkers, opts.Crypt != nil)
+	}
 
 	// Validate options. Log the resolved target (secret presence only, never the
 	// secret) so a misconfiguration is diagnosable from the backup log alone — a
@@ -1276,6 +1284,9 @@ func runBackupInlineInternal(opts BackupOptions) (returnErr error) {
 			BackupID: opts.BackupID,
 			Comment:  opts.Comment,
 		},
+		// With debug logging on, the protocol trace (redacted) goes into
+		// this run's log.
+		Trace: debugTrace(opts.Ctx),
 	}
 	logKeyOptions(opts)
 
@@ -2365,6 +2376,9 @@ func backupDirectory(ctx context.Context, client *pbscommon.PBSClient, newchunk,
 		runLog(ctx, fmt.Sprintf("Skipping snapshot for %s: network/remote paths don't support volume snapshots — backing up live instead", backupdir))
 		usevss = false
 	}
+	if !usevss {
+		writeDebugDetail(ctx, "Snapshot of %s: none, the folder is read live (snapshots off for this run, or the path cannot have one)", backupdir)
+	}
 
 	if usevss {
 		// VSS setup (checking writer status, creating the shadow copy) can take
@@ -2387,6 +2401,7 @@ func backupDirectory(ctx context.Context, client *pbscommon.PBSClient, newchunk,
 				backupdir = snap.FullPath
 				break
 			}
+			writeDebugDetail(ctx, "Snapshot of %s: made, read from %s", originalPath, backupdir)
 			var e error
 			bytesArchived, aclMeta, skipped, excluded, readErrs, e = backupReal(ctx, client, newchunk, reusechunk, failedchunk, backupdir, originalPath, archiveBase, usevss, progress, jobProg, onStats, excludeList, catalog, prefetchWorkers, changeMode, walk)
 			return e
@@ -2510,6 +2525,26 @@ func backupReal(ctx context.Context, client *pbscommon.PBSClient, newchunk, reus
 	archive.PrefetchWorkers = prefetchWorkers // logical root for VSS-safe absolute-pattern matching
 	// Source disk dropping out and coming back mid-backup (source_wait.go).
 	archive.OnNotice = func(msg string) { runLog(ctx, msg) }
+	// Debug logging: each folder and file, read or reused, and each entry
+	// left out and why, with the snapshot's paths named as the folder's.
+	dbg := debugOn()
+	if dbg {
+		archive.OnDebug = func(msg string) {
+			if vssUsed && backupdir != originalPath {
+				msg = strings.ReplaceAll(msg, backupdir, originalPath)
+			}
+			writeDebugDetail(ctx, "%s", msg)
+		}
+		writeDebugDetail(ctx, "Folder %s: archive %s, file system %s", originalPath, archiveName, clientcommon.FileSystemOf(backupdir))
+	}
+	stage := time.Now()
+	debugStage := func(what string) {
+		if dbg {
+			writeDebugDetail(ctx, "Timing %s: %s took %s; chunks so far: %d new, %d reused, %d failed",
+				originalPath, what, time.Since(stage).Round(time.Millisecond), newchunk.Load(), reusechunk.Load(), failedchunk.Load())
+		}
+		stage = time.Now()
+	}
 
 	// Inject backup metadata into the PXAR archive root
 	hostname, _ := os.Hostname()
@@ -2554,6 +2589,7 @@ func backupReal(ctx context.Context, client *pbscommon.PBSClient, newchunk, reus
 	}
 
 	runLog(ctx, fmt.Sprintf("Known chunks: %d", knownChunks.Len()))
+	debugStage("downloading the previous index")
 
 	pxarChunk := ChunkState{cancelCtx: ctx}
 	// payloadChunk carries the file contents of a split archive and drives
@@ -2666,6 +2702,11 @@ func backupReal(ctx context.Context, client *pbscommon.PBSClient, newchunk, reus
 		return 0, nil, nil, nil, nil, fmt.Errorf("failed to write directory archive: %w", err)
 	}
 	catalog.record(catalogDir, archive)
+	debugStage("reading, chunking and sending the files")
+	if dbg {
+		writeDebugDetail(ctx, "Folder %s walked: %d entries skipped, %d excluded, %d read errors",
+			originalPath, len(archive.SkippedFiles), len(archive.ExcludedFiles), len(archive.ReadErrors))
+	}
 	jobProg.efsFiles.Add(uint64(archive.EFSFiles))
 	if archive.Reuse != nil {
 		st := archive.Reuse.Stats
@@ -2715,6 +2756,7 @@ func backupReal(ctx context.Context, client *pbscommon.PBSClient, newchunk, reus
 		}
 		archivedBytes += payloadChunk.pos
 	}
+	debugStage("closing the indexes")
 	// The shared catalog index is NOT closed here — it stays open across every
 	// directory in this attempt and is finalized once, by the caller, after
 	// the whole per-directory loop (see runBackupInlineInternal).

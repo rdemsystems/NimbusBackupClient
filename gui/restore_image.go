@@ -152,6 +152,7 @@ func openImageSession(opts RestoreOptions, cancel func() bool) (*imageSession, e
 		Ticket: opts.Ticket, CSRFToken: opts.CSRFToken, Datastore: opts.Datastore, Namespace: opts.Namespace,
 		Insecure: opts.CertFingerprint != "", Crypt: opts.Crypt,
 		Manifest: pbscommon.BackupManifest{BackupID: opts.BackupID, BackupTime: opts.SnapshotTime.Unix()},
+		Trace:    debugTrace(opts.Ctx), // debug logging: into the backup log
 	}
 	client.Connect(true, opts.backupType())
 	s := &imageSession{client: client, readers: map[string]*pbscommon.DIDXReaderAt{}, sizes: map[string]int64{}}

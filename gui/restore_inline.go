@@ -551,6 +551,9 @@ func withSnapshotReader(opts RestoreOptions, archiveName, logTag string, archive
 			BackupID:   opts.BackupID,
 			BackupTime: opts.SnapshotTime.Unix(),
 		},
+		// With debug logging on, the protocol trace (redacted) goes into
+		// the backup log.
+		Trace: debugTrace(opts.Ctx),
 	}
 	client.Connect(true, opts.backupType())
 	defer client.Close()
@@ -778,6 +781,7 @@ func listSnapshotViaCatalog(opts RestoreOptions, cancel func() bool) (entries []
 			BackupID:   opts.BackupID,
 			BackupTime: opts.SnapshotTime.Unix(),
 		},
+		Trace: debugTrace(opts.Ctx), // debug logging: into the backup log
 	}
 	client.Connect(true, opts.backupType())
 	defer client.Close()
@@ -1422,6 +1426,15 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 	writeBackupLog(fmt.Sprintf("Starting restore: snapshot=%s, mode=%s, dest=%s, includes=%d, overwrite=%v, allowCrossHost=%v from %s/%s/%s",
 		opts.SnapshotTime.Format("2006-01-02T15:04:05Z"), mode, opts.DestPath, len(opts.IncludePaths), opts.Overwrite, opts.AllowCrossHost,
 		security.SanitizeURL(opts.BaseURL), opts.Datastore, opts.Namespace))
+	if debugOn() {
+		dest := []string{}
+		if opts.DestPath != "" {
+			dest = append(dest, opts.DestPath)
+		}
+		logDebugHeader(func(l string) { writeDebugDetail(opts.Ctx, "%s", l) }, dest)
+		writeDebugDetail(opts.Ctx, "Restore options: backup id %q, type %q, includes %q, keep existing %v, encrypted %v, parallel %v, verify %v",
+			opts.BackupID, opts.backupType(), opts.IncludePaths, opts.KeepExisting, opts.Crypt != nil, opts.ParallelExtraction, opts.VerifyAfterRestore)
+	}
 
 	progress := func(pct float64, msg string) {
 		writeBackupLog(fmt.Sprintf("Restore progress: %.1f%% - %s", pct*100, msg))
@@ -1658,6 +1671,7 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 			Datastore: opts.Datastore, Namespace: opts.Namespace, Insecure: opts.CertFingerprint != "",
 			Crypt:    opts.Crypt, // the metadata blob is encrypted when the snapshot is
 			Manifest: pbscommon.BackupManifest{BackupID: opts.BackupID, BackupTime: opts.SnapshotTime.Unix()},
+			Trace:    debugTrace(opts.Ctx), // debug logging: into the backup log
 		}
 		aclClient.Connect(true, opts.backupType())
 		sel := pbscommon.FileMetaSelection{}
@@ -2145,7 +2159,11 @@ func finishExtraction(opts RestoreOptions, extracted pbscommon.RestoredFiles, ex
 	skipCount := 0 // deliberate skips (e.g. already exists with overwrite off)
 	dirCount := 0
 	var bytesRestored int64
+	dbg := debugOn()
 	if err := extracted.Each(func(_ int, f *pbscommon.PXARExtractedFile) bool {
+		if dbg {
+			writeDebugDetail(opts.Ctx, "%s", debugRestoredLine(f))
+		}
 		if f.Skipped {
 			if f.Expected {
 				skipCount++
