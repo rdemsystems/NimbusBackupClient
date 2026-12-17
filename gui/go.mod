@@ -9,6 +9,7 @@ require (
 	github.com/go-toast/toast v0.0.0-20190211030409-01e6764cf0a4
 	github.com/kardianos/service v1.3.0
 	github.com/makiuchi-d/gozxing v0.1.1
+	github.com/openwall/yescrypt-go v1.0.0
 	github.com/salvanza/salvanza_client/gui/api v0.0.0
 	github.com/salvanza/salvanza_client/gui/imagefs v0.0.0
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e

@@ -1,0 +1,677 @@
+// Package webui is the background service's web interface: it serves the
+// app's own screens (the React frontend the desktop app shows) to a browser
+// over HTTPS, runs the page's calls on the service's App through an allow
+// list, streams the service's events to the page, and lets only one signed
+// in administrator use it at a time.
+package webui
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"embed"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+)
+
+//go:embed static
+var staticFiles embed.FS
+
+// Options configure the web interface.
+type Options struct {
+	// Addr is the address to listen on, host:port.
+	Addr string
+	// Network: listen for other computers too. Without it only 127.0.0.1
+	// (and the computer's own names) are served.
+	Network bool
+	// ExtraHosts are more host names a browser may use to reach the page
+	// (a reverse proxy's or a DNS alias), besides the computer's own names
+	// and addresses.
+	ExtraHosts []string
+	TLS        *tls.Config
+	Auth       Authenticator
+	Calls      *Dispatcher
+	// Assets is the built frontend (index.html at its root).
+	Assets fs.FS
+	// Log is the access log; Debug, if set, takes other notes (errors).
+	Log   *AccessLog
+	Debug func(string)
+	// Title is the product's name, for the sign-in page.
+	Title string
+	// Idle is the idle timeout (30 minutes when 0).
+	Idle time.Duration
+	// Now is the clock (tests).
+	Now func() time.Time
+}
+
+// DefaultIdle is the idle timeout when Options.Idle is 0.
+const DefaultIdle = 30 * time.Minute
+
+// Server is the web interface.
+type Server struct {
+	o        Options
+	sess     *sessions
+	lock     *lockout
+	hub      *hub
+	index    []byte
+	assets   http.Handler
+	hostOK   func(string) bool
+	srv      *http.Server
+	stopOnce sync.Once
+	stop     chan struct{}
+}
+
+const (
+	cookieName      = "salvanza_web"
+	headerCSRF      = "X-Salvanza-CSRF"
+	headerRequested = "X-Requested-With"
+	requestedValue  = "salvanza"
+	maxCallBody     = 8 << 20
+	maxLoginBody    = 16 << 10
+)
+
+// New prepares the web interface.
+func New(o Options) (*Server, error) {
+	if o.Auth == nil || o.Calls == nil || o.Assets == nil {
+		return nil, errors.New("web interface: sign-in, calls and the frontend are needed")
+	}
+	if o.Idle <= 0 {
+		o.Idle = DefaultIdle
+	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	index, err := fs.ReadFile(o.Assets, "index.html")
+	if err != nil {
+		return nil, fmt.Errorf("web interface: the frontend has no index.html: %w", err)
+	}
+	s := &Server{
+		o:      o,
+		sess:   newSessions(o.Idle, o.Now),
+		lock:   newLockout(o.Now),
+		hub:    newHub(),
+		index:  index,
+		assets: http.FileServer(http.FS(o.Assets)),
+		stop:   make(chan struct{}),
+	}
+	s.hostOK = hostChecker(o.Network, o.ExtraHosts)
+	return s, nil
+}
+
+// Emit sends an event to the signed in page, as the desktop app's
+// EventsEmit does to its window.
+func (s *Server) Emit(name string, data ...any) {
+	if data == nil {
+		data = []any{}
+	}
+	b, err := json.Marshal(map[string]any{"name": name, "data": data})
+	if err != nil {
+		s.debug(fmt.Sprintf("web interface: event %s: %v", name, err))
+		return
+	}
+	s.hub.broadcast(b)
+}
+
+// Listening reports whether a browser is following the events now.
+func (s *Server) Listening() bool { return s.hub.count() > 0 }
+
+func (s *Server) debug(msg string) {
+	if s.o.Debug != nil {
+		s.o.Debug(msg)
+	}
+}
+
+// Serve listens on Options.Addr and serves until Close. It returns once the
+// listener is open (or failed to open).
+func (s *Server) Serve() error {
+	ln, err := net.Listen("tcp", s.o.Addr)
+	if err != nil {
+		return err
+	}
+	return s.ServeListener(ln)
+}
+
+// ServeListener serves on ln (tests), in the background.
+func (s *Server) ServeListener(ln net.Listener) error {
+	if s.o.TLS == nil {
+		_ = ln.Close()
+		return errors.New("web interface: HTTPS only, no certificate")
+	}
+	s.srv = &http.Server{
+		Handler:           s.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    64 << 10,
+		ErrorLog:          nil,
+	}
+	tl := tls.NewListener(ln, s.o.TLS)
+	go func() {
+		if err := s.srv.Serve(tl); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			s.debug(fmt.Sprintf("web interface: %v", err))
+		}
+	}()
+	go s.idleLoop()
+	return nil
+}
+
+// Close stops the web interface; the live session ends (the browser is
+// told).
+func (s *Server) Close() {
+	s.stopOnce.Do(func() {
+		close(s.stop)
+		if cur := s.sess.Current(); cur != nil {
+			if ended := s.sess.End(cur.ID, "stopped"); ended != nil {
+				s.hub.closeSession(ended.ID, ClosedNote{At: s.o.Now(), Reason: "stopped"})
+			}
+		}
+		if s.srv != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_ = s.srv.Shutdown(ctx)
+		}
+	})
+}
+
+// idleLoop ends an idle session on time, so the access log shows it and the
+// page is told, even when the browser has gone.
+func (s *Server) idleLoop() {
+	t := time.NewTicker(30 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-s.stop:
+			return
+		case <-t.C:
+			s.checkIdle()
+		}
+	}
+}
+
+func (s *Server) checkIdle() {
+	if ended := s.sess.Expire(); ended != nil {
+		s.idled(ended)
+	}
+}
+
+func (s *Server) idled(ended *Session) {
+	s.o.Log.Log(EventIdleTimeout, ended.Account, ended.IP, ended.UserAgent, fmt.Sprintf("no activity for %s", s.o.Idle))
+	s.hub.closeSession(ended.ID, ClosedNote{At: s.o.Now(), Reason: "idle"})
+}
+
+// Handler is the web interface's HTTP handler, with every check.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /web/login", s.handleLoginPage)
+	mux.HandleFunc("GET /web/static/{file}", s.handleStatic)
+	mux.HandleFunc("GET /web/session", s.handleSession)
+	mux.HandleFunc("POST /web/login", s.handleLogin)
+	mux.HandleFunc("POST /web/logout", s.handleLogout)
+	mux.HandleFunc("POST /web/activity", s.handleActivity)
+	mux.HandleFunc("POST /web/call/{method}", s.handleCall)
+	mux.HandleFunc("GET /web/events", s.handleEvents)
+	mux.HandleFunc("GET /{$}", s.handlePage)
+	mux.HandleFunc("GET /index.html", s.handlePage)
+	mux.HandleFunc("GET /", s.handleAsset)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Strict-Transport-Security", "max-age=31536000")
+		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
+		if !s.hostOK(r.Host) {
+			http.Error(w, "this address is not served: use the computer's name or address", http.StatusMisdirectedRequest)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+// clientIP is the address the request came from (a proxy's own address
+// behind one: X-Forwarded-For is not trusted).
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func (s *Server) setCookie(w http.ResponseWriter, value string) {
+	c := &http.Cookie{Name: cookieName, Value: value, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode}
+	if value == "" {
+		c.MaxAge = -1
+	}
+	http.SetCookie(w, c)
+}
+
+func sessionID(r *http.Request) string {
+	c, err := r.Cookie(cookieName)
+	if err != nil {
+		return ""
+	}
+	return c.Value
+}
+
+// sameOrigin refuses a request whose Origin names another site.
+func sameOrigin(r *http.Request) bool {
+	o := r.Header.Get("Origin")
+	if o == "" {
+		return true
+	}
+	u, err := url.Parse(o)
+	return err == nil && u.Scheme == "https" && strings.EqualFold(u.Host, r.Host)
+}
+
+// postChecks are the checks every POST gets: the page's own header (a
+// cross site form cannot send it, and a cross site script needs a CORS
+// preflight, which is refused), the same origin, and a JSON body.
+func postChecks(w http.ResponseWriter, r *http.Request) bool {
+	if r.Header.Get(headerRequested) != requestedValue || !sameOrigin(r) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "request refused"})
+		return false
+	}
+	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+		writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "JSON expected"})
+		return false
+	}
+	return true
+}
+
+func readJSON(w http.ResponseWriter, r *http.Request, max int64, into any) bool {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, max))
+	if err == nil && len(bytes.TrimSpace(body)) > 0 {
+		err = json.Unmarshal(body, into)
+	}
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
+		return false
+	}
+	return true
+}
+
+// session finds the live session of the request. Without one it answers
+// 401, with the note of the session the browser held if it ended.
+func (s *Server) session(w http.ResponseWriter, r *http.Request) *Session {
+	cur, note, idled := s.sess.Lookup(sessionID(r))
+	if idled != nil {
+		s.idled(idled)
+		if cur == nil && sameToken(idled.ID, sessionID(r)) {
+			note = &ClosedNote{At: s.o.Now(), Reason: "idle"}
+		}
+	}
+	if cur == nil {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "sign in first", "login": true, "closed": note})
+		return nil
+	}
+	return cur
+}
+
+// sessionWithCSRF is session plus the CSRF token check.
+func (s *Server) sessionWithCSRF(w http.ResponseWriter, r *http.Request) *Session {
+	cur := s.session(w, r)
+	if cur == nil {
+		return nil
+	}
+	if !sameToken(cur.CSRF, r.Header.Get(headerCSRF)) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "request refused (CSRF token)"})
+		return nil
+	}
+	return cur
+}
+
+func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
+	cur, note, idled := s.sess.Lookup(sessionID(r))
+	if idled != nil {
+		s.idled(idled)
+		if cur == nil && sameToken(idled.ID, sessionID(r)) {
+			note = &ClosedNote{At: s.o.Now(), Reason: "idle"}
+		}
+	}
+	st := map[string]any{"signedIn": cur != nil, "mode": s.o.Auth.Mode(), "title": s.o.Title, "idleMinutes": int(s.o.Idle / time.Minute)}
+	if cur != nil {
+		st["account"] = cur.Account
+		st["csrf"] = cur.CSRF
+	} else if note != nil {
+		st["closed"] = note
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+type loginRequest struct {
+	Account  string `json:"account"`
+	Password string `json:"password"`
+	Force    bool   `json:"force"`
+}
+
+func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	if !postChecks(w, r) {
+		return
+	}
+	var req loginRequest
+	if !readJSON(w, r, maxLoginBody, &req) {
+		return
+	}
+	ip, ua := clientIP(r), r.UserAgent()
+	if wait := s.lock.Wait(ip); wait > 0 {
+		s.o.Log.Log(EventSignInFailed, req.Account, ip, ua, "refused while locked out")
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": fmt.Sprintf("Too many wrong passwords: try again in %d seconds.", int(wait.Seconds())+1), "wait": int(wait.Seconds()) + 1})
+		return
+	}
+	account, err := s.o.Auth.Check(req.Account, req.Password)
+	if err != nil {
+		var un *UnavailableError
+		if errors.As(err, &un) {
+			s.o.Log.Log(EventSignInFailed, req.Account, ip, ua, "sign-in unavailable: "+un.Reason)
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": un.Reason})
+			return
+		}
+		detail := "wrong account or password"
+		msg := "Wrong account or password."
+		if errors.Is(err, ErrNotAdmin) {
+			detail = "not an administrator"
+			msg = "Only administrators of this computer can sign in."
+		}
+		s.o.Log.Log(EventSignInFailed, req.Account, ip, ua, detail)
+		if d := s.lock.Fail(ip); d > 0 {
+			s.o.Log.Log(EventLockout, req.Account, ip, ua, fmt.Sprintf("paused for %s after repeated wrong passwords", d))
+		}
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": msg})
+		return
+	}
+	s.lock.Succeed(ip)
+	started, conflict, replaced := s.sess.Begin(sessionID(r), account, ip, ua, req.Force)
+	if conflict != nil {
+		// The password was right: only now may the page learn that someone
+		// else is signed in, and the next step needs the password again.
+		writeJSON(w, http.StatusConflict, map[string]any{"error": "A session is already open.",
+			"open": map[string]any{"ip": conflict.IP, "since": conflict.Started, "account": conflict.Account}})
+		return
+	}
+	if replaced != nil {
+		s.o.Log.Log(EventForceClose, account, ip, ua, fmt.Sprintf("closed the session of %s from %s (signed in %s)",
+			replaced.Account, replaced.IP, replaced.Started.Format(time.RFC3339)))
+		s.hub.closeSession(replaced.ID, ClosedNote{At: s.o.Now(), Reason: "force", ByIP: ip, ByAccount: account})
+	}
+	s.o.Log.Log(EventSignIn, account, ip, ua, "")
+	s.setCookie(w, started.ID)
+	writeJSON(w, http.StatusOK, map[string]any{"account": started.Account, "csrf": started.CSRF})
+}
+
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if !postChecks(w, r) {
+		return
+	}
+	cur := s.sessionWithCSRF(w, r)
+	if cur == nil {
+		return
+	}
+	if ended := s.sess.End(cur.ID, "signout"); ended != nil {
+		s.o.Log.Log(EventSignOut, ended.Account, clientIP(r), r.UserAgent(), "")
+		s.hub.closeSession(ended.ID, ClosedNote{At: s.o.Now(), Reason: "signout"})
+	}
+	s.setCookie(w, "")
+	writeJSON(w, http.StatusOK, map[string]any{"result": nil})
+}
+
+func (s *Server) handleActivity(w http.ResponseWriter, r *http.Request) {
+	if !postChecks(w, r) {
+		return
+	}
+	cur := s.sessionWithCSRF(w, r)
+	if cur == nil {
+		return
+	}
+	s.sess.Touch(cur.ID)
+	writeJSON(w, http.StatusOK, map[string]any{"result": nil})
+}
+
+func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
+	if !postChecks(w, r) {
+		return
+	}
+	// The session first, then its CSRF token: a page without a session is
+	// told to sign in rather than that its token is wrong.
+	if s.sessionWithCSRF(w, r) == nil {
+		return
+	}
+	method := r.PathValue("method")
+	if !s.o.Calls.Allowed(method) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": method + ": " + ErrNotAllowed.Error()})
+		return
+	}
+	var args []json.RawMessage
+	if !readJSON(w, r, maxCallBody, &args) {
+		return
+	}
+	res, err := s.o.Calls.Call(method, args)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"result": res})
+}
+
+func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
+	cur := s.session(w, r)
+	if cur == nil {
+		return
+	}
+	fl, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, ": connected\n\n")
+	fl.Flush()
+	c := s.hub.add(cur.ID)
+	defer s.hub.remove(c)
+	ping := time.NewTicker(20 * time.Second)
+	defer ping.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-s.stop:
+			return
+		case msg, open := <-c.ch:
+			if !open {
+				return
+			}
+			if _, err := fmt.Fprintf(w, "data: %s\n\n", msg); err != nil {
+				return
+			}
+			fl.Flush()
+		case <-ping.C:
+			if now, _, _ := s.sess.Lookup(cur.ID); now == nil {
+				s.checkIdle()
+				return
+			}
+			if _, err := io.WriteString(w, ": ping\n\n"); err != nil {
+				return
+			}
+			fl.Flush()
+		}
+	}
+}
+
+func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
+	b, err := staticFiles.ReadFile("static/login.html")
+	if err != nil {
+		http.Error(w, "missing page", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(b)
+}
+
+func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("file")
+	types := map[string]string{"login.js": "text/javascript", "shim.js": "text/javascript", "web.css": "text/css"}
+	ct, ok := types[name]
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	b, err := staticFiles.ReadFile("static/" + name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", ct+"; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(b)
+}
+
+// handlePage serves the app's page with the shim, to a signed in browser;
+// others go to the sign-in page.
+func (s *Server) handlePage(w http.ResponseWriter, r *http.Request) {
+	cur, _, idled := s.sess.Lookup(sessionID(r))
+	if idled != nil {
+		s.idled(idled)
+	}
+	if cur == nil {
+		http.Redirect(w, r, "/web/login", http.StatusSeeOther)
+		return
+	}
+	cfg, _ := json.Marshal(map[string]any{
+		"csrf": cur.CSRF, "account": cur.Account, "ip": cur.IP, "since": cur.Started,
+		"methods": s.o.Calls.Names(), "idleMinutes": int(s.o.Idle / time.Minute),
+	})
+	inject := `<meta name="salvanza-web" content="` + base64.StdEncoding.EncodeToString(cfg) + `">` +
+		`<link rel="stylesheet" href="/web/static/web.css"><script src="/web/static/shim.js"></script>`
+	page := bytes.Replace(s.index, []byte("<head>"), []byte("<head>"+inject), 1)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(page)
+}
+
+// handleAsset serves the frontend's files to a signed in browser.
+func (s *Server) handleAsset(w http.ResponseWriter, r *http.Request) {
+	if cur, _, _ := s.sess.Lookup(sessionID(r)); cur == nil {
+		http.Error(w, "sign in first", http.StatusUnauthorized)
+		return
+	}
+	s.assets.ServeHTTP(w, r)
+}
+
+// hostChecker returns the check of a request's Host header. Local only, it
+// must be a loopback name (localhost, 127.0.0.1, [::1]); on the network also
+// any IP address, the computer's own names, and extra. A name the computer
+// does not know is refused, so a site whose name a browser has been made to
+// resolve to this computer (DNS rebinding) is not served.
+func hostChecker(network bool, extra []string) func(string) bool {
+	names := map[string]bool{}
+	for _, n := range append(HostNames(), extra...) {
+		if n = strings.ToLower(strings.TrimSpace(n)); n != "" {
+			names[n] = true
+		}
+	}
+	return func(hostport string) bool {
+		host := hostport
+		if h, port, err := net.SplitHostPort(hostport); err == nil {
+			if strings.Trim(port, "0123456789") != "" {
+				return false
+			}
+			host = h
+		}
+		host = strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(host, "["), "]"))
+		if host == "localhost" {
+			return true
+		}
+		if ip := net.ParseIP(host); ip != nil {
+			return ip.IsLoopback() || network
+		}
+		return network && names[strings.TrimSuffix(host, ".")]
+	}
+}
+
+// hub sends events to the browsers following them.
+type hub struct {
+	mu      sync.Mutex
+	clients map[*client]struct{}
+}
+
+type client struct {
+	session string
+	ch      chan []byte
+}
+
+func newHub() *hub { return &hub{clients: map[*client]struct{}{}} }
+
+func (h *hub) add(session string) *client {
+	c := &client{session: session, ch: make(chan []byte, 512)}
+	h.mu.Lock()
+	h.clients[c] = struct{}{}
+	h.mu.Unlock()
+	return c
+}
+
+func (h *hub) remove(c *client) {
+	h.mu.Lock()
+	if _, ok := h.clients[c]; ok {
+		delete(h.clients, c)
+		close(c.ch)
+	}
+	h.mu.Unlock()
+}
+
+func (h *hub) count() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.clients)
+}
+
+// broadcast sends msg to every browser; one that does not keep up loses it
+// (progress events come again).
+func (h *hub) broadcast(msg []byte) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for c := range h.clients {
+		select {
+		case c.ch <- msg:
+		default:
+		}
+	}
+}
+
+// closeSession tells the browsers of session that it ended, then stops
+// their streams.
+func (h *hub) closeSession(session string, note ClosedNote) {
+	b, _ := json.Marshal(map[string]any{"name": "web:closed", "data": []any{note}})
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for c := range h.clients {
+		if c.session != session {
+			continue
+		}
+		select {
+		case c.ch <- b:
+		default:
+		}
+		delete(h.clients, c)
+		close(c.ch)
+	}
+}

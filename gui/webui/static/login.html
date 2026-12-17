@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sign in</title>
+<link rel="stylesheet" href="/web/static/web.css">
+<script src="/web/static/login.js" defer></script>
+</head>
+<body class="salvanza-web-login">
+<main class="salvanza-web-card">
+  <h1 id="title">Sign in</h1>
+  <p id="intro" class="salvanza-web-muted">Sign in with an administrator account of this computer.</p>
+  <p id="notice" class="salvanza-web-notice" hidden></p>
+  <form id="signin" autocomplete="on">
+    <label id="account-row">Account
+      <input id="account" name="username" autocomplete="username" autocapitalize="none" spellcheck="false">
+    </label>
+    <label>Password
+      <input id="password" name="password" type="password" autocomplete="current-password">
+    </label>
+    <button id="go" class="salvanza-web-btn" type="submit">Sign in</button>
+  </form>
+  <section id="conflict" hidden>
+    <p id="conflict-text"></p>
+    <p class="salvanza-web-muted">Backups and restores that are running carry on. Type the password again to continue.</p>
+    <label>Password
+      <input id="password2" type="password" autocomplete="current-password">
+    </label>
+    <div class="salvanza-web-row">
+      <button id="force" class="salvanza-web-btn" type="button">Close it and continue</button>
+      <button id="cancel" class="salvanza-web-link" type="button">Cancel</button>
+    </div>
+  </section>
+  <p id="msg" class="salvanza-web-error" role="alert"></p>
+</main>
+</body>
+</html>
