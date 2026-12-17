@@ -15,8 +15,15 @@ import (
 // can read the shadow file itself, with no helper program and no PAM module
 // (the service is built without cgo). An administrator is root, or a member
 // of sudo, wheel or admin.
+//
+// PAM is not used, so its own rules (pam_faillock, two factor modules,
+// pam_access, time rules) do not apply to the web sign-in; the shadow file's
+// locks, expiry and password ageing do.
 type UnixAccounts struct {
 	Passwd, Shadow, Group string
+	// LoginDefs is /etc/login.defs, for the hash method of new passwords when
+	// no account has a hash to time a refusal against.
+	LoginDefs string
 	// Now is the clock for account expiry (time.Now when nil).
 	Now func() time.Time
 }
@@ -26,23 +33,30 @@ var AdminGroups = []string{"sudo", "wheel", "admin"}
 
 // SystemUnixAccounts reads the usual files.
 func SystemUnixAccounts() UnixAccounts {
-	return UnixAccounts{Passwd: "/etc/passwd", Shadow: "/etc/shadow", Group: "/etc/group"}
+	return UnixAccounts{Passwd: "/etc/passwd", Shadow: "/etc/shadow", Group: "/etc/group", LoginDefs: "/etc/login.defs"}
 }
 
 // Mode is "system".
 func (u UnixAccounts) Mode() string { return "system" }
 
-// dummyHash is checked for an account that does not exist, so the answer
-// takes about as long as for one that does.
-const dummyHash = "$6$Kq3sFx8b0Gm2Lz7w$P2u0q5o2o9H6X3Z5v0eB3w9a6u0dX8vF7Lr2s6b5H8gk1yQe3cT4n7jJ0aU2iW9pD5fS1mR8lK6hG3zV0xC4."
+// Hashes a refusal is timed against when no account on the computer has a
+// hash to use (dummyHash): one per method of /etc/login.defs.
+const (
+	dummySHA512   = "$6$Kq3sFx8b0Gm2Lz7w$P2u0q5o2o9H6X3Z5v0eB3w9a6u0dX8vF7Lr2s6b5H8gk1yQe3cT4n7jJ0aU2iW9pD5fS1mR8lK6hG3zV0xC4."
+	dummySHA256   = "$5$saltstring$5B8vYYiY.CVt1RlTTf8KbXBH3hsxY/GNooZaBBGWEc5"
+	dummyYescrypt = "$y$j9T$Fn32eNEo9vs6LIyaQHl5v.$Q8co1vJ84wemJ0a.69efw3ttXINm0sNqqM1zvzDX..A"
+)
 
 // Check verifies password for account and that the account is an
 // administrator. A wrong password, an unknown account, and a locked, expired
-// or passwordless account all give ErrBadPassword; the right password of an
-// account that is not an administrator gives ErrNotAdmin.
+// or passwordless account all give ErrBadPassword (with the reason for the
+// access log in a Refusal); the right password of an account that is not an
+// administrator gives ErrNotAdmin. Every refusal before the password is
+// checked still computes a hash of the computer's own kind, so the time of
+// the answer does not tell which accounts exist or are locked.
 func (u UnixAccounts) Check(account, password string) (string, error) {
 	if !validUnixName(account) || password == "" {
-		_, _ = VerifyShadowHash(password, dummyHash)
+		u.dummy(password, nil)
 		return "", ErrBadPassword
 	}
 	pw, err := readColonFile(u.Passwd)
@@ -59,15 +73,22 @@ func (u UnixAccounts) Check(account, password string) (string, error) {
 	user := findEntry(pw, account)
 	entry := findEntry(sh, account)
 	if user == nil || entry == nil || len(entry) < 2 {
-		_, _ = VerifyShadowHash(password, dummyHash)
+		u.dummy(password, sh)
 		return "", ErrBadPassword
+	}
+	if lockedHash(entry[1]) {
+		u.dummy(password, sh)
+		return "", refuse(ErrBadPassword, "account locked or without a password")
 	}
 	ok, err := VerifyShadowHash(password, entry[1])
-	if err != nil || !ok {
+	if err != nil {
+		return "", refuse(ErrBadPassword, "the account's password hash cannot be checked here: "+err.Error())
+	}
+	if !ok {
 		return "", ErrBadPassword
 	}
-	if shadowExpired(entry, u.now()) {
-		return "", ErrBadPassword
+	if why := shadowRefused(entry, u.now()); why != "" {
+		return "", refuse(ErrBadPassword, why)
 	}
 	groups, err := readColonFile(u.Group)
 	if err != nil {
@@ -130,17 +151,113 @@ func findEntry(entries [][]string, name string) []string {
 	return nil
 }
 
-// shadowExpired reports whether the shadow entry's account expiry date
-// (field 8, days since 1970) has passed.
-func shadowExpired(entry []string, now time.Time) bool {
-	if len(entry) < 8 || entry[7] == "" {
-		return false
+// lockedHash reports a shadow password field that no password matches: empty,
+// "!" or "*" (locked or no password), or a hash locked with a leading "!".
+func lockedHash(h string) bool {
+	return h == "" || strings.HasPrefix(h, "!") || strings.HasPrefix(h, "*")
+}
+
+// usableHash reports a hash VerifyShadowHash checks.
+func usableHash(h string) bool {
+	for _, p := range []string{"$y$", "$6$", "$5$", "$2a$", "$2b$", "$2y$"} {
+		if strings.HasPrefix(h, p) {
+			return true
+		}
 	}
-	days, err := strconv.ParseInt(entry[7], 10, 64)
+	return false
+}
+
+// dummy spends on password what a real check spends, for a refusal before
+// any real check: against a hash of this computer (root's, else the first
+// account's, locked ones unlocked for the purpose; the result is thrown
+// away), else one of the method /etc/login.defs sets for new passwords.
+func (u UnixAccounts) dummy(password string, sh [][]string) {
+	if sh == nil {
+		sh, _ = readColonFile(u.Shadow)
+	}
+	_, _ = VerifyShadowHash(password, dummyHash(sh, u.LoginDefs))
+}
+
+func dummyHash(sh [][]string, loginDefs string) string {
+	pick := func(e []string) string {
+		if len(e) < 2 {
+			return ""
+		}
+		if h := strings.TrimLeft(e[1], "!"); usableHash(h) {
+			return h
+		}
+		return ""
+	}
+	if h := pick(findEntry(sh, "root")); h != "" {
+		return h
+	}
+	for _, e := range sh {
+		if h := pick(e); h != "" {
+			return h
+		}
+	}
+	switch strings.ToUpper(loginDefsValue(loginDefs, "ENCRYPT_METHOD")) {
+	case "YESCRYPT":
+		return dummyYescrypt
+	case "SHA256":
+		return dummySHA256
+	}
+	return dummySHA512
+}
+
+// loginDefsValue is the value of key in the login.defs file at path, "" if
+// none.
+func loginDefsValue(path, key string) string {
+	if path == "" {
+		return ""
+	}
+	b, err := os.ReadFile(path) // #nosec G304 -- the system's login.defs
 	if err != nil {
-		return false
+		return ""
 	}
-	return now.Unix()/86400 >= days
+	for _, line := range strings.Split(string(b), "\n") {
+		f := strings.Fields(line)
+		if len(f) >= 2 && f[0] == key {
+			return f[1]
+		}
+	}
+	return ""
+}
+
+// shadowRefused is why a shadow entry may not sign in although its password
+// is right, "" when it may: the account has expired (field 8), the password
+// must be changed first (last change 0), or the password has expired
+// (last change plus the maximum age, field 5; past the inactive days, field
+// 7, the account is inactive). Signing in here cannot change a password, so
+// an expired one is refused as login would ask for a new one. Days count
+// from 1970.
+func shadowRefused(entry []string, now time.Time) string {
+	field := func(i int) (int64, bool) {
+		if len(entry) <= i || entry[i] == "" {
+			return 0, false
+		}
+		n, err := strconv.ParseInt(entry[i], 10, 64)
+		return n, err == nil
+	}
+	today := now.Unix() / 86400
+	if exp, ok := field(7); ok && today >= exp {
+		return "account expired"
+	}
+	last, ok := field(2)
+	if !ok {
+		return ""
+	}
+	if last == 0 {
+		return "the password must be changed first, on the computer"
+	}
+	maxAge, ok := field(4)
+	if !ok || maxAge < 0 || maxAge >= 99999 || today <= last+maxAge {
+		return ""
+	}
+	if inactive, ok := field(6); ok && inactive >= 0 && today > last+maxAge+inactive {
+		return "account inactive: its password expired more than the allowed days ago"
+	}
+	return "password expired: change it on the computer first"
 }
 
 // unixAdmin reports whether the passwd entry user (of account) is root or in

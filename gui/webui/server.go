@@ -63,6 +63,7 @@ type Server struct {
 	sess     *sessions
 	lock     *lockout
 	hub      *hub
+	checks   chan struct{}
 	index    []byte
 	assets   http.Handler
 	hostOK   func(string) bool
@@ -72,12 +73,19 @@ type Server struct {
 }
 
 const (
-	cookieName      = "salvanza_web"
+	// cookieName has the __Host- prefix: browsers take it only when Secure,
+	// with Path=/ and no Domain, so no other host's page can set it.
+	cookieName      = "__Host-salvanza_web"
 	headerCSRF      = "X-Salvanza-CSRF"
 	headerRequested = "X-Requested-With"
 	requestedValue  = "salvanza"
 	maxCallBody     = 8 << 20
 	maxLoginBody    = 16 << 10
+	maxAccountBytes = 256
+	// maxParallelChecks is how many password checks run at once.
+	maxParallelChecks = 2
+	// signInRefused is the page's one message for a refused sign-in.
+	signInRefused = "The account or password is wrong, or this account may not sign in here."
 )
 
 // New prepares the web interface.
@@ -100,6 +108,7 @@ func New(o Options) (*Server, error) {
 		sess:   newSessions(o.Idle, o.Now),
 		lock:   newLockout(o.Now),
 		hub:    newHub(),
+		checks: make(chan struct{}, maxParallelChecks),
 		index:  index,
 		assets: http.FileServer(http.FS(o.Assets)),
 		stop:   make(chan struct{}),
@@ -227,7 +236,11 @@ func (s *Server) Handler() http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
-		h.Set("Strict-Transport-Security", "max-age=31536000")
+		// Not for localhost: HSTS there would hold for every other program a
+		// browser reaches on this computer's localhost.
+		if !loopbackHost(r.Host) {
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
 		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
 		if !s.hostOK(r.Host) {
 			http.Error(w, "this address is not served: use the computer's name or address", http.StatusMisdirectedRequest)
@@ -307,10 +320,23 @@ func readJSON(w http.ResponseWriter, r *http.Request, max int64, into any) bool 
 	return true
 }
 
+// lookup is sessions.Lookup for the request's cookie, held to the browser
+// that signed in: the same address and the same user agent. Browsers send a
+// cookie to every port of a host, so another HTTPS service on this computer
+// can be sent it; from another address or another program it does not work.
+func (s *Server) lookup(r *http.Request) (cur *Session, note *ClosedNote, idled *Session) {
+	cur, note, idled = s.sess.Lookup(sessionID(r))
+	if cur != nil && (cur.IP != clientIP(r) || cur.UserAgent != r.UserAgent()) {
+		s.debug(fmt.Sprintf("web interface: session cookie of %s refused from %s", cur.IP, clientIP(r)))
+		return nil, nil, idled
+	}
+	return cur, note, idled
+}
+
 // session finds the live session of the request. Without one it answers
 // 401, with the note of the session the browser held if it ended.
 func (s *Server) session(w http.ResponseWriter, r *http.Request) *Session {
-	cur, note, idled := s.sess.Lookup(sessionID(r))
+	cur, note, idled := s.lookup(r)
 	if idled != nil {
 		s.idled(idled)
 		if cur == nil && sameToken(idled.ID, sessionID(r)) {
@@ -338,7 +364,7 @@ func (s *Server) sessionWithCSRF(w http.ResponseWriter, r *http.Request) *Sessio
 }
 
 func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
-	cur, note, idled := s.sess.Lookup(sessionID(r))
+	cur, note, idled := s.lookup(r)
 	if idled != nil {
 		s.idled(idled)
 		if cur == nil && sameToken(idled.ID, sessionID(r)) {
@@ -370,33 +396,60 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ip, ua := clientIP(r), r.UserAgent()
-	if wait := s.lock.Wait(ip); wait > 0 {
+	if len(req.Account) > maxAccountBytes {
+		req.Account = req.Account[:maxAccountBytes]
+	}
+	if len(req.Password) > MaxPasswordBytes {
+		s.o.Log.Log(EventSignInFailed, req.Account, ip, ua, "password longer than the limit, not checked")
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("Passwords longer than %d bytes are not accepted here.", MaxPasswordBytes)})
+		return
+	}
+	// At most maxParallelChecks password checks at once: each can take tens
+	// of megabytes (Argon2id, yescrypt) and a fair amount of time.
+	select {
+	case s.checks <- struct{}{}:
+	default:
+		s.o.Log.Log(EventSignInFailed, req.Account, ip, ua, "refused: other sign-ins are being checked")
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "Other sign-ins are being checked: try again in a moment.", "wait": 2})
+		return
+	}
+	if wait := s.lock.Begin(ip); wait > 0 {
+		<-s.checks
 		s.o.Log.Log(EventSignInFailed, req.Account, ip, ua, "refused while locked out")
 		writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": fmt.Sprintf("Too many wrong passwords: try again in %d seconds.", int(wait.Seconds())+1), "wait": int(wait.Seconds()) + 1})
 		return
 	}
 	account, err := s.o.Auth.Check(req.Account, req.Password)
+	<-s.checks
 	if err != nil {
 		var un *UnavailableError
 		if errors.As(err, &un) {
+			s.lock.Cancel(ip)
 			s.o.Log.Log(EventSignInFailed, req.Account, ip, ua, "sign-in unavailable: "+un.Reason)
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": un.Reason})
 			return
 		}
+		// One message for every refusal, so the page never confirms that an
+		// account exists, that a password is right, or who is an
+		// administrator; the access log keeps the reason.
 		detail := "wrong account or password"
-		msg := "Wrong account or password."
-		if errors.Is(err, ErrNotAdmin) {
-			detail = "not an administrator"
-			msg = "Only administrators of this computer can sign in."
+		var rf *Refusal
+		switch {
+		case errors.As(err, &rf):
+			detail = rf.Detail
+		case errors.Is(err, ErrNotAdmin):
+			detail = "password accepted, but not an administrator"
+		case !errors.Is(err, ErrBadPassword):
+			detail = "not checked: " + err.Error()
 		}
 		s.o.Log.Log(EventSignInFailed, req.Account, ip, ua, detail)
-		if d := s.lock.Fail(ip); d > 0 {
+		if d := s.lock.End(ip, false); d > 0 {
 			s.o.Log.Log(EventLockout, req.Account, ip, ua, fmt.Sprintf("paused for %s after repeated wrong passwords", d))
 		}
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": msg})
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": signInRefused})
 		return
 	}
-	s.lock.Succeed(ip)
+	s.lock.End(ip, true)
 	started, conflict, replaced := s.sess.Begin(sessionID(r), account, ip, ua, req.Force)
 	if conflict != nil {
 		// The password was right: only now may the page learn that someone
@@ -487,6 +540,13 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	fl.Flush()
 	c := s.hub.add(cur.ID)
 	defer s.hub.remove(c)
+	// The session may have ended between the check above and add, when its
+	// web:closed went to the streams then listed: look again, so this stream
+	// does not stay open on an ended session (the page then asks
+	// /web/session, which has the note).
+	if now, _, _ := s.sess.Lookup(cur.ID); now == nil {
+		return
+	}
 	ping := time.NewTicker(20 * time.Second)
 	defer ping.Stop()
 	for {
@@ -548,7 +608,7 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 // handlePage serves the app's page with the shim, to a signed in browser;
 // others go to the sign-in page.
 func (s *Server) handlePage(w http.ResponseWriter, r *http.Request) {
-	cur, _, idled := s.sess.Lookup(sessionID(r))
+	cur, _, idled := s.lookup(r)
 	if idled != nil {
 		s.idled(idled)
 	}
@@ -570,11 +630,26 @@ func (s *Server) handlePage(w http.ResponseWriter, r *http.Request) {
 
 // handleAsset serves the frontend's files to a signed in browser.
 func (s *Server) handleAsset(w http.ResponseWriter, r *http.Request) {
-	if cur, _, _ := s.sess.Lookup(sessionID(r)); cur == nil {
+	if cur, _, _ := s.lookup(r); cur == nil {
 		http.Error(w, "sign in first", http.StatusUnauthorized)
 		return
 	}
 	s.assets.ServeHTTP(w, r)
+}
+
+// loopbackHost reports whether the Host header names this computer's
+// loopback (localhost, 127.0.0.1, [::1]).
+func loopbackHost(hostport string) bool {
+	host := hostport
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		host = h
+	}
+	host = strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(host, "["), "]"))
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // hostChecker returns the check of a request's Host header. Local only, it
@@ -582,11 +657,21 @@ func (s *Server) handleAsset(w http.ResponseWriter, r *http.Request) {
 // any IP address, the computer's own names, and extra. A name the computer
 // does not know is refused, so a site whose name a browser has been made to
 // resolve to this computer (DNS rebinding) is not served.
+//
+// The extra names (a reverse proxy's, which on the same computer reaches a
+// local only page through 127.0.0.1) are served in either mode: the
+// administrator listed them.
 func hostChecker(network bool, extra []string) func(string) bool {
 	names := map[string]bool{}
-	for _, n := range append(HostNames(), extra...) {
+	for _, n := range HostNames() {
 		if n = strings.ToLower(strings.TrimSpace(n)); n != "" {
 			names[n] = true
+		}
+	}
+	extras := map[string]bool{}
+	for _, n := range extra {
+		if n = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(n), ".")); n != "" {
+			extras[n] = true
 		}
 	}
 	return func(hostport string) bool {
@@ -604,7 +689,8 @@ func hostChecker(network bool, extra []string) func(string) bool {
 		if ip := net.ParseIP(host); ip != nil {
 			return ip.IsLoopback() || network
 		}
-		return network && names[strings.TrimSuffix(host, ".")]
+		host = strings.TrimSuffix(host, ".")
+		return extras[host] || (network && names[host])
 	}
 }
 
@@ -667,9 +753,18 @@ func (h *hub) closeSession(session string, note ClosedNote) {
 		if c.session != session {
 			continue
 		}
-		select {
-		case c.ch <- b:
-		default:
+		// web:closed must arrive: when the browser is behind, older events
+		// make room for it.
+		for sent := false; !sent; {
+			select {
+			case c.ch <- b:
+				sent = true
+			default:
+				select {
+				case <-c.ch:
+				default:
+				}
+			}
 		}
 		delete(h.clients, c)
 		close(c.ch)

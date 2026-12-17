@@ -358,10 +358,15 @@ func TestLockout(t *testing.T) {
 	if w := r.login(b, "admin", "right", false); w.Code != http.StatusTooManyRequests {
 		t.Fatalf("locked: %d", w.Code)
 	}
-	// Another address is not locked.
+	// Another address is not locked. A non-admin's right password gets the
+	// same answer as a wrong one (the reason is in the access log only).
+	wrong := r.login(&browser{ip: "10.0.0.11"}, "admin", "nope", false)
 	if w := r.login(&browser{ip: "10.0.0.10"}, "user", "right", false); w.Code != http.StatusUnauthorized ||
-		!strings.Contains(w.Body.String(), "administrators") {
-		t.Fatalf("non-admin elsewhere: %d %s", w.Code, w.Body)
+		w.Body.String() != wrong.Body.String() {
+		t.Fatalf("non-admin elsewhere: %d %s, wrong password: %s", w.Code, w.Body, wrong.Body)
+	}
+	if !strings.Contains(strings.Join(r.lines, ""), "not an administrator") {
+		t.Errorf("the reason is not in the access log: %v", r.lines)
 	}
 	r.clk.add(lockoutBase + time.Second)
 	if w := r.login(b, "admin", "nope", false); w.Code != http.StatusUnauthorized {

@@ -35,6 +35,26 @@ var (
 	ErrUnavailable = errors.New("signing in is not available")
 )
 
+// MaxPasswordBytes is the longest password the web interface checks: a
+// longer one is refused before any hashing, so a sign-in cannot make the
+// service spend long on SHA-crypt (whose cost grows with the length).
+const MaxPasswordBytes = 1024
+
+// Refusal is a sign-in refused for a reason only the access log keeps: the
+// page shows the same message for every refusal, so it never tells which
+// accounts exist, which passwords are right or who is an administrator.
+type Refusal struct {
+	Base   error
+	Detail string
+}
+
+func (r *Refusal) Error() string { return r.Detail }
+
+// Unwrap makes errors.Is(err, r.Base) true.
+func (r *Refusal) Unwrap() error { return r.Base }
+
+func refuse(base error, detail string) error { return &Refusal{Base: base, Detail: detail} }
+
 // UnavailableError explains why sign-in cannot be checked here; it matches
 // ErrUnavailable with errors.Is.
 type UnavailableError struct{ Reason string }

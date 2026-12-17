@@ -1,6 +1,9 @@
 package webui
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 // Windows account helpers, kept free of Windows calls so they are tested on
 // every system.
@@ -31,6 +34,51 @@ func hasAdministrators(groups []tokenGroup) bool {
 		}
 	}
 	return false
+}
+
+// Windows errors of LogonUser the access log names (winerror.h).
+const (
+	errLogonFailure        = 1326
+	errAccountRestriction  = 1327
+	errInvalidLogonHours   = 1328
+	errInvalidWorkstation  = 1329
+	errPasswordExpired     = 1330
+	errAccountDisabled     = 1331
+	errLogonTypeNotGranted = 1385
+	errPasswordMustChange  = 1907
+	errAccountLockedOut    = 1909
+	errAccountExpired      = 1793
+	errNoLogonServers      = 1311
+	errTrustedRelationship = 1789
+	errDomainTrustFailure  = 1788
+	errNoSuchDomain        = 1355
+	errDowngradeDetected   = 1265
+	errAuthFirewallFailed  = 1935
+	errLogonNotGranted     = 1380
+)
+
+// windowsLogonDetail is the access log's reason for a LogonUser failure.
+// The page shows the same message for all of them.
+func windowsLogonDetail(code uint32) string {
+	switch code {
+	case errLogonFailure:
+		return "wrong account or password"
+	case errLogonTypeNotGranted, errLogonNotGranted:
+		return "Windows refused a network sign-in for this account: a policy (such as \"Deny access to this computer from the network\", which security baselines set for local administrators) stops it; use a domain account in Administrators, or allow network sign-in for this account"
+	case errPasswordExpired, errPasswordMustChange:
+		return "the password has expired or must be changed: change it on the computer first"
+	case errAccountDisabled:
+		return "the account is disabled"
+	case errAccountLockedOut:
+		return "the account is locked out by Windows"
+	case errAccountExpired:
+		return "the account has expired"
+	case errAccountRestriction, errInvalidLogonHours, errInvalidWorkstation:
+		return "an account restriction stops this sign-in (sign-in hours, computers, or a blank password)"
+	case errNoLogonServers, errTrustedRelationship, errDomainTrustFailure, errNoSuchDomain, errDowngradeDetected, errAuthFirewallFailed:
+		return fmt.Sprintf("the domain could not be asked (Windows error %d)", code)
+	}
+	return fmt.Sprintf("Windows refused the sign-in (error %d)", code)
 }
 
 // splitWindowsAccount splits "DOMAIN\user", "user@domain" or "user" into the

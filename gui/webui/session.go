@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
+	"net/netip"
 	"sync"
 	"time"
 )
@@ -200,19 +201,29 @@ func (s *sessions) End(id, reason string) *Session {
 	return ended
 }
 
-// lockout slows down password guessing, per client address: after
+// lockout slows down password guessing. Per client address (an IPv6
+// address by its /64, which one computer usually holds whole): after
 // lockoutThreshold wrong passwords in a row each further wrong one starts a
-// pause, twice as long as the last, up to lockoutMax.
+// pause, twice as long as the last, up to lockoutMax. A check counts from
+// the moment it starts (Begin), so parallel requests cannot all be checked
+// before the first wrong one is counted: an address gets no more checks at
+// once than it has tries left, and one at a time once it has been paused.
+// Over every address together, at most globalFailLimit wrong passwords a
+// minute are checked; beyond that every sign-in waits.
 type lockout struct {
 	mu  sync.Mutex
 	m   map[string]*ipFails
 	now func() time.Time
+	// recent are the times of the last wrong passwords from any address,
+	// oldest first, at most globalFailLimit of them.
+	recent []time.Time
 }
 
 type ipFails struct {
-	count int
-	until time.Time
-	last  time.Time
+	count   int
+	pending int
+	until   time.Time
+	last    time.Time
 }
 
 const (
@@ -221,6 +232,11 @@ const (
 	lockoutMax       = 15 * time.Minute
 	lockoutForget    = 24 * time.Hour
 	lockoutMaxIPs    = 4096
+	// globalFailLimit wrong passwords a minute over every address together.
+	globalFailLimit  = 30
+	globalFailWindow = time.Minute
+	// busyWait is what a refused parallel attempt is told to wait.
+	busyWait = 2 * time.Second
 )
 
 func newLockout(now func() time.Time) *lockout {
@@ -230,34 +246,89 @@ func newLockout(now func() time.Time) *lockout {
 	return &lockout{m: map[string]*ipFails{}, now: now}
 }
 
-// Wait is how long ip must still wait before it may try again (0: now).
-func (l *lockout) Wait(ip string) time.Duration {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	f := l.m[ip]
-	if f == nil {
-		return 0
+// lockKey is the address a lockout counts for: an IPv4 address itself, an
+// IPv6 address by its /64 (a computer can pick any address in its /64).
+func lockKey(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
 	}
-	if d := f.until.Sub(l.now()); d > 0 {
-		return d
+	a = a.Unmap()
+	if a.Is4() {
+		return a.String()
 	}
-	return 0
+	p, err := a.Prefix(64)
+	if err != nil {
+		return ip
+	}
+	return p.String()
 }
 
-// Fail counts a wrong password from ip. It returns the pause it starts, or 0
-// while ip is still under the threshold.
-func (l *lockout) Fail(ip string) time.Duration {
+// Begin starts a password check for ip. It returns 0 when the check may go
+// ahead (End must follow), or how long ip must wait first.
+func (l *lockout) Begin(ip string) time.Duration {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
-	l.tidyLocked(now)
-	f := l.m[ip]
+	key := lockKey(ip)
+	f := l.m[key]
+	if f != nil {
+		if d := f.until.Sub(now); d > 0 {
+			return d
+		}
+	}
+	if d := l.globalWaitLocked(now); d > 0 {
+		return d
+	}
+	if f != nil {
+		allowed := lockoutThreshold - f.count
+		if allowed < 1 {
+			allowed = 1 // paused before: one try at a time after the pause
+		}
+		if f.pending >= allowed {
+			return busyWait
+		}
+	} else {
+		if !l.tidyLocked(now) {
+			return busyWait // every address kept is locked out: nothing is forgotten early
+		}
+		f = &ipFails{last: now}
+		l.m[key] = f
+	}
+	f.pending++
+	return 0
+}
+
+// End ends a check Begin allowed: ok for a right password, which clears
+// ip's count. For a wrong one it returns the pause it starts, or 0 while ip
+// is still under the threshold.
+func (l *lockout) End(ip string, ok bool) time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	key := lockKey(ip)
+	f := l.m[key]
 	if f == nil {
 		f = &ipFails{}
-		l.m[ip] = f
+		l.m[key] = f
+	}
+	if f.pending > 0 {
+		f.pending--
+	}
+	if ok {
+		f.count = 0
+		f.until = time.Time{}
+		if f.pending == 0 {
+			delete(l.m, key)
+		}
+		return 0
 	}
 	f.count++
 	f.last = now
+	l.recent = append(l.recent, now)
+	if len(l.recent) > globalFailLimit {
+		l.recent = l.recent[len(l.recent)-globalFailLimit:]
+	}
 	if f.count < lockoutThreshold {
 		return 0
 	}
@@ -272,26 +343,68 @@ func (l *lockout) Fail(ip string) time.Duration {
 	return d
 }
 
-// Succeed clears ip's count after a right password.
-func (l *lockout) Succeed(ip string) {
+// Cancel ends a check Begin allowed that could not be made (sign-in not
+// available): it counts neither way.
+func (l *lockout) Cancel(ip string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	delete(l.m, ip)
+	key := lockKey(ip)
+	if f := l.m[key]; f != nil && f.pending > 0 {
+		f.pending--
+		if f.pending == 0 && f.count == 0 && f.until.IsZero() {
+			delete(l.m, key)
+		}
+	}
 }
 
-func (l *lockout) tidyLocked(now time.Time) {
-	for ip, f := range l.m {
-		if now.Sub(f.last) > lockoutForget && !now.Before(f.until) {
-			delete(l.m, ip)
+// Wait is how long ip must still wait before it may try again (0: now).
+func (l *lockout) Wait(ip string) time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	if f := l.m[lockKey(ip)]; f != nil {
+		if d := f.until.Sub(now); d > 0 {
+			return d
+		}
+	}
+	return l.globalWaitLocked(now)
+}
+
+// globalWaitLocked is how long until fewer than globalFailLimit wrong
+// passwords fall in the last minute.
+func (l *lockout) globalWaitLocked(now time.Time) time.Duration {
+	if len(l.recent) < globalFailLimit {
+		return 0
+	}
+	if d := l.recent[0].Add(globalFailWindow).Sub(now); d > 0 {
+		return d
+	}
+	return 0
+}
+
+// tidyLocked forgets addresses not seen for a day, then makes room for a new
+// one by forgetting the longest unseen address that is neither paused nor
+// being checked. It reports false when there is no room.
+func (l *lockout) tidyLocked(now time.Time) bool {
+	for key, f := range l.m {
+		if now.Sub(f.last) > lockoutForget && !now.Before(f.until) && f.pending == 0 {
+			delete(l.m, key)
 		}
 	}
 	for len(l.m) >= lockoutMaxIPs {
-		var oldest string
-		for ip, f := range l.m {
-			if oldest == "" || f.last.Before(l.m[oldest].last) {
-				oldest = ip
+		oldest := ""
+		for key, f := range l.m {
+			if now.Before(f.until) || f.pending > 0 {
+				continue
 			}
+			if oldest == "" || f.last.Before(l.m[oldest].last) {
+				oldest = key
+			}
+		}
+		if oldest == "" {
+			return false
 		}
 		delete(l.m, oldest)
 	}
+	return true
 }

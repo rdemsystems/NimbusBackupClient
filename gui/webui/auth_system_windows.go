@@ -3,6 +3,7 @@
 package webui
 
 import (
+	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -53,21 +54,28 @@ func (windowsAccounts) Check(account, password string) (string, error) {
 		return "", ErrBadPassword
 	}
 	var tok windows.Token
-	r, _, _ := procLogonUserW.Call(uintptr(unsafe.Pointer(u16)), uintptr(unsafe.Pointer(d16)),
+	r, _, callErr := procLogonUserW.Call(uintptr(unsafe.Pointer(u16)), uintptr(unsafe.Pointer(d16)),
 		uintptr(unsafe.Pointer(&pw[0])), logon32LogonNetwork, logon32ProviderDefault, uintptr(unsafe.Pointer(&tok)))
 	for i := range pw {
 		pw[i] = 0
 	}
 	if r == 0 {
 		// Wrong password, unknown, disabled or locked account, expired
-		// password: all the same to the page.
-		return "", ErrBadPassword
+		// password: all the same to the page; the access log has the reason.
+		return "", refuse(ErrBadPassword, windowsLogonDetail(errnoOf(callErr)))
 	}
 	defer tok.Close()
 	if tokenIsAdmin(tok) {
 		return account, nil
 	}
 	return "", ErrNotAdmin
+}
+
+func errnoOf(err error) uint32 {
+	if e, ok := err.(syscall.Errno); ok {
+		return uint32(e)
+	}
+	return 0
 }
 
 func tokenIsAdmin(tok windows.Token) bool {

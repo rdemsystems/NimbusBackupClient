@@ -115,6 +115,10 @@ func HostNames() []string {
 		}
 		add(short + ".local")
 	}
+	// The full DNS name (on Windows os.Hostname is the short one).
+	if f := fullDNSName(); f != "" {
+		add(f)
+	}
 	return names
 }
 
