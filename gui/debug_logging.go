@@ -15,6 +15,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"regexp"
 	"strings"
@@ -49,18 +50,52 @@ func debugOn() bool {
 	if !debugFlag.Load() {
 		return false
 	}
-	u := debugUntil.Load()
-	return u == 0 || time.Now().Unix() < u
+	return time.Now().Unix() < debugUntil.Load()
+}
+
+// debugSettingsMu keeps the changes of the debug setting apart: from
+// SetDebugLogging (an API request), debugAutoOff (the scheduler) and
+// SaveConfig (the settings form), each held from reading the setting to
+// saving and applying it, so none writes over another's.
+var debugSettingsMu sync.Mutex
+
+// debugSetting is c's setting (off for none). Read under configSaveMu, which
+// setDebugSetting changes it under: a save going on meanwhile reads it whole.
+func (c *Config) debugSetting() api.DebugSettings {
+	if c == nil {
+		return api.DebugSettings{}
+	}
+	configSaveMu.Lock()
+	defer configSaveMu.Unlock()
+	if c.Debug == nil {
+		return api.DebugSettings{}
+	}
+	return *c.Debug
+}
+
+// setDebugSetting changes c's setting (nil for off) and saves c; a save that
+// fails puts the old setting back. The caller holds debugSettingsMu.
+func (c *Config) setDebugSetting(d *api.DebugSettings) error {
+	configSaveMu.Lock()
+	old := c.Debug
+	c.Debug = d
+	configSaveMu.Unlock()
+	if err := c.Save(); err != nil {
+		configSaveMu.Lock()
+		c.Debug = old
+		configSaveMu.Unlock()
+		return err
+	}
+	return nil
 }
 
 // applyDebugLogging takes the setting of c (called wherever the settings are
 // loaded or replaced, with the speed limits).
 func applyDebugLogging(c *Config) {
-	var d api.DebugSettings
-	if c != nil && c.Debug != nil {
-		d = *c.Debug
-	}
-	until := int64(0)
+	d := c.debugSetting()
+	// No time is never; a time that cannot be read is the start of 1970
+	// (UntilTime), so it counts as passed: off, the safe side.
+	until := int64(math.MaxInt64)
 	if t, ok := d.UntilTime(); ok {
 		until = t.Unix()
 	}
@@ -83,11 +118,7 @@ func applyDebugRotation() {
 
 // debugStatus is the state of c's setting and the environment.
 func debugStatus(c *Config) *api.DebugStatus {
-	st := &api.DebugStatus{Env: debugEnv.Load(), Active: debugOn()}
-	if c != nil && c.Debug != nil {
-		st.Setting = *c.Debug
-	}
-	return st
+	return &api.DebugStatus{Env: debugEnv.Load(), Active: debugOn(), Setting: c.debugSetting()}
 }
 
 // GetDebugLogging returns debug logging's state (the service's when the app
@@ -123,16 +154,15 @@ func (a *App) SetDebugLogging(on bool, seconds int64) (*api.DebugStatus, error) 
 		}
 		return &st, nil
 	}
+	debugSettingsMu.Lock()
+	defer debugSettingsMu.Unlock()
 	was := debugOn()
-	old := a.config.Debug
+	var d *api.DebugSettings
 	if on {
-		d := api.NewDebugSettings(true, time.Duration(seconds)*time.Second, time.Now())
-		a.config.Debug = &d
-	} else {
-		a.config.Debug = nil
+		s := api.NewDebugSettings(true, time.Duration(seconds)*time.Second, time.Now())
+		d = &s
 	}
-	if err := a.config.Save(); err != nil {
-		a.config.Debug = old
+	if err := a.config.setDebugSetting(d); err != nil {
 		return nil, fmt.Errorf("failed to save the debug logging setting: %w", err)
 	}
 	applyDebugLogging(a.config)
@@ -168,14 +198,20 @@ func debugStateText(c *Config) string {
 // in the logs. The scheduler of the program that keeps the settings calls it
 // at each tick.
 func (a *App) debugAutoOff(now time.Time) {
+	debugSettingsMu.Lock()
+	defer debugSettingsMu.Unlock()
 	c := a.config
-	if c == nil || c.Debug == nil || !c.Debug.On || c.Debug.ActiveAt(now) {
+	d := c.debugSetting()
+	if c == nil || !d.On || d.ActiveAt(now) {
 		return
 	}
-	until := c.Debug.Until
-	c.Debug = nil
-	if err := c.Save(); err != nil {
+	until := d.Until
+	if err := c.setDebugSetting(nil); err != nil {
 		writeDebugLog(fmt.Sprintf("Debug logging: its time (%s) is up, but the setting could not be saved off: %v", until, err))
+		// Off in memory all the same: its time has passed.
+		configSaveMu.Lock()
+		c.Debug = nil
+		configSaveMu.Unlock()
 	}
 	applyDebugLogging(c)
 	msg := "Debug logging turned off automatically: it was on until " + until

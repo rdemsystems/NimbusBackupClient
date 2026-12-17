@@ -102,6 +102,71 @@ func TestDebugAutoOff(t *testing.T) {
 	}
 }
 
+// A time that cannot be read (a hand edit) is off, never "until turned
+// off", and the tick takes the setting away.
+func TestDebugUnreadableUntilIsOff(t *testing.T) {
+	strictHome(t)
+	debugOff(t)
+	a := &App{config: &Config{PBSServers: map[string]*PBSServer{},
+		Debug: &api.DebugSettings{On: true, Until: "next tuesday"}}}
+	applyDebugLogging(a.config)
+	if debugOn() {
+		t.Fatal("an unreadable time turned debug logging on")
+	}
+	if st := debugStatus(a.config); st.Active {
+		t.Errorf("status %+v", st)
+	}
+	a.debugAutoOff(time.Now())
+	if a.config.Debug != nil {
+		t.Errorf("not turned off: %+v", a.config.Debug)
+	}
+}
+
+// The setting changed from the API, the scheduler's tick and the settings
+// form at once: each change is whole, and the race detector is quiet.
+func TestDebugSettingChangesAtOnce(t *testing.T) {
+	strictHome(t)
+	debugOff(t)
+	form := debugForm()
+	a := &App{config: &form}
+	done := make(chan struct{})
+	for g := 0; g < 3; g++ {
+		go func(g int) {
+			defer func() { done <- struct{}{} }()
+			for i := 0; i < 20; i++ {
+				switch g {
+				case 0:
+					_, _ = a.SetDebugLogging(i%2 == 0, 60)
+				case 1:
+					a.debugAutoOff(time.Now().Add(time.Hour))
+				default:
+					form := debugForm()
+					_ = a.SaveConfig(&form)
+				}
+			}
+		}(g)
+	}
+	for g := 0; g < 3; g++ {
+		<-done
+	}
+	if _, err := a.SetDebugLogging(true, 600); err != nil {
+		t.Fatal(err)
+	}
+	last := debugForm()
+	if err := a.SaveConfig(&last); err != nil {
+		t.Fatal(err)
+	}
+	if c := LoadConfig(); c.Debug == nil || !c.Debug.On {
+		t.Errorf("the last change was lost: %+v", c.Debug)
+	}
+}
+
+// debugForm is a settings form as the window saves it.
+func debugForm() Config {
+	return Config{PBSServers: map[string]*PBSServer{},
+		BaseURL: "https://pbs.example:8007", AuthID: "user@pbs!tok", Secret: "s", Datastore: "store1"}
+}
+
 // SALVANZA_DEBUG turns it on whatever the setting.
 func TestDebugEnvironment(t *testing.T) {
 	debugOff(t)

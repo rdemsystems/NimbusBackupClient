@@ -23,6 +23,10 @@ func (a *App) SaveConfig(config *Config) error {
 	// meanwhile is not written over with the old one.
 	webSettingsMu.Lock()
 	defer webSettingsMu.Unlock()
+	// The same for the debug logging setting (SetDebugLogging, debugAutoOff).
+	// Always taken after webSettingsMu; nothing holding it takes that one.
+	debugSettingsMu.Lock()
+	defer debugSettingsMu.Unlock()
 	// M-04: the frontend never receives the stored secrets (GetConfigWithHostname
 	// returns "" + a *_set marker), so an empty value here means "keep the existing
 	// one", not "clear it". Only overwrite when the user supplied a new value.
@@ -48,7 +52,10 @@ func (a *App) SaveConfig(config *Config) error {
 		config.WebInterface = a.config.WebInterface
 		// Debug logging changes only through SetDebugLogging (and turns
 		// itself off): a window's copy of the settings may be older.
-		config.Debug = a.config.Debug
+		config.Debug = nil
+		if d := a.config.debugSetting(); d.On {
+			config.Debug = &d
+		}
 		// Not part of the settings form either: "Compress encrypted backups"
 		// of the single server of older settings (it follows the default
 		// server's), and that the switches have their start values.
