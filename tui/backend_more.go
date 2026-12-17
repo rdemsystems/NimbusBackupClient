@@ -2,6 +2,8 @@ package tui
 
 import (
 	"time"
+
+	"github.com/salvanza/salvanza_client/gui/api"
 )
 
 // Prefs are the computer's Preferences that the window edits: backup options
@@ -16,6 +18,11 @@ type Prefs struct {
 	ReadWorkers                            int
 	MaxRuns                                int // 0 = default
 	LogWeeks                               int // weeks of backup run logs kept, 0 = all
+	// Debug is debug logging as the window offers it: one of debugKeep (on
+	// until the time set, left as it is), debugOff, 1d, 7d, 30d or forever.
+	// DebugUntil is that time, for debugKeep.
+	Debug      string
+	DebugUntil time.Time
 
 	SMTPHost, SMTPPort, SMTPUser string
 	SMTPPasswordSet              bool
@@ -43,7 +50,9 @@ func prefsFromConfig(doc map[string]interface{}) Prefs {
 	if _, ok := doc["log_retention_weeks"]; ok {
 		logWeeks = toInt(doc, "log_retention_weeks")
 	}
+	debug, until := debugFromConfig(doc, time.Now())
 	return Prefs{
+		Debug: debug, DebugUntil: until,
 		LogWeeks:   logWeeks,
 		UploadMBps: toInt(doc, "upload_limit_mbps"), DownloadMBps: toInt(doc, "download_limit_mbps"),
 		DiskReadMBps: toInt(doc, "disk_read_limit_mbps"), UploadThreads: toInt(doc, "upload_threads"),
@@ -54,6 +63,52 @@ func prefsFromConfig(doc map[string]interface{}) Prefs {
 		SMTPPasswordSet: boolean(doc, "smtp_password_set"), SMTPInsecure: boolean(doc, "smtp_insecure"),
 		MailFrom: str(doc, "email_from"),
 	}
+}
+
+// The debug logging choices the window offers (Prefs.Debug).
+const (
+	debugKeep = "keep"
+	debugOff  = "off"
+)
+
+// debugChoices are the choices after off, with their labels.
+var debugChoices = []struct{ value, label string }{
+	{debugOff, "Off"},
+	{"1d", "On for 1 day"},
+	{"7d", "On for 7 days"},
+	{"30d", "On for 30 days"},
+	{"forever", "On until turned off"},
+}
+
+// debugFromConfig reads the setting of the config document (its "debug"
+// key): on until a time still to come is debugKeep with that time.
+func debugFromConfig(doc map[string]interface{}, now time.Time) (string, time.Time) {
+	m, _ := doc["debug"].(map[string]interface{})
+	if m == nil || !boolean(m, "on") {
+		return debugOff, time.Time{}
+	}
+	s := str(m, "until")
+	if s == "" {
+		return "forever", time.Time{}
+	}
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil || !now.Before(t) {
+		return debugOff, time.Time{}
+	}
+	return debugKeep, t
+}
+
+// debugSeconds is how long a choice keeps debug logging on (0: until turned
+// off); on is false for off.
+func debugSeconds(choice string) (on bool, seconds int64, err error) {
+	if choice == debugOff {
+		return false, 0, nil
+	}
+	d, err := api.ParseDebugFor(choice)
+	if err != nil {
+		return false, 0, err
+	}
+	return true, int64(d / time.Second), nil
 }
 
 // KeyInfo describes a key file without the key: what the service reports.

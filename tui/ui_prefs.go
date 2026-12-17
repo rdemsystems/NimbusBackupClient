@@ -26,6 +26,10 @@ type prefsView struct {
 	compression                                           *tview.DropDown
 	parRestore, parRead                                   *tview.Checkbox
 
+	// debug is debug logging; debugValues are its options' Prefs.Debug.
+	debug       *tview.DropDown
+	debugValues []string
+
 	host, port, user, pass, from, testTo *tview.InputField
 	insecure                             *tview.Checkbox
 
@@ -64,6 +68,8 @@ func (a *App) buildPrefs() tview.Primitive {
 	p.workers = num("Read-ahead workers (0 = default) ", 4)
 	p.logWeeks = num("Keep run logs, weeks (0 = all) ", 4)
 	p.compression = tview.NewDropDown().SetLabel("Compression ").SetOptions(compressionLevels, nil)
+	p.debug = tview.NewDropDown().SetLabel("Debug logging ")
+	p.setDebugOptions(Prefs{Debug: debugOff})
 	p.parRestore = tview.NewCheckbox().SetLabel("Restore files in parallel ")
 	p.parRead = tview.NewCheckbox().SetLabel("Read folders ahead while backing up ")
 
@@ -77,7 +83,8 @@ func (a *App) buildPrefs() tview.Primitive {
 
 	f1 := styleForm(tview.NewForm()).AddFormItem(p.upload).AddFormItem(p.download).AddFormItem(p.disk).AddFormItem(p.threads).
 		AddFormItem(p.chunk).AddFormItem(p.compression).AddFormItem(p.runs).AddFormItem(p.parRestore).
-		AddFormItem(p.parRead).AddFormItem(p.workers).AddFormItem(p.logWeeks)
+		AddFormItem(p.parRead).AddFormItem(p.workers).AddFormItem(p.logWeeks).AddFormItem(p.debug)
+	addHint(f1, tag(colDim)+"Debug logging adds detail to the service's logs for a problem report (each file, timings, the server's replies, never a password or key) and turns itself off after the time chosen.", 2)
 	f1.SetTitle(" Backup options ")
 	f2 := styleForm(tview.NewForm()).AddFormItem(p.host).AddFormItem(p.port).AddFormItem(p.user).AddFormItem(p.pass).
 		AddFormItem(p.insecure).AddFormItem(p.from).AddFormItem(p.testTo)
@@ -225,6 +232,7 @@ func (p *prefsView) fill(v Prefs) {
 		}
 	}
 	p.compression.SetCurrentOption(idx)
+	p.setDebugOptions(v)
 	p.parRestore.SetChecked(v.ParallelRestore)
 	p.parRead.SetChecked(v.ParallelRead)
 	p.host.SetText(v.SMTPHost)
@@ -233,6 +241,27 @@ func (p *prefsView) fill(v Prefs) {
 	p.pass.SetText("")
 	p.insecure.SetChecked(v.SMTPInsecure)
 	p.from.SetText(v.MailFrom)
+}
+
+// setDebugOptions offers debug logging's choices, with the setting as it is
+// first when it is on until a time (choosing it changes nothing).
+func (p *prefsView) setDebugOptions(v Prefs) {
+	var labels []string
+	p.debugValues = p.debugValues[:0]
+	if v.Debug == debugKeep {
+		labels = append(labels, "On until "+v.DebugUntil.Local().Format("2006-01-02 15:04"))
+		p.debugValues = append(p.debugValues, debugKeep)
+	}
+	idx := 0
+	for _, c := range debugChoices {
+		if c.value == v.Debug {
+			idx = len(labels)
+		}
+		labels = append(labels, c.label)
+		p.debugValues = append(p.debugValues, c.value)
+	}
+	p.debug.SetOptions(labels, nil)
+	p.debug.SetCurrentOption(idx)
 }
 
 func (p *prefsView) load() {
@@ -261,6 +290,9 @@ func (p *prefsView) values() Prefs {
 	v.UploadThreads, v.ChunkTimeout, v.MaxRuns, v.ReadWorkers = atoi(p.threads), atoi(p.chunk), atoi(p.runs), atoi(p.workers)
 	v.LogWeeks = atoi(p.logWeeks)
 	v.Compression = comp
+	if i, _ := p.debug.GetCurrentOption(); i >= 0 && i < len(p.debugValues) {
+		v.Debug = p.debugValues[i]
+	}
 	v.ParallelRestore, v.ParallelRead = p.parRestore.IsChecked(), p.parRead.IsChecked()
 	v.SMTPHost, v.SMTPPort, v.SMTPUser = strings.TrimSpace(p.host.GetText()), strings.TrimSpace(p.port.GetText()), strings.TrimSpace(p.user.GetText())
 	v.SMTPPassword = p.pass.GetText()

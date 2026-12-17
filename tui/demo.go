@@ -578,7 +578,7 @@ func (d *demoBackend) Prefs() (Prefs, error) {
 	defer d.mu.Unlock()
 	if !d.prefsSet {
 		d.prefs = Prefs{Compression: "default", SMTPHost: "smtp.example.com", SMTPPort: "587", SMTPUser: "alerts@example.com",
-			SMTPPasswordSet: true, MailFrom: "backup@example.com", MaxRuns: 2, LogWeeks: 52}
+			SMTPPasswordSet: true, MailFrom: "backup@example.com", MaxRuns: 2, LogWeeks: 52, Debug: debugOff}
 		d.prefsSet = true
 	}
 	return d.prefs, nil
@@ -593,6 +593,18 @@ func (d *demoBackend) SavePrefs(old, now Prefs) error {
 	}
 	if now.LogWeeks < 0 || now.LogWeeks > 520 {
 		return fmt.Errorf("run logs are kept for 1 to 520 weeks, or 0 for all")
+	}
+	if now.Debug != old.Debug && now.Debug != debugKeep {
+		on, secs, err := debugSeconds(now.Debug)
+		if err != nil {
+			return err
+		}
+		// As the service keeps it: on for a time is on until a time.
+		if on && secs > 0 {
+			now.Debug, now.DebugUntil = debugKeep, time.Now().Add(time.Duration(secs)*time.Second)
+		} else {
+			now.DebugUntil = time.Time{}
+		}
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()

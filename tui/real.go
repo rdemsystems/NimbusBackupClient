@@ -237,6 +237,15 @@ func (b *serviceBackend) SavePrefs(old, now Prefs) error {
 			return err
 		}
 	}
+	if now.Debug != old.Debug && now.Debug != debugKeep {
+		on, secs, err := debugSeconds(now.Debug)
+		if err != nil {
+			return err
+		}
+		if _, err := b.c.SetDebugLogging(on, secs); err != nil {
+			return err
+		}
+	}
 	if now.Compression != old.Compression {
 		level := now.Compression
 		if level == "default" {
