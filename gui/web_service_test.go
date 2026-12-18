@@ -305,7 +305,8 @@ func TestWebCallNamesResolve(t *testing.T) {
 			t.Errorf("%s is on the web page's list", n)
 		}
 	}
-	for _, n := range []string{"GetScheduledJobs", "RunScheduledJobNow", "GetBackupRuns", "GetSystemInfo", "ListDirectory"} {
+	for _, n := range []string{"GetScheduledJobs", "RunScheduledJobNow", "GetBackupRuns", "GetSystemInfo", "ListDirectory",
+		"GetDebugLogging", "SetDebugLogging"} {
 		if !d.Allowed(n) {
 			t.Errorf("%s is missing from the web page's list", n)
 		}

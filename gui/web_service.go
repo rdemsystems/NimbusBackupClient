@@ -57,6 +57,9 @@ var webCallNames = []string{
 	"SetSMTPSettings", "SendTestEmail", "SetRequireAdminForJobs", "GetJobPolicy", "ListShareLogins",
 	"SetShareLogin", "DeleteShareLogin", "CheckShareAccess", "SetRestoreOwnerMap", "RestoreOwnerMapAvailable",
 	"EncryptionKeyPathExample",
+	// Debug logging for a problem report: only administrators sign in, as
+	// they may turn it on with salvanza-cli debug too.
+	"GetDebugLogging", "SetDebugLogging",
 	// Encryption keys in the service's own folder (apiCalls' checked versions)
 	"InspectEncryptionKeyFile", "GenerateEncryptionKeyFile", "RestrictEncryptionKeyFileAccess",
 	"EncryptionPaperKey", "InspectMasterPublicKey",
