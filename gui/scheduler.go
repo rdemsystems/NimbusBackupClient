@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -398,6 +399,12 @@ func (a *App) SaveScheduledJob(job ScheduledJob) error {
 	if err := checkUniqueJobName(jobs, job); err != nil {
 		return err
 	}
+	// A set saved without an id (a script calling the service, say) gets
+	// one, as the app gives: without it the set cannot be run, changed or
+	// deleted by id.
+	if job.ID == "" {
+		job.ID = newJobID(jobs, time.Now())
+	}
 
 	// Set enabled by default
 	job.Enabled = true
@@ -431,6 +438,20 @@ func (a *App) SaveScheduledJob(job ScheduledJob) error {
 	// which installs the app's service as a Windows Service
 
 	return nil
+}
+
+// newJobID is an id for a new set in the app's form (milliseconds since
+// 1970), one more than now while a set already has it.
+func newJobID(jobs []ScheduledJob, now time.Time) string {
+	taken := map[string]bool{}
+	for _, j := range jobs {
+		taken[j.ID] = true
+	}
+	ms := now.UnixMilli()
+	for taken[strconv.FormatInt(ms, 10)] {
+		ms++
+	}
+	return strconv.FormatInt(ms, 10)
 }
 
 // GetScheduledJobs returns all scheduled jobs
