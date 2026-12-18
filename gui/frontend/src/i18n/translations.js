@@ -1509,11 +1509,12 @@ const translations = {
     optionStreams: "Restaurer les flux de données alternatifs et les attributs étendus",
     optionStreamsHint: "Windows : remet les données attachées aux fichiers, comme la marque « téléchargé depuis Internet », ainsi que les attributs étendus NTFS. Les sauvegardes de dossiers faites avec la version 1.1 ou antérieure, ou avec une version de test d'avant le 14 octobre 2026, ne les contiennent pas.",
     restoreSupportsStreams: "Flux de données alternatifs et attributs étendus NTFS (Windows)",
-    knownLimitationsNone: "Aucune limitation connue pour le moment.",
     knownLimitationsOlderBackups: "Les sauvegardes de dossiers faites avec la version 1.1 ou antérieure, ou avec une version de test d'avant le 14 octobre 2026, ne contiennent ni flux de données alternatifs ni attributs étendus NTFS : une restauration depuis ces sauvegardes ne peut donc pas les remettre. Les images disque, quelle que soit leur version, les contiennent.",
     knownLimitationsWebLinux: "Interface web sous Linux : seuls les comptes de /etc/shadow peuvent se connecter ; les comptes qui n'existent que dans un annuaire (LDAP, ou Active Directory via sssd ou winbind) ne le peuvent pas. Les administrateurs sont root et les membres des groupes sudo, wheel ou admin ; les droits donnés seulement dans sudoers ne sont pas pris en compte.",
     knownLimitationsWebDirectory: "Interface web sous Windows et macOS : la connexion avec un compte de domaine ou d'annuaire (Active Directory, LDAP) n'a pas encore été testée.",
     knownLimitationsWebContainer: "Interface web dans un conteneur, par exemple sur un NAS : la connexion se fait avec son propre mot de passe web, car les comptes du NAS ne peuvent pas être vérifiés depuis le conteneur.",
+    knownLimitationsWebPage: "Interface web : les restaurations, les sauvegardes ponctuelles, l'export et l'import des paramètres, l'enregistrement des journaux et les fichiers de clé de chiffrement ne sont pas encore possibles depuis la page web ; utilisez l'application sur l'ordinateur lui-même.",
+    knownLimitationsSynoArm: "NAS Synology à processeur ARM : les permissions des dossiers partagés (ACL Synology) ne sont pas encore sauvegardées ni restaurées. Cela ne fonctionne que sur les modèles à processeur x86_64.",
   },
   en: {
     // Header
@@ -3015,11 +3016,12 @@ const translations = {
     optionStreams: "Restore alternate data streams and extended attributes",
     optionStreamsHint: "Windows: puts back data attached to files, such as the \"downloaded from the internet\" mark, and NTFS extended attributes. Folder backups made by version 1.1 or earlier, or by a test build from before 14 October 2026, do not include them.",
     restoreSupportsStreams: "Alternate data streams and NTFS extended attributes (Windows)",
-    knownLimitationsNone: "There are no known limitations at the moment.",
     knownLimitationsOlderBackups: "Folder backups made by version 1.1 or earlier, or by a test build from before 14 October 2026, do not include alternate data streams or NTFS extended attributes, so a restore from them cannot put those back. Disk images of any version include them.",
     knownLimitationsWebLinux: "Web interface on Linux: only accounts in /etc/shadow can sign in, so accounts that exist only in a directory (LDAP, or Active Directory through sssd or winbind) cannot. Administrators are root and members of the sudo, wheel or admin group; rights given only in sudoers are not seen.",
     knownLimitationsWebDirectory: "Web interface on Windows and macOS: signing in with a domain or directory account (Active Directory, LDAP) has not been tested yet.",
     knownLimitationsWebContainer: "Web interface in a container, such as on a NAS: it signs in with its own web password, as the NAS's own accounts cannot be checked from inside the container.",
+    knownLimitationsWebPage: "Web interface: restores, one-off backups, exporting and importing settings, saving logs and encryption key files cannot be done from the web page yet; use the app on the computer itself.",
+    knownLimitationsSynoArm: "Synology NAS with an ARM processor: share permissions (Synology ACLs) are not backed up or restored yet. This works on models with an x86_64 processor only.",
   },
   it: {
     // Header
@@ -4543,11 +4545,12 @@ const translations = {
     optionStreams: "Ripristina stream di dati alternativi e attributi estesi",
     optionStreamsHint: "Windows: ripristina i dati associati ai file, come il contrassegno \"scaricato da Internet\", e gli attributi estesi NTFS. I backup di cartelle creati con la versione 1.1 o precedenti, o con una build di prova di prima del 14 ottobre 2026, non li contengono.",
     restoreSupportsStreams: "Stream di dati alternativi e attributi estesi NTFS (Windows)",
-    knownLimitationsNone: "Al momento non ci sono limitazioni note.",
     knownLimitationsOlderBackups: "I backup di cartelle creati con la versione 1.1 o precedenti, o con una build di prova di prima del 14 ottobre 2026, non contengono stream di dati alternativi né attributi estesi NTFS, quindi un ripristino da questi backup non può ripristinarli. Le immagini disco di qualsiasi versione li contengono.",
     knownLimitationsWebLinux: "Interfaccia web su Linux: possono accedere solo gli account presenti in /etc/shadow, quindi gli account che esistono solo in una directory (LDAP, o Active Directory tramite sssd o winbind) non possono. Gli amministratori sono root e i membri dei gruppi sudo, wheel o admin; i diritti concessi solo in sudoers non vengono considerati.",
     knownLimitationsWebDirectory: "Interfaccia web su Windows e macOS: l'accesso con un account di dominio o di directory (Active Directory, LDAP) non è ancora stato testato.",
     knownLimitationsWebContainer: "Interfaccia web in un container, ad esempio su un NAS: l'accesso avviene con una propria password web, perché gli account del NAS non possono essere verificati dall'interno del container.",
+    knownLimitationsWebPage: "Interfaccia web: ripristini, backup singoli, esportazione e importazione delle impostazioni, salvataggio dei log e file delle chiavi di cifratura non sono ancora possibili dalla pagina web; usa l'app sul computer stesso.",
+    knownLimitationsSynoArm: "NAS Synology con processore ARM: i permessi delle cartelle condivise (ACL Synology) non vengono ancora salvati né ripristinati. Funziona solo sui modelli con processore x86_64.",
   },
   de: {
     // Header
@@ -6059,11 +6062,12 @@ const translations = {
     optionStreams: "Alternative Datenströme und erweiterte Attribute wiederherstellen",
     optionStreamsHint: "Windows: stellt an Dateien angehängte Daten wieder her, etwa die Markierung „aus dem Internet heruntergeladen“, sowie erweiterte NTFS-Attribute. Ordnersicherungen von Version 1.1 oder älter oder von einer Testversion vor dem 14. Oktober 2026 enthalten sie nicht.",
     restoreSupportsStreams: "Alternative Datenströme und erweiterte NTFS-Attribute (Windows)",
-    knownLimitationsNone: "Derzeit sind keine Einschränkungen bekannt.",
     knownLimitationsOlderBackups: "Ordnersicherungen von Version 1.1 oder älter oder von einer Testversion vor dem 14. Oktober 2026 enthalten keine alternativen Datenströme und keine erweiterten NTFS-Attribute, daher kann eine Wiederherstellung aus ihnen diese nicht zurückschreiben. Datenträgerabbilder jeder Version enthalten sie.",
     knownLimitationsWebLinux: "Weboberfläche unter Linux: Nur Konten aus /etc/shadow können sich anmelden; Konten, die nur in einem Verzeichnisdienst existieren (LDAP oder Active Directory über sssd oder winbind), können es nicht. Administratoren sind root und Mitglieder der Gruppen sudo, wheel oder admin; Rechte, die nur in sudoers vergeben sind, werden nicht erkannt.",
     knownLimitationsWebDirectory: "Weboberfläche unter Windows und macOS: Die Anmeldung mit einem Domänen- oder Verzeichniskonto (Active Directory, LDAP) wurde noch nicht getestet.",
     knownLimitationsWebContainer: "Weboberfläche in einem Container, etwa auf einem NAS: Die Anmeldung erfolgt mit einem eigenen Webpasswort, da die Konten des NAS aus dem Container heraus nicht geprüft werden können.",
+    knownLimitationsWebPage: "Weboberfläche: Wiederherstellungen, einmalige Sicherungen, Export und Import der Einstellungen, das Speichern von Protokollen und Schlüsseldateien sind auf der Webseite noch nicht möglich; verwenden Sie die App auf dem Computer selbst.",
+    knownLimitationsSynoArm: "Synology NAS mit ARM-Prozessor: Berechtigungen freigegebener Ordner (Synology-ACLs) werden noch nicht gesichert oder wiederhergestellt. Das funktioniert nur bei Modellen mit x86_64-Prozessor.",
   },
   pl: {
     // Header
@@ -7611,11 +7615,12 @@ const translations = {
     optionStreams: "Przywróć alternatywne strumienie danych i rozszerzone atrybuty",
     optionStreamsHint: "Windows: przywraca dane dołączone do plików, takie jak znacznik „pobrano z internetu”, oraz rozszerzone atrybuty NTFS. Kopie folderów utworzone w wersji 1.1 lub starszej albo w wersji testowej sprzed 14 października 2026 ich nie zawierają.",
     restoreSupportsStreams: "Alternatywne strumienie danych i rozszerzone atrybuty NTFS (Windows)",
-    knownLimitationsNone: "Obecnie nie ma znanych ograniczeń.",
     knownLimitationsOlderBackups: "Kopie folderów utworzone w wersji 1.1 lub starszej albo w wersji testowej sprzed 14 października 2026 nie zawierają alternatywnych strumieni danych ani rozszerzonych atrybutów NTFS, więc przywracanie z nich nie może ich odtworzyć. Obrazy dysku z każdej wersji je zawierają.",
     knownLimitationsWebLinux: "Interfejs WWW w systemie Linux: zalogować mogą się tylko konta z /etc/shadow, więc konta istniejące tylko w usłudze katalogowej (LDAP lub Active Directory przez sssd albo winbind) nie mogą. Administratorami są root i członkowie grup sudo, wheel lub admin; uprawnienia nadane tylko w sudoers nie są uwzględniane.",
     knownLimitationsWebDirectory: "Interfejs WWW w systemach Windows i macOS: logowanie kontem domenowym lub katalogowym (Active Directory, LDAP) nie zostało jeszcze przetestowane.",
     knownLimitationsWebContainer: "Interfejs WWW w kontenerze, na przykład na serwerze NAS: logowanie odbywa się własnym hasłem WWW, ponieważ kont serwera NAS nie można sprawdzić z wnętrza kontenera.",
+    knownLimitationsWebPage: "Interfejs WWW: przywracania, jednorazowych kopii, eksportu i importu ustawień, zapisywania dzienników ani plików kluczy szyfrowania nie można jeszcze wykonać ze strony WWW; użyj aplikacji na samym komputerze.",
+    knownLimitationsSynoArm: "Synology NAS z procesorem ARM: uprawnienia folderów udostępnionych (ACL Synology) nie są jeszcze kopiowane ani przywracane. Działa to tylko na modelach z procesorem x86_64.",
   },
   es: {
     // Header
@@ -9129,11 +9134,12 @@ const translations = {
     optionStreams: "Restaurar flujos de datos alternativos y atributos extendidos",
     optionStreamsHint: "Windows: restaura los datos asociados a los archivos, como la marca \"descargado de Internet\", y los atributos extendidos NTFS. Las copias de carpetas creadas con la versión 1.1 o anterior, o con una versión de prueba de antes del 14 de octubre de 2026, no los incluyen.",
     restoreSupportsStreams: "Flujos de datos alternativos y atributos extendidos NTFS (Windows)",
-    knownLimitationsNone: "No hay limitaciones conocidas por ahora.",
     knownLimitationsOlderBackups: "Las copias de carpetas creadas con la versión 1.1 o anterior, o con una versión de prueba de antes del 14 de octubre de 2026, no incluyen flujos de datos alternativos ni atributos extendidos NTFS, por lo que una restauración desde ellas no puede devolverlos. Las imágenes de disco de cualquier versión sí los incluyen.",
     knownLimitationsWebLinux: "Interfaz web en Linux: solo pueden iniciar sesión las cuentas de /etc/shadow, por lo que las cuentas que solo existen en un directorio (LDAP, o Active Directory mediante sssd o winbind) no pueden. Los administradores son root y los miembros de los grupos sudo, wheel o admin; los permisos dados solo en sudoers no se tienen en cuenta.",
     knownLimitationsWebDirectory: "Interfaz web en Windows y macOS: el inicio de sesión con una cuenta de dominio o de directorio (Active Directory, LDAP) aún no se ha probado.",
     knownLimitationsWebContainer: "Interfaz web en un contenedor, por ejemplo en un NAS: el inicio de sesión usa su propia contraseña web, ya que las cuentas del NAS no se pueden comprobar desde dentro del contenedor.",
+    knownLimitationsWebPage: "Interfaz web: las restauraciones, las copias puntuales, exportar e importar la configuración, guardar los registros y los archivos de clave de cifrado aún no se pueden hacer desde la página web; use la aplicación en el propio equipo.",
+    knownLimitationsSynoArm: "NAS Synology con procesador ARM: los permisos de las carpetas compartidas (ACL de Synology) aún no se copian ni se restauran. Solo funciona en modelos con procesador x86_64.",
   },
   bg: {
     // Header
@@ -10643,11 +10649,12 @@ const translations = {
     optionStreams: "Възстанови алтернативните потоци от данни и разширените атрибути",
     optionStreamsHint: "Windows: връща данните, прикачени към файловете, например отметката „изтеглено от интернет“, както и разширените атрибути на NTFS. Архивите на папки, направени с версия 1.1 или по-стара или с тестова версия отпреди 14 октомври 2026 г., не ги съдържат.",
     restoreSupportsStreams: "Алтернативни потоци от данни и разширени атрибути на NTFS (Windows)",
-    knownLimitationsNone: "В момента няма известни ограничения.",
     knownLimitationsOlderBackups: "Архивите на папки, направени с версия 1.1 или по-стара или с тестова версия отпреди 14 октомври 2026 г., не съдържат алтернативни потоци от данни и разширени атрибути на NTFS, затова възстановяване от тях не може да ги върне. Образите на диск от всяка версия ги съдържат.",
     knownLimitationsWebLinux: "Уеб интерфейс в Linux: могат да влизат само акаунти от /etc/shadow, затова акаунти, които съществуват само в директорийна услуга (LDAP или Active Directory чрез sssd или winbind), не могат. Администратори са root и членовете на групите sudo, wheel или admin; права, дадени само в sudoers, не се отчитат.",
     knownLimitationsWebDirectory: "Уеб интерфейс в Windows и macOS: влизането с домейн или директориен акаунт (Active Directory, LDAP) още не е тествано.",
     knownLimitationsWebContainer: "Уеб интерфейс в контейнер, например на NAS: влизането е със собствена уеб парола, тъй като акаунтите на NAS не могат да се проверят от вътрешността на контейнера.",
+    knownLimitationsWebPage: "Уеб интерфейс: възстановявания, еднократни архиви, експорт и импорт на настройките, запис на журнали и файлове с ключове за шифроване още не могат да се правят от уеб страницата; използвайте приложението на самия компютър.",
+    knownLimitationsSynoArm: "Synology NAS с ARM процесор: правата на споделените папки (Synology ACL) още не се архивират и не се възстановяват. Това работи само на модели с x86_64 процесор.",
   },
   cs: {
     // Header
@@ -12168,11 +12175,12 @@ const translations = {
     optionStreams: "Obnovit alternativní datové proudy a rozšířené atributy",
     optionStreamsHint: "Windows: vrátí data připojená k souborům, například značku „staženo z internetu“, a rozšířené atributy NTFS. Zálohy složek vytvořené verzí 1.1 nebo starší nebo testovací verzí z doby před 14. říjnem 2026 je neobsahují.",
     restoreSupportsStreams: "Alternativní datové proudy a rozšířené atributy NTFS (Windows)",
-    knownLimitationsNone: "Momentálně nejsou známá žádná omezení.",
     knownLimitationsOlderBackups: "Zálohy složek vytvořené verzí 1.1 nebo starší nebo testovací verzí z doby před 14. říjnem 2026 neobsahují alternativní datové proudy ani rozšířené atributy NTFS, obnova z nich je proto vrátit nemůže. Obrazy disku z jakékoli verze je obsahují.",
     knownLimitationsWebLinux: "Webové rozhraní v Linuxu: přihlásit se mohou jen účty z /etc/shadow, takže účty, které existují jen v adresářové službě (LDAP nebo Active Directory přes sssd či winbind), nemohou. Správci jsou root a členové skupin sudo, wheel nebo admin; práva udělená jen v sudoers se neberou v úvahu.",
     knownLimitationsWebDirectory: "Webové rozhraní ve Windows a macOS: přihlášení doménovým nebo adresářovým účtem (Active Directory, LDAP) zatím nebylo vyzkoušeno.",
     knownLimitationsWebContainer: "Webové rozhraní v kontejneru, například na NAS: přihlašuje se vlastním webovým heslem, protože účty NAS nelze z kontejneru ověřit.",
+    knownLimitationsWebPage: "Webové rozhraní: obnovy, jednorázové zálohy, export a import nastavení, ukládání protokolů a soubory šifrovacích klíčů zatím z webové stránky nelze provést; použijte aplikaci přímo na počítači.",
+    knownLimitationsSynoArm: "Synology NAS s procesorem ARM: oprávnění sdílených složek (Synology ACL) se zatím nezálohují ani neobnovují. Funguje to jen na modelech s procesorem x86_64.",
   },
   el: {
     // Header
@@ -13699,11 +13707,12 @@ const translations = {
     optionStreams: "Επαναφορά εναλλακτικών ροών δεδομένων και εκτεταμένων χαρακτηριστικών",
     optionStreamsHint: "Windows: επαναφέρει δεδομένα συνδεδεμένα με τα αρχεία, όπως την ένδειξη «λήψη από το διαδίκτυο», καθώς και τα εκτεταμένα χαρακτηριστικά NTFS. Τα αντίγραφα φακέλων που δημιουργήθηκαν με την έκδοση 1.1 ή παλαιότερη, ή με δοκιμαστική έκδοση πριν από τις 14 Οκτωβρίου 2026, δεν τα περιέχουν.",
     restoreSupportsStreams: "Εναλλακτικές ροές δεδομένων και εκτεταμένα χαρακτηριστικά NTFS (Windows)",
-    knownLimitationsNone: "Προς το παρόν δεν υπάρχουν γνωστοί περιορισμοί.",
     knownLimitationsOlderBackups: "Τα αντίγραφα φακέλων που δημιουργήθηκαν με την έκδοση 1.1 ή παλαιότερη, ή με δοκιμαστική έκδοση πριν από τις 14 Οκτωβρίου 2026, δεν περιέχουν εναλλακτικές ροές δεδομένων ούτε εκτεταμένα χαρακτηριστικά NTFS, οπότε μια επαναφορά από αυτά δεν μπορεί να τα επαναφέρει. Τα είδωλα δίσκου οποιασδήποτε έκδοσης τα περιέχουν.",
     knownLimitationsWebLinux: "Διεπαφή web σε Linux: μπορούν να συνδεθούν μόνο λογαριασμοί του /etc/shadow, οπότε λογαριασμοί που υπάρχουν μόνο σε υπηρεσία καταλόγου (LDAP ή Active Directory μέσω sssd ή winbind) δεν μπορούν. Διαχειριστές είναι ο root και τα μέλη των ομάδων sudo, wheel ή admin· δικαιώματα που δίνονται μόνο στο sudoers δεν λαμβάνονται υπόψη.",
     knownLimitationsWebDirectory: "Διεπαφή web σε Windows και macOS: η σύνδεση με λογαριασμό τομέα ή καταλόγου (Active Directory, LDAP) δεν έχει δοκιμαστεί ακόμη.",
     knownLimitationsWebContainer: "Διεπαφή web σε κοντέινερ, για παράδειγμα σε NAS: η σύνδεση γίνεται με δικό της κωδικό web, επειδή οι λογαριασμοί του NAS δεν μπορούν να ελεγχθούν μέσα από το κοντέινερ.",
+    knownLimitationsWebPage: "Διεπαφή web: επαναφορές, εφάπαξ αντίγραφα, εξαγωγή και εισαγωγή ρυθμίσεων, αποθήκευση αρχείων καταγραφής και αρχεία κλειδιών κρυπτογράφησης δεν γίνονται ακόμη από τη σελίδα web· χρησιμοποιήστε την εφαρμογή στον ίδιο τον υπολογιστή.",
+    knownLimitationsSynoArm: "Synology NAS με επεξεργαστή ARM: τα δικαιώματα των κοινόχρηστων φακέλων (Synology ACL) δεν αντιγράφονται ούτε επαναφέρονται ακόμη. Αυτό λειτουργεί μόνο σε μοντέλα με επεξεργαστή x86_64.",
   },
   hu: {
     // Header
@@ -15213,11 +15222,12 @@ const translations = {
     optionStreams: "Alternatív adatfolyamok és kiterjesztett attribútumok visszaállítása",
     optionStreamsHint: "Windows: visszaállítja a fájlokhoz csatolt adatokat, például az „internetről letöltve” jelölést, valamint az NTFS kiterjesztett attribútumokat. Az 1.1-es vagy korábbi verzióval, illetve 2026. október 14. előtti tesztváltozattal készült mappamentések nem tartalmazzák őket.",
     restoreSupportsStreams: "Alternatív adatfolyamok és NTFS kiterjesztett attribútumok (Windows)",
-    knownLimitationsNone: "Jelenleg nincsenek ismert korlátozások.",
     knownLimitationsOlderBackups: "Az 1.1-es vagy korábbi verzióval, illetve 2026. október 14. előtti tesztváltozattal készült mappamentések nem tartalmaznak alternatív adatfolyamokat és NTFS kiterjesztett attribútumokat, ezért az ezekből történő visszaállítás nem tudja visszaállítani őket. A lemezképek verziótól függetlenül tartalmazzák őket.",
     knownLimitationsWebLinux: "Webes felület Linuxon: csak az /etc/shadow fiókjai jelentkezhetnek be, így a csak címtárban létező fiókok (LDAP vagy Active Directory sssd vagy winbind útján) nem. Rendszergazda a root, valamint a sudo, wheel vagy admin csoport tagjai; a csak a sudoers fájlban adott jogok nem számítanak.",
     knownLimitationsWebDirectory: "Webes felület Windowson és macOS-en: a tartományi vagy címtárfiókkal (Active Directory, LDAP) való bejelentkezés még nincs tesztelve.",
     knownLimitationsWebContainer: "Webes felület konténerben, például NAS-on: a bejelentkezés saját webes jelszóval történik, mert a NAS fiókjai a konténerből nem ellenőrizhetők.",
+    knownLimitationsWebPage: "Webes felület: visszaállítás, egyszeri mentés, a beállítások exportálása és importálása, a naplók mentése és a titkosítási kulcsfájlok kezelése a weboldalról még nem lehetséges; használja az alkalmazást magán a számítógépen.",
+    knownLimitationsSynoArm: "ARM processzoros Synology NAS: a megosztott mappák jogosultságai (Synology ACL) mentése és visszaállítása még nem támogatott. Ez csak x86_64 processzoros modelleken működik.",
   },
   lv: {
     // Header
@@ -16738,11 +16748,12 @@ const translations = {
     optionStreams: "Atjaunot alternatīvās datu plūsmas un paplašinātos atribūtus",
     optionStreamsHint: "Windows: atjauno failiem pievienotos datus, piemēram, atzīmi “lejupielādēts no interneta”, un NTFS paplašinātos atribūtus. Mapju dublējumos, kas izveidoti ar versiju 1.1 vai vecāku vai ar testa versiju pirms 2026. gada 14. oktobra, to nav.",
     restoreSupportsStreams: "Alternatīvās datu plūsmas un NTFS paplašinātie atribūti (Windows)",
-    knownLimitationsNone: "Pašlaik nav zināmu ierobežojumu.",
     knownLimitationsOlderBackups: "Mapju dublējumos, kas izveidoti ar versiju 1.1 vai vecāku vai ar testa versiju pirms 2026. gada 14. oktobra, nav alternatīvo datu plūsmu un NTFS paplašināto atribūtu, tāpēc atjaunošana no tiem tos nevar atgriezt. Jebkuras versijas diska attēlos tie ir iekļauti.",
     knownLimitationsWebLinux: "Tīmekļa saskarne Linux sistēmā: pieteikties var tikai konti no /etc/shadow, tāpēc konti, kas ir tikai direktorijā (LDAP vai Active Directory caur sssd vai winbind), nevar. Administratori ir root un grupu sudo, wheel vai admin dalībnieki; tiesības, kas dotas tikai sudoers, netiek ņemtas vērā.",
     knownLimitationsWebDirectory: "Tīmekļa saskarne Windows un macOS: pieteikšanās ar domēna vai direktorija kontu (Active Directory, LDAP) vēl nav pārbaudīta.",
     knownLimitationsWebContainer: "Tīmekļa saskarne konteinerā, piemēram, NAS ierīcē: pieteikšanās notiek ar savu tīmekļa paroli, jo NAS kontus no konteinera nevar pārbaudīt.",
+    knownLimitationsWebPage: "Tīmekļa saskarne: atjaunošanu, vienreizējus dublējumus, iestatījumu eksportu un importu, žurnālu saglabāšanu un šifrēšanas atslēgu failus no tīmekļa lapas vēl nevar veikt; izmantojiet lietotni pašā datorā.",
+    knownLimitationsSynoArm: "Synology NAS ar ARM procesoru: koplietoto mapju atļaujas (Synology ACL) vēl netiek dublētas un atjaunotas. Tas darbojas tikai modeļos ar x86_64 procesoru.",
   },
   lt: {
     // Header
@@ -18266,11 +18277,12 @@ const translations = {
     optionStreams: "Atkurti alternatyvius duomenų srautus ir išplėstinius atributus",
     optionStreamsHint: "Windows: atkuria prie failų prijungtus duomenis, pavyzdžiui, žymą „atsisiųsta iš interneto“, ir NTFS išplėstinius atributus. Aplankų atsarginėse kopijose, sukurtose 1.1 ar senesne versija arba bandomąja versija iki 2026 m. spalio 14 d., jų nėra.",
     restoreSupportsStreams: "Alternatyvūs duomenų srautai ir NTFS išplėstiniai atributai (Windows)",
-    knownLimitationsNone: "Šiuo metu žinomų apribojimų nėra.",
     knownLimitationsOlderBackups: "Aplankų atsarginėse kopijose, sukurtose 1.1 ar senesne versija arba bandomąja versija iki 2026 m. spalio 14 d., nėra alternatyvių duomenų srautų ir NTFS išplėstinių atributų, todėl atkuriant iš jų šių duomenų grąžinti negalima. Bet kurios versijos disko atvaizduose jie yra.",
     knownLimitationsWebLinux: "Žiniatinklio sąsaja Linux sistemoje: prisijungti gali tik /etc/shadow paskyros, todėl paskyros, esančios tik kataloge (LDAP arba Active Directory per sssd ar winbind), negali. Administratoriai yra root ir grupių sudo, wheel arba admin nariai; į teises, suteiktas tik sudoers, neatsižvelgiama.",
     knownLimitationsWebDirectory: "Žiniatinklio sąsaja Windows ir macOS sistemose: prisijungimas domeno ar katalogo paskyra (Active Directory, LDAP) dar neišbandytas.",
     knownLimitationsWebContainer: "Žiniatinklio sąsaja konteineryje, pavyzdžiui, NAS įrenginyje: prisijungiama savu žiniatinklio slaptažodžiu, nes NAS paskyrų iš konteinerio patikrinti negalima.",
+    knownLimitationsWebPage: "Žiniatinklio sąsaja: atkūrimų, vienkartinių atsarginių kopijų, nustatymų eksporto ir importo, žurnalų įrašymo ir šifravimo raktų failų iš žiniatinklio puslapio dar atlikti negalima; naudokite programą pačiame kompiuteryje.",
+    knownLimitationsSynoArm: "Synology NAS su ARM procesoriumi: bendrinamų aplankų teisės (Synology ACL) dar nekopijuojamos ir neatkuriamos. Tai veikia tik modeliuose su x86_64 procesoriumi.",
   },
   nl: {
     // Header
@@ -19780,11 +19792,12 @@ const translations = {
     optionStreams: "Alternate data streams en uitgebreide attributen herstellen",
     optionStreamsHint: "Windows: zet gegevens terug die aan bestanden hangen, zoals de markering „gedownload van internet”, en uitgebreide NTFS-attributen. Mapbackups gemaakt met versie 1.1 of ouder, of met een testversie van vóór 14 oktober 2026, bevatten ze niet.",
     restoreSupportsStreams: "Alternate data streams en uitgebreide NTFS-attributen (Windows)",
-    knownLimitationsNone: "Er zijn op dit moment geen bekende beperkingen.",
     knownLimitationsOlderBackups: "Mapbackups gemaakt met versie 1.1 of ouder, of met een testversie van vóór 14 oktober 2026, bevatten geen alternate data streams of uitgebreide NTFS-attributen, dus een herstel daaruit kan die niet terugzetten. Schijfkopieën van elke versie bevatten ze wel.",
     knownLimitationsWebLinux: "Webinterface op Linux: alleen accounts uit /etc/shadow kunnen aanmelden, dus accounts die alleen in een directory bestaan (LDAP, of Active Directory via sssd of winbind) niet. Beheerders zijn root en leden van de groepen sudo, wheel of admin; rechten die alleen in sudoers zijn gegeven, worden niet gezien.",
     knownLimitationsWebDirectory: "Webinterface op Windows en macOS: aanmelden met een domein- of directoryaccount (Active Directory, LDAP) is nog niet getest.",
     knownLimitationsWebContainer: "Webinterface in een container, zoals op een NAS: aanmelden gebeurt met een eigen webwachtwoord, omdat de accounts van de NAS niet vanuit de container te controleren zijn.",
+    knownLimitationsWebPage: "Webinterface: herstellen, eenmalige back-ups, instellingen exporteren en importeren, logboeken opslaan en versleutelingssleutelbestanden kunnen nog niet vanaf de webpagina; gebruik de app op de computer zelf.",
+    knownLimitationsSynoArm: "Synology NAS met een ARM-processor: rechten van gedeelde mappen (Synology ACL's) worden nog niet geback-upt of hersteld. Dit werkt alleen op modellen met een x86_64-processor.",
   },
   pt: {
     // Header
@@ -21306,11 +21319,12 @@ const translations = {
     optionStreams: "Restaurar fluxos de dados alternativos e atributos estendidos",
     optionStreamsHint: "Windows: repõe os dados associados aos ficheiros, como a marca «transferido da Internet», e os atributos estendidos NTFS. Os backups de pastas criados com a versão 1.1 ou anterior, ou com uma versão de teste anterior a 14 de outubro de 2026, não os incluem.",
     restoreSupportsStreams: "Fluxos de dados alternativos e atributos estendidos NTFS (Windows)",
-    knownLimitationsNone: "De momento não há limitações conhecidas.",
     knownLimitationsOlderBackups: "Os backups de pastas criados com a versão 1.1 ou anterior, ou com uma versão de teste anterior a 14 de outubro de 2026, não incluem fluxos de dados alternativos nem atributos estendidos NTFS, pelo que um restauro a partir deles não os pode repor. As imagens de disco de qualquer versão incluem-nos.",
     knownLimitationsWebLinux: "Interface web no Linux: só as contas de /etc/shadow podem iniciar sessão, pelo que as contas que existem apenas num diretório (LDAP, ou Active Directory através de sssd ou winbind) não podem. Os administradores são o root e os membros dos grupos sudo, wheel ou admin; direitos dados apenas no sudoers não são considerados.",
     knownLimitationsWebDirectory: "Interface web no Windows e no macOS: o início de sessão com uma conta de domínio ou de diretório (Active Directory, LDAP) ainda não foi testado.",
     knownLimitationsWebContainer: "Interface web num contentor, por exemplo num NAS: o início de sessão usa uma palavra-passe web própria, pois as contas do NAS não podem ser verificadas a partir do contentor.",
+    knownLimitationsWebPage: "Interface web: restauros, cópias pontuais, exportar e importar as definições, guardar registos e ficheiros de chave de encriptação ainda não podem ser feitos a partir da página web; use a aplicação no próprio computador.",
+    knownLimitationsSynoArm: "NAS Synology com processador ARM: as permissões das pastas partilhadas (ACL da Synology) ainda não são copiadas nem restauradas. Isto só funciona em modelos com processador x86_64.",
   },
   ro: {
     // Header
@@ -22834,11 +22848,12 @@ const translations = {
     optionStreams: "Restaurează fluxurile de date alternative și atributele extinse",
     optionStreamsHint: "Windows: pune la loc datele atașate fișierelor, cum ar fi marcajul „descărcat de pe internet”, precum și atributele extinse NTFS. Backup-urile de foldere făcute cu versiunea 1.1 sau mai veche ori cu o versiune de test de dinainte de 14 octombrie 2026 nu le conțin.",
     restoreSupportsStreams: "Fluxuri de date alternative și atribute extinse NTFS (Windows)",
-    knownLimitationsNone: "Momentan nu există limitări cunoscute.",
     knownLimitationsOlderBackups: "Backup-urile de foldere făcute cu versiunea 1.1 sau mai veche ori cu o versiune de test de dinainte de 14 octombrie 2026 nu conțin fluxuri de date alternative sau atribute extinse NTFS, așa că o restaurare din ele nu le poate pune la loc. Imaginile de disc din orice versiune le conțin.",
     knownLimitationsWebLinux: "Interfața web pe Linux: se pot conecta doar conturile din /etc/shadow, așa că un cont care există doar într-un director (LDAP sau Active Directory prin sssd ori winbind) nu se poate conecta. Administratori sunt root și membrii grupurilor sudo, wheel sau admin; drepturile date doar în sudoers nu sunt luate în seamă.",
     knownLimitationsWebDirectory: "Interfața web pe Windows și macOS: conectarea cu un cont de domeniu sau de director (Active Directory, LDAP) nu a fost încă testată.",
     knownLimitationsWebContainer: "Interfața web într-un container, de exemplu pe un NAS: conectarea se face cu propria parolă web, deoarece conturile NAS-ului nu pot fi verificate din interiorul containerului.",
+    knownLimitationsWebPage: "Interfața web: restaurările, backup-urile ocazionale, exportul și importul setărilor, salvarea jurnalelor și fișierele cheilor de criptare nu se pot face încă din pagina web; folosiți aplicația de pe calculatorul respectiv.",
+    knownLimitationsSynoArm: "Synology NAS cu procesor ARM: permisiunile folderelor partajate (ACL Synology) nu sunt încă salvate sau restaurate. Acest lucru funcționează doar pe modelele cu procesor x86_64.",
   },
   sk: {
     // Header
@@ -24371,11 +24386,12 @@ const translations = {
     optionStreams: "Obnoviť alternatívne dátové toky a rozšírené atribúty",
     optionStreamsHint: "Windows: vráti údaje pripojené k súborom, napríklad značku „stiahnuté z internetu“, a rozšírené atribúty NTFS. Zálohy priečinkov vytvorené verziou 1.1 alebo staršou alebo testovacou verziou spred 14. októbra 2026 ich neobsahujú.",
     restoreSupportsStreams: "Alternatívne dátové toky a rozšírené atribúty NTFS (Windows)",
-    knownLimitationsNone: "Momentálne nie sú známe žiadne obmedzenia.",
     knownLimitationsOlderBackups: "Zálohy priečinkov vytvorené verziou 1.1 alebo staršou alebo testovacou verziou spred 14. októbra 2026 neobsahujú alternatívne dátové toky ani rozšírené atribúty NTFS, obnova z nich ich preto nemôže vrátiť. Obrazy disku z akejkoľvek verzie ich obsahujú.",
     knownLimitationsWebLinux: "Webové rozhranie v Linuxe: prihlásiť sa môžu iba účty z /etc/shadow, takže účty, ktoré existujú iba v adresárovej službe (LDAP alebo Active Directory cez sssd či winbind), nemôžu. Správcami sú root a členovia skupín sudo, wheel alebo admin; práva udelené iba v sudoers sa neberú do úvahy.",
     knownLimitationsWebDirectory: "Webové rozhranie vo Windows a macOS: prihlásenie doménovým alebo adresárovým účtom (Active Directory, LDAP) zatiaľ nebolo otestované.",
     knownLimitationsWebContainer: "Webové rozhranie v kontajneri, napríklad na NAS: prihlasuje sa vlastným webovým heslom, pretože účty NAS sa z kontajnera nedajú overiť.",
+    knownLimitationsWebPage: "Webové rozhranie: obnovy, jednorazové zálohy, export a import nastavení, ukladanie denníkov a súbory šifrovacích kľúčov zatiaľ z webovej stránky nie je možné vykonať; použite aplikáciu priamo na počítači.",
+    knownLimitationsSynoArm: "Synology NAS s procesorom ARM: oprávnenia zdieľaných priečinkov (Synology ACL) sa zatiaľ nezálohujú ani neobnovujú. Funguje to iba na modeloch s procesorom x86_64.",
   },
   tr: {
     // Header
@@ -25885,11 +25901,12 @@ const translations = {
     optionStreams: "Alternatif veri akışlarını ve genişletilmiş öznitelikleri geri yükle",
     optionStreamsHint: "Windows: dosyalara iliştirilmiş verileri, örneğin “internetten indirildi” işaretini, ve NTFS genişletilmiş özniteliklerini geri yükler. 1.1 veya daha eski sürümle ya da 14 Ekim 2026'dan önceki bir test sürümüyle alınan klasör yedekleri bunları içermez.",
     restoreSupportsStreams: "Alternatif veri akışları ve NTFS genişletilmiş öznitelikleri (Windows)",
-    knownLimitationsNone: "Şu anda bilinen bir sınırlama yok.",
     knownLimitationsOlderBackups: "1.1 veya daha eski sürümle ya da 14 Ekim 2026'dan önceki bir test sürümüyle alınan klasör yedekleri alternatif veri akışlarını ve NTFS genişletilmiş özniteliklerini içermez, bu yüzden bu yedeklerden yapılan geri yükleme bunları geri getiremez. Disk görüntüleri, hangi sürümle alınmış olursa olsun, bunları içerir.",
     knownLimitationsWebLinux: "Linux'ta web arayüzü: yalnızca /etc/shadow içindeki hesaplar oturum açabilir; yalnızca bir dizin hizmetinde bulunan hesaplar (LDAP veya sssd ya da winbind üzerinden Active Directory) açamaz. Yöneticiler root ile sudo, wheel veya admin gruplarının üyeleridir; yalnızca sudoers içinde verilen haklar dikkate alınmaz.",
     knownLimitationsWebDirectory: "Windows ve macOS'ta web arayüzü: etki alanı veya dizin hesabıyla (Active Directory, LDAP) oturum açma henüz test edilmedi.",
     knownLimitationsWebContainer: "Bir kapsayıcıda, örneğin bir NAS üzerinde web arayüzü: oturum kendi web parolasıyla açılır, çünkü NAS'ın hesapları kapsayıcının içinden denetlenemez.",
+    knownLimitationsWebPage: "Web arayüzü: geri yüklemeler, tek seferlik yedekler, ayarların dışa ve içe aktarılması, günlüklerin kaydedilmesi ve şifreleme anahtarı dosyaları henüz web sayfasından yapılamaz; bilgisayarın kendisindeki uygulamayı kullanın.",
+    knownLimitationsSynoArm: "ARM işlemcili Synology NAS: paylaşılan klasör izinleri (Synology ACL) henüz yedeklenmez ve geri yüklenmez. Bu yalnızca x86_64 işlemcili modellerde çalışır.",
   },
   uk: {
     // Header
@@ -27436,11 +27453,12 @@ const translations = {
     optionStreams: "Відновити альтернативні потоки даних і розширені атрибути",
     optionStreamsHint: "Windows: повертає дані, прикріплені до файлів, наприклад позначку «завантажено з інтернету», а також розширені атрибути NTFS. Резервні копії папок, створені версією 1.1 або старішою чи тестовою версією до 14 жовтня 2026 року, їх не містять.",
     restoreSupportsStreams: "Альтернативні потоки даних і розширені атрибути NTFS (Windows)",
-    knownLimitationsNone: "Наразі відомих обмежень немає.",
     knownLimitationsOlderBackups: "Резервні копії папок, створені версією 1.1 або старішою чи тестовою версією до 14 жовтня 2026 року, не містять альтернативних потоків даних і розширених атрибутів NTFS, тому відновлення з них не може їх повернути. Образи диска будь-якої версії їх містять.",
     knownLimitationsWebLinux: "Вебінтерфейс у Linux: увійти можуть лише облікові записи з /etc/shadow, тому записи, що існують лише в службі каталогів (LDAP або Active Directory через sssd чи winbind), не можуть. Адміністратори: root і члени груп sudo, wheel або admin; права, надані лише в sudoers, не враховуються.",
     knownLimitationsWebDirectory: "Вебінтерфейс у Windows і macOS: вхід з обліковим записом домену чи каталогу (Active Directory, LDAP) ще не перевірено.",
     knownLimitationsWebContainer: "Вебінтерфейс у контейнері, наприклад на NAS: вхід виконується з власним вебпаролем, бо облікові записи NAS не можна перевірити зсередини контейнера.",
+    knownLimitationsWebPage: "Вебінтерфейс: відновлення, разові резервні копії, експорт та імпорт налаштувань, збереження журналів і файли ключів шифрування поки що не доступні з вебсторінки; користуйтеся застосунком на самому комп'ютері.",
+    knownLimitationsSynoArm: "Synology NAS з процесором ARM: дозволи спільних папок (Synology ACL) поки що не зберігаються в резервних копіях і не відновлюються. Це працює лише на моделях з процесором x86_64.",
   },
   zh: {
     // Header
@@ -28945,11 +28963,12 @@ const translations = {
     optionStreams: "恢复备用数据流和扩展属性",
     optionStreamsHint: "Windows：恢复附着在文件上的数据，例如“从互联网下载”标记，以及 NTFS 扩展属性。1.1 或更早版本、或 2026 年 10 月 14 日之前的测试版做出的文件夹备份不包含它们。",
     restoreSupportsStreams: "备用数据流与 NTFS 扩展属性（Windows）",
-    knownLimitationsNone: "目前没有已知的限制。",
     knownLimitationsOlderBackups: "1.1 或更早版本、或 2026 年 10 月 14 日之前的测试版做出的文件夹备份不包含备用数据流或 NTFS 扩展属性，因此从这些备份恢复无法找回它们。任何版本的磁盘镜像都包含它们。",
     knownLimitationsWebLinux: "Linux 上的网页界面：只有 /etc/shadow 中的账户可以登录，因此只存在于目录服务中的账户（LDAP，或通过 sssd 或 winbind 的 Active Directory）无法登录。管理员为 root 以及 sudo、wheel 或 admin 组的成员；仅在 sudoers 中授予的权限不会被识别。",
     knownLimitationsWebDirectory: "Windows 和 macOS 上的网页界面：使用域账户或目录账户（Active Directory、LDAP）登录尚未经过测试。",
     knownLimitationsWebContainer: "容器中的网页界面（例如在 NAS 上）：使用其自己的网页密码登录，因为无法从容器内部验证 NAS 自身的账户。",
+    knownLimitationsWebPage: "网页界面：恢复、一次性备份、导出和导入设置、保存日志以及加密密钥文件目前还无法在网页中完成；请在该计算机上使用应用程序。",
+    knownLimitationsSynoArm: "使用 ARM 处理器的 Synology NAS：共享文件夹权限（Synology ACL）目前还不会被备份或恢复。此功能仅适用于 x86_64 处理器的型号。",
   }
 
 }
