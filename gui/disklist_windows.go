@@ -68,7 +68,7 @@ func listPhysicalDisks() ([]PhysicalDiskInfo, error) {
 			Size:         size,
 			Model:        model,
 			IsBootDisk:   bootDisk >= 0 && diskNumber == bootDisk,
-			IsSystemDisk: false, // Not applicable on Windows
+			IsSystemDisk: false, // set from the partitions (holdsSystem)
 			DeviceID:     fmt.Sprintf("PhysicalDrive%d", diskNumber),
 			DevicePath:   diskPath,
 			DriveLetters: lettersByDisk[diskNumber],

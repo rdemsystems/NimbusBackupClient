@@ -27,8 +27,22 @@ func physicalDisksWithPartitions() ([]PhysicalDiskInfo, error) {
 		if runtime.GOOS == "linux" {
 			disks[i].IsBootDisk = holdsBootOrRoot(parts)
 		}
+		// The System badge: the disk with / on Linux, the Windows drive on
+		// Windows. The disk lists themselves never set it.
+		disks[i].IsSystemDisk = holdsSystem(parts)
 	}
 	return disks, nil
+}
+
+// holdsSystem reports whether a disk has the partition the running system is
+// on (role "system": / on Linux, the Windows drive on Windows).
+func holdsSystem(parts []machinebackuplib.PartitionInfo) bool {
+	for _, p := range parts {
+		if p.Role == "system" {
+			return true
+		}
+	}
+	return false
 }
 
 // holdsBootOrRoot reports whether a disk has the partition / is mounted from

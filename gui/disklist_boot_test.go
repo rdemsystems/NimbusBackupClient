@@ -25,3 +25,21 @@ func TestHoldsBootOrRoot(t *testing.T) {
 		}
 	}
 }
+
+// The System badge goes only to the disk the running system is on.
+func TestHoldsSystem(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		parts []machinebackuplib.PartitionInfo
+		want  bool
+	}{
+		{"root partition", []machinebackuplib.PartitionInfo{{Number: 1, Role: "boot"}, {Number: 2, Role: "system"}}, true},
+		{"boot only", []machinebackuplib.PartitionInfo{{Number: 1, Role: "boot"}}, false},
+		{"data disk", []machinebackuplib.PartitionInfo{{Number: 1, Mount: "/data"}}, false},
+		{"empty disk", nil, false},
+	} {
+		if got := holdsSystem(c.parts); got != c.want {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
+	}
+}

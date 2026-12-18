@@ -56,7 +56,7 @@ func listPhysicalDisks() ([]PhysicalDiskInfo, error) {
 			// IsBootDisk is set from the disk's partitions, which say where / and
 			// the boot partition are (markBootDisks, disklist_types.go).
 			IsBootDisk:   false,
-			IsSystemDisk: false, // Linux doesn't have a direct equivalent
+			IsSystemDisk: false, // set from the partitions too (holdsSystem)
 			DeviceID:     deviceID,
 			DevicePath:   devicePath,
 		}
