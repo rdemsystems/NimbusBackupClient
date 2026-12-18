@@ -30,6 +30,7 @@ import ServerAdmin from './components/ServerAdmin.jsx'
 import StorageOffer from './components/StorageOffer'
 import { aboutLinks, PROJECT_REPO } from './aboutBrand'
 import { holdEta, finishAt } from './etaHold'
+import { newImageEta, observe as observeImage, remaining as imageRemaining, resumed as imageResumed } from './imageEta'
 import { runsOfSet, shortRunError } from './runsOfSet'
 import { historyKey, findHistory } from './historyKey'
 import defaultIcon from './assets/default-icon.svg'
@@ -1105,6 +1106,8 @@ function App() {
   const skipConnectReloadRef = useRef(false)
   // Recent stats samples ({t, bytes, files, uploaded}) for windowRate.
   const backupSamplesRef = useRef([])
+  // A machine backup's finish forecast: what data and free space cost here.
+  const imageEtaRef = useRef(newImageEta())
   const restoreSamplesRef = useRef([])
   // When the current restore stage began, for estimating the steps after the
   // transfer (folder timestamps, ACLs, verify) from their "N of M" counts.
@@ -1158,6 +1161,7 @@ function App() {
     setFocusRun(id)
     const r = runsRef.current[id] || {}
     backupSamplesRef.current = []
+    imageEtaRef.current = newImageEta()
     setBackupStats({ ...EMPTY_BACKUP_STATS, startTime: r.startedAt || Date.now() })
     setBackupFile('')
     setProgress(r.percent || 0)
@@ -1462,7 +1466,10 @@ function App() {
       }
       if (isOtherRun(data)) return
       setBackupPause({ paused: !!data.paused, since: data.since || 0 })
-      if (!data.paused) backupSamplesRef.current = []
+      if (!data.paused) {
+        backupSamplesRef.current = []
+        imageEtaRef.current = imageResumed(imageEtaRef.current)
+      }
     })
     // A window opened or reloaded while backups run picks them up, with
     // their names, queue places and pauses.
@@ -1490,6 +1497,12 @@ function App() {
       const samples = backupSamplesRef.current
       samples.push({ t: now, bytes: data.bytesDone || 0, read: data.readDone || 0, files: data.filesDone || 0, uploaded: data.uploadedBytes || 0, sent: data.sentBytes || 0 })
       while (samples.length > 0 && now - samples[0].t > 180000) samples.shift()
+      // A machine backup reading its disks: the forecast learns what data
+      // and free space each cost (imageEta.js). Here, not in the state
+      // update below, which React may run twice.
+      const imageRead = data.kind === 'machine' && data.phase === 'data' && (data.readTotal || 0) > 0
+      if (imageRead) imageEtaRef.current = observeImage(imageEtaRef.current, now, data.readDone || 0, data.bytesDone || 0)
+      const imageEta = imageRead ? imageRemaining(imageEtaRef.current, data.readDone || 0, data.readTotal, data.bytesDone || 0, data.bytesTotal || 0) : undefined
       setBackupStats(prev => {
         const bytesDone = data.bytesDone || 0
         const bytesTotal = data.bytesTotal || 0
@@ -1514,9 +1527,11 @@ function App() {
         // large files the bytes decide it instead.
         const filesDone = data.filesDone || 0
         const filesTotal = data.filesTotal || 0
-        // A machine backup's forecast counts only what it reads (readDone,
-        // readTotal): free space and partitions left out go in as zeros at
-        // once, and counting them made a mostly empty disk say hours left.
+        // A machine backup reading its disks uses imageEta above, which
+        // weighs data and free space by what each costs. Before that (no
+        // read figures yet) only what is read counts here: free space and
+        // partitions left out counted whole made a mostly empty disk say
+        // hours left.
         const byRead = (data.readTotal || 0) > 0
         const etaDone = byRead ? data.readDone || 0 : bytesDone
         const etaTotal = byRead ? data.readTotal : bytesTotal
@@ -1526,7 +1541,9 @@ function App() {
         if (byteRate > 0 && etaTotal > etaDone) candidates.push((etaTotal - etaDone) / byteRate)
         if (fileRate > 0 && filesTotal > filesDone) candidates.push((filesTotal - filesDone) / fileRate)
         let eta = null
-        if (candidates.length > 0) {
+        if (imageEta !== undefined) {
+          eta = imageEta
+        } else if (candidates.length > 0) {
           eta = Math.round(Math.max(...candidates))
         } else if (etaTotal > 0 && etaDone >= etaTotal) {
           eta = 0
@@ -1611,6 +1628,7 @@ function App() {
       setActiveBackupName('')
       setBackupStats(EMPTY_BACKUP_STATS)
       backupSamplesRef.current = []
+      imageEtaRef.current = newImageEta()
       setBackupStopRequested(false)
       setBackupPause({ paused: false, since: 0 })
       showStatus(mark + localizedMsg, markType)
