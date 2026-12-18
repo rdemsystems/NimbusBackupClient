@@ -48,6 +48,10 @@ export function observe(m, at, read, position) {
   if (dt <= 0) return m
   const dr = read - m.last.read
   const ds = Math.max(0, skipped - m.last.skipped)
+  // No step forward (the reader moves in 4 MiB steps, the card gets events
+  // ten times a second, and none while paused move it): keep the last place,
+  // so the next step that moves carries the whole time it took.
+  if (dr === 0 && ds === 0) return m
   const k = Math.pow(0.5, (at - m.last.at) / HALF_LIFE_MS)
   return {
     last,

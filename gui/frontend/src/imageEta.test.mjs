@@ -64,6 +64,33 @@ assert.ok(remaining(m1, 0, readTotal, 10 * FREE_RATE, total) > 0)
 let m2 = observe(newImageEta(), 0, 0, 0)
 m2 = observe(m2, 1000, SEEN_BYTES / 2, SEEN_BYTES / 2)
 assert.equal(costs(m2).a, null)
+// A slow disk: 4 MiB steps at 1 MiB/s, with events ten times a second, most
+// of them with no step. The time of those events is not lost.
+const MiB = 1024 * 1024
+let ms = observe(newImageEta(), 0, 0, 0)
+let at = 0
+let rd = 0
+for (let step = 0; step < 200; step++) {
+  for (let tick = 0; tick < 39; tick++) { at += 100; ms = observe(ms, at, rd, rd) }
+  at += 100
+  rd += 4 * MiB
+  ms = observe(ms, at, rd, rd)
+}
+const slow = remaining(ms, rd, rd + 100 * MiB, rd, rd + 100 * MiB)
+assert.ok(Math.abs(slow - 100) <= 5, `slow disk, 100 MiB left at 1 MiB/s: forecast ${slow} s`)
+// Paused for 30 minutes with events still coming: the forecast after the
+// pause is what it was before.
+let mp = observe(newImageEta(), 0, 0, 0)
+let tp = 0
+let rp = 0
+for (let i = 0; i < 60; i++) { tp += 1000; rp += 200 * MiB; mp = observe(mp, tp, rp, rp) }
+const left = 10 * 1024 * MiB
+const before = remaining(mp, rp, rp + left, rp, rp + left)
+for (let i = 0; i < 1800; i++) { tp += 1000; mp = observe(mp, tp, rp, rp) }
+mp = resumed(mp)
+mp = observe(mp, tp + 100, rp, rp)
+assert.equal(remaining(mp, rp, rp + left, rp, rp + left), before)
+
 // After a pause, the paused minutes are not counted: the next event only
 // marks the place, and the costs learnt stay.
 const p = observe(resumed(m), end + 3600000, read, pos)

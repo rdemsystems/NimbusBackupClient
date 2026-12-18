@@ -1541,7 +1541,7 @@ function App() {
         if (byteRate > 0 && etaTotal > etaDone) candidates.push((etaTotal - etaDone) / byteRate)
         if (fileRate > 0 && filesTotal > filesDone) candidates.push((filesTotal - filesDone) / fileRate)
         let eta = null
-        if (imageEta !== undefined) {
+        if (imageEta != null) {
           eta = imageEta
         } else if (candidates.length > 0) {
           eta = Math.round(Math.max(...candidates))
