@@ -269,6 +269,12 @@ func TestUnlistedHostMessage(t *testing.T) {
 			t.Errorf("%q: %q has no %q", host, got, want)
 		}
 	}
+	// An address is refused only on a local only page: -network, not -hosts.
+	for _, host := range []string{"192.168.1.5:18766", "[fe80::1]:18766", "10.0.0.1"} {
+		if got := unlistedHostMessage(host); !strings.Contains(got, "webui on -network") || strings.Contains(got, "-hosts") {
+			t.Errorf("%q: %q", host, got)
+		}
+	}
 	if strings.Contains(unlistedHostMessage("bad<script>"), "script") {
 		t.Error("a name that is not a host name is shown")
 	}

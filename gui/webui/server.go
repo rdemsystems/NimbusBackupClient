@@ -756,6 +756,13 @@ func unlistedHostMessage(hostport string) string {
 	if h, _, err := net.SplitHostPort(hostport); err == nil {
 		host = h
 	}
+	// An address is refused only when the page is for this computer alone
+	// (on the network every address is served): -hosts would not help.
+	if net.ParseIP(strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")) != nil {
+		return "This web interface is served to this computer only.\n\n" +
+			"To reach it from other computers, on the computer, as administrator or root, run\n\n" +
+			"    salvanza-cli webui on -network\n"
+	}
 	name, first := "<name>", "This web interface is not served under this name.\n\n"
 	if plainHostName(host) {
 		name = strings.ToLower(host)
