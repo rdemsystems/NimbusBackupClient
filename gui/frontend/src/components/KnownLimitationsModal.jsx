@@ -25,6 +25,15 @@ export default function KnownLimitationsModal({ onClose }) {
         <p style={{ marginTop: 0, marginBottom: 0, fontSize: '13px', color: 'var(--fg-4a5568, #4a5568)' }}>
           {t('knownLimitationsOlderBackups')}
         </p>
+        <p style={{ marginTop: '8px', marginBottom: 0, fontSize: '13px', color: 'var(--fg-4a5568, #4a5568)' }}>
+          {t('knownLimitationsWebLinux')}
+        </p>
+        <p style={{ marginTop: '8px', marginBottom: 0, fontSize: '13px', color: 'var(--fg-4a5568, #4a5568)' }}>
+          {t('knownLimitationsWebDirectory')}
+        </p>
+        <p style={{ marginTop: '8px', marginBottom: 0, fontSize: '13px', color: 'var(--fg-4a5568, #4a5568)' }}>
+          {t('knownLimitationsWebContainer')}
+        </p>
       </div>
     </div>
   )
