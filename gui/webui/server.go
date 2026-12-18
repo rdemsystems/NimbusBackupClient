@@ -260,7 +260,7 @@ func (s *Server) Handler() http.Handler {
 		}
 		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
 		if !s.hostOK(r.Host) {
-			http.Error(w, "this address is not served: use the computer's name or address", http.StatusMisdirectedRequest)
+			http.Error(w, unlistedHostMessage(r.Host), http.StatusMisdirectedRequest)
 			return
 		}
 		mux.ServeHTTP(w, r)
@@ -745,6 +745,43 @@ func loopbackHost(hostport string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+// unlistedHostMessage is the page for a host name the web interface does not
+// serve: it says how an administrator adds the name. The name is shown only
+// when it is a plain host name; the page is plain text either way. The names
+// already listed are not shown, as the page is seen before signing in.
+func unlistedHostMessage(hostport string) string {
+	host := hostport
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		host = h
+	}
+	name, first := "<name>", "This web interface is not served under this name.\n\n"
+	if plainHostName(host) {
+		name = strings.ToLower(host)
+		first = "This web interface is not served under the name " + name + ".\n\n"
+	}
+	return first +
+		"Use the computer's own name or address, or add this name: on the computer, as administrator or root, run\n\n" +
+		"    salvanza-cli webui on -hosts " + name + "\n\n" +
+		"-hosts replaces the names set before, so list them all, separated by commas.\n" +
+		"salvanza-cli webui status shows the names set now.\n"
+}
+
+// plainHostName reports whether s is a DNS name: letters, digits, hyphens
+// and dots, at most 253 characters.
+func plainHostName(s string) bool {
+	if s == "" || len(s) > 253 {
+		return false
+	}
+	for _, c := range s {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '-', c == '.':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // hostChecker returns the check of a request's Host header. Local only, it

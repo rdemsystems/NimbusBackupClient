@@ -251,6 +251,27 @@ func TestHostCheck(t *testing.T) {
 	if w.Code != http.StatusMisdirectedRequest {
 		t.Errorf("rebinding host served: %d", w.Code)
 	}
+	if body := w.Body.String(); !strings.Contains(body, "salvanza-cli webui on -hosts evil.example\n") {
+		t.Errorf("the page does not name the -hosts command: %q", body)
+	}
+}
+
+// The page for an unlisted name shows the name only when it is a plain host
+// name, and never the names already listed.
+func TestUnlistedHostMessage(t *testing.T) {
+	for host, want := range map[string]string{
+		"NAS.example.lan:18766": "-hosts nas.example.lan\n",
+		"nas.example.lan":       "under the name nas.example.lan.",
+		"bad<script>:18766":     "-hosts <name>\n",
+		"":                      "under this name.",
+	} {
+		if got := unlistedHostMessage(host); !strings.Contains(got, want) {
+			t.Errorf("%q: %q has no %q", host, got, want)
+		}
+	}
+	if strings.Contains(unlistedHostMessage("bad<script>"), "script") {
+		t.Error("a name that is not a host name is shown")
+	}
 }
 
 func TestOneSessionForceClose(t *testing.T) {
