@@ -905,7 +905,7 @@ sudo salvanza-cli webui allow card eth1 off      # but not those on eth1
 salvanza-cli webui allow card "Ethernet 2" off   # Windows, elevated: a name with a space, quoted
 sudo salvanza-cli webui allow add tailscale      # and Tailscale
 sudo salvanza-cli webui status
-sudo salvanza-cli webui admins "domain admins" "Salvanza Admins"   # directory groups too
+sudo salvanza-cli webui admins "CORP\Salvanza Admins"   # a directory group, with its domain
 sudo salvanza-cli webui off
 ```
 
