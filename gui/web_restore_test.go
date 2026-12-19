@@ -143,10 +143,21 @@ func TestWebRestoreCall(t *testing.T) {
 	req := RestoreRequest{PBSID: "", BackupID: "webrestore-docs", SnapshotID: "2026-12-19T22:00:00Z", DestPath: dest,
 		Mode: "alternate_abs", IncludePaths: []string{"data/a.txt", "data/sub"}}
 
-	if err := webRestoreCall(r.a, r.none, args(t, req)); err != nil {
+	// To another folder, replacing nothing: still the password (the service
+	// writes with its own rights), with why.
+	if err := webRestoreCall(r.a, r.none, args(t, req)); !isConfirm(err, webWhyRestore) {
+		t.Fatalf("to another folder without the password: %v", err)
+	}
+	if err := webRestoreCall(r.a, r.wrong, args(t, req)); !isConfirm(err, webWhyRestore) {
+		t.Fatalf("to another folder with a wrong password: %v", err)
+	}
+	if len(r.started) != 0 || len(r.logged(webui.EventRestore)) != 0 {
+		t.Fatalf("started without the password: %v", r.started)
+	}
+	if err := webRestoreCall(r.a, r.right, args(t, req)); err != nil {
 		t.Fatalf("to another folder: %v", err)
 	}
-	if len(r.started) != 1 || r.lastWho != webActor("mick") || r.checks != 0 {
+	if len(r.started) != 1 || r.lastWho != webActor("mick") {
 		t.Fatalf("started %v as %+v, checks %d", r.started, r.lastWho, r.checks)
 	}
 	l := r.logged(webui.EventRestore)
@@ -216,13 +227,14 @@ func TestWebRestoreCall(t *testing.T) {
 
 	// A start that fails is not logged.
 	r.failNext = errors.New("no such snapshot")
-	if err := webRestoreCall(r.a, r.none, args(t, req)); err == nil || len(r.logged(webui.EventRestore)) != 3 {
+	if err := webRestoreCall(r.a, r.right, args(t, req)); err == nil || len(r.logged(webui.EventRestore)) != 3 {
 		t.Errorf("failed start: %v, %d lines", err, len(r.logged(webui.EventRestore)))
 	}
 }
 
-// Undelete from the page: no password (it never replaces a file), logged
-// with the set, the snapshots, the files and where to.
+// Undelete from the page: no password to where the files were (it never
+// replaces a file), the password to another folder; logged with the set,
+// the snapshots, the files and where to.
 func TestWebUndeleteCall(t *testing.T) {
 	r := newWebRig(t)
 	items := []UndeleteItem{
@@ -245,8 +257,17 @@ func TestWebUndeleteCall(t *testing.T) {
 			t.Errorf("undelete line lacks %s: %s", want, l[0])
 		}
 	}
+	if r.checks != 0 {
+		t.Fatalf("undelete to where they were checked the password %d times", r.checks)
+	}
 	dest := filepath.Join(r.dir, "Recovered")
-	if err := webUndeleteCall(r.a, r.none, args(t, "docs", items, dest, false)); err != nil {
+	if err := webUndeleteCall(r.a, r.none, args(t, "docs", items, dest, false)); !isConfirm(err, webWhyUndeleteTo) {
+		t.Fatalf("undelete to a folder without the password: %v", err)
+	}
+	if err := webUndeleteCall(r.a, r.wrong, args(t, "docs", items, dest, false)); !isConfirm(err, webWhyUndeleteTo) || len(r.started) != 1 {
+		t.Fatalf("undelete to a folder with a wrong password: %v, started %v", err, r.started)
+	}
+	if err := webUndeleteCall(r.a, r.right, args(t, "docs", items, dest, false)); err != nil {
 		t.Fatal(err)
 	}
 	if l := r.logged(webui.EventUndelete); len(l) != 2 || !strings.Contains(l[1], `to="`+strings.ReplaceAll(dest, `\`, `\\`)+`"`) {
@@ -261,7 +282,7 @@ func TestWebUndeleteCall(t *testing.T) {
 			t.Errorf("accepted %s", bad)
 		}
 	}
-	if len(r.started) != 2 || r.checks != 0 {
+	if len(r.started) != 2 || r.checks != 2 {
 		t.Errorf("started %v, checks %d", r.started, r.checks)
 	}
 }
@@ -420,9 +441,12 @@ func TestWebFolderAndStopCalls(t *testing.T) {
 	if res, err := d.CallAs(r.none, "ListDirectory", args(t, r.dir)); err != nil || len(res.([]DirEntry)) == 0 {
 		t.Errorf("listing: %v %v", res, err)
 	}
-	// Through the dispatcher a restore to another folder starts as above.
+	// Through the dispatcher a restore to another folder asks and starts as above.
 	req := RestoreRequest{BackupID: "b", SnapshotID: "2026-12-19T22:00:00Z", DestPath: filepath.Join(r.dir, "R"), Mode: "alternate_abs"}
-	if _, err := d.CallAs(r.none, "RestoreSnapshotWith", args(t, req)); err != nil {
+	if _, err := d.CallAs(r.none, "RestoreSnapshotWith", args(t, req)); !isConfirm(err, webWhyRestore) {
+		t.Fatalf("to another folder without the password: %v", err)
+	}
+	if _, err := d.CallAs(r.right, "RestoreSnapshotWith", args(t, req)); err != nil {
 		t.Fatal(err)
 	}
 	req.Mode = "original"

@@ -5,12 +5,15 @@ package main
 // The web page's restores, undeletes and roll backs, and the folder
 // browser's calls. Each runs in the service on the same code as the app's
 // window (restore_app.go, undelete_rollback.go, dirlist.go), for the account
-// signed in (actor.go). What can replace or delete files needs the password
-// typed again (webui.Caller.ConfirmFor): a restore to the original place or
-// with "overwrite" chosen, a roll back, its undo, and deleting what a roll
-// back kept. A restore to another folder that replaces nothing, and an
-// undelete (it never replaces a file), do not. Each is written to the access
-// log with who, from where, which set or backup, which snapshot and where to.
+// signed in (actor.go). What writes files where the page chooses, or replaces
+// or deletes them, needs the password typed again (webui.Caller.ConfirmFor):
+// every restore (the service writes with its own rights, with the owners and
+// permissions the backup recorded, so a file put in the right folder could
+// run as root or Local System), an undelete to another folder, a roll back,
+// its undo, and deleting what a roll back kept. An undelete to where the
+// files were (it never replaces a file) and a new folder (empty) do not, as
+// with the set's own commands in stage 1. Each is written to the access log
+// with who, from where, which set or backup, which snapshot and where to.
 
 import (
 	"encoding/json"
@@ -46,6 +49,8 @@ var (
 const (
 	webWhyInPlace     = "A restore to the original place replaces the files that are there now."
 	webWhyOverwrite   = "This restore replaces files that are already in the destination folder."
+	webWhyRestore     = "A restore writes files with the owners and permissions the backup recorded, in any folder of this computer."
+	webWhyUndeleteTo  = "An undelete to another folder writes files with the owners and permissions the backup recorded, in any folder of this computer."
 	webWhyRollback    = "A roll back replaces files in the Backup Set's folders and can remove files from them."
 	webWhyUndo        = "Undoing a roll back deletes the files it restored and puts back the versions it kept."
 	webWhyDeleteKept  = "Deleting the versions a roll back kept cannot be undone."
@@ -162,6 +167,10 @@ func webRestoreCall(a *App, c *webui.Caller, args []json.RawMessage) error {
 		if err := c.ConfirmFor(webWhyOverwrite); err != nil {
 			return err
 		}
+	default:
+		if err := c.ConfirmFor(webWhyRestore); err != nil {
+			return err
+		}
 	}
 	if err := webStartRestore(a, webActor(c.Account), req); err != nil {
 		return err
@@ -205,6 +214,11 @@ func webUndeleteCall(a *App, c *webui.Caller, args []json.RawMessage) error {
 	job, err := a.loadSetJob(jobID)
 	if err != nil {
 		return err
+	}
+	if dest != "" {
+		if err := c.ConfirmFor(webWhyUndeleteTo); err != nil {
+			return err
+		}
 	}
 	if err := webStartUndelete(a, webActor(c.Account), jobID, items, dest, verify); err != nil {
 		return err
