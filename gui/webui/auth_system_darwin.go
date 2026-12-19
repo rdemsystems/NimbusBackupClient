@@ -281,13 +281,20 @@ func macMember(user *C.char, group string) C.int {
 }
 
 // validMacAccount: a name PAM is given at all: printable, no path or
-// separator characters, at most 255 bytes.
+// separator characters, at most 255 bytes. One backslash is allowed between
+// a domain and a name (PBSTEST\alice), the form a Mac bound to Active
+// Directory knows.
 func validMacAccount(s string) bool {
 	if s == "" || len(s) > 255 {
 		return false
 	}
+	if domain, name, ok := strings.Cut(s, `\`); ok {
+		if domain == "" || name == "" || strings.Contains(name, `\`) {
+			return false
+		}
+	}
 	for _, r := range s {
-		if r < 0x20 || r == 0x7f || r == ':' || r == '/' || r == '\\' {
+		if r < 0x20 || r == 0x7f || r == ':' || r == '/' {
 			return false
 		}
 	}
