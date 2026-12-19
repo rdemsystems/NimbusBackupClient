@@ -280,8 +280,12 @@ func (d *DirectoryAuth) Check(account, password string) (string, error) {
 	}
 	// The account's own name in the directory, never the name typed: a
 	// memberUid test with the typed name could match another account. An
-	// entry with neither attribute is tested by its DN only.
+	// entry with neither attribute is refused: the session would be held by
+	// a name the password check again (and the group tests) could not find.
 	name := firstNonEmpty(entry.GetAttributeValue("sAMAccountName"), entry.GetAttributeValue("uid"))
+	if name == "" {
+		return "", refuse(ErrBadPassword, "password accepted, but the directory entry "+entry.DN+" has neither sAMAccountName nor uid, so the account cannot be named")
+	}
 	admin, err := d.isAdmin(c, entry.DN, name)
 	if err != nil {
 		return "", refuse(ErrBadPassword, "password accepted, "+errAdminUnknown.Error()+": "+err.Error())
@@ -289,7 +293,7 @@ func (d *DirectoryAuth) Check(account, password string) (string, error) {
 	if !admin {
 		return "", ErrNotAdmin
 	}
-	return firstNonEmpty(name, firstNonEmpty(entry.GetAttributeValue("userPrincipalName"), entry.DN)), nil
+	return name, nil
 }
 
 // boundEntry finds the entry of the account bound as the UPN upn, and makes

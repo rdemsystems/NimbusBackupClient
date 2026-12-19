@@ -217,6 +217,10 @@ type lockout struct {
 	// recent are the times of the last wrong passwords from any address,
 	// oldest first, at most globalFailLimit of them.
 	recent []time.Time
+	// base is the first pause; each further one doubles, up to lockoutMax,
+	// unless flat (every pause is base).
+	base time.Duration
+	flat bool
 }
 
 type ipFails struct {
@@ -237,13 +241,25 @@ const (
 	globalFailWindow = time.Minute
 	// busyWait is what a refused parallel attempt is told to wait.
 	busyWait = 2 * time.Second
+	// accountPause is every pause of an account (newAccountLockout): short
+	// and flat, so guesses aimed at an account cannot keep its own
+	// administrator out for long.
+	accountPause = time.Minute
 )
 
 func newLockout(now func() time.Time) *lockout {
 	if now == nil {
 		now = time.Now
 	}
-	return &lockout{m: map[string]*ipFails{}, now: now}
+	return &lockout{m: map[string]*ipFails{}, now: now, base: lockoutBase}
+}
+
+// newAccountLockout is the lockout per account name: the same count, but
+// each pause is accountPause, never longer.
+func newAccountLockout(now func() time.Time) *lockout {
+	l := newLockout(now)
+	l.base, l.flat = accountPause, true
+	return l
 }
 
 // lockKey is the address a lockout counts for: an IPv4 address itself, an
@@ -332,8 +348,8 @@ func (l *lockout) End(ip string, ok bool) time.Duration {
 	if f.count < lockoutThreshold {
 		return 0
 	}
-	d := lockoutBase
-	for i := lockoutThreshold; i < f.count && d < lockoutMax; i++ {
+	d := l.base
+	for i := lockoutThreshold; !l.flat && i < f.count && d < lockoutMax; i++ {
 		d *= 2
 	}
 	if d > lockoutMax {

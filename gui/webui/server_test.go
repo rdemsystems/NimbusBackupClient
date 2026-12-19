@@ -89,6 +89,8 @@ func (r *rig) logged(event string) int {
 
 type browser struct {
 	ip, cookie, csrf string
+	// known is the known browser cookie (knownCookieName).
+	known string
 }
 
 func (r *rig) do(b *browser, method, path, body string, hdr map[string]string) *httptest.ResponseRecorder {
@@ -104,6 +106,9 @@ func (r *rig) do(b *browser, method, path, body string, hdr map[string]string) *
 	if b.cookie != "" {
 		req.AddCookie(&http.Cookie{Name: cookieName, Value: b.cookie})
 	}
+	if b.known != "" {
+		req.AddCookie(&http.Cookie{Name: knownCookieName, Value: b.known})
+	}
 	for k, v := range hdr {
 		if k == "Host" {
 			req.Host = v
@@ -118,8 +123,11 @@ func (r *rig) do(b *browser, method, path, body string, hdr map[string]string) *
 	w := httptest.NewRecorder()
 	r.h.ServeHTTP(w, req)
 	for _, c := range w.Result().Cookies() {
-		if c.Name == cookieName {
+		switch c.Name {
+		case cookieName:
 			b.cookie = c.Value
+		case knownCookieName:
+			b.known = c.Value
 		}
 	}
 	return w
@@ -403,7 +411,8 @@ func TestLockout(t *testing.T) {
 	if !strings.Contains(strings.Join(r.lines, ""), "not an administrator") {
 		t.Errorf("the reason is not in the access log: %v", r.lines)
 	}
-	r.clk.add(lockoutBase + time.Second)
+	// The address's first pause is lockoutBase, the account's accountPause.
+	r.clk.add(accountPause + time.Second)
 	if w := r.login(b, "admin", "nope", false); w.Code != http.StatusUnauthorized {
 		t.Fatalf("after pause: %d", w.Code)
 	}

@@ -442,6 +442,11 @@ func firstLine(s string) string {
 func RunCommand(name string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
+	return RunCommandContext(ctx, name, args...)
+}
+
+// RunCommandContext is RunCommand ended by ctx instead.
+func RunCommandContext(ctx context.Context, name string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, name, args...) // #nosec G204 G702 -- fixed commands (id, getent, sudo), no shell; the account name is one argument after --
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C", "LC_ALL=C"}
 	var out bytes.Buffer

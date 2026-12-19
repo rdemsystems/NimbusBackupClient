@@ -304,13 +304,13 @@ func TestDirectoryAuthLDAP(t *testing.T) {
 	if _, err := d.Check("dan", "dan-pw"); !errors.Is(err, ErrNotAdmin) {
 		t.Errorf("dan: %v", err)
 	}
-	// An entry with neither sAMAccountName nor uid: the group is tested by
-	// its DN only, never by the name typed (memberUid), and it is named by
-	// its DN.
+	// An entry with neither sAMAccountName nor uid is refused, even in the
+	// group: its session could not be checked again by name; and the name
+	// typed is never tested (memberUid).
 	f.users["uid=erin,ou=people,dc=pbstest,dc=internal"] = fakeUser{password: "erin-pw"}
 	f.groups["CN=salvanza-admins,ou=groups,dc=pbstest,dc=internal"] = append(f.groups["CN=salvanza-admins,ou=groups,dc=pbstest,dc=internal"], "uid=erin,ou=people,dc=pbstest,dc=internal")
 	f.searches = nil
-	if got, err := d.Check("erin", "erin-pw"); err != nil || got != "uid=erin,ou=people,dc=pbstest,dc=internal" {
+	if got, err := d.Check("erin", "erin-pw"); !errors.Is(err, ErrBadPassword) || !strings.Contains(err.Error(), "neither sAMAccountName nor uid") {
 		t.Errorf("no uid attribute: %q, %v", got, err)
 	}
 	for _, s := range f.searches {

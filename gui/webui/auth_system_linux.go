@@ -3,6 +3,7 @@
 package webui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -41,9 +42,9 @@ func SystemAuth(opts SystemOptions) Authenticator {
 	}
 }
 
-// winbindDomains are the domains winbind knows, read at most every 10
-// minutes.
-var winbindDomains = &domainCache{read: func() map[string]string { return WinbindDomains(RunCommand) }}
+// winbindDomains are the domains winbind knows, read again in the
+// background every 10 minutes.
+var winbindDomains = &domainCache{read: func(ctx context.Context) map[string]string { return WinbindDomains(domainsRun(ctx)) }}
 
 // SystemSignInNote is "": the computer's accounts can sign in here.
 func SystemSignInNote() string { return "" }

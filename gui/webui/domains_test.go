@@ -1,9 +1,12 @@
 package webui
 
 import (
+	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func fakeRun(answers map[string]string) func(string, ...string) (string, error) {
@@ -45,6 +48,11 @@ func TestMacDomains(t *testing.T) {
 	if got := MacDomains(fakeRun(nil)); len(got) != 0 {
 		t.Errorf("not bound: %v", got)
 	}
+	// Bound to a child domain: the node may carry the forest's name.
+	child := "Active Directory Forest          = corp.example\nActive Directory Domain          = emea.corp.example\n"
+	if got := MacDomains(fakeRun(map[string]string{"dsconfigad -show": child, "dscl localhost -list /Active Directory": "CORP\n"})); len(got) != 0 {
+		t.Errorf("child domain: %v", got)
+	}
 }
 
 func TestResolveGroupGID(t *testing.T) {
@@ -63,13 +71,85 @@ func TestResolveGroupGID(t *testing.T) {
 }
 
 func TestDomainCache(t *testing.T) {
-	n := 0
-	c := &domainCache{read: func() map[string]string { n++; return nil }}
-	if m := c.get(); m == nil || len(m) != 0 {
-		t.Errorf("empty: %v", m)
+	// The first get waits for the first read; later ones use the copy.
+	var n atomic.Int32
+	c := &domainCache{read: func(context.Context) map[string]string {
+		n.Add(1)
+		return map[string]string{"pbstest": "pbstest.internal"}
+	}}
+	if m := c.get(); m["pbstest"] != "pbstest.internal" {
+		t.Errorf("first: %v", m)
 	}
 	c.get()
-	if n != 1 {
-		t.Errorf("read %d times", n)
+	if n.Load() != 1 {
+		t.Errorf("read %d times", n.Load())
 	}
+
+	// A stale copy is served at once while a slow read runs in the
+	// background, and the lock is free meanwhile.
+	release := make(chan struct{})
+	started := make(chan struct{}, 1)
+	c.read = func(context.Context) map[string]string {
+		started <- struct{}{}
+		<-release
+		return map[string]string{"new": "new.example"}
+	}
+	c.mu.Lock()
+	c.due = time.Now().Add(-time.Second)
+	c.mu.Unlock()
+	t0 := time.Now()
+	if m := c.get(); m["pbstest"] != "pbstest.internal" {
+		t.Errorf("stale copy not served: %v", m)
+	}
+	<-started
+	if m := c.get(); m["pbstest"] != "pbstest.internal" || time.Since(t0) > time.Second {
+		t.Errorf("waited for the background read: %v", m)
+	}
+	close(release)
+	waitFor(t, func() bool { return c.get()["new"] == "new.example" })
+
+	// A read that runs past the limit keeps the last good copy.
+	c.mu.Lock()
+	c.limit = 50 * time.Millisecond
+	c.mu.Unlock()
+	c.read = func(ctx context.Context) map[string]string {
+		<-ctx.Done()
+		return map[string]string{}
+	}
+	c.mu.Lock()
+	c.due = time.Now().Add(-time.Second)
+	c.mu.Unlock()
+	c.get()
+	waitFor(t, func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.done == nil
+	})
+	if m := c.get(); m["new"] != "new.example" {
+		t.Errorf("timed out read replaced the copy: %v", m)
+	}
+
+	// Nothing read yet and the read hangs: the first get waits no longer
+	// than the limit (and a second), then gets an empty map.
+	hang := make(chan struct{})
+	defer close(hang)
+	c2 := &domainCache{limit: 50 * time.Millisecond, read: func(context.Context) map[string]string { <-hang; return nil }}
+	t0 = time.Now()
+	if m := c2.get(); m == nil || len(m) != 0 {
+		t.Errorf("hung first read: %v", m)
+	}
+	if d := time.Since(t0); d > 3*time.Second {
+		t.Errorf("first get waited %s", d)
+	}
+}
+
+func waitFor(t *testing.T, ok func() bool) {
+	t.Helper()
+	for i := 0; i < 200; i++ {
+		if ok() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("condition not met in 2 s")
 }

@@ -93,34 +93,117 @@ func TestLoginOneCheckPerAddress(t *testing.T) {
 }
 
 // Incorrect passwords for one account from many addresses pause that
-// account, whatever form its name is typed in, before the system's own
-// lockout (pam_faillock) is reached; other accounts are not paused.
+// account as typed (any case), for a flat accountPause; the same short name
+// in another domain, and other accounts, are not paused. A browser that
+// signed in to the account before (known browser) is not held by its pause,
+// but only for that account, and only with an untouched cookie.
 func TestLoginAccountThrottle(t *testing.T) {
 	r := newRig(t)
-	r.s.o.Auth = refusingBadAuth{}
-	names := []string{"alice", "ALICE", `PBSTEST\alice`, "alice@pbstest.internal", "Alice"}
+	home := &browser{ip: "10.7.9.1"}
+	w := r.login(home, "admin", "right", false)
+	if w.Code != http.StatusOK || home.known == "" {
+		t.Fatalf("sign-in: %d %s, known %q", w.Code, w.Body, home.known)
+	}
+	for _, c := range w.Result().Cookies() {
+		if c.Name == knownCookieName && (!c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteStrictMode || c.Path != "/" || c.MaxAge <= 0) {
+			t.Errorf("known browser cookie %+v", c)
+		}
+	}
+	if !strings.HasPrefix(knownCookieName, "__Host-") {
+		t.Errorf("cookie name %q", knownCookieName)
+	}
+	if w := r.do(home, http.MethodPost, "/web/logout", `{}`, nil); w.Code != http.StatusOK {
+		t.Fatalf("sign-out: %d", w.Code)
+	}
+	names := []string{"admin", "ADMIN", "Admin", "admin", "aDmin"}
 	for i := 0; i < lockoutThreshold; i++ {
 		if w := r.login(&browser{ip: "10.7.0." + string(rune('1'+i))}, names[i], "x", false); w.Code != http.StatusUnauthorized {
 			t.Fatalf("attempt %d: %d %s", i, w.Code, w.Body)
 		}
 	}
-	if w := r.login(&browser{ip: "10.7.1.1"}, "alice", "x", false); w.Code != http.StatusTooManyRequests {
+	if w := r.login(&browser{ip: "10.7.1.1"}, "admin", "right", false); w.Code != http.StatusTooManyRequests {
 		t.Errorf("account not paused: %d %s", w.Code, w.Body)
 	}
-	if w := r.login(&browser{ip: "10.7.1.1"}, "bob", "x", false); w.Code != http.StatusUnauthorized {
-		t.Errorf("another account paused too, or the address: %d %s", w.Code, w.Body)
+	if d := r.s.acct.Wait(acctKey("admin")); d != accountPause {
+		t.Errorf("account pause %s, want %s", d, accountPause)
 	}
-	if acctKey(`CORP\Alice`) != acctKey("alice@x.example") || acctKey("alice") == acctKey("alice2") {
-		t.Error("account keys")
+	for _, other := range []string{`PBSTEST\admin`, "admin@pbstest.internal", "bob"} {
+		if w := r.login(&browser{ip: "10.7.1.2"}, other, "x", false); w.Code != http.StatusUnauthorized {
+			t.Errorf("%s paused too: %d %s", other, w.Code, w.Body)
+		}
+	}
+	// Another account's pause: admin's cookie, with root's name put in it
+	// or as it is, does not pass it; nor does a broken signature.
+	for i := 0; i < lockoutThreshold; i++ {
+		r.login(&browser{ip: "10.7.2." + string(rune('1'+i))}, "root", "x", false)
+	}
+	rest := home.known[strings.Index(home.known, "."):]
+	for _, c := range []string{home.known, base64.RawURLEncoding.EncodeToString([]byte("root")) + rest} {
+		if w := r.login(&browser{ip: "10.7.9.2", known: c}, "root", "x", false); w.Code != http.StatusTooManyRequests {
+			t.Errorf("a cookie signed for admin passed root's pause: %d", w.Code)
+		}
+	}
+	if w := r.login(&browser{ip: "10.7.9.3", known: home.known + "x"}, "admin", "right", false); w.Code != http.StatusTooManyRequests {
+		t.Errorf("a cookie with a broken signature passed: %d", w.Code)
+	}
+	// The known browser is let past the account's pause.
+	if w := r.login(home, "admin", "right", false); w.Code != http.StatusOK {
+		t.Errorf("known browser held by the account's pause: %d %s", w.Code, w.Body)
+	}
+	r.do(home, http.MethodPost, "/web/logout", `{}`, nil)
+	// Pauses stay flat: after the pause, one more guess pauses accountPause
+	// again, not twice that.
+	r.clk.add(accountPause + time.Second)
+	r.login(&browser{ip: "10.7.3.1"}, "ADMIN", "x", false)
+	if d := r.s.acct.Wait(acctKey("admin")); d != accountPause {
+		t.Errorf("second account pause %s, want %s", d, accountPause)
+	}
+	if !r.s.knownBrowser(cookieRequest(home.known), "ADMIN") {
+		t.Error("the cookie is not known for the name in another case")
+	}
+	// Expired: no longer known.
+	r.clk.add(knownLife + time.Hour)
+	if r.s.knownBrowser(cookieRequest(home.known), "admin") {
+		t.Error("an expired cookie is still known")
 	}
 }
 
-// refusingBadAuth refuses every password as incorrect, at once.
-type refusingBadAuth struct{}
+// cookieRequest is a request carrying the known browser cookie v.
+func cookieRequest(v string) *http.Request {
+	req, _ := http.NewRequest(http.MethodGet, "https://127.0.0.1/", nil)
+	req.AddCookie(&http.Cookie{Name: knownCookieName, Value: v})
+	return req
+}
 
-func (refusingBadAuth) Mode() string { return "system" }
+// panickingAuth panics in every check.
+type panickingAuth struct{}
 
-func (refusingBadAuth) Check(string, string) (string, error) { return "", ErrBadPassword }
+func (panickingAuth) Mode() string { return "system" }
+
+func (panickingAuth) Check(string, string) (string, error) { panic("check failed badly") }
+
+// A check that panics gives its slots back (net/http recovers the panic;
+// the slots must not stay taken).
+func TestLoginPanicFreesSlots(t *testing.T) {
+	r := newRig(t)
+	r.s.o.Auth = panickingAuth{}
+	for i := 0; i < maxParallelChecks+1; i++ {
+		func() {
+			defer func() { _ = recover() }()
+			r.login(&browser{ip: "10.9.0.1"}, "admin", "x", false)
+		}()
+	}
+	r.s.ipMu.Lock()
+	n := len(r.s.ipChecks)
+	r.s.ipMu.Unlock()
+	if n != 0 || len(r.s.checks) != 0 {
+		t.Fatalf("slots kept after a panic: %d addresses, %d checks", n, len(r.s.checks))
+	}
+	r.s.o.Auth = fakeAuth{}
+	if w := r.login(&browser{ip: "10.9.0.1"}, "admin", "right", false); w.Code != http.StatusOK {
+		t.Errorf("after the panics: %d %s", w.Code, w.Body)
+	}
+}
 
 // refusingAuth refuses at once, a right password of a non-administrator.
 type refusingAuth struct{}
@@ -416,11 +499,22 @@ func TestCallConfirmPassword(t *testing.T) {
 	if j := call(""); j["confirm"] != true || ran != 1 {
 		t.Fatalf("next call without: %v", j)
 	}
+	// Guesses at the account from elsewhere pause it, but never the signed
+	// in session's password typed again.
+	for i := 0; i < lockoutThreshold; i++ {
+		r.login(&browser{ip: "10.8.0." + string(rune('1'+i))}, "admin", "guess", false)
+	}
+	if r.s.acct.Wait(acctKey("admin")) == 0 {
+		t.Fatal("account not paused by the guesses")
+	}
+	if j := call("right"); j["result"] != "done" || ran != 2 {
+		t.Fatalf("password typed again while the account is paused: %v", j)
+	}
 	// Wrong passwords lock the address out, the right one then too.
 	for i := 0; i < lockoutThreshold; i++ {
 		call("wrong")
 	}
-	if j := call("right"); j["confirm"] != true || ran != 1 || !strings.Contains(j["error"].(string), "Too many") {
+	if j := call("right"); j["confirm"] != true || ran != 2 || !strings.Contains(j["error"].(string), "Too many") {
 		t.Fatalf("while locked out: %v", j)
 	}
 	// Without a signed in caller a confirm is always refused.
