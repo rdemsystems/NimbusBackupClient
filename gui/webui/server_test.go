@@ -388,43 +388,62 @@ func TestIdleTimeout(t *testing.T) {
 func TestLockout(t *testing.T) {
 	r := newRig(t)
 	b := &browser{ip: "10.0.0.9"}
-	for i := 0; i < lockoutThreshold; i++ {
+	for i := 0; i < lockoutThreshold-1; i++ {
 		if w := r.login(b, "admin", "nope", false); w.Code != http.StatusUnauthorized {
 			t.Fatalf("try %d: %d", i, w.Code)
 		}
+	}
+	// The warning before the attempt that locks the name; then that
+	// attempt, the address's third: the address is paused (this rig
+	// blocks nothing) and the name locked.
+	if w := r.login(b, "admin", "nope", false); w.Code != http.StatusPreconditionRequired {
+		t.Fatalf("no warning: %d %s", w.Code, w.Body)
+	}
+	if res := r.loginAccept(b, "admin", "nope"); res.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("third: %d", res.StatusCode)
 	}
 	// Locked: even the right password is not checked.
 	if w := r.login(b, "admin", "right", false); w.Code != http.StatusTooManyRequests {
 		t.Fatalf("locked: %d", w.Code)
 	}
-	// Another address is not locked (for another account: this one is
-	// paused too, from any address). A non-admin's right password gets the
-	// same answer as a wrong one (the reason is in the access log only).
+	if d := r.s.lock.Wait("10.0.0.9"); d != addressPause {
+		t.Errorf("address pause %s, want %s", d, addressPause)
+	}
+	// Another address is not paused, but the name is locked from any
+	// address. A non-admin's right password gets the same answer as an
+	// incorrect one (the reason is in the access log only).
 	if w := r.login(&browser{ip: "10.0.0.12"}, "admin", "right", false); w.Code != http.StatusTooManyRequests {
-		t.Fatalf("account not paused from another address: %d", w.Code)
+		t.Fatalf("account not locked from another address: %d", w.Code)
 	}
 	wrong := r.login(&browser{ip: "10.0.0.11"}, "user", "nope", false)
 	if w := r.login(&browser{ip: "10.0.0.10"}, "user", "right", false); w.Code != http.StatusUnauthorized ||
 		w.Body.String() != wrong.Body.String() {
-		t.Fatalf("non-admin elsewhere: %d %s, wrong password: %s", w.Code, w.Body, wrong.Body)
+		t.Fatalf("non-admin elsewhere: %d %s, incorrect password: %s", w.Code, w.Body, wrong.Body)
 	}
 	if !strings.Contains(strings.Join(r.lines, ""), "not an administrator") {
 		t.Errorf("the reason is not in the access log: %v", r.lines)
 	}
-	// The address's first pause is lockoutBase, the account's accountPause.
-	r.clk.add(accountPause + time.Second)
-	if w := r.login(b, "admin", "nope", false); w.Code != http.StatusUnauthorized {
-		t.Fatalf("after pause: %d", w.Code)
+	// After the pause and the lock, one more incorrect password (after the
+	// warning, which says three) pauses and locks again, as long: flat.
+	r.clk.add(addressPause + time.Second)
+	w := r.login(b, "admin", "nope", false)
+	if m := decode(t, w); w.Code != http.StatusPreconditionRequired || !strings.HasPrefix(m["error"].(string), "Three incorrect passwords") {
+		t.Fatalf("warning after the lock: %d %v", w.Code, m)
 	}
-	// The next pause is twice as long.
-	if d := r.s.lock.Wait("10.0.0.9"); d < 2*lockoutBase-time.Second {
+	if res := r.loginAccept(b, "admin", "nope"); res.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("after the pause: %d", res.StatusCode)
+	}
+	if d := r.s.lock.Wait("10.0.0.9"); d != addressPause {
 		t.Errorf("second pause %s", d)
 	}
-	r.clk.add(2*lockoutBase + time.Second)
-	if w := r.login(b, "admin", "right", false); w.Code != http.StatusOK {
-		t.Fatalf("right password after the pause: %d", w.Code)
+	if d := r.s.acct.Wait(acctKey("admin")); d != accountLock {
+		t.Errorf("second lock %s", d)
 	}
-	if r.s.lock.Wait("10.0.0.9") != 0 || r.logged(EventLockout) != 4 || r.logged(EventSignInFailed) < 7 {
+	r.clk.add(addressPause + time.Second)
+	if res := r.loginAccept(b, "admin", "right"); res.StatusCode != http.StatusOK {
+		t.Fatalf("right password after the pause: %d", res.StatusCode)
+	}
+	if r.s.lock.Wait("10.0.0.9") != 0 || r.s.acct.Count(acctKey("admin")) != 0 || r.logged(EventLockout) != 4 || r.logged(EventSignInFailed) < 7 {
 		t.Errorf("log %v", r.lines)
 	}
 	for _, l := range r.lines {

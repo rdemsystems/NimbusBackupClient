@@ -201,26 +201,29 @@ func (s *sessions) End(id, reason string) *Session {
 	return ended
 }
 
-// lockout slows down password guessing. Per client address (an IPv6
-// address by its /64, which one computer usually holds whole): after
-// lockoutThreshold wrong passwords in a row each further wrong one starts a
-// pause, twice as long as the last, up to lockoutMax. A check counts from
+// lockout counts incorrect passwords in a row, per key: a client address
+// (an IPv6 address by its /64, which one computer usually holds whole) or an
+// account name (acctKey). After lockoutThreshold of them each further one
+// starts a pause of the lockout's pause, never longer: addressPause for an
+// address that cannot be blocked (an address that can is blocked instead,
+// Server.logPauses), accountLock for an account name. A check counts from
 // the moment it starts (Begin), so parallel requests cannot all be checked
-// before the first wrong one is counted: an address gets no more checks at
+// before the first incorrect one is counted: a key gets no more checks at
 // once than it has tries left, and one at a time once it has been paused.
-// Over every address together, at most globalFailLimit wrong passwords a
-// minute are checked; beyond that every sign-in waits.
+// Over every address together, at most globalFailLimit incorrect passwords
+// a minute are checked; beyond that every sign-in waits.
 type lockout struct {
 	mu  sync.Mutex
 	m   map[string]*ipFails
 	now func() time.Time
-	// recent are the times of the last wrong passwords from any address,
-	// oldest first, at most globalFailLimit of them.
+	// recent are the times of the last incorrect passwords from any
+	// address, oldest first, at most globalFailLimit of them.
 	recent []time.Time
-	// base is the first pause; each further one doubles, up to lockoutMax,
-	// unless flat (every pause is base).
-	base time.Duration
-	flat bool
+	// pause is every pause.
+	pause time.Duration
+	// key turns what Begin is given into the key counted (lockKey for
+	// addresses).
+	key func(string) string
 }
 
 type ipFails struct {
@@ -231,34 +234,39 @@ type ipFails struct {
 }
 
 const (
-	lockoutThreshold = 5
-	lockoutBase      = 30 * time.Second
-	lockoutMax       = 15 * time.Minute
-	lockoutForget    = 24 * time.Hour
-	lockoutMaxIPs    = 4096
-	// globalFailLimit wrong passwords a minute over every address together.
+	// lockoutThreshold incorrect passwords in a row lock: an account name on
+	// the web for accountLock, an address by a block (or addressPause).
+	lockoutThreshold = 3
+	// addressPause is the pause of an address that is never blocked (this
+	// computer's own, the never block list) after lockoutThreshold.
+	addressPause  = 10 * time.Minute
+	lockoutForget = 24 * time.Hour
+	lockoutMaxIPs = 4096
+	// globalFailLimit incorrect passwords a minute over every address
+	// together.
 	globalFailLimit  = 30
 	globalFailWindow = time.Minute
 	// busyWait is what a refused parallel attempt is told to wait.
 	busyWait = 2 * time.Second
-	// accountPause is every pause of an account (newAccountLockout): short
-	// and flat, so guesses aimed at an account cannot keep its own
-	// administrator out for long.
-	accountPause = time.Minute
+	// accountLock is how long an account name is locked on the web after
+	// lockoutThreshold incorrect passwords; browsers that have signed in to
+	// it before are not held by it.
+	accountLock = 10 * time.Minute
 )
 
 func newLockout(now func() time.Time) *lockout {
 	if now == nil {
 		now = time.Now
 	}
-	return &lockout{m: map[string]*ipFails{}, now: now, base: lockoutBase}
+	return &lockout{m: map[string]*ipFails{}, now: now, pause: addressPause, key: lockKey}
 }
 
-// newAccountLockout is the lockout per account name: the same count, but
-// each pause is accountPause, never longer.
+// newAccountLockout is the lockout per account name: the same count, with
+// accountLock for its pause.
 func newAccountLockout(now func() time.Time) *lockout {
 	l := newLockout(now)
-	l.base, l.flat = accountPause, true
+	l.pause = accountLock
+	l.key = func(s string) string { return s }
 	return l
 }
 
@@ -283,12 +291,19 @@ func lockKey(ip string) string {
 // Begin starts a password check for ip. It returns 0 when the check may go
 // ahead (End must follow), or how long ip must wait first.
 func (l *lockout) Begin(ip string) time.Duration {
+	return l.BeginHeld(ip, true)
+}
+
+// BeginHeld is Begin, held by a pause only when hold (a browser that has
+// signed in to an account before is not held by the account's lock; its
+// check still counts).
+func (l *lockout) BeginHeld(ip string, hold bool) time.Duration {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
-	key := lockKey(ip)
+	key := l.key(ip)
 	f := l.m[key]
-	if f != nil {
+	if f != nil && hold {
 		if d := f.until.Sub(now); d > 0 {
 			return d
 		}
@@ -322,7 +337,7 @@ func (l *lockout) End(ip string, ok bool) time.Duration {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
-	key := lockKey(ip)
+	key := l.key(ip)
 	f := l.m[key]
 	if f == nil {
 		f = &ipFails{}
@@ -348,15 +363,32 @@ func (l *lockout) End(ip string, ok bool) time.Duration {
 	if f.count < lockoutThreshold {
 		return 0
 	}
-	d := l.base
-	for i := lockoutThreshold; !l.flat && i < f.count && d < lockoutMax; i++ {
-		d *= 2
+	f.until = now.Add(l.pause)
+	return l.pause
+}
+
+// Count is how many incorrect passwords in a row ip has (0: none, or a
+// right one since).
+func (l *lockout) Count(ip string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if f := l.m[l.key(ip)]; f != nil {
+		return f.count
 	}
-	if d > lockoutMax {
-		d = lockoutMax
+	return 0
+}
+
+// Forget clears ip's count and pause (it is blocked instead, or unblocked).
+func (l *lockout) Forget(ip string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	key := l.key(ip)
+	if f := l.m[key]; f != nil {
+		f.count, f.until = 0, time.Time{}
+		if f.pending == 0 {
+			delete(l.m, key)
+		}
 	}
-	f.until = now.Add(d)
-	return d
 }
 
 // Cancel ends a check Begin allowed that could not be made (sign-in not
@@ -364,7 +396,7 @@ func (l *lockout) End(ip string, ok bool) time.Duration {
 func (l *lockout) Cancel(ip string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	key := lockKey(ip)
+	key := l.key(ip)
 	if f := l.m[key]; f != nil && f.pending > 0 {
 		f.pending--
 		if f.pending == 0 && f.count == 0 && f.until.IsZero() {
@@ -378,7 +410,7 @@ func (l *lockout) Wait(ip string) time.Duration {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
-	if f := l.m[lockKey(ip)]; f != nil {
+	if f := l.m[l.key(ip)]; f != nil {
 		if d := f.until.Sub(now); d > 0 {
 			return d
 		}

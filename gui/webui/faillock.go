@@ -452,17 +452,32 @@ func minutesText(d time.Duration) string {
 // countWords are the counts the warning spells out.
 var countWords = []string{"No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"}
 
-// faillockWarning is what a known browser is told before the attempt
-// that, if incorrect, locks the account for the whole computer.
-func faillockWarning(counted int, c FaillockConfig) string {
+// countedText is a warning's count of incorrect passwords: the count in
+// words, and the rest of the phrase.
+func countedText(counted int) (string, string) {
 	n := strconv.Itoa(counted)
 	if counted >= 0 && counted < len(countWords) {
 		n = countWords[counted]
 	}
-	what := "incorrect passwords have been entered"
 	if counted == 1 {
-		what = "incorrect password has been entered"
+		return n, "incorrect password has been entered"
 	}
+	return n, "incorrect passwords have been entered"
+}
+
+// webLockWarning is what every browser is told before the attempt that, if
+// incorrect, locks the account name on the web (accountLock); browsers not
+// held by that lock are told too, as it holds everyone else.
+func webLockWarning(counted int) string {
+	n, what := countedText(counted)
+	return fmt.Sprintf("%s %s for this account. If the next password is also incorrect, sign-in to this web page will be locked for this account for %s.",
+		n, what, minutesText(accountLock))
+}
+
+// faillockWarning is what a known browser is told before the attempt
+// that, if incorrect, locks the account for the whole computer.
+func faillockWarning(counted int, c FaillockConfig) string {
+	n, what := countedText(counted)
 	lock := "will lock the account until an administrator unlocks it (faillock --reset)"
 	if c.UnlockTime > 0 {
 		lock = "will lock the account for " + minutesText(c.UnlockTime)

@@ -72,7 +72,7 @@
         $('password2').focus()
         return
       }
-      if (r.status === 428 && j.faillockWarning) {
+      if (r.status === 428 && j.lockWarning) {
         step('lockwarn')
         $('lockwarn-text').textContent = j.error
         $('password3').value = ''

@@ -15,7 +15,8 @@ import (
 // A known browser is one that has signed in to an account here before. Its
 // cookie (knownCookieName: the account's name as typed, in lower case, and
 // an expiry, signed with a key the service makes when it starts) lets it
-// past that account's pause (Server.acct), so guesses aimed at an account
+// past that account name's lock on the web (Server.acct; it is still
+// warned before the attempt that locks it), so guesses aimed at an account
 // from elsewhere cannot keep its own administrator out. It is not a
 // sign-in: the password is checked as always, and the pauses per address
 // and over every address still apply. A browser knows one account at a time

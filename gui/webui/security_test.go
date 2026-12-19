@@ -92,11 +92,31 @@ func TestLoginOneCheckPerAddress(t *testing.T) {
 	r.s.ipMu.Unlock()
 }
 
-// Incorrect passwords for one account from many addresses pause that
-// account as typed (any case), for a flat accountPause; the same short name
-// in another domain, and other accounts, are not paused. A browser that
-// signed in to the account before (known browser) is not held by its pause,
-// but only for that account, and only with an untouched cookie.
+// failName types lockoutThreshold incorrect passwords for name from new
+// browsers at ips (prefix + a digit), going on past the warning before the
+// last.
+func (r *rig) failName(t *testing.T, name, prefix string) {
+	t.Helper()
+	for i := 0; i < lockoutThreshold-1; i++ {
+		if w := r.login(&browser{ip: prefix + string(rune('1'+i))}, name, "x", false); w.Code != http.StatusUnauthorized {
+			t.Fatalf("%s attempt %d: %d %s", name, i, w.Code, w.Body)
+		}
+	}
+	w := r.login(&browser{ip: prefix + "8"}, name, "x", false)
+	if m := decode(t, w); w.Code != http.StatusPreconditionRequired || m["lockWarning"] != true {
+		t.Fatalf("%s: no warning before the last attempt: %d %v", name, w.Code, m)
+	}
+	if res := r.loginAccept(&browser{ip: prefix + "9"}, name, "x"); res.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("%s last attempt: %d", name, res.StatusCode)
+	}
+}
+
+// Incorrect passwords for one account name from many addresses lock that
+// name as typed (any case) on the web for a flat accountLock, after a
+// warning before the attempt that locks it; the same short name in another
+// domain, and other names, are not locked. A browser that signed in to the
+// account before (known browser) is not held by the lock, but only for
+// that account, and only with an untouched cookie; it is warned too.
 func TestLoginAccountThrottle(t *testing.T) {
 	r := newRig(t)
 	home := &browser{ip: "10.7.9.1"}
@@ -115,48 +135,67 @@ func TestLoginAccountThrottle(t *testing.T) {
 	if w := r.do(home, http.MethodPost, "/web/logout", `{}`, nil); w.Code != http.StatusOK {
 		t.Fatalf("sign-out: %d", w.Code)
 	}
-	names := []string{"admin", "ADMIN", "Admin", "admin", "aDmin"}
-	for i := 0; i < lockoutThreshold; i++ {
-		if w := r.login(&browser{ip: "10.7.0." + string(rune('1'+i))}, names[i], "x", false); w.Code != http.StatusUnauthorized {
-			t.Fatalf("attempt %d: %d %s", i, w.Code, w.Body)
-		}
+	if w := r.login(&browser{ip: "10.7.0.1"}, "admin", "x", false); w.Code != http.StatusUnauthorized {
+		t.Fatalf("first: %d", w.Code)
 	}
-	if w := r.login(&browser{ip: "10.7.1.1"}, "admin", "right", false); w.Code != http.StatusTooManyRequests {
-		t.Errorf("account not paused: %d %s", w.Code, w.Body)
+	if w := r.login(&browser{ip: "10.7.0.2"}, "ADMIN", "x", false); w.Code != http.StatusUnauthorized {
+		t.Fatalf("second: %d", w.Code)
 	}
-	if d := r.s.acct.Wait(acctKey("admin")); d != accountPause {
-		t.Errorf("account pause %s, want %s", d, accountPause)
+	w = r.login(&browser{ip: "10.7.0.3"}, "Admin", "right", false)
+	m := decode(t, w)
+	want := "Two incorrect passwords have been entered for this account. If the next password is also incorrect, sign-in to this web page will be locked for this account for 10 minutes."
+	if w.Code != http.StatusPreconditionRequired || m["error"] != want || m["lockWarning"] != true {
+		t.Fatalf("warning: %d %v", w.Code, m)
+	}
+	// A name that does not exist gets the same warning at the same point.
+	r.login(&browser{ip: "10.7.5.1"}, "nobody", "x", false)
+	r.login(&browser{ip: "10.7.5.2"}, "nobody", "x", false)
+	if w := r.login(&browser{ip: "10.7.5.3"}, "nobody", "x", false); decode(t, w)["error"] != want {
+		t.Errorf("made-up name: %d %s", w.Code, w.Body)
+	}
+	if res := r.loginAccept(&browser{ip: "10.7.0.4"}, "aDmin", "x"); res.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("third: %d", res.StatusCode)
+	}
+	if w := r.login(&browser{ip: "10.7.1.1"}, "admin", "right", false); w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), "10 minutes") {
+		t.Errorf("account not locked: %d %s", w.Code, w.Body)
+	}
+	if res := r.loginAccept(&browser{ip: "10.7.1.3"}, "admin", "right"); res.StatusCode != http.StatusTooManyRequests {
+		t.Errorf("accepting passed the lock: %d", res.StatusCode)
+	}
+	if d := r.s.acct.Wait(acctKey("admin")); d != accountLock {
+		t.Errorf("account lock %s, want %s", d, accountLock)
 	}
 	for _, other := range []string{`PBSTEST\admin`, "admin@pbstest.internal", "bob"} {
 		if w := r.login(&browser{ip: "10.7.1.2"}, other, "x", false); w.Code != http.StatusUnauthorized {
-			t.Errorf("%s paused too: %d %s", other, w.Code, w.Body)
+			t.Errorf("%s locked too: %d %s", other, w.Code, w.Body)
 		}
 	}
-	// Another account's pause: admin's cookie, with root's name put in it
+	// Another account's lock: admin's cookie, with root's name put in it
 	// or as it is, does not pass it; nor does a broken signature.
-	for i := 0; i < lockoutThreshold; i++ {
-		r.login(&browser{ip: "10.7.2." + string(rune('1'+i))}, "root", "x", false)
-	}
+	r.failName(t, "root", "10.7.2.")
 	rest := home.known[strings.Index(home.known, "."):]
 	for _, c := range []string{home.known, base64.RawURLEncoding.EncodeToString([]byte("root")) + rest} {
 		if w := r.login(&browser{ip: "10.7.9.2", known: c}, "root", "x", false); w.Code != http.StatusTooManyRequests {
-			t.Errorf("a cookie signed for admin passed root's pause: %d", w.Code)
+			t.Errorf("a cookie signed for admin passed root's lock: %d", w.Code)
 		}
 	}
 	if w := r.login(&browser{ip: "10.7.9.3", known: home.known + "x"}, "admin", "right", false); w.Code != http.StatusTooManyRequests {
 		t.Errorf("a cookie with a broken signature passed: %d", w.Code)
 	}
-	// The known browser is let past the account's pause.
-	if w := r.login(home, "admin", "right", false); w.Code != http.StatusOK {
-		t.Errorf("known browser held by the account's pause: %d %s", w.Code, w.Body)
+	// The known browser is warned, then let past the account's lock.
+	if w := r.login(home, "admin", "right", false); w.Code != http.StatusPreconditionRequired {
+		t.Errorf("known browser not warned: %d %s", w.Code, w.Body)
+	}
+	if res := r.loginAccept(home, "admin", "right"); res.StatusCode != http.StatusOK {
+		t.Errorf("known browser held by the account's lock: %d", res.StatusCode)
 	}
 	r.do(home, http.MethodPost, "/web/logout", `{}`, nil)
-	// Pauses stay flat: after the pause, one more guess pauses accountPause
-	// again, not twice that.
-	r.clk.add(accountPause + time.Second)
-	r.login(&browser{ip: "10.7.3.1"}, "ADMIN", "x", false)
-	if d := r.s.acct.Wait(acctKey("admin")); d != accountPause {
-		t.Errorf("second account pause %s, want %s", d, accountPause)
+	// Locks stay flat: after the lock, the full three again lock it for
+	// accountLock, not longer (the right password cleared the count).
+	r.clk.add(accountLock + time.Second)
+	r.failName(t, "ADMIN", "10.7.3.")
+	if d := r.s.acct.Wait(acctKey("admin")); d != accountLock {
+		t.Errorf("second account lock %s, want %s", d, accountLock)
 	}
 	if !r.s.knownBrowser(cookieRequest(home.known), "ADMIN") {
 		t.Error("the cookie is not known for the name in another case")
@@ -224,7 +263,7 @@ func TestLoginRefusalFloor(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			start := time.Now()
-			w := r.login(&browser{ip: "10.3.0." + string(rune('1'+i))}, "admin", "x", false)
+			w := r.login(&browser{ip: "10.3.0." + string(rune('1'+i))}, "admin"+string(rune('1'+i)), "x", false)
 			if w.Code != http.StatusUnauthorized {
 				t.Errorf("refusal %d: %d %s", i, w.Code, w.Body)
 			}
@@ -249,24 +288,36 @@ func TestLockoutCountsPendingChecks(t *testing.T) {
 		}
 	}
 	if d := l.Begin(ip); d == 0 {
-		t.Fatal("a sixth check ran while five were pending")
+		t.Fatal("a fourth check ran while three were pending")
 	}
 	var pause time.Duration
 	for i := 0; i < lockoutThreshold; i++ {
 		pause = l.End(ip, false)
 	}
-	if pause != lockoutBase || l.Begin(ip) == 0 {
-		t.Fatalf("not paused after five: %s", pause)
+	if pause != addressPause || l.Begin(ip) == 0 || l.Count(ip) != lockoutThreshold {
+		t.Fatalf("not paused after three: %s", pause)
 	}
-	clk.add(lockoutBase + time.Second)
+	// Not held: a check that is not held by the pause still counts.
+	if d := l.BeginHeld(ip, false); d != 0 {
+		t.Fatalf("not held, yet refused: %s", d)
+	}
+	l.Cancel(ip)
+	clk.add(addressPause + time.Second)
 	if d := l.Begin(ip); d != 0 {
 		t.Fatalf("after the pause: %s", d)
 	}
 	if d := l.Begin(ip); d == 0 {
 		t.Fatal("two checks at once after a pause")
 	}
-	if d := l.End(ip, false); d != 2*lockoutBase {
-		t.Errorf("next pause %s", d)
+	if d := l.End(ip, false); d != addressPause {
+		t.Errorf("next pause %s, want the same, flat", d)
+	}
+	l.Forget(ip)
+	if l.Count(ip) != 0 || l.Wait(ip) != 0 {
+		t.Error("Forget kept the count or pause")
+	}
+	if a := newAccountLockout(clk.now); a.pause != accountLock {
+		t.Errorf("account lock %s", a.pause)
 	}
 	// A check that could not be made counts neither way.
 	l2 := newLockout(clk.now)
@@ -499,11 +550,9 @@ func TestCallConfirmPassword(t *testing.T) {
 	if j := call(""); j["confirm"] != true || ran != 1 {
 		t.Fatalf("next call without: %v", j)
 	}
-	// Guesses at the account from elsewhere pause it, but never the signed
-	// in session's password typed again.
-	for i := 0; i < lockoutThreshold; i++ {
-		r.login(&browser{ip: "10.8.0." + string(rune('1'+i))}, "admin", "guess", false)
-	}
+	// Guesses at the account from elsewhere lock it on the web, but never
+	// the signed in session's password typed again.
+	r.failName(t, "admin", "10.8.0.")
 	if r.s.acct.Wait(acctKey("admin")) == 0 {
 		t.Fatal("account not paused by the guesses")
 	}

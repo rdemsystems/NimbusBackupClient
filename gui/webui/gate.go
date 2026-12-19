@@ -156,7 +156,7 @@ func busyAnswer() *gateAnswer {
 //
 // A browser not known for the account (knownBrowser) never makes that
 // attempt. When the web interface's own count explains it, it is answered
-// as the account's pause is, and its address is blocked if it typed
+// as a name locked on the web is, and its address is blocked if it typed
 // incorrect passwords for the account itself; otherwise (incorrect
 // passwords over ssh or at the console) it is answered as an incorrect
 // password, so the answer tells nothing about the account. A known browser

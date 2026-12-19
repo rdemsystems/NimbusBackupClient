@@ -151,16 +151,24 @@ func TestFaillockUnknownBrowserStops(t *testing.T) {
 	if w := r.login(&browser{ip: "10.1.1.9"}, "nobody", "nope", false); w.Code != http.StatusTooManyRequests {
 		t.Errorf("unknown account: %d %s", w.Code, w.Body)
 	}
-	// root is left out of pam_faillock by default: not stopped.
-	for i := 0; i < 3; i++ {
+	// root is left out of pam_faillock by default: not stopped, but the
+	// web interface's own warning comes at two, with its own text.
+	for i := 0; i < 2; i++ {
 		if w := r.login(&browser{ip: "10.1.2.1"}, "root", "nope", false); w.Code != http.StatusUnauthorized {
 			t.Errorf("root try %d: %d", i, w.Code)
 		}
 	}
-	// Once the oldest leaves fail_interval, a new browser may try again.
+	if w := r.login(&browser{ip: "10.1.2.1"}, "root", "nope", false); w.Code != http.StatusPreconditionRequired || strings.Contains(w.Body.String(), "faillock") || strings.Contains(w.Body.String(), "SSH") {
+		t.Errorf("root warning: %d %s", w.Code, w.Body)
+	}
+	// Once the oldest leaves fail_interval, a new browser may try again:
+	// the web interface's count still warns first.
 	r.clk.add(16 * time.Minute)
-	if w := r.login(&browser{ip: "10.1.0.7"}, "admin", "right", false); w.Code != http.StatusOK {
+	if w := r.login(&browser{ip: "10.1.0.7"}, "admin", "right", false); w.Code != http.StatusPreconditionRequired || strings.Contains(w.Body.String(), "SSH") {
 		t.Errorf("after the window: %d %s", w.Code, w.Body)
+	}
+	if res := r.loginAccept(&browser{ip: "10.1.0.7"}, "admin", "right"); res.StatusCode != http.StatusOK {
+		t.Errorf("after the window, accepted: %d", res.StatusCode)
 	}
 }
 
@@ -181,7 +189,7 @@ func TestFaillockKnownBrowserWarned(t *testing.T) {
 	}
 	w := r.login(home, "admin", "right", false)
 	m := decode(t, w)
-	if w.Code != http.StatusPreconditionRequired || m["faillockWarning"] != true || len(fl.tally["admin"]) != 2 {
+	if w.Code != http.StatusPreconditionRequired || m["lockWarning"] != true || len(fl.tally["admin"]) != 2 {
 		t.Fatalf("warning: %d %v", w.Code, m)
 	}
 	if want := "Two incorrect passwords have been entered for this account. If the next password is also incorrect, this computer will lock the account for 10 minutes."; !strings.HasPrefix(m["error"].(string), want) {
@@ -195,6 +203,13 @@ func TestFaillockKnownBrowserWarned(t *testing.T) {
 	if res := r.loginAccept(home, "admin", "nope"); res.StatusCode != http.StatusUnauthorized || len(fl.tally["admin"]) != 3 {
 		t.Fatalf("accepted: %d, tally %d", res.StatusCode, len(fl.tally["admin"]))
 	}
+	// That was the address's third incorrect password: it is blocked, as
+	// any address is, known browser or not. The browser goes on from
+	// another address.
+	if r.logged(EventBlocked) != 1 {
+		t.Errorf("address not blocked after three: %v", r.lines)
+	}
+	home.ip = "10.2.0.6"
 	w = r.login(home, "admin", "right", false)
 	if w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), "locked this account") {
 		t.Errorf("while locked: %d %s", w.Code, w.Body)
@@ -206,25 +221,68 @@ func TestFaillockKnownBrowserWarned(t *testing.T) {
 	}
 }
 
-// Without pam_faillock (Debian's default), nothing changes: 5 incorrect
-// passwords before the pauses.
-func TestNoFaillockUnchanged(t *testing.T) {
+// Without pam_faillock (Debian's default): two incorrect passwords for a
+// name, then the warning; the third locks the name on the web for 10
+// minutes and, as the address's third, blocks the address. Another name
+// from elsewhere still works; a known browser is not held by the name's
+// lock.
+func TestNoFaillockThreeTries(t *testing.T) {
 	r, _ := newBlockRig(t, false, "", nil, nil)
-	for i := 0; i < lockoutThreshold; i++ {
-		if w := r.login(&browser{ip: "10.3.0.1"}, "admin", "nope", false); w.Code != http.StatusUnauthorized {
+	home := &browser{ip: "10.3.0.9"}
+	if w := r.login(home, "admin", "right", false); w.Code != http.StatusOK {
+		t.Fatalf("sign-in: %d", w.Code)
+	}
+	r.do(home, http.MethodPost, "/web/logout", `{}`, nil)
+	home.csrf = ""
+	b := &browser{ip: "10.3.0.1"}
+	for i := 0; i < lockoutThreshold-1; i++ {
+		if w := r.login(b, "admin", "nope", false); w.Code != http.StatusUnauthorized {
 			t.Fatalf("try %d: %d %s", i, w.Code, w.Body)
 		}
 	}
-	// The fifth started the address's pause, and so its block.
-	if r.logged(EventBlocked) != 1 || r.s.BlockTime() != DefaultBlockTime {
-		t.Errorf("block %d, time %s", r.logged(EventBlocked), r.s.BlockTime())
+	w := r.login(b, "admin", "nope", false)
+	m := decode(t, w)
+	if w.Code != http.StatusPreconditionRequired || m["lockWarning"] != true || !strings.Contains(m["error"].(string), "sign-in to this web page will be locked for this account for 10 minutes") {
+		t.Fatalf("warning: %d %v", w.Code, m)
+	}
+	if r.logged(EventBlocked) != 0 {
+		t.Fatal("blocked before the third")
+	}
+	if res := r.loginAccept(b, "admin", "nope"); res.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("third: %d", res.StatusCode)
+	}
+	// The third blocked the address (its pause is dropped: the block holds
+	// it, and unblocking frees it).
+	if r.logged(EventBlocked) != 1 || r.s.BlockTime() != DefaultBlockTime || r.s.lock.Wait(b.ip) != 0 {
+		t.Errorf("block %d, time %s, pause %s", r.logged(EventBlocked), r.s.BlockTime(), r.s.lock.Wait(b.ip))
 	}
 	if w := r.do(&browser{ip: "10.3.0.1"}, http.MethodGet, "/web/login", "", nil); w.Code != http.StatusForbidden {
 		t.Errorf("blocked address: %d", w.Code)
 	}
-	// Another address: the account is paused (1 minute), as before.
-	if w := r.login(&browser{ip: "10.3.0.2"}, "admin", "right", false); w.Code != http.StatusTooManyRequests {
-		t.Errorf("account pause: %d", w.Code)
+	// Another address: the name is locked for 10 minutes.
+	if w := r.login(&browser{ip: "10.3.0.2"}, "admin", "right", false); w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), "10 minutes") {
+		t.Errorf("account lock: %d %s", w.Code, w.Body)
+	}
+	// Another name works.
+	if w := r.login(&browser{ip: "10.3.0.3"}, "user", "nope", false); w.Code != http.StatusUnauthorized {
+		t.Errorf("another name: %d", w.Code)
+	}
+	// Three incorrect passwords from one address for different names block
+	// it too; no warning, as no name reached two.
+	for _, name := range []string{"n1", "n2", "n3"} {
+		if w := r.login(&browser{ip: "10.3.0.4"}, name, "nope", false); w.Code != http.StatusUnauthorized {
+			t.Errorf("%s: %d", name, w.Code)
+		}
+	}
+	if r.logged(EventBlocked) != 2 {
+		t.Errorf("address of three names not blocked: %v", r.lines)
+	}
+	// The known browser is warned, then not held by the name's lock.
+	if w := r.login(home, "admin", "right", false); w.Code != http.StatusPreconditionRequired {
+		t.Errorf("known browser not warned: %d %s", w.Code, w.Body)
+	}
+	if res := r.loginAccept(home, "admin", "right"); res.StatusCode != http.StatusOK {
+		t.Errorf("known browser held: %d", res.StatusCode)
 	}
 }
 
@@ -239,8 +297,8 @@ func TestBlocksPersistAndIPv6(t *testing.T) {
 	if w := r.login(in, "admin", "right", false); w.Code != http.StatusOK {
 		t.Fatalf("sign-in: %d", w.Code)
 	}
-	for i := 0; i < lockoutThreshold; i++ {
-		r.login(&browser{ip: "[2001:db8:1:2::10]"}, "user", "nope", false)
+	for _, name := range []string{"user", "n1", "n2"} {
+		r.login(&browser{ip: "[2001:db8:1:2::10]"}, name, "nope", false)
 	}
 	if r.logged(EventBlocked) != 1 {
 		t.Fatalf("not blocked: %v", r.lines)
@@ -320,11 +378,11 @@ func TestNeverBlockAndDenyWins(t *testing.T) {
 	}
 	r.s, r.h = s, s.Handler()
 	for _, ip := range []string{"127.0.0.1", "10.9.0.1"} {
-		for i := 0; i < lockoutThreshold; i++ {
-			r.login(&browser{ip: ip}, "user", "nope", false)
+		for _, name := range []string{"n1", "n2", "n3"} {
+			r.login(&browser{ip: ip}, name, "nope", false)
 		}
-		if w := r.login(&browser{ip: ip}, "user", "nope", false); w.Code != http.StatusTooManyRequests {
-			t.Errorf("%s not paused: %d", ip, w.Code)
+		if w := r.login(&browser{ip: ip}, "n4", "nope", false); w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), "10 minutes") {
+			t.Errorf("%s not paused: %d %s", ip, w.Code, w.Body)
 		}
 	}
 	if r.logged(EventBlocked) != 0 || !strings.Contains(strings.Join(r.lines, ""), "never blocked") {
@@ -415,15 +473,71 @@ func TestFaillockSSHFailures(t *testing.T) {
 		t.Fatalf("checked or blocked: tally %d, blocks %d", len(fl.tally["admin"]), r.logged(EventBlocked))
 	}
 	// Two refusals from this address, as for a name the system does not
-	// know: now the account's pause, and the address is blocked.
+	// know: now "Too many incorrect passwords", and the address is blocked.
 	if w := r.login(b, "admin", "right", false); w.Code != http.StatusTooManyRequests || r.logged(EventBlocked) != 1 {
 		t.Errorf("third: %d, blocks %d", w.Code, r.logged(EventBlocked))
 	}
 	// faillock --reset leaves an empty record: the web interface's own
 	// count no longer holds the account.
+	// It still has two incorrect passwords here, so it warns first, with
+	// the web interface's own text.
 	fl.tally["admin"] = []time.Time{}
-	if w := r.login(&browser{ip: "10.5.0.2"}, "admin", "right", false); w.Code != http.StatusOK {
+	if w := r.login(&browser{ip: "10.5.0.2"}, "admin", "right", false); w.Code != http.StatusPreconditionRequired || strings.Contains(w.Body.String(), "SSH") {
 		t.Errorf("after faillock --reset: %d %s", w.Code, w.Body)
+	}
+	if res := r.loginAccept(&browser{ip: "10.5.0.2"}, "admin", "right"); res.StatusCode != http.StatusOK {
+		t.Errorf("after faillock --reset, accepted: %d", res.StatusCode)
+	}
+}
+
+// With pam_faillock's deny above 3 the web interface's own warning and lock
+// come first, and the warning names only the web lock; pam_faillock's text
+// comes only when one more incorrect password would reach its lock.
+func TestFaillockHighDenyWebFirst(t *testing.T) {
+	r, fl := newBlockRig(t, true, "", nil, nil)
+	fl.cfg.Deny = 5
+	b := &browser{ip: "10.6.1.1"}
+	for i := 0; i < 2; i++ {
+		if w := r.login(b, "admin", "nope", false); w.Code != http.StatusUnauthorized {
+			t.Fatalf("try %d: %d %s", i, w.Code, w.Body)
+		}
+	}
+	w := r.login(b, "admin", "nope", false)
+	if w.Code != http.StatusPreconditionRequired || strings.Contains(w.Body.String(), "SSH") || !strings.Contains(w.Body.String(), "sign-in to this web page will be locked") {
+		t.Fatalf("web warning: %d %s", w.Code, w.Body)
+	}
+	if res := r.loginAccept(b, "admin", "nope"); res.StatusCode != http.StatusUnauthorized || len(fl.tally["admin"]) != 3 {
+		t.Fatalf("third: %d, tally %d", res.StatusCode, len(fl.tally["admin"]))
+	}
+	// The name is locked here before pam_faillock's lock is near.
+	if w := r.login(&browser{ip: "10.6.1.2"}, "admin", "right", false); w.Code != http.StatusTooManyRequests {
+		t.Errorf("web lock: %d %s", w.Code, w.Body)
+	}
+	// At deny-1, a known browser gets pam_faillock's text.
+	r.s.acct.Forget(acctKey("admin"))
+	home := &browser{ip: "10.6.1.3"}
+	fl.tally["admin"] = nil
+	if w := r.login(home, "admin", "right", false); w.Code != http.StatusOK {
+		t.Fatalf("sign-in: %d", w.Code)
+	}
+	r.do(home, http.MethodPost, "/web/logout", `{}`, nil)
+	home.csrf = ""
+	fl.tally["admin"] = []time.Time{r.clk.now(), r.clk.now(), r.clk.now(), r.clk.now()}
+	if w := r.login(home, "admin", "right", false); w.Code != http.StatusPreconditionRequired || !strings.Contains(w.Body.String(), "Four incorrect") || !strings.Contains(w.Body.String(), "SSH") {
+		t.Errorf("faillock warning: %d %s", w.Code, w.Body)
+	}
+}
+
+// A blocked address's signed in session checks no password typed again.
+func TestConfirmFromBlockedAddress(t *testing.T) {
+	r, _ := newBlockRig(t, false, "", nil, nil)
+	b := &browser{ip: "10.6.2.1"}
+	if w := r.login(b, "admin", "right", false); w.Code != http.StatusOK {
+		t.Fatal(w.Code)
+	}
+	r.s.o.Blocks.Add(netip.MustParseAddr("10.6.2.1"), time.Hour, "a test")
+	if _, err := r.s.confirmPassword("cmlnaHQ=", "admin", b.ip, "", "Change"); err == nil || !strings.Contains(err.Error(), "Too many") {
+		t.Errorf("confirm from a blocked address: %v", err)
 	}
 }
 
