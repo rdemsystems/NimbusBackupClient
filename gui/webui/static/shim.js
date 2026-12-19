@@ -42,9 +42,10 @@
         return new Promise(() => {})
       }
       if (j && j.confirm) {
-        // A change that needs the password again (a Backup Set's commands).
-        const pw = await askPassword(j.error)
-        if (pw === null) return Promise.reject('Not saved: the change needs your password.')
+        // A change that needs the password again: a Backup Set's commands,
+        // or (why says which) a restore that can replace files, a roll back.
+        const pw = await askPassword(j.error, j.why)
+        if (pw === null) return Promise.reject(j.why ? 'Not done: this needs your password.' : 'Not saved: the change needs your password.')
         extra = { 'X-Salvanza-Confirm': b64(pw) }
         continue
       }
@@ -156,8 +157,9 @@
     return e
   }
   // askPassword shows a small box asking for the signed in account's
-  // password; it resolves to the password, or null when cancelled.
-  function askPassword (message) {
+  // password; it resolves to the password, or null when cancelled. why is
+  // the service's own word on what it is for (none: a Backup Set's commands).
+  function askPassword (message, why) {
     return new Promise((resolve) => {
       const cover = el('div', 'salvanza-web-cover')
       const box = el('form', 'salvanza-web-box')
@@ -165,14 +167,16 @@
       box.setAttribute('aria-modal', 'true')
       box.appendChild(el('h2', '', 'Password needed'))
       box.appendChild(el('p', 'salvanza-web-confirm-msg', message || 'Type your password again to make this change.'))
-      box.appendChild(el('p', '', 'Commands run before and after a backup run with the service\'s own rights (Local System or root), so changing them needs the password of ' + cfg.account + '.'))
+      box.appendChild(el('p', '', why
+        ? why + ' It runs with the service\'s own rights (Local System or root), so it needs the password of ' + cfg.account + '.'
+        : 'Commands run before and after a backup run with the service\'s own rights (Local System or root), so changing them needs the password of ' + cfg.account + '.'))
       const input = el('input', 'salvanza-web-input')
       input.type = 'password'
       input.autocomplete = 'current-password'
       input.setAttribute('aria-label', 'Password')
       box.appendChild(input)
       const row = el('div', 'salvanza-web-row')
-      const ok = el('button', 'salvanza-web-btn', 'Save')
+      const ok = el('button', 'salvanza-web-btn', why ? 'Continue' : 'Save')
       ok.type = 'submit'
       const cancel = el('button', 'salvanza-web-link', 'Cancel')
       cancel.type = 'button'

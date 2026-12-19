@@ -576,6 +576,49 @@ func TestCallConfirmPassword(t *testing.T) {
 	}
 }
 
+// A call that asks for the password again for something other than a Backup
+// Set's commands says why, and the page gets it with the question; a wrong
+// password keeps the why, so the box says it again.
+func TestCallConfirmWhy(t *testing.T) {
+	r := newRig(t)
+	ran := 0
+	if err := r.s.o.Calls.SetCallerFunc("Extra", func(c *Caller, _ []json.RawMessage) (any, error) {
+		if err := c.ConfirmFor("It replaces files."); err != nil {
+			return nil, err
+		}
+		ran++
+		return "done", nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	b := &browser{ip: "127.0.0.1"}
+	if w := r.login(b, "admin", "right", false); w.Code != http.StatusOK {
+		t.Fatalf("login %d", w.Code)
+	}
+	call := func(pw string) map[string]any {
+		h := map[string]string{}
+		if pw != "" {
+			h[headerConfirm] = base64.StdEncoding.EncodeToString([]byte(pw))
+		}
+		return decode(t, r.do(b, http.MethodPost, "/web/call/Extra", `[]`, h))
+	}
+	if j := call(""); j["confirm"] != true || j["why"] != "It replaces files." || ran != 0 {
+		t.Fatalf("no password: %v", j)
+	}
+	if j := call("wrong"); j["confirm"] != true || j["why"] != "It replaces files." || ran != 0 {
+		t.Fatalf("wrong password: %v", j)
+	}
+	if j := call("right"); j["result"] != "done" || j["why"] != nil || ran != 1 {
+		t.Fatalf("right password: %v", j)
+	}
+	// A caller that cannot confirm (nil) is refused with the why too.
+	var nobody *Caller
+	var ce *ConfirmError
+	if err := nobody.ConfirmFor("x"); !errors.As(err, &ce) || ce.Why != "x" {
+		t.Errorf("nil caller: %v", err)
+	}
+}
+
 // The password typed again must be the signed in account's own.
 func TestConfirmOtherAccount(t *testing.T) {
 	r := newRig(t)

@@ -891,7 +891,11 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var ce *ConfirmError
 		if errors.As(err, &ce) {
-			writeJSON(w, http.StatusOK, map[string]any{"error": ce.Message, "confirm": true})
+			ans := map[string]any{"error": ce.Message, "confirm": true}
+			if ce.Why != "" {
+				ans["why"] = ce.Why
+			}
+			writeJSON(w, http.StatusOK, ans)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"error": err.Error()})

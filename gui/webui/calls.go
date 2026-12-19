@@ -20,7 +20,12 @@ var ErrNotAllowed = errors.New("not available in the web interface")
 
 // ConfirmError is a call that needs the password typed again, or whose
 // password was refused: the page asks for it and sends the call again.
-type ConfirmError struct{ Message string }
+type ConfirmError struct {
+	Message string
+	// Why says what the password is asked for, shown with the box ("" for
+	// a Backup Set's commands, which the page explains itself).
+	Why string
+}
 
 func (e *ConfirmError) Error() string { return e.Message }
 
@@ -62,6 +67,17 @@ func (c *Caller) Confirm() error {
 	}
 	c.confirmed, c.typed = true, pw
 	return nil
+}
+
+// ConfirmFor is Confirm for a change other than a Backup Set's commands:
+// why says what it does, and the page shows it with the password box.
+func (c *Caller) ConfirmFor(why string) error {
+	err := c.Confirm()
+	var ce *ConfirmError
+	if errors.As(err, &ce) {
+		return &ConfirmError{Message: ce.Message, Why: why}
+	}
+	return err
 }
 
 // Log writes an event of this caller to the access log, with fields as
