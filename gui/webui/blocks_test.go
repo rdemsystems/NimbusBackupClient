@@ -233,9 +233,8 @@ func TestNoFaillockThreeTries(t *testing.T) {
 	if notes[0] != nil || notes[1] != wantNext || notes[2] != wantLocked {
 		t.Errorf("notes: %v", notes)
 	}
-	// The third blocked the address, and paused it too (the pause counts
-	// an IPv6 address by its /64, and holds requests already past the
-	// block's check).
+	// The third blocked the address, and paused it too (the pause holds
+	// requests already past the block's check).
 	if r.logged(EventBlocked) != 1 || r.s.BlockTime() != DefaultBlockTime || r.s.lock.Wait(b.ip) != addressPause {
 		t.Errorf("block %d, time %s, pause %s", r.logged(EventBlocked), r.s.BlockTime(), r.s.lock.Wait(b.ip))
 	}

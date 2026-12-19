@@ -67,7 +67,7 @@ func (f *failTimes) recent(key string, now time.Time, interval time.Duration) []
 }
 
 // fromKey is the failTimes key of account's incorrect passwords from ip's
-// address (its /64 for IPv6, as the lockout counts it).
+// address (as the lockout counts it, lockKey).
 func fromKey(ip, account string) string {
 	return "from:" + lockKey(ip) + " " + acctKey(account)
 }

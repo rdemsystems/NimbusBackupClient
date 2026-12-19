@@ -808,8 +808,7 @@ func (t *checkTicket) end(outcome int) pauses {
 
 // logPauses acts on and logs what a failed check started: an address at
 // the limit of incorrect passwords is blocked (autoBlock); its pause stays
-// as well, as the pause counts an IPv6 address by its /64 and holds
-// requests already past the block's check, until the block is lifted by
+// as well, as it holds requests already past the block's check, until the block is lifted by
 // hand (BlockList.OnLifted). One that is never blocked is held by the
 // pause alone. An account name at the limit is locked on the web.
 func (s *Server) logPauses(account, ip, ua string, p pauses) {

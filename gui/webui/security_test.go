@@ -325,12 +325,15 @@ func TestLockoutCountsPendingChecks(t *testing.T) {
 	}
 }
 
-// IPv6 addresses count by their /64; an address being paused is never
-// forgotten to make room; many wrong passwords from many addresses slow
-// every sign-in.
+// Each address counts on its own, IPv6 too (not by its /64); an address
+// being paused is never forgotten to make room; many wrong passwords from
+// many addresses slow every sign-in.
 func TestLockoutKeysAndLimits(t *testing.T) {
-	if lockKey("2001:db8:1:2::5") != lockKey("2001:db8:1:2:ffff::1") || lockKey("2001:db8:1:2::5") == lockKey("2001:db8:1:3::5") {
-		t.Errorf("IPv6 /64 keys: %s %s", lockKey("2001:db8:1:2::5"), lockKey("2001:db8:1:3::5"))
+	if lockKey("2001:db8:1:2::5") == lockKey("2001:db8:1:2:ffff::1") || lockKey("2001:db8:1:2::5") != lockKey("2001:DB8:1:2:0::5") {
+		t.Errorf("IPv6 keys: %s %s", lockKey("2001:db8:1:2::5"), lockKey("2001:db8:1:2:ffff::1"))
+	}
+	if lockKey("fe80::1%eth0") != "fe80::1" {
+		t.Errorf("zone kept: %s", lockKey("fe80::1%eth0"))
 	}
 	if lockKey("::ffff:10.0.0.1") != "10.0.0.1" || lockKey("10.0.0.1") != "10.0.0.1" {
 		t.Errorf("IPv4 keys: %s", lockKey("::ffff:10.0.0.1"))
@@ -339,10 +342,13 @@ func TestLockoutKeysAndLimits(t *testing.T) {
 	l := newLockout(clk.now)
 	for i := 0; i < lockoutThreshold; i++ {
 		l.Begin("2001:db8:1:2::1")
-		l.End("2001:db8:1:2::"+string(rune('a'+i)), false)
+		l.End("2001:db8:1:2::1", false)
 	}
-	if l.Wait("2001:db8:1:2::99") == 0 {
-		t.Error("another address of the same /64 is not paused")
+	if l.Wait("2001:db8:1:2::1") == 0 {
+		t.Error("the address is not paused")
+	}
+	if l.Wait("2001:db8:1:2::99") != 0 {
+		t.Error("another address of the same /64 is paused")
 	}
 
 	// Full of paused addresses: a new one is refused, none is forgotten.

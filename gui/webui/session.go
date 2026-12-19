@@ -202,7 +202,7 @@ func (s *sessions) End(id, reason string) *Session {
 }
 
 // lockout counts incorrect passwords in a row, per key: a client address
-// (an IPv6 address by its /64, which one computer usually holds whole) or an
+// (lockKey: the address itself, IPv6 too) or an
 // account name (acctKey). After lockoutThreshold of them each further one
 // starts a pause of the lockout's pause, never longer: addressPause for an
 // address that cannot be blocked (an address that can is blocked instead,
@@ -274,22 +274,16 @@ func newAccountLockout(now func() time.Time) *lockout {
 	return l
 }
 
-// lockKey is the address a lockout counts for: an IPv4 address itself, an
-// IPv6 address by its /64 (a computer can pick any address in its /64).
+// lockKey is the address a lockout counts for: the address itself, IPv6
+// too (as a block covers it, blockKey: the page is meant for the local
+// network, where one /64 can hold every computer, the administrator's
+// included), an IPv4 address in IPv6 form as IPv4, without a zone.
 func lockKey(ip string) string {
 	a, err := netip.ParseAddr(ip)
 	if err != nil {
 		return ip
 	}
-	a = a.Unmap()
-	if a.Is4() {
-		return a.String()
-	}
-	p, err := a.Prefix(64)
-	if err != nil {
-		return ip
-	}
-	return p.String()
+	return a.Unmap().WithZone("").String()
 }
 
 // Begin starts a password check for ip. It returns 0 when the check may go
