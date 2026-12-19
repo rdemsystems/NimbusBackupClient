@@ -110,7 +110,7 @@ func (r *rig) failName(t *testing.T, name, prefix string) map[string]any {
 // The notes with incorrect passwords, as the page shows them under the
 // error.
 const (
-	wantNext   = "If the next password is also incorrect, sign-in to this web page will be locked for this account for 10 minutes."
+	wantNext   = "Two incorrect sign-in attempts have been made for this account. If the next attempt is also incorrect, sign-in to this web page will be locked for this account for 10 minutes."
 	wantLocked = "The password was incorrect three times. Sign-in to this web page is now locked for this account for 10 minutes."
 	wantHeld   = "Sign-in to this web page is locked for this account. Try again in 10 minutes."
 )

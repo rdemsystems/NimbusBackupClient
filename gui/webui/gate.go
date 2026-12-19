@@ -254,9 +254,9 @@ func (s *Server) failureNote(account, acct string, known bool, p pauses) string 
 	case p.account > 0:
 		return webLockedNow(n)
 	case fl == faillockOneLeft:
-		return faillockNext(c)
+		return faillockNext(counted, c)
 	case n == lockoutThreshold-1:
-		return webLockNext()
+		return webLockNext(n)
 	}
 	return ""
 }

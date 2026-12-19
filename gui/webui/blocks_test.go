@@ -178,7 +178,7 @@ func TestFaillockKnownBrowserWarned(t *testing.T) {
 		}
 		m = decode(t, w)
 	}
-	if want := "If the next password is also incorrect, this computer will lock the account for 10 minutes. The lock also applies to SSH and to signing in at this computer's own screen."; m["warning"] != want {
+	if want := "Two incorrect sign-in attempts have been made for this account. If the next attempt is also incorrect, this computer will lock the account for 10 minutes, including SSH and signing in at this computer's own screen."; m["warning"] != want {
 		t.Errorf("warning text: %v", m)
 	}
 	// The third is checked (and locks, as faillock would), and says so.
@@ -533,7 +533,7 @@ func TestFaillockHighDenyWebFirst(t *testing.T) {
 	r.do(home, http.MethodPost, "/web/logout", `{}`, nil)
 	home.csrf = ""
 	fl.tally["admin"] = []time.Time{r.clk.now(), r.clk.now(), r.clk.now()}
-	if w := r.login(home, "admin", "nope", false); w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "SSH") || len(fl.tally["admin"]) != 4 {
+	if w := r.login(home, "admin", "nope", false); w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "Four incorrect sign-in attempts") || !strings.Contains(w.Body.String(), "SSH") || len(fl.tally["admin"]) != 4 {
 		t.Errorf("faillock note: %d %s", w.Code, w.Body)
 	}
 }

@@ -467,20 +467,31 @@ func countedText(counted int) (string, string) {
 
 // Notes given under "incorrect" (failureNote), and the answer while an
 // account name is locked on the web.
-const nextLocksWeb = "If the next password is also incorrect, sign-in to this web page will be locked for this account for %s."
-
-// webLockNext is the note with the incorrect password that leaves one more
-// before the account name's lock on the web.
-func webLockNext() string { return fmt.Sprintf(nextLocksWeb, minutesText(accountLock)) }
-
-// faillockNext is the note with the incorrect password that leaves one
-// more before pam_faillock locks the account for the whole computer.
-func faillockNext(c FaillockConfig) string {
-	lock := "this computer will lock the account until an administrator unlocks it (faillock --reset)"
-	if c.UnlockTime > 0 {
-		lock = "this computer will lock the account for " + minutesText(c.UnlockTime)
+// attemptsMade is "Two incorrect sign-in attempts have been made for this
+// account." for 2.
+func attemptsMade(n int) string {
+	w, _ := countedText(n)
+	if n == 1 {
+		return w + " incorrect sign-in attempt has been made for this account."
 	}
-	return "If the next password is also incorrect, " + lock + ". The lock also applies to SSH and to signing in at this computer's own screen."
+	return w + " incorrect sign-in attempts have been made for this account."
+}
+
+// webLockNext is the note with the incorrect password (the nth) that
+// leaves one more before the account name's lock on the web.
+func webLockNext(n int) string {
+	return attemptsMade(n) + " If the next attempt is also incorrect, sign-in to this web page will be locked for this account for " + minutesText(accountLock) + "."
+}
+
+// faillockNext is the note with the incorrect password (the nth) that
+// leaves one more before pam_faillock locks the account for the whole
+// computer.
+func faillockNext(n int, c FaillockConfig) string {
+	lock := "until an administrator unlocks it (faillock --reset)"
+	if c.UnlockTime > 0 {
+		lock = "for " + minutesText(c.UnlockTime)
+	}
+	return attemptsMade(n) + " If the next attempt is also incorrect, this computer will lock the account " + lock + ", including SSH and signing in at this computer's own screen."
 }
 
 // timesText is "three times" for 3.
