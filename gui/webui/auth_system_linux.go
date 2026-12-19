@@ -76,7 +76,7 @@ func vetHelper(path string) error {
 }
 
 func rootOnly(path string, file bool) error {
-	fi, err := os.Stat(path)
+	fi, err := os.Stat(path) // #nosec G703 -- the helper's path beside the service's own program or in /usr/libexec, not user input; only its owner and mode are read
 	if err != nil {
 		return err
 	}

@@ -264,7 +264,7 @@ func RunAuthHelper(path string, req authproto.Request, check func(string) error)
 	defer wipeBytes(in)
 	ctx, cancel := context.WithTimeout(context.Background(), HelperTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, path) // #nosec G204 -- the service's own helper, vetted above
+	cmd := exec.CommandContext(ctx, path) // #nosec G204 G702 -- the service's own helper, vetted above (root owned, not writable by others); no arguments, the request goes on stdin
 	// LANG=C: PAM's messages in English, as the access log is.
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C", "LC_ALL=C"}
 	cmd.Stdin = bytes.NewReader(in)
@@ -362,7 +362,7 @@ func firstLine(s string) string {
 func RunCommand(name string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, name, args...) // #nosec G204 -- fixed commands (id, getent, sudo) with an account name after --
+	cmd := exec.CommandContext(ctx, name, args...) // #nosec G204 G702 -- fixed commands (id, getent, sudo), no shell; the account name is one argument after --
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C", "LC_ALL=C"}
 	var out bytes.Buffer
 	cmd.Stdout = &limitWriter{w: &out, n: 1 << 20}

@@ -170,7 +170,7 @@ func validUnixName(s string) bool {
 // readColonFile reads a colon separated account file, skipping comments and
 // NIS lines.
 func readColonFile(path string) ([][]string, error) {
-	f, err := os.Open(path) // #nosec G304 -- the system's account files
+	f, err := os.Open(path) // #nosec G304 G703 -- the system's account files (/etc/passwd, /etc/shadow, /etc/group), fixed paths, not user input
 	if err != nil {
 		return nil, err
 	}
