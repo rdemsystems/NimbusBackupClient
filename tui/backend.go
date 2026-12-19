@@ -69,6 +69,7 @@ type Backend interface {
 	WebInterface() (*api.WebStatus, error)
 	SetWebInterface(w api.WebSettings) (*api.WebStatus, error)
 	SetWebPassword(password string) error
+	UnblockWebAddress(addr string) (*api.WebStatus, error)
 	// RunSetTool runs the service program's Undelete or Roll back command line
 	// (args as in the GUI manual), calling line for each line of its output.
 	RunSetTool(args []string, line func(string)) error

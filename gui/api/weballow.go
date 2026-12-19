@@ -774,6 +774,21 @@ func (m *AllowMatcher) Allowed(ip netip.Addr) bool {
 	return false
 }
 
+// Own reports whether ip is loopback or one of this computer's own
+// addresses (as last read): those are never blocked automatically.
+func (m *AllowMatcher) Own(ip netip.Addr) bool {
+	ip = ip.Unmap().WithZone("")
+	if ip.IsLoopback() {
+		return true
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.readAt.IsZero() || m.now().Sub(m.readAt) >= CardsEvery {
+		m.refreshLocked()
+	}
+	return m.own[ip]
+}
+
 func (m *AllowMatcher) matchCardsLocked(ip netip.Addr) bool {
 	// This computer's own addresses; in an application container on the
 	// network they count only as any other address does (the same network

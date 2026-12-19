@@ -294,7 +294,7 @@ func TestWebCallNamesResolve(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, n := range []string{
-		"SetWebInterface", "SetWebPassword", "RequestQuit", "RequestElevation", "MinimizeToTray",
+		"SetWebInterface", "SetWebPassword", "UnblockWebAddress", "RequestQuit", "RequestElevation", "MinimizeToTray",
 		"OpenLogsFolder", "OpenServiceLogsFolder", "OpenEncryptionKeyDialog", "OpenEncryptionKeySaveDialog",
 		"OpenMasterKeyFileDialog", "ChooseMasterKeyFolder", "PrintPaperKeyInBrowser", "SaveLogs", "SaveManual",
 		"AdminSaveBlob", "AdminUploadLog", "SaveEncryptionKeyCopy", "ExportSettings", "ImportSettings",

@@ -53,6 +53,8 @@ type prefsView struct {
 	webSame, webAny                    *tview.Checkbox
 	webRanges, webCardsOff, webCardsOn *tview.InputField
 	webCards                           []api.NetworkCard
+	webDeny, webNeverBlock             *tview.InputField
+	webBlockMinutes, webUnblockAddr    *tview.InputField
 }
 
 func (a *App) buildPrefs() tview.Primitive {
@@ -142,6 +144,7 @@ func (a *App) buildPrefs() tview.Primitive {
 			f.AddButton("Revert", p.loadWeb)
 		case 5:
 			f.AddButton("Save", p.saveWeb)
+			f.AddButton("Unblock", p.unblockWeb)
 			f.AddButton("Revert", p.loadWeb)
 		}
 		f.SetInputCapture(func(ev *tcell.EventKey) *tcell.EventKey {
@@ -183,7 +186,7 @@ func (a *App) buildPrefs() tview.Primitive {
 			page = tview.NewFlex().SetDirection(tview.FlexRow).AddItem(p.webState, 5, 0, false).AddItem(f, 0, 1, true)
 		}
 		if i == 5 {
-			page = tview.NewFlex().SetDirection(tview.FlexRow).AddItem(p.webAllowState, 9, 0, false).AddItem(f, 0, 1, true)
+			page = tview.NewFlex().SetDirection(tview.FlexRow).AddItem(p.webAllowState, 12, 0, false).AddItem(f, 0, 1, true)
 		}
 		p.pages.AddPage(strconv.Itoa(i), page, true, i == 0)
 	}

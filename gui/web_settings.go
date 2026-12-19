@@ -28,6 +28,9 @@ var webControl interface {
 	// settings and reports what runs.
 	Apply(cfg *Config) api.WebStatus
 	Status(cfg *Config) api.WebStatus
+	// Unblock lifts the automatic blocks covering addr (an address, a
+	// range or "all").
+	Unblock(addr string) error
 }
 
 // The environment variables of a container (and any other service whose
@@ -330,6 +333,7 @@ func (a *App) SetWebInterface(w api.WebSettings) (*api.WebStatus, error) {
 		return nil, err
 	}
 	w.Allow = allow
+	w.Deny, w.NeverBlock = api.NormalAddrList(w.Deny), api.NormalAddrList(w.NeverBlock)
 	// Only turning it on is refused: off must always work.
 	if w.Enabled && w.AuthMode() == api.WebAuthPassword {
 		if err := webPasswordHere(); err != nil {
@@ -366,6 +370,7 @@ func (a *App) SetWebInterface(w api.WebSettings) (*api.WebStatus, error) {
 	for _, warn := range api.AllowWidening(oldAllow, api.EffectiveAllow(w), cards) {
 		writeDebugLog("Web interface: " + warn)
 	}
+	writeDebugLog(fmt.Sprintf("Web interface: deny list %q, never blocked %q, blocked address time %d minutes (0: the default)", w.Deny, w.NeverBlock, w.BlockMinutes))
 	if webControl != nil {
 		st := webControl.Apply(a.config)
 		return &st, nil
@@ -414,9 +419,34 @@ func (a *App) SetWebPassword(password string) error {
 	return nil
 }
 
+// UnblockWebAddress lifts the automatic block of an address blocked after
+// repeated incorrect passwords (addr: an address, a range, or "all"). Only
+// the service keeps blocks.
+func (a *App) UnblockWebAddress(addr string) (*api.WebStatus, error) {
+	if a.delegated() {
+		return a.apiClient.UnblockWebAddress(addr)
+	}
+	webSettingsMu.Lock()
+	defer webSettingsMu.Unlock()
+	if webControl == nil {
+		return nil, errors.New("web interface: only the background service blocks addresses, and it does not answer")
+	}
+	if err := webControl.Unblock(addr); err != nil {
+		return nil, fmt.Errorf("web interface: %w", err)
+	}
+	return a.webStatusLocked(), nil
+}
+
 // The calls of the text window, salvanza-cli webui and the app's window.
 // Never on the web page's list (web_service.go).
 func init() {
+	apiCalls["UnblockWebAddress"] = func(a *App, args []json.RawMessage) (interface{}, error) {
+		var addr string
+		if err := arg(args, 0, &addr); err != nil {
+			return nil, err
+		}
+		return a.UnblockWebAddress(addr)
+	}
 	apiCalls["GetWebInterface"] = func(a *App, _ []json.RawMessage) (interface{}, error) {
 		return a.GetWebInterface()
 	}

@@ -45,8 +45,13 @@ func (p *prefsView) buildWebAllowForm() *tview.Form {
 	p.webCardsOn = tview.NewInputField().SetLabel("Take in these cards or ranges, off unless taken in (commas between) ").SetFieldWidth(40)
 	p.webRanges = tview.NewInputField().SetLabel("Also these ranges and addresses (commas; tailscale adds its ranges) ").SetFieldWidth(50)
 	p.webAny = tview.NewCheckbox().SetLabel("Every address (not recommended) ")
-	f := styleForm(tview.NewForm()).AddFormItem(p.webSame).AddFormItem(p.webCardsOff).AddFormItem(p.webCardsOn).AddFormItem(p.webRanges).AddFormItem(p.webAny)
-	addHint(f, tag(colDim)+"This computer always may; with network access on and nothing else chosen, the same network may too. Container and virtual machine networks (docker0, virbr0), Tailscale's card and other tunnels and VPNs (wg0, tun0), public ranges and very wide ones are not part of it unless taken in (a public or very wide range by its range). Allowing more asks first. To reach the web interface from outside, use WireGuard or Tailscale rather than port forwarding or a DMZ.", 4)
+	p.webDeny = tview.NewInputField().SetLabel("Never these ranges and addresses, the deny list (commas between) ").SetFieldWidth(50)
+	p.webNeverBlock = tview.NewInputField().SetLabel("Never block these automatically, such as a trusted proxy (commas between) ").SetFieldWidth(40)
+	p.webBlockMinutes = tview.NewInputField().SetLabel("Blocked address time, minutes (0 = default) ").SetFieldWidth(6).SetAcceptanceFunc(tview.InputFieldInteger)
+	p.webUnblockAddr = tview.NewInputField().SetLabel("Unblock this address now (or all) ").SetFieldWidth(40)
+	f := styleForm(tview.NewForm()).AddFormItem(p.webSame).AddFormItem(p.webCardsOff).AddFormItem(p.webCardsOn).AddFormItem(p.webRanges).AddFormItem(p.webAny).
+		AddFormItem(p.webDeny).AddFormItem(p.webNeverBlock).AddFormItem(p.webBlockMinutes).AddFormItem(p.webUnblockAddr)
+	addHint(f, tag(colDim)+"This computer always may; with network access on and nothing else chosen, the same network may too. Container and virtual machine networks (docker0, virbr0), Tailscale's card and other tunnels and VPNs (wg0, tun0), public ranges and very wide ones are not part of it unless taken in (a public or very wide range by its range). Allowing more asks first. The deny list wins over everything allowed. An address that reaches the limit of incorrect passwords is blocked from signing in for the blocked address time (default twice pam_faillock's unlock time where it is used, else 20 minutes); this computer's own addresses and the never block list never are. Unblock lifts a block at once. To reach the web interface from outside, use WireGuard or Tailscale rather than port forwarding or a DMZ.", 6)
 	f.SetTitle(" Web access ")
 	return f
 }
@@ -74,6 +79,10 @@ func (p *prefsView) fillWeb(st *api.WebStatus) {
 	p.webCardsOn.SetText(strings.Join(w.Allow.CardsOn, ", "))
 	p.webRanges.SetText(strings.Join(w.Allow.Ranges, ", "))
 	p.webAny.SetChecked(w.Allow.Any)
+	p.webDeny.SetText(strings.Join(w.Deny, ", "))
+	p.webNeverBlock.SetText(strings.Join(w.NeverBlock, ", "))
+	p.webBlockMinutes.SetText(strconv.Itoa(w.BlockMinutes))
+	p.webUnblockAddr.SetText("")
 	p.webCards = nil
 	for _, c := range st.Allow.Cards {
 		if r, err := api.ParseAllowEntry(c.Range); err == nil {
@@ -154,6 +163,36 @@ func webAllowText(st *api.WebStatus) string {
 		}
 		b.WriteString(tag(colText))
 	}
+	b.WriteString(webBlocksText(st))
+	return b.String()
+}
+
+// webBlocksText is the deny list, pam_faillock as the sign-in finds it, the
+// blocked address time and the addresses blocked now.
+func webBlocksText(st *api.WebStatus) string {
+	var b strings.Builder
+	if len(st.Effective.Deny) > 0 {
+		b.WriteString("\nNever from (deny list): " + tview.Escape(strings.Join(st.Effective.Deny, ", ")))
+	}
+	if fl := st.Faillock; fl != nil {
+		unlock := "until an administrator unlocks it"
+		if fl.UnlockSeconds > 0 {
+			unlock = fmt.Sprintf("for %d minutes", (fl.UnlockSeconds+59)/60)
+		}
+		fmt.Fprintf(&b, "\n%spam_faillock: %d incorrect passwords within %d minutes lock an account %s; a browser that has not signed in here before stops one attempt short of that.%s",
+			tag(colDim), fl.Deny, (fl.FailIntervalSeconds+59)/60, unlock, tag(colText))
+	}
+	if st.BlockMinutes > 0 {
+		fmt.Fprintf(&b, "\nBlocked address time: %d minutes", st.BlockMinutes)
+	}
+	if len(st.Blocks) == 0 {
+		b.WriteString("\nBlocked now: none")
+		return b.String()
+	}
+	b.WriteString("\nBlocked now:")
+	for _, k := range st.Blocks {
+		b.WriteString("\n  " + tag(colErr) + tview.Escape(k.Addr) + tag(colText) + " until " + k.Until.Local().Format("2006-01-02 15:04") + ": " + tview.Escape(k.Reason))
+	}
 	return b.String()
 }
 
@@ -189,6 +228,12 @@ func (p *prefsView) saveWeb() {
 		return
 	}
 	w.Allow = allow
+	w.Deny, w.NeverBlock = api.NormalAddrList(api.ParseAllowList(p.webDeny.GetText())), api.NormalAddrList(api.ParseAllowList(p.webNeverBlock.GetText()))
+	w.BlockMinutes = atoi(p.webBlockMinutes)
+	if err := w.Validate(); err != nil {
+		p.a.errorBox(err.Error())
+		return
+	}
 	pw := p.webPass.GetText()
 	save := func() {
 		p.saveWebNow(w, pw)
@@ -232,6 +277,26 @@ func (p *prefsView) saveWebNow(w api.WebSettings, pw string) {
 			}
 			p.fillWeb(st)
 			p.a.setFlash("web interface saved")
+		})
+	}()
+}
+
+// unblockWeb lifts the automatic block of the address typed (or all).
+func (p *prefsView) unblockWeb() {
+	addr := strings.TrimSpace(p.webUnblockAddr.GetText())
+	if addr == "" {
+		p.a.errorBox("Type the blocked address to unblock (as listed above), or all.")
+		return
+	}
+	go func() {
+		st, err := p.a.be.UnblockWebAddress(addr)
+		p.a.app.QueueUpdateDraw(func() {
+			if err != nil {
+				p.a.errorBox(describeErr(err))
+				return
+			}
+			p.fillWeb(st)
+			p.a.setFlash("unblocked " + addr)
 		})
 	}()
 }

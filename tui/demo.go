@@ -30,6 +30,8 @@ type demoBackend struct {
 
 	web         api.WebSettings // the web interface setting (backend_web.go)
 	webPassword string
+	// webUnblocked: the demo's made-up blocked address was lifted.
+	webUnblocked bool
 
 	wake        WakeInfo // what the power plan allows, set by tests
 	wakeEnabled []string // the scopes EnableWakeTimers was asked for

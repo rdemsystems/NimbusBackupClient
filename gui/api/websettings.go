@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // WebSettings is the background service's web interface (gui/webui), kept
@@ -50,6 +52,18 @@ type WebSettings struct {
 	// Allow is who may reach it when Network is on (WebAllow); without it
 	// only this computer.
 	Allow WebAllow `json:"allow,omitzero"`
+	// Deny are addresses and ranges (CIDR) that may never reach it, whatever
+	// Allow says, this computer's own included (the deny list wins).
+	Deny []string `json:"deny,omitempty"`
+	// NeverBlock are addresses and ranges never blocked automatically after
+	// repeated incorrect passwords, such as a trusted reverse proxy's (this
+	// computer's own never are). Their pauses still apply.
+	NeverBlock []string `json:"never_block,omitempty"`
+	// BlockMinutes is how long an address is blocked automatically after
+	// repeated incorrect passwords; 0 is the default (twice pam_faillock's
+	// unlock_time where it is in the sign-in's rules, else
+	// DefaultBlockMinutes).
+	BlockMinutes int `json:"block_minutes,omitempty"`
 	// PasswordHash is the web password's Argon2id hash. Never sent out:
 	// PasswordSet says whether there is one.
 	PasswordHash string `json:"password_hash,omitempty"`
@@ -169,7 +183,77 @@ func (w WebSettings) Validate() error {
 			return fmt.Errorf("web interface: %q is not a host name (letters, digits, dots and hyphens)", h)
 		}
 	}
+	if w.BlockMinutes < 0 || w.BlockMinutes > MaxBlockMinutes {
+		return fmt.Errorf("web interface: the blocked address time is from 1 to %d minutes, or 0 for the default", MaxBlockMinutes)
+	}
+	for _, l := range []struct {
+		name string
+		list []string
+	}{{"deny list", w.Deny}, {"never block list", w.NeverBlock}} {
+		if len(l.list) > MaxAllowEntries {
+			return fmt.Errorf("web interface: at most %d addresses or ranges on the %s", MaxAllowEntries, l.name)
+		}
+		for _, e := range l.list {
+			if _, err := ParseAllowEntry(e); err != nil {
+				return fmt.Errorf("web interface: %s: %w", l.name, err)
+			}
+		}
+	}
 	return w.Allow.Validate()
+}
+
+// DefaultBlockMinutes is how long an address is blocked automatically when
+// no time is set and pam_faillock is not in the sign-in's rules.
+const DefaultBlockMinutes = 20
+
+// MaxBlockMinutes is the longest blocked address time that can be set (a
+// week).
+const MaxBlockMinutes = 7 * 24 * 60
+
+// NormalAddrList is a deny or never block list with each entry in the form
+// it is kept (CIDR, a single address without /32 or /128), without
+// repeats. Entries that cannot be read are kept as they are, for Validate
+// to name.
+func NormalAddrList(in []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, e := range in {
+		s := strings.TrimSpace(e)
+		if p, err := ParseAllowEntry(s); err == nil {
+			s = AllowEntryString(p)
+		}
+		if s != "" && !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// AddrMatcher checks an address against a deny or never block list.
+type AddrMatcher []netip.Prefix
+
+// NewAddrMatcher reads a list (entries that cannot be read are left out:
+// the list was checked when it was saved).
+func NewAddrMatcher(list []string) AddrMatcher {
+	var m AddrMatcher
+	for _, e := range list {
+		if p, err := ParseAllowEntry(e); err == nil {
+			m = append(m, p)
+		}
+	}
+	return m
+}
+
+// Contains reports whether ip is on the list.
+func (m AddrMatcher) Contains(ip netip.Addr) bool {
+	ip = ip.Unmap().WithZone("")
+	for _, p := range m {
+		if p.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 // MaxExtraHosts is how many other host names WebSettings may list.
@@ -298,6 +382,44 @@ type WebStatus struct {
 	// Firewall: on Windows, with the web interface on the network, whether
 	// the service's inbound rule in Windows Firewall is there.
 	Firewall *WebFirewall `json:"firewall,omitempty"`
+	// Blocks are the addresses blocked now after repeated incorrect
+	// passwords (UnblockWebAddress lifts one).
+	Blocks []WebBlock `json:"blocks,omitempty"`
+	// BlockMinutes is how long a new block lasts now (Effective.BlockMinutes,
+	// or the default it stands for).
+	BlockMinutes int `json:"block_minutes,omitempty"`
+	// Faillock: pam_faillock is in the rules of the computer's own sign-in
+	// (Linux), with its settings.
+	Faillock *WebFaillock `json:"faillock,omitempty"`
+}
+
+// WebBlock is one address blocked after repeated incorrect passwords: an
+// IPv4 address, or an IPv6 address's /64.
+type WebBlock struct {
+	Addr   string    `json:"addr"`
+	Since  time.Time `json:"since"`
+	Until  time.Time `json:"until"`
+	Reason string    `json:"reason"`
+}
+
+// WebFaillock is pam_faillock as the web sign-in finds it: Deny incorrect
+// passwords within FailIntervalSeconds lock an account for UnlockSeconds
+// (0: until an administrator unlocks it).
+type WebFaillock struct {
+	Deny                int  `json:"deny"`
+	FailIntervalSeconds int  `json:"fail_interval_seconds"`
+	UnlockSeconds       int  `json:"unlock_seconds"`
+	EvenDenyRoot        bool `json:"even_deny_root,omitempty"`
+}
+
+// UnblockWebAddress lifts the automatic block of an address (or range, or
+// "all") and answers with the new state.
+func (c *Client) UnblockWebAddress(addr string) (*WebStatus, error) {
+	var st WebStatus
+	if err := c.Call("UnblockWebAddress", &st, addr); err != nil {
+		return nil, err
+	}
+	return &st, nil
 }
 
 // WebFirewall is the state of the Windows Firewall rule that lets other

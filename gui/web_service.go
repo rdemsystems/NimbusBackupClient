@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	stdruntime "runtime"
@@ -102,7 +103,17 @@ type webService struct {
 	watchStop chan struct{}
 	// fwErr is the last firewall rule change that failed (web_firewall.go).
 	fwErr string
+	// blocks are the addresses blocked after repeated incorrect passwords,
+	// kept across restarts of the web interface and of the service.
+	blocks *webui.BlockList
+	// faillock is pam_faillock's state while the computer's own sign-in
+	// runs on Linux (nil otherwise).
+	faillock webui.FaillockSource
 }
+
+// webBlocksFile is the automatic blocks' file in the service's settings
+// folder (readable by the service's account only).
+const webBlocksFile = "web-blocks.json"
 
 // serviceWeb is the service's web interface (nil until the service starts).
 var serviceWeb *webService
@@ -124,6 +135,15 @@ func startServiceWeb(app *App, apiServer *api.Server) {
 	// (knownConfigSecrets): the log never reads the settings' maps itself.
 	w.accessLog.SetSecrets(knownConfigSecrets)
 	w.accessLog.Log(webui.EventServiceStart, "", "", "", "service version "+appVersion)
+	blocksPath := ""
+	if dir, err := getConfigDir(); err == nil {
+		blocksPath = filepath.Join(dir, webBlocksFile)
+	}
+	blocks, err := webui.LoadBlockList(blocksPath, time.Now, w.accessLog, writeDebugLog)
+	if err != nil {
+		writeDebugLog("Web interface: the blocked addresses cannot be read, so none are blocked now: " + err.Error())
+	}
+	w.blocks = blocks
 	serviceWeb = w
 	// Before webControl is set, so setting it only saves it.
 	w.firstPassword()
@@ -205,7 +225,52 @@ func (w *webService) Status(cfg *Config) api.WebStatus {
 	if eff.AuthMode() == api.WebAuthSystem {
 		st.SignInNote = webui.SystemSignInNote()
 	}
+	for _, b := range w.blocks.List() {
+		st.Blocks = append(st.Blocks, api.WebBlock{Addr: b.Addr, Since: b.Since, Until: b.Until, Reason: b.Reason})
+	}
+	fl := w.faillock
+	if fl == nil && eff.AuthMode() == api.WebAuthSystem {
+		fl = webui.SystemFaillock(nil)
+	}
+	var unlock time.Duration
+	if fl != nil {
+		if c, on := fl.Stack(); on {
+			st.Faillock = &api.WebFaillock{Deny: c.Deny, FailIntervalSeconds: int(c.FailInterval / time.Second),
+				UnlockSeconds: int(c.UnlockTime / time.Second), EvenDenyRoot: c.EvenDenyRoot}
+			unlock = c.UnlockTime
+		}
+	}
+	st.BlockMinutes = webBlockMinutes(eff.BlockMinutes, unlock)
 	return st
+}
+
+// webBlockMinutes is the blocked address time in force: the one set, or
+// twice pam_faillock's unlock time where it is in the rules (unlock), or
+// api.DefaultBlockMinutes.
+func webBlockMinutes(set int, unlock time.Duration) int {
+	switch {
+	case set > 0:
+		return set
+	case unlock > 0:
+		return int((2*unlock + time.Minute - 1) / time.Minute)
+	}
+	return api.DefaultBlockMinutes
+}
+
+// Unblock lifts the automatic blocks covering addr. The caller holds
+// webSettingsMu.
+func (w *webService) Unblock(addr string) error {
+	if w.blocks == nil {
+		return errors.New("no address is blocked")
+	}
+	lifted, err := w.blocks.Remove(addr, "an administrator (the app, the text window or salvanza-cli)")
+	if err != nil {
+		return err
+	}
+	for _, b := range lifted {
+		writeDebugLog("Web interface: block of " + b.Addr + " lifted by an administrator")
+	}
+	return nil
 }
 
 // Apply starts, stops or restarts the web interface for cfg. The caller
@@ -256,6 +321,9 @@ func (w *webService) stopLocked() {
 
 func (w *webService) startLocked(eff api.WebSettings) error {
 	var auth webui.Authenticator
+	// pam_faillock counts only the computer's own sign-in (Linux; nil
+	// elsewhere). Made anew at each start, so a change is read at once.
+	w.faillock = nil
 	switch eff.AuthMode() {
 	case api.WebAuthPassword:
 		// Refused outside a container, whether the setting or the
@@ -278,6 +346,7 @@ func (w *webService) startLocked(eff api.WebSettings) error {
 			Policy: webui.AdminPolicy{Groups: eff.AdminGroups, Sudo: eff.SudoAdmins},
 			Debug:  writeDebugLog,
 		})
+		w.faillock = webui.SystemFaillock(writeDebugLog)
 		// The page still answers (its sign-in says why), but the log and the
 		// status say it at once.
 		if note := webui.SystemSignInNote(); note != "" {
@@ -306,11 +375,23 @@ func (w *webService) startLocked(eff api.WebSettings) error {
 	// the same network).
 	matcher := api.NewAllowMatcher(api.EffectiveAllow(eff), api.ApplicationContainer(webContainer()), eff.Network)
 	matcher.SetLog(writeDebugLog)
-	srv, err := webui.New(webui.Options{
+	// The deny list wins over the allow list; this computer's own
+	// addresses and the never block list are never blocked automatically.
+	deny, never := api.NewAddrMatcher(eff.Deny), api.NewAddrMatcher(eff.NeverBlock)
+	opts := webui.Options{
 		Addr: addr, Network: eff.Network, ExtraHosts: eff.ExtraHosts, TLS: conf, Auth: auth, RefusalFloor: webui.RefusalFloor, Calls: calls, Assets: dist,
 		Log: w.accessLog, Debug: writeDebugLog, Title: product().Title,
 		Allow: matcher.Allowed, Gateway: matcher.BridgeGateway,
-	})
+		Blocks: w.blocks, BlockTime: time.Duration(eff.BlockMinutes) * time.Minute,
+		NeverBlock: func(ip netip.Addr) bool { return matcher.Own(ip) || never.Contains(ip) },
+	}
+	if len(deny) > 0 {
+		opts.Deny = deny.Contains
+	}
+	if w.faillock != nil {
+		opts.Faillock = w.faillock
+	}
+	srv, err := webui.New(opts)
 	if err != nil {
 		return err
 	}

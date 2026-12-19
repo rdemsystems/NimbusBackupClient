@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/netip"
 	"strconv"
+	"time"
 
 	"github.com/salvanza/salvanza_client/gui/api"
 )
@@ -15,6 +16,10 @@ func (b *serviceBackend) SetWebInterface(w api.WebSettings) (*api.WebStatus, err
 }
 
 func (b *serviceBackend) SetWebPassword(password string) error { return b.c.SetWebPassword(password) }
+
+func (b *serviceBackend) UnblockWebAddress(addr string) (*api.WebStatus, error) {
+	return b.c.UnblockWebAddress(addr)
+}
 
 // The demo keeps its web setting in memory.
 
@@ -37,8 +42,28 @@ func (d *demoBackend) webStatusLocked() *api.WebStatus {
 	if w.Enabled {
 		st.URL = "https://localhost:" + strconv.Itoa(w.PortOrDefault()) + "/"
 		st.Fingerprint = "AA:BB:CC:DD (demo)"
+		if !d.webUnblocked {
+			now := time.Now()
+			st.Blocks = []api.WebBlock{{Addr: "192.168.1.66", Since: now.Add(-5 * time.Minute), Until: now.Add(15 * time.Minute),
+				Reason: "5 or more incorrect passwords in a row from this address"}}
+		}
+	}
+	st.BlockMinutes = w.BlockMinutes
+	if st.BlockMinutes == 0 {
+		st.BlockMinutes = api.DefaultBlockMinutes
 	}
 	return st
+}
+
+// UnblockWebAddress lifts the demo's made-up block.
+func (d *demoBackend) UnblockWebAddress(addr string) (*api.WebStatus, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.webUnblocked || !d.web.Enabled || (addr != "all" && addr != "192.168.1.66") {
+		return nil, errors.New("web interface: " + addr + " is not blocked")
+	}
+	d.webUnblocked = true
+	return d.webStatusLocked(), nil
 }
 
 func (d *demoBackend) SetWebInterface(w api.WebSettings) (*api.WebStatus, error) {

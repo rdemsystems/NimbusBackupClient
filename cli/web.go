@@ -31,6 +31,10 @@ func webMain() {
 		{"allow", "who may reach it on the network: list, add, remove, same-network, card, any, local", webAllowMain},
 		{"admins", "more groups whose members are administrators here, such as \"CORP\\Salvanza Admins\" (-sudo on|off: sudo's rights count)", webAdminsMain},
 		{"directory", "the directory of -auth directory: LDAPS or StartTLS servers, bind name form, base DN, administrators' group", webDirectoryMain},
+		{"deny", "addresses and ranges that may never reach it (the deny list wins over allow): list, add, remove, clear", webDenyMain},
+		{"never-block", "addresses never blocked automatically, such as a trusted proxy: list, add, remove, clear", webNeverBlockMain},
+		{"blocks", "the addresses blocked after repeated incorrect passwords, and how long a block lasts (-minutes)", webBlocksMain},
+		{"unblock", "lift the block of an address (or all)", webUnblockMain},
 	})
 }
 
@@ -620,6 +624,15 @@ func printWebStatus(w io.Writer, st *api.WebStatus) {
 		allow = &st.Allow
 	}
 	printWebSettings(w, st.Effective, st.EnvOverrides, allow)
+	if len(st.Effective.Deny) > 0 {
+		printAddrList(w, "Deny list", st.Effective.Deny)
+	}
+	if len(st.Effective.NeverBlock) > 0 {
+		printAddrList(w, "Never blocked", st.Effective.NeverBlock)
+	}
+	if st.Running {
+		printBlocks(w, st)
+	}
 	switch {
 	case st.Running:
 		fmt.Fprintf(w, "Running:       yes, %s\nFingerprint:   %s\n", st.URL, st.Fingerprint)
