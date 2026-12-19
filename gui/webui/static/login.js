@@ -106,11 +106,11 @@
   $('signin').addEventListener('submit', (e) => {
     e.preventDefault()
     if (!passwordOnly && !$('account').value.trim()) {
-      missing('account', 'Enter the account name.')
+      missing('account', 'The account name is empty. Enter an account name.')
       return
     }
     if (!$('password').value) {
-      missing('password', 'Enter the password.')
+      missing('password', 'The password is empty. Enter a password.')
       return
     }
     const pw = $('password').value

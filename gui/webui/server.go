@@ -464,8 +464,8 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 
 // The answers to a sign-in with an empty field (the page shows the same).
 const (
-	enterAccount  = "Enter the account name."
-	enterPassword = "Enter the password."
+	enterAccount  = "The account name is empty. Enter an account name."
+	enterPassword = "The password is empty. Enter a password."
 )
 
 type loginRequest struct {
