@@ -494,16 +494,19 @@ func faillockNext(n int, c FaillockConfig) string {
 	return attemptsMade(n) + " If the next attempt is also incorrect, this computer will lock the account " + lock + ", including SSH and signing in at this computer's own screen."
 }
 
-// timesText is "three times" for 3.
-func timesText(n int) string {
+// attemptsText is "Three incorrect sign-in attempts." for 3.
+func attemptsText(n int) string {
 	w, _ := countedText(n)
-	return strings.ToLower(w) + " times"
+	if n == 1 {
+		return w + " incorrect sign-in attempt."
+	}
+	return w + " incorrect sign-in attempts."
 }
 
 // webLockedNow is the note with the incorrect password that locks the
 // account name on the web.
 func webLockedNow(n int) string {
-	return fmt.Sprintf("The password was incorrect %s. Sign-in to this web page is now locked for this account for %s.", timesText(n), minutesText(accountLock))
+	return attemptsText(n) + " Sign-in to this web page is now locked for this account for " + minutesText(accountLock) + "."
 }
 
 // faillockLockedNow is the note with the incorrect password that made
@@ -513,13 +516,31 @@ func faillockLockedNow(n int, c FaillockConfig) string {
 	if c.UnlockTime > 0 {
 		lock = "for " + minutesText(c.UnlockTime)
 	}
-	return fmt.Sprintf("The password was incorrect %s. This computer has now locked this account %s, SSH and signing in at this computer's own screen included.", timesText(n), lock)
+	return attemptsText(n) + " This computer has now locked this account " + lock + ", SSH and signing in at this computer's own screen included."
 }
 
 // nameLockedMessage is the answer to a sign-in while the account name is
 // locked on the web, left to go.
 func nameLockedMessage(left time.Duration) string {
 	return "Sign-in to this web page is locked for this account. Try again in " + minutesText(left) + "."
+}
+
+// knownWaitNext is the note to a known browser with its incorrect password
+// (the nth) that leaves one more before it must wait (knownPause).
+func knownWaitNext(n int) string {
+	return attemptsMade(n) + " If the next attempt is also incorrect, you will have to wait " + minutesText(knownPause(n+1)) + " before trying again."
+}
+
+// knownWaitNow is the note to a known browser with the incorrect password
+// (the nth) that makes it wait.
+func knownWaitNow(n int, wait time.Duration) string {
+	return attemptsText(n) + " Wait " + minutesText(wait) + " before trying again."
+}
+
+// knownWaitMessage is the answer to a known browser's sign-in while it
+// waits, left to go.
+func knownWaitMessage(left time.Duration) string {
+	return "Too many incorrect sign-in attempts from this browser. Try again in " + minutesText(left) + "."
 }
 
 // faillockWarning is what a known browser is told before the attempt

@@ -219,8 +219,10 @@ type lockout struct {
 	// recent are the times of the last incorrect passwords from any
 	// address, oldest first, at most globalFailLimit of them.
 	recent []time.Time
-	// pause is every pause.
-	pause time.Duration
+	// pause is every pause, unless pauseFor is set: then the pause after
+	// count incorrect passwords in a row.
+	pause    time.Duration
+	pauseFor func(count int) time.Duration
 	// key turns what Begin is given into the key counted (lockKey for
 	// addresses).
 	key func(string) string
@@ -252,6 +254,8 @@ const (
 	// lockoutThreshold incorrect passwords; browsers that have signed in to
 	// it before are not held by it.
 	accountLock = 10 * time.Minute
+	// knownPauseMax is the longest wait of a known browser (knownPause).
+	knownPauseMax = 15 * time.Minute
 )
 
 func newLockout(now func() time.Time) *lockout {
@@ -363,13 +367,39 @@ func (l *lockout) End(ip string, ok bool) time.Duration {
 	if f.count < lockoutThreshold {
 		return 0
 	}
-	f.until = now.Add(l.pause)
-	return l.pause
+	d := l.pause
+	if l.pauseFor != nil {
+		d = l.pauseFor(f.count)
+	}
+	f.until = now.Add(d)
+	return d
+}
+
+// knownPause is the wait of a browser that has signed in to the account
+// before, after count incorrect passwords in a row from it: 1 minute after
+// lockoutThreshold, doubling, up to knownPauseMax.
+func knownPause(count int) time.Duration {
+	d := time.Minute
+	for i := lockoutThreshold; i < count && d < knownPauseMax; i++ {
+		d *= 2
+	}
+	if d > knownPauseMax {
+		d = knownPauseMax
+	}
+	return d
+}
+
+// newKnownLockout is the lockout per known browser and account
+// (knownKey): its own count, apart from the name's, with knownPause.
+func newKnownLockout(now func() time.Time) *lockout {
+	l := newAccountLockout(now)
+	l.pauseFor = knownPause
+	return l
 }
 
 // EndUncounted ends a check Begin allowed whose password was incorrect,
 // without counting it to ip (a browser that has signed in to the account
-// before: its own incorrect passwords count to the account name only). It
+// before: its own incorrect passwords count to its own count only). It
 // still counts towards the limit over every address.
 func (l *lockout) EndUncounted(ip string) {
 	l.mu.Lock()

@@ -59,6 +59,16 @@ func (s *Server) setKnown(w http.ResponseWriter, account string) {
 
 // knownBrowser reports whether the request carries a valid known browser
 // cookie for account.
+// knownCountKey is what a known browser's own count of incorrect passwords
+// is kept under (Server.kb): its cookie, which names the account.
+func knownCountKey(r *http.Request) string {
+	c, err := r.Cookie(knownCookieName)
+	if err != nil {
+		return ""
+	}
+	return "known:" + c.Value
+}
+
 func (s *Server) knownBrowser(r *http.Request, account string) bool {
 	c, err := r.Cookie(knownCookieName)
 	if err != nil {

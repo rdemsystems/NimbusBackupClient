@@ -186,7 +186,7 @@ func TestFaillockKnownBrowserWarned(t *testing.T) {
 	if w.Code != http.StatusUnauthorized || len(fl.tally["admin"]) != 3 {
 		t.Fatalf("third: %d, tally %d", w.Code, len(fl.tally["admin"]))
 	}
-	if want := "The password was incorrect three times. This computer has now locked this account for 10 minutes, SSH and signing in at this computer's own screen included."; decode(t, w)["warning"] != want {
+	if want := "Three incorrect sign-in attempts. This computer has now locked this account for 10 minutes, SSH and signing in at this computer's own screen included."; decode(t, w)["warning"] != want {
 		t.Errorf("locked note: %s", w.Body)
 	}
 	// A known browser's own incorrect passwords for its account do not
@@ -272,22 +272,41 @@ func TestNoFaillockThreeTries(t *testing.T) {
 	r.do(home, http.MethodPost, "/web/logout", `{}`, nil)
 	home.csrf = ""
 	// The known browser mistypes its own account's password three times:
-	// the notes are the same, the name is locked for others, but its own
-	// address is neither counted nor blocked, and it still signs in.
+	// it has its own count, so its notes tell of its own wait, the name is
+	// not locked by them, its own address is neither counted nor blocked,
+	// and it waits 1 minute before it signs in.
 	blocks := r.logged(EventBlocked)
 	notes = nil
 	for i := 0; i < 3; i++ {
 		notes = append(notes, decode(t, r.login(home, "admin", "nope", false))["warning"])
 	}
-	if notes[1] != wantNext || notes[2] != wantLocked {
+	if want := "Two incorrect sign-in attempts have been made for this account. If the next attempt is also incorrect, you will have to wait 1 minute before trying again."; notes[0] != nil || notes[1] != want ||
+		notes[2] != "Three incorrect sign-in attempts. Wait 1 minute before trying again." {
 		t.Errorf("known browser notes: %v", notes)
 	}
-	if r.logged(EventBlocked) != blocks || r.s.lock.Count(home.ip) != 0 || r.s.acct.Wait(acctKey("admin")) != accountLock {
-		t.Errorf("known browser's own mistakes: blocks %d (was %d), address count %d, name lock %s",
-			r.logged(EventBlocked), blocks, r.s.lock.Count(home.ip), r.s.acct.Wait(acctKey("admin")))
+	if r.logged(EventBlocked) != blocks || r.s.lock.Count(home.ip) != 0 || r.s.acct.Count(acctKey("admin")) != 0 {
+		t.Errorf("known browser's own mistakes: blocks %d (was %d), address count %d, name count %d",
+			r.logged(EventBlocked), blocks, r.s.lock.Count(home.ip), r.s.acct.Count(acctKey("admin")))
 	}
-	if w := r.login(home, "admin", "right", false); w.Code != http.StatusOK {
-		t.Errorf("known browser after its own mistakes: %d", w.Code)
+	if w := r.login(home, "admin", "right", false); w.Code != http.StatusTooManyRequests ||
+		decode(t, w)["error"] != "Too many incorrect sign-in attempts from this browser. Try again in 1 minute." {
+		t.Errorf("known browser not waiting: %d %s", w.Code, w.Body)
+	}
+	// Strangers are not held by its wait.
+	if w := r.login(&browser{ip: "10.3.0.9"}, "admin", "right", false); w.Code != http.StatusOK {
+		t.Errorf("another browser held by the known browser's wait: %d", w.Code)
+	}
+	r.clk.add(time.Minute + time.Second)
+	// The 4th waits 2 minutes.
+	if w := r.login(home, "admin", "nope", false); decode(t, w)["warning"] != "Four incorrect sign-in attempts. Wait 2 minutes before trying again." {
+		t.Errorf("4th: %s", w.Body)
+	}
+	r.clk.add(2*time.Minute + time.Second)
+	if w := r.login(home, "admin", "right", true); w.Code != http.StatusOK {
+		t.Errorf("known browser after its wait: %d", w.Code)
+	}
+	if r.s.kb.Count(knownCountKey(cookieRequest(home.known))) != 0 {
+		t.Error("the right password did not clear the known browser's count")
 	}
 	r.do(home, http.MethodPost, "/web/logout", `{}`, nil)
 	home.csrf = ""
@@ -298,6 +317,15 @@ func TestNoFaillockThreeTries(t *testing.T) {
 	}
 	if r.logged(EventBlocked) != blocks+1 {
 		t.Errorf("other names from the known browser did not block its address: %v", r.lines)
+	}
+}
+
+// A known browser's waits grow: 1, 2, 4, 8 minutes, then 15 at most.
+func TestKnownPause(t *testing.T) {
+	for n, want := range map[int]time.Duration{3: time.Minute, 4: 2 * time.Minute, 5: 4 * time.Minute, 6: 8 * time.Minute, 7: 15 * time.Minute, 12: 15 * time.Minute} {
+		if got := knownPause(n); got != want {
+			t.Errorf("knownPause(%d) = %s, want %s", n, got, want)
+		}
 	}
 }
 

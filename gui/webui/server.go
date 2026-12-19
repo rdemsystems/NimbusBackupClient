@@ -97,13 +97,16 @@ type Server struct {
 	sess *sessions
 	lock *lockout
 	// acct is a lockout per account name as typed (acctKey), so guesses
-	// from many addresses at one account are stopped too: every browser is
-	// warned before the attempt that locks the name, the lock lasts
-	// accountLock, and a known browser of the account (knownBrowser) is not
-	// held by it. The guesses it lets through still
+	// from many addresses at one account are stopped too: the answer to the
+	// incorrect password before the lock warns, the lock lasts accountLock,
+	// and a known browser of the account (knownBrowser) neither counts to
+	// it nor is held by it. The guesses it lets through still
 	// reach PAM, where pam_faillock may count them as it counts ssh's;
 	// Options.Faillock keeps them below faillock's lock (faillockGate).
 	acct *lockout
+	// kb is a lockout per known browser and account (knownKey): its own
+	// count, with waits that grow (knownPause).
+	kb *lockout
 	// fails are the incorrect passwords per account (acctKey) with their
 	// times, for faillockGate: an account the system does not know has no
 	// faillock count, so this count stands in for it and the page answers
@@ -169,6 +172,7 @@ func New(o Options) (*Server, error) {
 		sess:     newSessions(o.Idle, o.Now),
 		lock:     newLockout(o.Now),
 		acct:     newAccountLockout(o.Now),
+		kb:       newKnownLockout(o.Now),
 		fails:    &failTimes{m: map[string][]time.Time{}},
 		running:  &inflight{m: map[string]int{}},
 		hub:      newHub(),
@@ -482,8 +486,9 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A browser that has signed in to this account before is not held by
-	// the account name's lock (knownBrowser), though its checks count to
-	// it; the address's block or pause still holds it.
+	// the account name's lock (knownBrowser) and its checks do not count to
+	// it: it has its own count and waits (beginKnownCheck); the address's
+	// block or pause still holds it.
 	acct := acctKey(req.Account)
 	known := s.knownBrowser(r, req.Account)
 	// pam_faillock: never the attempt that locks the account from a
@@ -510,13 +515,18 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, g.status, body)
 		return
 	}
-	tk, no := s.beginCheck(ip, acct, !known)
+	var tk *checkTicket
+	var no *checkRefusal
+	if known {
+		tk, no = s.beginKnownCheck(ip, knownCountKey(r))
+	} else {
+		tk, no = s.beginCheck(ip, acct, true)
+	}
 	if no != nil {
 		s.o.Log.Log(EventSignInFailed, req.Account, ip, ua, no.detail)
 		writeJSON(w, no.status, map[string]any{"error": no.message, "wait": no.wait})
 		return
 	}
-	tk.known = known
 	// The slots go back even if the check panics (net/http recovers it).
 	defer tk.end(checkCancelled)
 	start := time.Now()
@@ -545,13 +555,26 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		s.o.Log.Log(EventSignInFailed, req.Account, ip, ua, detail)
 		s.noteFailure(req.Account, ip, err)
 		p := tk.end(checkFailed)
-		s.logPauses(req.Account, ip, ua, p)
-		note := s.failureNote(req.Account, acct, known, p)
+		var note string
+		if known {
+			note = s.knownNote(req.Account, tk.acct, p)
+			if p.account > 0 {
+				s.o.Log.Log(EventLockout, req.Account, ip, ua, fmt.Sprintf("this browser, which has signed in to the account before, waits %s after %d incorrect passwords in a row", p.account, s.kb.Count(tk.acct)))
+			}
+		} else {
+			s.logPauses(req.Account, ip, ua, p)
+			note = s.failureNote(req.Account, acct, false, p)
+		}
 		s.holdRefusal(start)
 		writeJSON(w, http.StatusUnauthorized, refusedBody(note))
 		return
 	}
 	tk.end(checkPassed)
+	if known {
+		// The right password clears the name's count too, as from any
+		// browser.
+		s.acct.Forget(acct)
+	}
 	s.noteSuccess(req.Account, ip)
 	// The password was right: this browser is known for the account from
 	// now on, whether or not a session opens below.
@@ -639,11 +662,14 @@ func acctKey(account string) string {
 type checkTicket struct {
 	s    *Server
 	ip   string
-	acct string // "": the account name's count is not used
+	acct string // "": no name's count is used
+	// al is the lockout acct counts in: s.acct, or s.kb for a known
+	// browser (acct its knownKey).
+	al *lockout
 	// known: a sign-in from a browser that has signed in to the account
-	// before; an incorrect password counts to the name only, not to the
-	// address (so an administrator who mistypes at their own desk does not
-	// get their address blocked).
+	// before; an incorrect password counts to its own count only, not to
+	// the address nor the name (so an administrator who mistypes at their
+	// own desk does not get their address blocked).
 	known bool
 	ended bool
 }
@@ -655,6 +681,21 @@ type checkTicket struct {
 // none) is locked after incorrect passwords and hold (a browser that has
 // signed in to the account before is not held, though its check counts).
 func (s *Server) beginCheck(ip, acct string, hold bool) (*checkTicket, *checkRefusal) {
+	return s.beginCheckOn(ip, acct, s.acct, hold)
+}
+
+// beginKnownCheck is beginCheck for a browser that has signed in to the
+// account before: its own count (key, a knownKey) holds it, with its own
+// waits, and the name's lock does not.
+func (s *Server) beginKnownCheck(ip, key string) (*checkTicket, *checkRefusal) {
+	t, no := s.beginCheckOn(ip, key, s.kb, true)
+	if t != nil {
+		t.known = true
+	}
+	return t, no
+}
+
+func (s *Server) beginCheckOn(ip, acct string, al *lockout, hold bool) (*checkTicket, *checkRefusal) {
 	key := lockKey(ip)
 	s.ipMu.Lock()
 	if s.ipChecks[key] >= maxChecksPerIP {
@@ -680,16 +721,23 @@ func (s *Server) beginCheck(ip, acct string, hold bool) (*checkTicket, *checkRef
 		return paused(wait, "refused while this address is paused after incorrect passwords")
 	}
 	if acct != "" {
-		if wait := s.acct.BeginHeld(acct, hold); wait > 0 {
+		if wait := al.BeginHeld(acct, hold); wait > 0 {
 			s.lock.Cancel(ip)
+			if al == s.kb {
+				t, no := paused(wait, "refused while this known browser waits after incorrect passwords for the account")
+				if al.Held(acct) > 0 {
+					no.message = knownWaitMessage(wait)
+				}
+				return t, no
+			}
 			t, no := paused(wait, "refused while the account name is locked on the web after incorrect passwords")
-			if hold && s.acct.Held(acct) > 0 {
+			if hold && al.Held(acct) > 0 {
 				no.message = nameLockedMessage(wait)
 			}
 			return t, no
 		}
 	}
-	return &checkTicket{s: s, ip: ip, acct: acct}, nil
+	return &checkTicket{s: s, ip: ip, acct: acct, al: al}, nil
 }
 
 func (s *Server) releaseIP(key string) {
@@ -721,12 +769,12 @@ func (t *checkTicket) end(outcome int) pauses {
 	case checkCancelled:
 		s.lock.Cancel(t.ip)
 		if t.acct != "" {
-			s.acct.Cancel(t.acct)
+			t.al.Cancel(t.acct)
 		}
 	case checkPassed:
 		s.lock.End(t.ip, true)
 		if t.acct != "" {
-			s.acct.End(t.acct, true)
+			t.al.End(t.acct, true)
 		}
 	default:
 		if t.known {
@@ -735,7 +783,7 @@ func (t *checkTicket) end(outcome int) pauses {
 			p.ip = s.lock.End(t.ip, false)
 		}
 		if t.acct != "" {
-			p.account = s.acct.End(t.acct, false)
+			p.account = t.al.End(t.acct, false)
 		}
 	}
 	return p

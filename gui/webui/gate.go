@@ -261,6 +261,25 @@ func (s *Server) failureNote(account, acct string, known bool, p pauses) string 
 	return ""
 }
 
+// knownNote is failureNote for a browser that has signed in to account
+// before (key its knownKey, p the pauses of its check): pam_faillock's
+// notes first, then its own count's (knownPause).
+func (s *Server) knownNote(account, key string, p pauses) string {
+	n := s.kb.Count(key)
+	fl, counted, c := s.faillockAfter(account, true)
+	switch {
+	case fl == faillockLocked:
+		return faillockLockedNow(counted, c)
+	case fl == faillockOneLeft:
+		return faillockNext(counted, c)
+	case p.account > 0:
+		return knownWaitNow(n, p.account)
+	case n == lockoutThreshold-1:
+		return knownWaitNext(n)
+	}
+	return ""
+}
+
 // Where pam_faillock stands for an account after an incorrect password.
 const (
 	faillockFar = iota

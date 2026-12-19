@@ -422,7 +422,7 @@ func TestLockout(t *testing.T) {
 	// After the pause and the lock, one more incorrect password pauses and
 	// locks again, as long: flat, and the answer says four times.
 	r.clk.add(addressPause + time.Second)
-	if w := r.login(b, "admin", "nope", false); w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "incorrect four times") {
+	if w := r.login(b, "admin", "nope", false); w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "Four incorrect sign-in attempts") {
 		t.Fatalf("after the pause: %d %s", w.Code, w.Body)
 	}
 	if d := r.s.lock.Wait("10.0.0.9"); d != addressPause {
