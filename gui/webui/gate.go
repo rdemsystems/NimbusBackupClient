@@ -226,7 +226,7 @@ func (s *Server) faillockGate(account, ip string, known, accepted bool) (g *gate
 		// Not explained by what the web interface counted: as an
 		// incorrect password, and no block.
 		return &gateAnswer{status: http.StatusUnauthorized, message: signInRefused, refused: true,
-			detail: detail + " (the incorrect passwords were not typed here: over ssh or at the console)"}, noRelease
+			detail: detail + " (the web interface did not count those incorrect passwords: they were typed over ssh or at the console, or before the service started)"}, noRelease
 	}
 	wait = countWait(web, c.Deny-1, c.FailInterval, now)
 	if o.locked && o.lockLeft > wait {
