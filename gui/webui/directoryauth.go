@@ -297,7 +297,8 @@ func (d *DirectoryAuth) Check(account, password string) (string, error) {
 // when it gives one, else the entry holding that UPN, else (an account with
 // no UPN set binds by sAMAccountName@its DNS domain) the account named short
 // in that domain. shortDomain, a NetBIOS domain typed (CORP\alice), must be
-// the domain the server names in its answer (u:CORP\alice).
+// the domain the server names in its answer (u:CORP\alice) or, when it
+// names none, the NetBIOS name of the directory's own domain.
 func (d *DirectoryAuth) boundEntry(c dirConn, upn, short, shortDomain string) (*ldap.Entry, error) {
 	who := ""
 	if res, err := c.WhoAmI(nil); err == nil && res != nil {
@@ -306,8 +307,22 @@ func (d *DirectoryAuth) boundEntry(c dirConn, upn, short, shortDomain string) (*
 	if shortDomain != "" {
 		u, ok := strings.CutPrefix(who, "u:")
 		_, whoDomain := accountNames(u)
-		if !ok || !strings.Contains(u, `\`) || !strings.EqualFold(whoDomain, shortDomain) {
-			return nil, fmt.Errorf("the domain typed (%s) is not the one the directory names for this account (%q)", shortDomain, who)
+		switch {
+		case ok && strings.Contains(u, `\`):
+			if !strings.EqualFold(whoDomain, shortDomain) {
+				return nil, fmt.Errorf("the domain typed (%s) is not the one the directory names for this account (%q)", shortDomain, who)
+			}
+		default:
+			// No DOMAIN\name answer (Samba gives an empty one): the
+			// domain's own short name from its partition record.
+			_, tdom := accountNames(upn)
+			nb, err := d.netbiosName(c, tdom)
+			if err != nil {
+				return nil, fmt.Errorf("the domain typed (%s) cannot be confirmed: %v", shortDomain, err)
+			}
+			if !strings.EqualFold(nb, shortDomain) {
+				return nil, fmt.Errorf("the domain typed (%s) is not this directory's (%s)", shortDomain, nb)
+			}
 		}
 	}
 	if dn, ok := strings.CutPrefix(who, "dn:"); ok && dn != "" {
@@ -338,6 +353,38 @@ func (d *DirectoryAuth) boundEntry(c dirConn, upn, short, shortDomain string) (*
 		return nil, fmt.Errorf("the entry found (%s) is not the account the directory signed in (%s)", e.DN, who)
 	}
 	return e, nil
+}
+
+// netbiosName is the short (NetBIOS) name Active Directory gives the
+// domain dnsDomain: the nETBIOSName of its crossRef under CN=Partitions in
+// the configuration partition the root DSE names.
+func (d *DirectoryAuth) netbiosName(c dirConn, dnsDomain string) (string, error) {
+	limit := int(d.cfg.Timeout / time.Second)
+	root, err := c.Search(ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, limit, false,
+		"(objectClass=*)", []string{"configurationNamingContext"}, nil))
+	if err != nil {
+		return "", fmt.Errorf("the root DSE: %v", err)
+	}
+	conf := ""
+	if len(root.Entries) == 1 {
+		conf = root.Entries[0].GetAttributeValue("configurationNamingContext")
+	}
+	if conf == "" {
+		return "", errors.New("the directory names no configuration partition")
+	}
+	res, err := c.Search(ldap.NewSearchRequest("CN=Partitions,"+conf, ldap.ScopeSingleLevel, ldap.NeverDerefAliases, 2, limit, false,
+		fmt.Sprintf("(&(objectClass=crossRef)(dnsRoot=%s)(nETBIOSName=*))", ldap.EscapeFilter(dnsDomain)), []string{"nETBIOSName"}, nil))
+	if err != nil {
+		return "", fmt.Errorf("the domain's partition record: %v", err)
+	}
+	if len(res.Entries) != 1 {
+		return "", fmt.Errorf("%d partition records name %s", len(res.Entries), dnsDomain)
+	}
+	nb := res.Entries[0].GetAttributeValue("nETBIOSName")
+	if nb == "" {
+		return "", errors.New("the domain's partition record has no NetBIOS name")
+	}
+	return nb, nil
 }
 
 // dnDomain is the DNS domain of a DN's DC parts: corp.example for

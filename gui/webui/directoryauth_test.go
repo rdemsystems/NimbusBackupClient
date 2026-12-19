@@ -18,6 +18,7 @@ type fakeDir struct {
 	adCode   string              // the "data" code of a refused bind
 	who      string              // WhoAmI's answer, when set
 	noWho    bool                // WhoAmI not supported
+	netbios  string              // the domain's crossRef nETBIOSName ("" none)
 	bound    string
 	binds    []string
 	searches []string
@@ -56,6 +57,16 @@ func (f *fakeDir) Search(req *ldap.SearchRequest) (*ldap.SearchResult, error) {
 		return ldap.NewEntry(dn, map[string][]string{"sAMAccountName": nonEmpty(u.sam), "uid": nonEmpty(u.uid), "userPrincipalName": nonEmpty(upn)})
 	}
 	switch {
+	case req.BaseDN == "" && req.Scope == ldap.ScopeBaseObject:
+		if f.netbios != "" {
+			res.Entries = append(res.Entries, ldap.NewEntry("", map[string][]string{"configurationNamingContext": {"CN=Configuration,DC=pbstest,DC=internal"}}))
+		}
+	case strings.HasPrefix(req.BaseDN, "CN=Partitions,"):
+		if f.netbios != "" && req.BaseDN == "CN=Partitions,CN=Configuration,DC=pbstest,DC=internal" &&
+			strings.Contains(req.Filter, "(dnsRoot=pbstest.internal)") {
+			res.Entries = append(res.Entries, ldap.NewEntry("CN=PBSTEST,CN=Partitions,CN=Configuration,DC=pbstest,DC=internal",
+				map[string][]string{"nETBIOSName": {f.netbios}}))
+		}
 	case strings.HasPrefix(req.Filter, "(memberOf:1.2.840.113556.1.4.1941:="):
 		if !f.chain {
 			return nil, &ldap.Error{ResultCode: ldap.LDAPResultInappropriateMatching, Err: errors.New("no such rule")}
@@ -208,14 +219,24 @@ func TestDirectoryAuthActiveDirectory(t *testing.T) {
 	}
 	// A short (NetBIOS) domain is not guessed from the DNS name: it must
 	// be the one the directory names for the account after the bind.
-	for who, ok := range map[string]bool{`u:PBSTEST\alice`: true, `u:OTHER\alice`: false, "dn:CN=Alice,CN=Users,DC=pbstest,DC=internal": false, "": false} {
+	// Without a DOMAIN\name answer (Samba answers with an empty one), the
+	// domain's own NetBIOS name from its crossRef decides.
+	for _, c := range []struct {
+		who, netbios string
+		ok           bool
+	}{
+		{`u:PBSTEST\alice`, "", true}, {`u:OTHER\alice`, "PBSTEST", false},
+		{"dn:CN=Alice,CN=Users,DC=pbstest,DC=internal", "", false}, {"", "", false},
+		{"", "PBSTEST", true}, {"", "pbstest", true}, {"", "OTHER", false}, {"dn:CN=Alice,CN=Users,DC=pbstest,DC=internal", "PBSTEST", true},
+	} {
 		f := adDir()
-		f.who = who
-		f.noWho = who == ""
+		f.who = c.who
+		f.noWho = c.who == ""
+		f.netbios = c.netbios
 		d := newTestDirectory(t, DirectoryConfig{UserTemplate: "{user}@pbstest.internal"}, f)
 		_, err := d.Check(`PBSTEST\alice`, "alice-pw")
-		if (err == nil) != ok {
-			t.Errorf(`PBSTEST\alice with who am I %q: %v`, who, err)
+		if (err == nil) != c.ok {
+			t.Errorf(`PBSTEST\alice with who am I %q, NetBIOS name %q: %v`, c.who, c.netbios, err)
 		}
 	}
 	f = adDir()
