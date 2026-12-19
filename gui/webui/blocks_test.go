@@ -203,13 +203,11 @@ func TestFaillockKnownBrowserWarned(t *testing.T) {
 	if res := r.loginAccept(home, "admin", "nope"); res.StatusCode != http.StatusUnauthorized || len(fl.tally["admin"]) != 3 {
 		t.Fatalf("accepted: %d, tally %d", res.StatusCode, len(fl.tally["admin"]))
 	}
-	// That was the address's third incorrect password: it is blocked, as
-	// any address is, known browser or not. The browser goes on from
-	// another address.
-	if r.logged(EventBlocked) != 1 {
-		t.Errorf("address not blocked after three: %v", r.lines)
+	// A known browser's own incorrect passwords for its account do not
+	// count to its address: three of them block nothing.
+	if r.logged(EventBlocked) != 0 || r.s.lock.Count(home.ip) != 0 {
+		t.Errorf("known browser's address counted: %d, blocks %v", r.s.lock.Count(home.ip), r.lines)
 	}
-	home.ip = "10.2.0.6"
 	w = r.login(home, "admin", "right", false)
 	if w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), "locked this account") {
 		t.Errorf("while locked: %d %s", w.Code, w.Body)
@@ -251,13 +249,18 @@ func TestNoFaillockThreeTries(t *testing.T) {
 	if res := r.loginAccept(b, "admin", "nope"); res.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("third: %d", res.StatusCode)
 	}
-	// The third blocked the address (its pause is dropped: the block holds
-	// it, and unblocking frees it).
-	if r.logged(EventBlocked) != 1 || r.s.BlockTime() != DefaultBlockTime || r.s.lock.Wait(b.ip) != 0 {
+	// The third blocked the address, and paused it too (the pause counts
+	// an IPv6 address by its /64, and holds requests already past the
+	// block's check).
+	if r.logged(EventBlocked) != 1 || r.s.BlockTime() != DefaultBlockTime || r.s.lock.Wait(b.ip) != addressPause {
 		t.Errorf("block %d, time %s, pause %s", r.logged(EventBlocked), r.s.BlockTime(), r.s.lock.Wait(b.ip))
 	}
 	if w := r.do(&browser{ip: "10.3.0.1"}, http.MethodGet, "/web/login", "", nil); w.Code != http.StatusForbidden {
 		t.Errorf("blocked address: %d", w.Code)
+	}
+	// Unblocking by hand frees it at once, pause and all.
+	if _, err := r.s.o.Blocks.Remove("10.3.0.1", "a test"); err != nil || r.s.lock.Wait(b.ip) != 0 {
+		t.Errorf("unblock: %v, pause %s", err, r.s.lock.Wait(b.ip))
 	}
 	// Another address: the name is locked for 10 minutes.
 	if w := r.login(&browser{ip: "10.3.0.2"}, "admin", "right", false); w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), "10 minutes") {
@@ -283,6 +286,37 @@ func TestNoFaillockThreeTries(t *testing.T) {
 	}
 	if res := r.loginAccept(home, "admin", "right"); res.StatusCode != http.StatusOK {
 		t.Errorf("known browser held: %d", res.StatusCode)
+	}
+	r.do(home, http.MethodPost, "/web/logout", `{}`, nil)
+	home.csrf = ""
+	// The known browser mistypes its own account's password three times
+	// (after the warning): the name is locked for others, but its own
+	// address is neither counted nor blocked, and it still signs in.
+	blocks := r.logged(EventBlocked)
+	r.login(home, "admin", "nope", false)
+	r.login(home, "admin", "nope", false)
+	if w := r.login(home, "admin", "nope", false); w.Code != http.StatusPreconditionRequired {
+		t.Fatalf("known browser not warned at two: %d", w.Code)
+	}
+	if res := r.loginAccept(home, "admin", "nope"); res.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("known browser third: %d", res.StatusCode)
+	}
+	if r.logged(EventBlocked) != blocks || r.s.lock.Count(home.ip) != 0 || r.s.acct.Wait(acctKey("admin")) != accountLock {
+		t.Errorf("known browser's own mistakes: blocks %d (was %d), address count %d, name lock %s",
+			r.logged(EventBlocked), blocks, r.s.lock.Count(home.ip), r.s.acct.Wait(acctKey("admin")))
+	}
+	if res := r.loginAccept(home, "admin", "right"); res.StatusCode != http.StatusOK {
+		t.Errorf("known browser after its own mistakes: %d", res.StatusCode)
+	}
+	r.do(home, http.MethodPost, "/web/logout", `{}`, nil)
+	home.csrf = ""
+	// Its incorrect passwords for other names count to the address as
+	// usual: three block it.
+	for _, name := range []string{"o1", "o2", "o3"} {
+		r.login(home, name, "nope", false)
+	}
+	if r.logged(EventBlocked) != blocks+1 {
+		t.Errorf("other names from the known browser did not block its address: %v", r.lines)
 	}
 }
 
@@ -525,6 +559,31 @@ func TestFaillockHighDenyWebFirst(t *testing.T) {
 	fl.tally["admin"] = []time.Time{r.clk.now(), r.clk.now(), r.clk.now(), r.clk.now()}
 	if w := r.login(home, "admin", "right", false); w.Code != http.StatusPreconditionRequired || !strings.Contains(w.Body.String(), "Four incorrect") || !strings.Contains(w.Body.String(), "SSH") {
 		t.Errorf("faillock warning: %d %s", w.Code, w.Body)
+	}
+}
+
+// Incorrect passwords typed again warn before the third, then pause the
+// address without blocking it.
+func TestConfirmPausesNoBlock(t *testing.T) {
+	r, _ := newBlockRig(t, false, "", nil, nil)
+	b := &browser{ip: "10.6.3.1"}
+	if w := r.login(b, "admin", "right", false); w.Code != http.StatusOK {
+		t.Fatal(w.Code)
+	}
+	var msgs []string
+	for i := 0; i < 4; i++ {
+		_, err := r.s.confirmPassword("bm9wZQ==", "admin", b.ip, "", "Change")
+		if err == nil {
+			t.Fatal("an incorrect password passed")
+		}
+		msgs = append(msgs, err.Error())
+	}
+	if !strings.Contains(msgs[1], "If the next password is also incorrect") || !strings.Contains(msgs[2], "not checked from this computer for 10 minutes") ||
+		!strings.Contains(msgs[3], "Too many incorrect passwords") {
+		t.Errorf("messages: %q", msgs)
+	}
+	if r.logged(EventBlocked) != 0 {
+		t.Error("a password typed again blocked the address")
 	}
 }
 

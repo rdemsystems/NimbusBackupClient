@@ -50,6 +50,8 @@ type BlockList struct {
 	log  *AccessLog
 	// debug is told when the file cannot be written.
 	debug func(string)
+	// lifted is told of each block Remove lifts (OnLifted).
+	lifted func(addr string)
 }
 
 // blockKey is what a block covers for ip: that one address, IPv6 too. The
@@ -200,9 +202,20 @@ func (b *BlockList) Remove(addr, by string) ([]Block, error) {
 	sortBlocks(out)
 	for _, e := range out {
 		b.log.Log(EventUnblocked, "", e.Addr, "", "block lifted by "+by+" (it was until "+e.Until.Format(time.RFC3339)+": "+e.Reason+")")
+		if b.lifted != nil {
+			b.lifted(e.Addr)
+		}
 	}
 	b.saveLocked()
 	return out, nil
+}
+
+// OnLifted sets what is told of each block lifted by Remove (the web
+// interface frees the address's pause with it).
+func (b *BlockList) OnLifted(f func(addr string)) {
+	b.mu.Lock()
+	b.lifted = f
+	b.mu.Unlock()
 }
 
 // unmapBits is p's length once an IPv4 address written as IPv6 is IPv4.

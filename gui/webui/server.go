@@ -179,6 +179,11 @@ func New(o Options) (*Server, error) {
 		stop:     make(chan struct{}),
 	}
 	s.hostOK = hostChecker(o.Network, o.ExtraHosts)
+	if o.Blocks != nil {
+		// A block lifted by hand frees the address at once: its pause,
+		// kept under the block, goes too.
+		o.Blocks.OnLifted(s.lock.Forget)
+	}
 	return s, nil
 }
 
@@ -513,21 +518,21 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	// The web's own lock of the account name: every browser is warned
 	// before the attempt that, if incorrect, locks it (the count is the
-	// name's, whether or not the account exists). A browser the lock holds
-	// is answered by beginCheck while it lasts.
-	if !req.AcceptLock && (known || s.acct.Wait(acct) == 0) {
-		if n := s.acct.Count(acct); n >= lockoutThreshold-1 {
-			s.o.Log.Log(EventSignInFailed, req.Account, ip, ua, fmt.Sprintf("not checked: %d incorrect passwords in a row for this account name; the page was asked to warn first", n))
-			writeJSON(w, http.StatusPreconditionRequired, map[string]any{"error": webLockWarning(n), "lockWarning": true})
-			return
-		}
-	}
-	tk, no := s.beginCheck(ip, acct, !known)
+	// name's, whether or not the account exists), unless it accepted the
+	// warning (beginCheck).
+	tk, no := s.beginCheck(ip, acct, !known, !req.AcceptLock)
 	if no != nil {
 		s.o.Log.Log(EventSignInFailed, req.Account, ip, ua, no.detail)
-		writeJSON(w, no.status, map[string]any{"error": no.message, "wait": no.wait})
+		body := map[string]any{"error": no.message}
+		if no.warn {
+			body["lockWarning"] = true
+		} else {
+			body["wait"] = no.wait
+		}
+		writeJSON(w, no.status, body)
 		return
 	}
+	tk.known = known
 	// The slots go back even if the check panics (net/http recovers it).
 	defer tk.end(checkCancelled)
 	start := time.Now()
@@ -598,13 +603,13 @@ func (s *Server) refuseUnchecked(w http.ResponseWriter, account, acct, ip, ua st
 		paused(wait)
 		return
 	}
-	if wait := s.acct.Begin(acct); wait > 0 {
+	wait, n := s.acct.BeginHeld(acct, true, !accepted)
+	if wait > 0 {
 		s.lock.Cancel(ip)
 		paused(wait)
 		return
 	}
-	if n := s.acct.Count(acct); !accepted && n >= lockoutThreshold-1 {
-		s.acct.Cancel(acct)
+	if n > 0 {
 		s.lock.Cancel(ip)
 		writeJSON(w, http.StatusPreconditionRequired, map[string]any{"error": webLockWarning(n), "lockWarning": true})
 		return
@@ -622,6 +627,8 @@ type checkRefusal struct {
 	message string
 	wait    int
 	detail  string
+	// warn: the warning before the attempt that locks the account name.
+	warn bool
 }
 
 // Outcomes of a check (checkTicket.end).
@@ -642,9 +649,14 @@ func acctKey(account string) string {
 // slots back, once (later calls do nothing), so a deferred end(cancelled)
 // frees them whatever happens to the check.
 type checkTicket struct {
-	s     *Server
-	ip    string
-	acct  string // "": the account name's count is not used
+	s    *Server
+	ip   string
+	acct string // "": the account name's count is not used
+	// known: a sign-in from a browser that has signed in to the account
+	// before; an incorrect password counts to the name only, not to the
+	// address (so an administrator who mistypes at their own desk does not
+	// get their address blocked).
+	known bool
 	ended bool
 }
 
@@ -654,13 +666,15 @@ type checkTicket struct {
 // or the address is paused, or the account name (acct, an acctKey; "" for
 // none) is locked after incorrect passwords and hold (a browser that has
 // signed in to the account before is not held, though its check counts).
-func (s *Server) beginCheck(ip, acct string, hold bool) (*checkTicket, *checkRefusal) {
+// With warn, a check that could be the one that locks the name is not
+// made: the answer is the warning (checkRefusal.warn).
+func (s *Server) beginCheck(ip, acct string, hold, warn bool) (*checkTicket, *checkRefusal) {
 	key := lockKey(ip)
 	s.ipMu.Lock()
 	if s.ipChecks[key] >= maxChecksPerIP {
 		s.ipMu.Unlock()
-		return nil, &checkRefusal{http.StatusServiceUnavailable, "Another sign-in from this computer is being checked. Please try again in a moment.", 2,
-			"refused: another sign-in from this address is being checked"}
+		return nil, &checkRefusal{status: http.StatusServiceUnavailable, message: "Another sign-in from this computer is being checked. Please try again in a moment.", wait: 2,
+			detail: "refused: another sign-in from this address is being checked"}
 	}
 	s.ipChecks[key]++
 	s.ipMu.Unlock()
@@ -668,21 +682,29 @@ func (s *Server) beginCheck(ip, acct string, hold bool) (*checkTicket, *checkRef
 	case s.checks <- struct{}{}:
 	default:
 		s.releaseIP(key)
-		return nil, &checkRefusal{http.StatusServiceUnavailable, "Other sign-ins are being checked. Please try again in a moment.", 2,
-			"refused: other sign-ins are being checked"}
+		return nil, &checkRefusal{status: http.StatusServiceUnavailable, message: "Other sign-ins are being checked. Please try again in a moment.", wait: 2,
+			detail: "refused: other sign-ins are being checked"}
 	}
 	paused := func(wait time.Duration, detail string) (*checkTicket, *checkRefusal) {
 		<-s.checks
 		s.releaseIP(key)
-		return nil, &checkRefusal{http.StatusTooManyRequests, pauseMessage(wait), int(wait.Seconds()) + 1, detail}
+		return nil, &checkRefusal{status: http.StatusTooManyRequests, message: pauseMessage(wait), wait: int(wait.Seconds()) + 1, detail: detail}
 	}
 	if wait := s.lock.Begin(ip); wait > 0 {
 		return paused(wait, "refused while this address is paused after incorrect passwords")
 	}
 	if acct != "" {
-		if wait := s.acct.BeginHeld(acct, hold); wait > 0 {
+		wait, n := s.acct.BeginHeld(acct, hold, warn)
+		if wait > 0 {
 			s.lock.Cancel(ip)
 			return paused(wait, "refused while the account name is locked on the web after incorrect passwords")
+		}
+		if n > 0 {
+			s.lock.Cancel(ip)
+			<-s.checks
+			s.releaseIP(key)
+			return nil, &checkRefusal{status: http.StatusPreconditionRequired, message: webLockWarning(n), warn: true,
+				detail: fmt.Sprintf("not checked: %d incorrect passwords in a row for this account name; the page was asked to warn first", n)}
 		}
 	}
 	return &checkTicket{s: s, ip: ip, acct: acct}, nil
@@ -725,7 +747,11 @@ func (t *checkTicket) end(outcome int) pauses {
 			s.acct.End(t.acct, true)
 		}
 	default:
-		p.ip = s.lock.End(t.ip, false)
+		if t.known {
+			s.lock.EndUncounted(t.ip)
+		} else {
+			p.ip = s.lock.End(t.ip, false)
+		}
 		if t.acct != "" {
 			p.account = s.acct.End(t.acct, false)
 		}
@@ -734,16 +760,21 @@ func (t *checkTicket) end(outcome int) pauses {
 }
 
 // logPauses acts on and logs what a failed check started: an address at
-// the limit of incorrect passwords is blocked (autoBlock), its pause then
-// dropped so the block alone holds it (and unblocking frees it); one that
-// is never blocked keeps the pause. An account name at the limit is locked
-// on the web.
+// the limit of incorrect passwords is blocked (autoBlock); its pause stays
+// as well, as the pause counts an IPv6 address by its /64 and holds
+// requests already past the block's check, until the block is lifted by
+// hand (BlockList.OnLifted). One that is never blocked is held by the
+// pause alone. An account name at the limit is locked on the web.
 func (s *Server) logPauses(account, ip, ua string, p pauses) {
+	s.logPausesBlock(account, ip, ua, p, true)
+}
+
+// logPausesBlock is logPauses, blocking the address only when block.
+func (s *Server) logPausesBlock(account, ip, ua string, p pauses, block bool) {
 	if p.ip > 0 {
-		if s.autoBlock(ip, account, ua, fmt.Sprintf("%d or more incorrect passwords in a row from this address", lockoutThreshold)) > 0 {
-			s.lock.Forget(ip)
-		} else {
-			s.o.Log.Log(EventLockout, account, ip, ua, fmt.Sprintf("paused for %s after repeated incorrect passwords", p.ip))
+		s.o.Log.Log(EventLockout, account, ip, ua, fmt.Sprintf("paused for %s after repeated incorrect passwords", p.ip))
+		if block {
+			s.autoBlock(ip, account, ua, fmt.Sprintf("%d or more incorrect passwords in a row from this address", lockoutThreshold))
 		}
 	}
 	if p.account > 0 {
@@ -840,8 +871,8 @@ func (s *Server) confirmPassword(sent, account, ip, ua, method string) (string, 
 		s.o.Log.Log(EventConfirmFailed, account, ip, ua, method+": password longer than the limit, not checked")
 		return "", &ConfirmError{Message: fmt.Sprintf("Passwords longer than %d bytes are not accepted here.", MaxPasswordBytes)}
 	}
-	// A blocked address's session carries on, but checks no password: its
-	// pause was dropped when it was blocked (logPauses).
+	// A blocked address's session carries on, but checks no password
+	// while the block lasts (its pause may end sooner).
 	if a, perr := netip.ParseAddr(ip); perr == nil && s.o.Blocks != nil {
 		if b, blocked := s.o.Blocks.Blocked(a.Unmap().WithZone("")); blocked {
 			s.o.Log.Log(EventConfirmFailed, account, ip, ua, method+": not checked: this address is blocked after repeated incorrect passwords")
@@ -864,7 +895,7 @@ func (s *Server) confirmPassword(sent, account, ip, ua, method string) (string, 
 	// elsewhere) never holds a password typed again here, but these count
 	// to it as any incorrect password does; the address's count and pause
 	// hold them too.
-	tk, no := s.beginCheck(ip, acctKey(account), false)
+	tk, no := s.beginCheck(ip, acctKey(account), false, false)
 	if no != nil {
 		s.o.Log.Log(EventConfirmFailed, account, ip, ua, method+": "+no.detail)
 		return "", &ConfirmError{Message: no.message}
@@ -892,9 +923,24 @@ func (s *Server) confirmPassword(sent, account, ip, ua, method string) (string, 
 		}
 		s.o.Log.Log(EventConfirmFailed, account, ip, ua, method+": "+detail)
 		s.noteFailure(account, ip, err)
-		s.logPauses(account, ip, ua, tk.end(checkFailed))
+		// Not blocked for these: the session goes on from that address
+		// anyway, and the pause holds the next ones; the person is told
+		// before the pause.
+		p := tk.end(checkFailed)
+		s.logPausesBlock(account, ip, ua, p, false)
 		s.holdRefusal(start)
-		return "", &ConfirmError{Message: "The password is incorrect, or this account is no longer permitted to make this change."}
+		msg := "The password is incorrect, or this account is no longer permitted to make this change."
+		switch {
+		case p.ip > 0:
+			msg += " Too many incorrect passwords: passwords are not checked from this computer for " + minutesText(addressPause) + "."
+		case s.lock.Count(ip) >= lockoutThreshold-1:
+			msg += " If the next password is also incorrect, passwords will not be checked from this computer for " + minutesText(addressPause) + "."
+		case p.account > 0:
+			msg += " Sign-in to this web page is now locked for this account for " + minutesText(accountLock) + ", except from browsers that have signed in to it before."
+		case s.acct.Count(acctKey(account)) >= lockoutThreshold-1:
+			msg += " If the next password is also incorrect, sign-in to this web page will be locked for this account for " + minutesText(accountLock) + "."
+		}
+		return "", &ConfirmError{Message: msg}
 	}
 	tk.end(checkPassed)
 	s.noteSuccess(account, ip)

@@ -298,10 +298,24 @@ func TestLockoutCountsPendingChecks(t *testing.T) {
 		t.Fatalf("not paused after three: %s", pause)
 	}
 	// Not held: a check that is not held by the pause still counts.
-	if d := l.BeginHeld(ip, false); d != 0 {
+	if d, _ := l.BeginHeld(ip, false, false); d != 0 {
 		t.Fatalf("not held, yet refused: %s", d)
 	}
 	l.Cancel(ip)
+	// The warning counts the checks under way: with one incorrect password
+	// and one check running, a third is warned, not checked.
+	w := newAccountLockout(clk.now)
+	w.Begin("n")
+	w.End("n", false)
+	if d, n := w.BeginHeld("n", true, true); d != 0 || n != 0 {
+		t.Fatalf("second check: %s %d", d, n)
+	}
+	if d, n := w.BeginHeld("n", true, true); d != 0 || n == 0 {
+		t.Errorf("a parallel check slipped past the warning: %s %d", d, n)
+	}
+	if d, n := w.BeginHeld("n", true, false); d != 0 || n != 0 {
+		t.Errorf("accepted: %s %d", d, n)
+	}
 	clk.add(addressPause + time.Second)
 	if d := l.Begin(ip); d != 0 {
 		t.Fatalf("after the pause: %s", d)
