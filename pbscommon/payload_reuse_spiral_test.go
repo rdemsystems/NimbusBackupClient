@@ -5,6 +5,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -22,8 +23,20 @@ import (
 // run 3 reads the third file again (its chunk is mostly dead), which leaves
 // the first two in a chunk that is now mostly dead, so run 4 reads those two,
 // and run 5 reuses all. Seed 18 is such a layout; seed 1 heals at once.
+//
+// One more layout is new on every run, so each run tries one the fixed
+// seeds do not; its seed is in the subtest's name, and REUSE_SEED=<n>
+// replays it (add it to the fixed ones if it ever fails).
 func TestReuseHealsAfterAPartialRun(t *testing.T) {
-	for _, seed := range []uint64{1, 18} {
+	random := rand.Uint64()
+	if s := os.Getenv("REUSE_SEED"); s != "" {
+		n, err := strconv.ParseUint(s, 10, 64)
+		if err != nil {
+			t.Fatalf("REUSE_SEED %q: %v", s, err)
+		}
+		random = n
+	}
+	for _, seed := range []uint64{1, 18, random} {
 		t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) { reuseHealsAfterAPartialRun(t, seed) })
 	}
 }
