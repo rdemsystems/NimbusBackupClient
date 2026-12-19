@@ -115,6 +115,10 @@ type webService struct {
 // folder (readable by the service's account only).
 const webBlocksFile = "web-blocks.json"
 
+// webKnownKeyFile is the key known browser cookies are signed with, in the
+// same folder (readable by the service's account only).
+const webKnownKeyFile = "web-known.key"
+
 // serviceWeb is the service's web interface (nil until the service starts).
 var serviceWeb *webService
 
@@ -135,10 +139,12 @@ func startServiceWeb(app *App, apiServer *api.Server) {
 	// (knownConfigSecrets): the log never reads the settings' maps itself.
 	w.accessLog.SetSecrets(knownConfigSecrets)
 	w.accessLog.Log(webui.EventServiceStart, "", "", "", "service version "+appVersion)
-	blocksPath := ""
+	blocksPath, keyPath := "", ""
 	if dir, err := getConfigDir(); err == nil {
 		blocksPath = filepath.Join(dir, webBlocksFile)
+		keyPath = filepath.Join(dir, webKnownKeyFile)
 	}
+	webui.LoadKnownKey(keyPath, writeDebugLog)
 	blocks, err := webui.LoadBlockList(blocksPath, time.Now, w.accessLog, writeDebugLog)
 	if err != nil {
 		writeDebugLog("Web interface: the blocked addresses cannot be read, so none are blocked now: " + err.Error())

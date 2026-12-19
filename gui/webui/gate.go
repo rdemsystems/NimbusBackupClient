@@ -85,7 +85,9 @@ func (s *Server) noteFailure(account, ip string, err error) {
 	s.fails.add(fromKey(ip, account), now)
 }
 
-// noteSuccess forgets account's incorrect passwords after a right one.
+// noteSuccess forgets account's incorrect passwords after a right one. From
+// a known browser the caller also lifts the name's lock (Server.acct); no
+// address block is lifted.
 func (s *Server) noteSuccess(account, ip string) {
 	s.fails.clear(acctKey(account))
 	s.fails.clear(fromKey(ip, account))
