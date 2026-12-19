@@ -29,8 +29,19 @@ type WebSettings struct {
 	CertFile string `json:"cert_file,omitempty"`
 	KeyFile  string `json:"key_file,omitempty"`
 	// Auth is how people sign in: "" or "system" (the computer's
-	// administrators), or "password" (the web password, for containers).
+	// administrators), "password" (the web password, for containers), or
+	// "directory" (accounts of an LDAP or Active Directory directory,
+	// checked by the service itself: Directory).
 	Auth string `json:"auth,omitempty"`
+	// AdminGroups are more groups whose members are administrators here
+	// (system sign-in), such as "domain admins": names as the system shows
+	// them, with or without the domain.
+	AdminGroups []string `json:"admin_groups,omitempty"`
+	// SudoAdmins (Linux, system sign-in): also let in the accounts sudo
+	// allows to run every command.
+	SudoAdmins bool `json:"sudo_admins,omitempty"`
+	// Directory is the directory of the "directory" sign-in.
+	Directory *WebDirectory `json:"directory,omitempty"`
 	// ExtraHosts are more host names browsers may use to reach the page, such
 	// as a reverse proxy's name or a DNS alias. The computer's own names and
 	// addresses need not be listed; a name not known is refused (DNS
@@ -50,9 +61,72 @@ const DefaultWebPort = 18766
 
 // Web sign-in modes.
 const (
-	WebAuthSystem   = "system"
-	WebAuthPassword = "password"
+	WebAuthSystem    = "system"
+	WebAuthPassword  = "password"
+	WebAuthDirectory = "directory"
 )
+
+// WebDirectory is the directory of the "directory" sign-in: the service
+// binds to it as the account over TLS (LDAPS, or StartTLS on ldap://; never
+// plain text), then checks that the account is in AdminGroup.
+type WebDirectory struct {
+	// URLs: ldaps://dc1.corp.example, ldap://ldap.corp.example (StartTLS),
+	// tried in turn.
+	URLs []string `json:"urls,omitempty"`
+	// CAFile: PEM certificate authorities for the servers' certificates;
+	// empty for the system's.
+	CAFile string `json:"ca_file,omitempty"`
+	// User: the name to bind as, {user} standing for the account name:
+	// "{user}@corp.example" (Active Directory) or
+	// "uid={user},ou=people,dc=corp,dc=example". Empty: search with BindDN.
+	User string `json:"user,omitempty"`
+	// Base: where accounts and groups are searched.
+	Base string `json:"base,omitempty"`
+	// BindDN and BindPasswordFile: a service account to search with.
+	BindDN           string `json:"bind_dn,omitempty"`
+	BindPasswordFile string `json:"bind_password_file,omitempty"`
+	// AdminGroup: the group (its name or DN) whose members may sign in.
+	AdminGroup string `json:"admin_group,omitempty"`
+}
+
+// Validate checks a directory setting's form (that the servers answer is
+// seen when the web interface starts).
+func (d *WebDirectory) Validate() error {
+	if d == nil {
+		return nil
+	}
+	for _, u := range d.URLs {
+		if !strings.HasPrefix(strings.ToLower(u), "ldaps://") && !strings.HasPrefix(strings.ToLower(u), "ldap://") {
+			return fmt.Errorf("web interface: directory server %q is not an ldaps:// or ldap:// address", u)
+		}
+	}
+	if d.User != "" && !strings.Contains(d.User, "{user}") {
+		return errors.New("web interface: the directory bind name form must hold {user}")
+	}
+	for _, s := range []string{d.CAFile, d.User, d.Base, d.BindDN, d.BindPasswordFile, d.AdminGroup} {
+		if strings.ContainsAny(s, "\x00\r\n") {
+			return errors.New("web interface: a directory setting holds a line break or NUL")
+		}
+	}
+	return nil
+}
+
+// Ready says what a "directory" sign-in still lacks ("" when complete).
+func (d *WebDirectory) Ready() string {
+	switch {
+	case d == nil || len(d.URLs) == 0:
+		return "no directory server is set (salvanza-cli webui directory -url, or SALVANZA_WEBUI_LDAP_URL)"
+	case d.Base == "":
+		return "no base DN is set (-base, or SALVANZA_WEBUI_LDAP_BASE)"
+	case d.AdminGroup == "":
+		return "no administrators' group is set (-group, or SALVANZA_WEBUI_LDAP_ADMIN_GROUP)"
+	case d.User == "" && d.BindDN == "":
+		return "no bind name form (-user) or service account (-bind-dn) is set"
+	case d.BindDN != "" && d.BindPasswordFile == "":
+		return "the service account has no password file (-bind-password-file)"
+	}
+	return ""
+}
 
 // PortOrDefault is the port to listen on.
 func (w WebSettings) PortOrDefault() int {
@@ -75,8 +149,14 @@ func (w WebSettings) Validate() error {
 	if w.Port < 0 || w.Port > 65535 {
 		return fmt.Errorf("web interface: port %d is not a port number", w.Port)
 	}
-	if w.Auth != "" && w.Auth != WebAuthSystem && w.Auth != WebAuthPassword {
-		return fmt.Errorf("web interface: sign-in %q is not known (system or password)", w.Auth)
+	if w.Auth != "" && w.Auth != WebAuthSystem && w.Auth != WebAuthPassword && w.Auth != WebAuthDirectory {
+		return fmt.Errorf("web interface: sign-in %q is not known (system, password or directory)", w.Auth)
+	}
+	if err := validAdminGroups(w.AdminGroups); err != nil {
+		return err
+	}
+	if err := w.Directory.Validate(); err != nil {
+		return err
 	}
 	if (w.CertFile == "") != (w.KeyFile == "") {
 		return errors.New("web interface: give both the certificate and the key file, or neither")
@@ -94,6 +174,45 @@ func (w WebSettings) Validate() error {
 
 // MaxExtraHosts is how many other host names WebSettings may list.
 const MaxExtraHosts = 16
+
+// MaxAdminGroups is how many extra administrator groups WebSettings may
+// list.
+const MaxAdminGroups = 32
+
+// validAdminGroups checks the extra administrator groups: names of at most
+// 256 characters without control characters, commas, semicolons or colons.
+func validAdminGroups(groups []string) error {
+	if len(groups) > MaxAdminGroups {
+		return fmt.Errorf("web interface: at most %d administrator groups", MaxAdminGroups)
+	}
+	for _, g := range groups {
+		if strings.TrimSpace(g) == "" || len(g) > 256 || strings.ContainsAny(g, ",;:") {
+			return fmt.Errorf("web interface: %q is not a group name", g)
+		}
+		for _, r := range g {
+			if r < 0x20 || r == 0x7f {
+				return fmt.Errorf("web interface: %q is not a group name", g)
+			}
+		}
+	}
+	return nil
+}
+
+// ParseGroupList splits a list of group names given as one string: commas,
+// semicolons or line breaks between them (a name may hold spaces, as
+// "domain admins" does), without repeats (case ignored).
+func ParseGroupList(s string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, f := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ';' || r == '\n' || r == '\r' }) {
+		f = strings.TrimSpace(f)
+		if f != "" && !seen[strings.ToLower(f)] {
+			seen[strings.ToLower(f)] = true
+			out = append(out, f)
+		}
+	}
+	return out
+}
 
 // validHostName accepts a DNS name: labels of letters, digits and hyphens,
 // joined by dots, at most 253 characters. No wildcards, ports or addresses

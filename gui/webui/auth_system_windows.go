@@ -21,21 +21,22 @@ const (
 )
 
 // SystemAuth signs in administrators of this computer: on Windows members
-// of the local Administrators group (local or domain accounts), checked with
+// of the local Administrators group (local or domain accounts), and of the
+// groups opts.Policy adds (such as "PBSTEST\Salvanza Admins"), checked with
 // LogonUser.
-func SystemAuth() Authenticator { return windowsAccounts{} }
+func SystemAuth(opts SystemOptions) Authenticator { return windowsAccounts{policy: opts.Policy} }
 
 // SystemSignInNote is "": the computer's accounts can sign in here.
 func SystemSignInNote() string { return "" }
 
-type windowsAccounts struct{}
+type windowsAccounts struct{ policy AdminPolicy }
 
 func (windowsAccounts) Mode() string { return "system" }
 
 // Check logs the account on (a network logon: no profile is loaded and no
 // "log on locally" right is needed) and looks for Administrators in the
 // token, also when UAC has filtered it to deny-only, and in its linked token.
-func (windowsAccounts) Check(account, password string) (string, error) {
+func (w windowsAccounts) Check(account, password string) (string, error) {
 	user, domain := splitWindowsAccount(account)
 	if user == "" || password == "" {
 		return "", ErrBadPassword
@@ -69,7 +70,46 @@ func (windowsAccounts) Check(account, password string) (string, error) {
 	if tokenIsAdmin(tok) {
 		return account, nil
 	}
+	if len(w.policy.Groups) > 0 {
+		if ok, _ := w.policy.AdminByGroups(tokenGroupNames(tok)); ok {
+			return account, nil
+		}
+	}
 	return "", ErrNotAdmin
+}
+
+// tokenGroupNames are the names of the token's groups as DOMAIN\name (the
+// ones Windows can name), for the extra administrator groups. A group the
+// account is in only by UAC's filter (deny-only) counts too, as for
+// Administrators.
+func tokenGroupNames(tok windows.Token) []string {
+	var out []string
+	for _, g := range tokenSIDs(tok) {
+		account, domain, _, err := g.LookupAccount("")
+		if err != nil || account == "" {
+			continue
+		}
+		if domain != "" {
+			out = append(out, domain+`\`+account)
+		} else {
+			out = append(out, account)
+		}
+	}
+	return out
+}
+
+func tokenSIDs(tok windows.Token) []*windows.SID {
+	g, err := tok.GetTokenGroups()
+	if err != nil {
+		return nil
+	}
+	var out []*windows.SID
+	for _, sa := range g.AllGroups() {
+		if sa.Sid != nil {
+			out = append(out, sa.Sid)
+		}
+	}
+	return out
 }
 
 func errnoOf(err error) uint32 {

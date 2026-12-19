@@ -256,7 +256,8 @@ func (w *webService) stopLocked() {
 
 func (w *webService) startLocked(eff api.WebSettings) error {
 	var auth webui.Authenticator
-	if eff.AuthMode() == api.WebAuthPassword {
+	switch eff.AuthMode() {
+	case api.WebAuthPassword:
 		// Refused outside a container, whether the setting or the
 		// environment (SALVANZA_WEBUI_AUTH) asks for it.
 		if err := webPasswordHere(); err != nil {
@@ -266,8 +267,17 @@ func (w *webService) startLocked(eff api.WebSettings) error {
 			return fmt.Errorf("sign-in is set to the web password, and none is set")
 		}
 		auth = webui.PasswordAuth{Hash: eff.PasswordHash}
-	} else {
-		auth = webui.SystemAuth()
+	case api.WebAuthDirectory:
+		d, err := webDirectoryAuth(eff.Directory)
+		if err != nil {
+			return err
+		}
+		auth = d
+	default:
+		auth = webui.SystemAuth(webui.SystemOptions{
+			Policy: webui.AdminPolicy{Groups: eff.AdminGroups, Sudo: eff.SudoAdmins},
+			Debug:  writeDebugLog,
+		})
 		// The page still answers (its sign-in says why), but the log and the
 		// status say it at once.
 		if note := webui.SystemSignInNote(); note != "" {

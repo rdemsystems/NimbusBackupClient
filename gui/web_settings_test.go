@@ -42,6 +42,57 @@ func TestEffectiveWebSettings(t *testing.T) {
 	}
 }
 
+// The administrator groups, sudo's rights and the directory from the
+// environment.
+func TestWebAdminsAndDirectoryFromEnv(t *testing.T) {
+	stored := &api.WebSettings{AdminGroups: []string{"wheel2"}, Directory: &api.WebDirectory{URLs: []string{"ldaps://old"}, Base: "dc=old", AdminGroup: "g"}}
+	env := map[string]string{
+		envWebAuth: "directory", envWebAdmins: "domain admins; Salvanza Admins, Domain Admins", envWebSudoAdmins: "on",
+		envLDAPURL: "ldaps://dc1.pbstest.internal ldap://dc2.pbstest.internal", envLDAPUser: "{user}@pbstest.internal",
+		envLDAPAdminGroup: "Salvanza Admins",
+	}
+	eff, used, err := effectiveWebSettings(stored, func(k string) string { return env[k] })
+	if err != nil || eff.Auth != api.WebAuthDirectory || len(eff.AdminGroups) != 2 || eff.AdminGroups[1] != "Salvanza Admins" || !eff.SudoAdmins {
+		t.Fatalf("%+v %v %v", eff, used, err)
+	}
+	d := eff.Directory
+	if d == nil || len(d.URLs) != 2 || d.URLs[1] != "ldap://dc2.pbstest.internal" || d.User != "{user}@pbstest.internal" ||
+		d.Base != "dc=old" || d.AdminGroup != "Salvanza Admins" || len(used) != 6 {
+		t.Fatalf("directory %+v, used %v", d, used)
+	}
+	if stored.Directory.URLs[0] != "ldaps://old" || stored.Directory.AdminGroup != "g" {
+		t.Error("the stored directory was changed")
+	}
+	if d.Ready() != "" {
+		t.Errorf("complete directory: %s", d.Ready())
+	}
+	for k, v := range map[string]string{envWebSudoAdmins: "perhaps", envLDAPURL: "http://dc1", envLDAPUser: "admin@corp", envWebAdmins: "a:b"} {
+		if _, _, err := effectiveWebSettings(stored, func(n string) string {
+			if n == k {
+				return v
+			}
+			return ""
+		}); err == nil {
+			t.Errorf("%s=%s accepted", k, v)
+		}
+	}
+	// The directory sign-in reads the service account's password from its
+	// file and refuses an incomplete setting.
+	if _, err := webDirectoryAuth(&api.WebDirectory{URLs: []string{"ldaps://dc1"}, Base: "dc=x"}); err == nil {
+		t.Error("a directory without its group was accepted")
+	}
+	pw := filepath.Join(t.TempDir(), "bind.pw")
+	if err := os.WriteFile(pw, []byte("reader-pw\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := webDirectoryAuth(&api.WebDirectory{URLs: []string{"ldaps://dc1"}, Base: "dc=x", AdminGroup: "g", BindDN: "cn=r", BindPasswordFile: pw}); err != nil {
+		t.Errorf("service account: %v", err)
+	}
+	if _, err := webDirectoryAuth(&api.WebDirectory{URLs: []string{"ldaps://dc1"}, Base: "dc=x", AdminGroup: "g", BindDN: "cn=r", BindPasswordFile: pw + ".none"}); err == nil {
+		t.Error("a missing password file was accepted")
+	}
+}
+
 // SALVANZA_WEBUI_ALLOW replaces the stored allow list.
 func TestWebAllowFromEnv(t *testing.T) {
 	stored := &api.WebSettings{Network: true, Allow: api.WebAllow{Ranges: []string{"10.0.0.0/8"}}}

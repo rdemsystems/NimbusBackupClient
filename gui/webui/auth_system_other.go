@@ -12,7 +12,7 @@ import "runtime"
 // signing in with the computer's accounts is refused with this note. The
 // web password is no way out: it is only for containers, so outside one
 // nobody can sign in here.
-func SystemAuth() Authenticator { return unavailableAuth{} }
+func SystemAuth(SystemOptions) Authenticator { return unavailableAuth{} }
 
 var systemSignInNote = func() string {
 	if runtime.GOOS == "darwin" {

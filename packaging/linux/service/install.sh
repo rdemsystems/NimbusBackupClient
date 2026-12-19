@@ -16,6 +16,7 @@ set -eu
 NAME=salvanza
 HERE=$(cd "$(dirname "$0")" && pwd)
 EXE=/usr/libexec/$NAME/salvanza-svc
+HELPER=/usr/libexec/$NAME/salvanza-auth-helper
 CLI=/usr/bin/salvanza-cli
 PIDFILE=/run/$NAME.pid
 [ -d /run ] || PIDFILE=/var/run/$NAME.pid
@@ -104,8 +105,10 @@ remove() {
             rm -f "/etc/init.d/$NAME"
             ;;
     esac
-    rm -f "$EXE" "$CLI" "$PIDFILE"
+    rm -f "$EXE" "$HELPER" "$CLI" "$PIDFILE"
     rmdir "/usr/libexec/$NAME" 2>/dev/null || true
+    # /etc/pam.d/salvanza is kept, like other changed settings: remove it by
+    # hand if it is not wanted.
     echo "The service is removed. Its settings, Backup Sets and keys are kept in /var/lib/$NAME."
 }
 
@@ -115,6 +118,26 @@ install_files() {
     service_stop
     cp "$HERE/salvanza-svc" "$EXE.new" && chmod 0755 "$EXE.new" && mv -f "$EXE.new" "$EXE"
     cp "$HERE/salvanza-cli" "$CLI.new" && chmod 0755 "$CLI.new" && mv -f "$CLI.new" "$CLI"
+    if [ -f "$HERE/salvanza-auth-helper" ]; then
+        cp "$HERE/salvanza-auth-helper" "$HELPER.new" && chmod 0755 "$HELPER.new" && mv -f "$HELPER.new" "$HELPER"
+    fi
+    install_pam
+}
+
+# install_pam puts the web sign-in's PAM rules in /etc/pam.d/salvanza, the
+# set that fits this computer's own (common-auth on Debian and its kin,
+# password-auth on Fedora and its kin, system-auth elsewhere). A file
+# already there is kept. Without PAM the service checks /etc/shadow.
+install_pam() {
+    [ -d /etc/pam.d ] || return 0
+    [ -e "/etc/pam.d/$NAME" ] && return 0
+    if [ -f /etc/pam.d/common-auth ]; then pam=salvanza.common
+    elif [ -f /etc/pam.d/password-auth ]; then pam=salvanza.password-auth
+    elif [ -f /etc/pam.d/system-auth ]; then pam=salvanza.system-auth
+    else return 0
+    fi
+    [ -f "$HERE/pam/$pam" ] && cp "$HERE/pam/$pam" "/etc/pam.d/$NAME" && chmod 0644 "/etc/pam.d/$NAME"
+    return 0
 }
 
 install_service() {

@@ -60,6 +60,8 @@ export CGO_ENABLED=1
     -ldflags "-s -w -X main.appVersion=%{version}" -o salvanza-gui . )
 ( cd gui && CGO_ENABLED=0 go build -trimpath -tags service \
     -ldflags "-s -w -X main.appVersion=%{version}" -o salvanza-svc . )
+# The web sign-in's PAM helper loads libpam at run time (purego): no cgo.
+( cd gui && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o salvanza-auth-helper ./authhelper )
 
 %install
 rm -rf %{buildroot}
@@ -80,6 +82,9 @@ install -m 0755 gui/salvanza-gui %{buildroot}%{_prefix}/lib/salvanza/
 # The service program in libexec: labelled bin_t, so SELinux runs the service
 # as unconfined_service_t (in /usr/lib it is lib_t and stays in init_t).
 install -m 0755 gui/salvanza-svc %{buildroot}%{_libexecdir}/salvanza/
+install -m 0755 gui/salvanza-auth-helper %{buildroot}%{_libexecdir}/salvanza/
+install -d -m 0755 %{buildroot}%{_sysconfdir}/pam.d
+install -m 0644 packaging/linux/pam/salvanza.password-auth %{buildroot}%{_sysconfdir}/pam.d/salvanza
 install -m 0644 packaging/linux/salvanza.service %{buildroot}%{_prefix}/lib/systemd/system/
 install -m 0755 packaging/linux/salvanza-gui %{buildroot}%{_bindir}/
 install -m 0755 packaging/linux/salvanza-gui-root %{buildroot}%{_bindir}/
@@ -105,6 +110,8 @@ chmod -R u=rwX,go=rX %{buildroot}%{_datadir}/salvanza/elastio-snap/source
 %{_prefix}/lib/salvanza/salvanza-gui
 %dir %{_libexecdir}/salvanza
 %{_libexecdir}/salvanza/salvanza-svc
+%{_libexecdir}/salvanza/salvanza-auth-helper
+%config(noreplace) %{_sysconfdir}/pam.d/salvanza
 %{_prefix}/lib/systemd/system/salvanza.service
 %{_datadir}/applications/salvanza.desktop
 %{_datadir}/icons/hicolor/256x256/apps/salvanza.png

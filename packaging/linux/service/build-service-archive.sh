@@ -38,6 +38,14 @@ echo "==> building salvanza-svc and salvanza-cli ($ARCH)"
     -ldflags "-s -w -X main.appVersion=$VERSION" -o "$WORK/$DIR/salvanza-svc" .)
 (cd "$ROOT" && CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" go build -trimpath \
     -ldflags "-s -w -X main.version=$VERSION" -o "$WORK/$DIR/salvanza-cli" ./cli)
+# The web sign-in's PAM helper: it loads glibc's libpam at run time, so on
+# musl (Alpine) or a processor purego lacks it cannot, and the service checks
+# /etc/shadow instead.
+(cd "$ROOT/gui" && CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" go build -trimpath \
+    -ldflags "-s -w" -o "$WORK/$DIR/salvanza-auth-helper" ./authhelper)
+mkdir -p "$WORK/$DIR/pam"
+cp "$ROOT"/packaging/linux/pam/salvanza.* "$WORK/$DIR/pam/"
+chmod 0644 "$WORK/$DIR"/pam/*
 
 subst() { sed -e "s|@NAME@|$NAME|g" -e "s|@EXE@|$EXE|g" -e "s|@TITLE@|$TITLE|g" "$1"; }
 subst "$ROOT/gui/initscripts/service.sysv" > "$WORK/$DIR/init/salvanza.sysv"
@@ -45,7 +53,7 @@ subst "$ROOT/gui/initscripts/service.openrc" > "$WORK/$DIR/init/salvanza.openrc"
 sed "s|^ExecStart=.*|ExecStart=$EXE|" "$ROOT/packaging/linux/salvanza.service" > "$WORK/$DIR/init/salvanza.service"
 cp "$HERE/install.sh" "$WORK/$DIR/install.sh"
 cp "$HERE/README.txt" "$WORK/$DIR/README.txt"
-chmod 0755 "$WORK/$DIR/salvanza-svc" "$WORK/$DIR/salvanza-cli" "$WORK/$DIR/install.sh" \
+chmod 0755 "$WORK/$DIR/salvanza-svc" "$WORK/$DIR/salvanza-cli" "$WORK/$DIR/salvanza-auth-helper" "$WORK/$DIR/install.sh" \
     "$WORK/$DIR/init/salvanza.sysv" "$WORK/$DIR/init/salvanza.openrc"
 chmod 0644 "$WORK/$DIR/init/salvanza.service" "$WORK/$DIR/README.txt"
 

@@ -1,0 +1,13 @@
+#%PAM-1.0
+# /etc/pam.d/salvanza: how the Salvanza web interface checks a sign-in
+# (Arch Linux and others with system-auth only). The service's helper,
+# /usr/libexec/salvanza/salvanza-auth-helper, asks PAM with this service
+# name; then only administrators of this computer may sign in (root, the
+# members of sudo, wheel or admin, and the groups set with
+# salvanza-cli webui admins). It uses the system's own rules, so local,
+# sssd (Active Directory, LDAP) and winbind accounts sign in as they log in,
+# with the same lockouts (pam_faillock), expiry and access rules. Only a
+# password can be answered: a rule that asks for a one-time code refuses the
+# sign-in. Edit it like any PAM file; the package keeps your changes.
+auth       include      system-auth
+account    include      system-auth

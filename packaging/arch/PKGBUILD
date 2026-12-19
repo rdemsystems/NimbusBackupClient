@@ -9,6 +9,8 @@
 #   /usr/bin/salvanza-gui-root     the app as root (machine backups)
 #   /usr/lib/salvanza/salvanza-gui
 #   /usr/libexec/salvanza/salvanza-svc  the background service
+#   /usr/libexec/salvanza/salvanza-auth-helper  its web sign-in's PAM check
+#   /etc/pam.d/salvanza            the web sign-in's PAM rules (system-auth)
 #   /usr/lib/systemd/system/salvanza.service  (enabled on a fresh
 #       install, see salvanza.install)
 #   /usr/share/applications/salvanza.desktop
@@ -58,6 +60,7 @@ provides=(proxmoxbackupclient)
 conflicts=(proxmoxbackupclient pbsgo)
 replaces=(proxmoxbackupclient pbsgo)
 install=salvanza.install
+backup=(etc/pam.d/salvanza)
 options=(!strip)
 
 # Staged from the working tree by packaging/stage-source.sh (see header): the
@@ -120,6 +123,15 @@ package() {
             -ldflags "-s -w -X main.appVersion=${pkgver}" \
             -o "${pkgdir}/usr/libexec/${pkgname}/salvanza-svc" .
     )
+
+    # --- the web sign-in's PAM helper (loads libpam at run time, no cgo)
+    #     and its PAM rules ---------------------------------------------
+    (
+        cd "$_srcroot/gui"
+        CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" \
+            -o "${pkgdir}/usr/libexec/${pkgname}/salvanza-auth-helper" ./authhelper
+    )
+    install -Dm 0644 "$_lin/pam/salvanza.system-auth" "${pkgdir}/etc/pam.d/salvanza"
 
     # --- launchers, menu entries, unit, icon, docs ---------------------
     install -Dm 0755 "$_lin/salvanza-gui" "${pkgdir}/usr/bin/salvanza-gui"

@@ -36,11 +36,23 @@ const (
 	envWeb             = "SALVANZA_WEBUI"               // on | off
 	envWebPort         = "SALVANZA_WEBUI_PORT"          // a port number
 	envWebListen       = "SALVANZA_WEBUI_LISTEN"        // network | local
-	envWebAuth         = "SALVANZA_WEBUI_AUTH"          // password | system
+	envWebAuth         = "SALVANZA_WEBUI_AUTH"          // password | system | directory
 	envWebHosts        = "SALVANZA_WEBUI_HOSTS"         // other host names, commas between
 	envWebAllow        = "SALVANZA_WEBUI_ALLOW"         // who may reach it (parseEnvAllow)
 	envWebPassword     = "SALVANZA_WEBUI_PASSWORD"      // the first web password
 	envWebPasswordFile = "SALVANZA_WEBUI_PASSWORD_FILE" // a file holding it
+	envWebAdmins       = "SALVANZA_WEBUI_ADMINS"        // more administrator groups, commas between
+	envWebSudoAdmins   = "SALVANZA_WEBUI_SUDO_ADMINS"   // on | off: sudo's ALL rights count
+	// The directory sign-in (directory): its servers, certificate
+	// authorities, bind name form, base DN, service account and the
+	// administrators' group (api.WebDirectory).
+	envLDAPURL          = "SALVANZA_WEBUI_LDAP_URL"
+	envLDAPCAFile       = "SALVANZA_WEBUI_LDAP_CA_FILE"
+	envLDAPUser         = "SALVANZA_WEBUI_LDAP_USER"
+	envLDAPBase         = "SALVANZA_WEBUI_LDAP_BASE"
+	envLDAPBindDN       = "SALVANZA_WEBUI_LDAP_BIND_DN"
+	envLDAPBindPassFile = "SALVANZA_WEBUI_LDAP_BIND_PASSWORD_FILE"
+	envLDAPAdminGroup   = "SALVANZA_WEBUI_LDAP_ADMIN_GROUP"
 )
 
 // effectiveWebSettings is the stored setting with the environment's
@@ -85,12 +97,64 @@ func effectiveWebSettings(stored *api.WebSettings, getenv func(string) string) (
 	}
 	if v := strings.TrimSpace(getenv(envWebAuth)); v != "" {
 		switch strings.ToLower(v) {
-		case api.WebAuthPassword, api.WebAuthSystem:
+		case api.WebAuthPassword, api.WebAuthSystem, api.WebAuthDirectory:
 			w.Auth = strings.ToLower(v)
 		default:
-			problems = append(problems, envWebAuth+"="+v+" (password or system)")
+			problems = append(problems, envWebAuth+"="+v+" (password, system or directory)")
 		}
 		used = append(used, envWebAuth)
+	}
+	if v := strings.TrimSpace(getenv(envWebAdmins)); v != "" {
+		groups := api.ParseGroupList(v)
+		if err := (api.WebSettings{AdminGroups: groups}).Validate(); err != nil {
+			problems = append(problems, envWebAdmins+" ("+err.Error()+")")
+		} else {
+			w.AdminGroups = groups
+		}
+		used = append(used, envWebAdmins)
+	}
+	if v := strings.TrimSpace(getenv(envWebSudoAdmins)); v != "" {
+		switch strings.ToLower(v) {
+		case "on", "1", "true", "yes":
+			w.SudoAdmins = true
+		case "off", "0", "false", "no":
+			w.SudoAdmins = false
+		default:
+			problems = append(problems, envWebSudoAdmins+"="+v+" (on or off)")
+		}
+		used = append(used, envWebSudoAdmins)
+	}
+	// The directory: each variable replaces its own part of the stored one.
+	var dir api.WebDirectory
+	if w.Directory != nil {
+		dir = *w.Directory
+		dir.URLs = append([]string(nil), w.Directory.URLs...)
+	}
+	dirUsed := false
+	for _, f := range []struct {
+		env string
+		set func(string)
+	}{
+		{envLDAPURL, func(v string) { dir.URLs = api.ParseHostList(v) }},
+		{envLDAPCAFile, func(v string) { dir.CAFile = v }},
+		{envLDAPUser, func(v string) { dir.User = v }},
+		{envLDAPBase, func(v string) { dir.Base = v }},
+		{envLDAPBindDN, func(v string) { dir.BindDN = v }},
+		{envLDAPBindPassFile, func(v string) { dir.BindPasswordFile = v }},
+		{envLDAPAdminGroup, func(v string) { dir.AdminGroup = v }},
+	} {
+		if v := strings.TrimSpace(getenv(f.env)); v != "" {
+			f.set(v)
+			used = append(used, f.env)
+			dirUsed = true
+		}
+	}
+	if dirUsed {
+		if err := dir.Validate(); err != nil {
+			problems = append(problems, err.Error())
+		} else {
+			w.Directory = &dir
+		}
 	}
 	if v := strings.TrimSpace(getenv(envWebHosts)); v != "" {
 		hosts := api.ParseHostList(v)
@@ -179,6 +243,25 @@ func webPasswordFromEnv(getenv func(string) string) (string, error) {
 		return strings.TrimRight(string(b), "\r\n"), nil
 	}
 	return getenv(envWebPassword), nil
+}
+
+// webDirectoryAuth makes the "directory" sign-in from its setting: the
+// service account's password is read from its file (never stored in the
+// settings), with a final line break dropped.
+func webDirectoryAuth(d *api.WebDirectory) (*webui.DirectoryAuth, error) {
+	if why := d.Ready(); why != "" {
+		return nil, fmt.Errorf("sign-in is set to a directory, and %s", why)
+	}
+	cfg := webui.DirectoryConfig{URLs: d.URLs, CAFile: d.CAFile, UserTemplate: d.User, BaseDN: d.Base,
+		BindDN: d.BindDN, AdminGroup: d.AdminGroup}
+	if d.BindPasswordFile != "" {
+		b, err := os.ReadFile(d.BindPasswordFile) // #nosec G304 -- a file the administrator named
+		if err != nil {
+			return nil, fmt.Errorf("directory sign-in: the service account's password file: %w", err)
+		}
+		cfg.BindPassword = strings.TrimRight(string(b), "\r\n")
+	}
+	return webui.NewDirectoryAuth(cfg)
 }
 
 // GetWebInterface reports the service's web interface setting and state.
@@ -278,8 +361,8 @@ func (a *App) SetWebInterface(w api.WebSettings) (*api.WebStatus, error) {
 		return nil, fmt.Errorf("web interface: saving the setting: %w", err)
 	}
 	cards := webCards()
-	writeDebugLog(fmt.Sprintf("Web interface setting changed: on %v, port %d, network %v, sign-in %s, own certificate %v, allowed: %s",
-		w.Enabled, w.PortOrDefault(), w.Network, w.AuthMode(), w.CertFile != "", strings.Join(api.DescribeAllow(api.EffectiveAllow(w), cards).Lines, "; ")))
+	writeDebugLog(fmt.Sprintf("Web interface setting changed: on %v, port %d, network %v, sign-in %s, administrator groups %q, sudo rights count %v, own certificate %v, allowed: %s",
+		w.Enabled, w.PortOrDefault(), w.Network, w.AuthMode(), w.AdminGroups, w.SudoAdmins, w.CertFile != "", strings.Join(api.DescribeAllow(api.EffectiveAllow(w), cards).Lines, "; ")))
 	for _, warn := range api.AllowWidening(oldAllow, api.EffectiveAllow(w), cards) {
 		writeDebugLog("Web interface: " + warn)
 	}

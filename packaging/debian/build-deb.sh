@@ -18,6 +18,8 @@
 #   /usr/bin/salvanza-gui-root     the app as root (machine backups)
 #   /usr/lib/salvanza/salvanza-gui
 #   /usr/libexec/salvanza/salvanza-svc  the background service
+#   /usr/libexec/salvanza/salvanza-auth-helper  its web sign-in's PAM check
+#   /etc/pam.d/salvanza            the web sign-in's PAM rules (common-auth)
 #   /usr/lib/systemd/system/salvanza.service  (enabled on a fresh install)
 #   /etc/init.d/salvanza           the same service without systemd (Devuan)
 #   /usr/share/applications/salvanza.desktop
@@ -93,6 +95,13 @@ echo "==> building the background service"
 # In /usr/libexec, as in the .rpm and the Arch package (they share the unit).
 (cd "$ROOT/gui" && CGO_ENABLED=0 go build -trimpath -tags service -ldflags "-s -w -X main.appVersion=$VERSION" -o "$STAGE/usr/libexec/$PKG/salvanza-svc" .)
 
+echo "==> building the web sign-in's PAM helper"
+# Loads libpam at run time (purego), so no cgo; the service runs it per
+# sign-in and falls back to /etc/shadow without it.
+(cd "$ROOT/gui" && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$STAGE/usr/libexec/$PKG/salvanza-auth-helper" ./authhelper)
+mkdir -p "$STAGE/etc/pam.d"
+install -m 0644 "$LIN/pam/salvanza.common" "$STAGE/etc/pam.d/$PKG"
+
 echo "==> installing launchers, menu entries and docs"
 install -m 0755 "$LIN/salvanza-gui" "$STAGE/usr/bin/salvanza-gui"
 install -m 0755 "$LIN/salvanza-gui-root" "$STAGE/usr/bin/salvanza-gui-root"
@@ -110,7 +119,7 @@ sed -e "s|@NAME@|$PKG|g" -e "s|@EXE@|/usr/libexec/$PKG/salvanza-svc|g" \
     -e "s|@TITLE@|Salvanza for Proxmox Backup Server|g" \
     "$ROOT/gui/initscripts/service.sysv" > "$STAGE/etc/init.d/$PKG"
 chmod 0755 "$STAGE/etc/init.d/$PKG"
-echo "/etc/init.d/$PKG" > "$STAGE/DEBIAN/conffiles"
+printf '/etc/init.d/%s\n/etc/pam.d/%s\n' "$PKG" "$PKG" > "$STAGE/DEBIAN/conffiles"
 # gui/Icon.png is the 256 px icon (gui/build/appicon.png is the same at 1024 px).
 install -m 0644 "$ROOT/gui/Icon.png" "$STAGE/usr/share/icons/hicolor/256x256/apps/$PKG.png"
 install -m 0644 "$ROOT/README.md" "$DOC/README.md"

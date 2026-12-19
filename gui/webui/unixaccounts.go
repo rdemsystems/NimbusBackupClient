@@ -12,12 +12,13 @@ import (
 
 // UnixAccounts checks a sign-in against the computer's own account files
 // (/etc/passwd, /etc/shadow and /etc/group): the service runs as root, so it
-// can read the shadow file itself, with no helper program and no PAM module
-// (the service is built without cgo). An administrator is root, or a member
-// of sudo, wheel or admin.
+// can read the shadow file itself. On Linux it is what PAMAuth falls back to
+// where PAM cannot be used (no libpam, no PAM helper, no
+// /etc/pam.d/salvanza). An administrator is root, or a member of sudo, wheel
+// or admin, or of a group of Policy.
 //
 // PAM is not used, so its own rules (pam_faillock, two factor modules,
-// pam_access, time rules) do not apply to the web sign-in; the shadow file's
+// pam_access, time rules) do not apply to this check; the shadow file's
 // locks, expiry and password ageing do.
 type UnixAccounts struct {
 	Passwd, Shadow, Group string
@@ -26,6 +27,11 @@ type UnixAccounts struct {
 	LoginDefs string
 	// Now is the clock for account expiry (time.Now when nil).
 	Now func() time.Time
+	// Policy adds administrator groups and sudo's rights (AdminPolicy).
+	Policy AdminPolicy
+	// SudoList runs sudo -l -U for an account (for Policy.Sudo); nil when
+	// sudo cannot be asked.
+	SudoList func(account string) (string, error)
 }
 
 // AdminGroups are the groups whose members count as administrators.
@@ -94,10 +100,44 @@ func (u UnixAccounts) Check(account, password string) (string, error) {
 	if err != nil {
 		return "", &UnavailableError{Reason: "cannot read the group list: " + err.Error()}
 	}
-	if !unixAdmin(account, user, groups) {
-		return "", ErrNotAdmin
+	if len(user) > 2 && user[2] == "0" {
+		return account, nil
 	}
-	return account, nil
+	if ok, _ := u.Policy.AdminByGroups(unixGroupNames(account, user, groups)); ok {
+		return account, nil
+	}
+	if u.Policy.Sudo && sudoAdmin(u.SudoList, account) {
+		return account, nil
+	}
+	return "", ErrNotAdmin
+}
+
+// sudoAdmin asks sudo whether account may run every command as root.
+func sudoAdmin(list func(string) (string, error), account string) bool {
+	if list == nil {
+		return false
+	}
+	out, err := list(account)
+	return err == nil && SudoAllowsAll(out)
+}
+
+// AccountNote is why the shadow file refuses account whatever its password
+// ("" when it does not, or the account is not in it), for the access log of
+// a refusal by PAM's account step, which only says "Authentication
+// failure" on Debian.
+func (u UnixAccounts) AccountNote(account string) string {
+	sh, err := readColonFile(u.Shadow)
+	if err != nil {
+		return ""
+	}
+	e := findEntry(sh, account)
+	if len(e) < 2 {
+		return ""
+	}
+	if lockedHash(e[1]) {
+		return "account locked or without a password"
+	}
+	return shadowRefused(e, u.now())
 }
 
 func (u UnixAccounts) now() time.Time {
@@ -260,33 +300,32 @@ func shadowRefused(entry []string, now time.Time) string {
 	return "password expired: change it on the computer first"
 }
 
-// unixAdmin reports whether the passwd entry user (of account) is root or in
-// one of AdminGroups, by name in the group's member list or as the primary
-// group.
-func unixAdmin(account string, user []string, groups [][]string) bool {
-	if len(user) > 2 && user[2] == "0" {
-		return true
-	}
+// unixGroupNames are the groups of the group file the passwd entry user (of
+// account) is in: by name in a group's member list, or as its primary group.
+func unixGroupNames(account string, user []string, groups [][]string) []string {
 	primary := ""
 	if len(user) > 3 {
 		primary = user[3]
 	}
+	var out []string
 	for _, g := range groups {
-		if len(g) < 3 || !isAdminGroup(g[0]) {
+		if len(g) < 3 {
 			continue
 		}
 		if primary != "" && g[2] == primary {
-			return true
+			out = append(out, g[0])
+			continue
 		}
 		if len(g) > 3 {
 			for _, m := range strings.Split(g[3], ",") {
 				if strings.TrimSpace(m) == account {
-					return true
+					out = append(out, g[0])
+					break
 				}
 			}
 		}
 	}
-	return false
+	return out
 }
 
 func isAdminGroup(name string) bool {

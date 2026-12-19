@@ -121,9 +121,9 @@ static int salvanza_pam_check(const char *service, const char *user, const char 
 	return rc;
 }
 
-// salvanza_is_admin: 1 a member of admin (directly, nested or through the
+// salvanza_is_member: 1 a member of group (directly, nested or through the
 // directory), 0 not, -1 not known.
-static int salvanza_is_admin(const char *user) {
+static int salvanza_is_member(const char *user, const char *group) {
 	uuid_t u, g;
 	int is = 0;
 	struct passwd *pw_ent = getpwnam(user);
@@ -132,7 +132,7 @@ static int salvanza_is_admin(const char *user) {
 		return -1;
 	}
 	uid_t uid = pw_ent->pw_uid;
-	gr_ent = getgrnam("admin");
+	gr_ent = getgrnam(group);
 	if (gr_ent == NULL) {
 		return -1;
 	}
@@ -162,13 +162,14 @@ import (
 )
 
 // SystemAuth checks the Mac's own accounts (PAM), and lets in the members
-// of admin.
-func SystemAuth() Authenticator { return macAuth{} }
+// of admin and of the groups opts.Policy adds (as the Mac names them, such
+// as "PBSTEST\Domain Admins" on a Mac bound to Active Directory).
+func SystemAuth(opts SystemOptions) Authenticator { return macAuth{policy: opts.Policy} }
 
 // SystemSignInNote: nothing to say, the Mac's accounts can sign in.
 func SystemSignInNote() string { return "" }
 
-type macAuth struct{}
+type macAuth struct{ policy AdminPolicy }
 
 func (macAuth) Mode() string { return "system" }
 
@@ -194,9 +195,9 @@ func pamServiceName() string {
 	return "authorization"
 }
 
-func (macAuth) Check(account, password string) (string, error) {
+func (m macAuth) Check(account, password string) (string, error) {
 	start := time.Now()
-	name, err := macCheck(account, password)
+	name, err := macCheck(account, password, m.policy)
 	if err != nil {
 		if d := macRefusalFloor - time.Since(start); d > 0 {
 			time.Sleep(d)
@@ -205,7 +206,7 @@ func (macAuth) Check(account, password string) (string, error) {
 	return name, err
 }
 
-func macCheck(account, password string) (string, error) {
+func macCheck(account, password string, policy AdminPolicy) (string, error) {
 	account = strings.TrimSpace(account)
 	if !validMacAccount(account) {
 		return "", refuse(ErrBadPassword, "account name not valid")
@@ -246,14 +247,31 @@ func macCheck(account, password string) (string, error) {
 	}
 	cname := C.CString(name)
 	defer C.free(unsafe.Pointer(cname))
-	switch C.salvanza_is_admin(cname) {
-	case 1:
+	admin := macMember(cname, "admin")
+	if admin == 1 {
 		return name, nil
-	case 0:
-		return "", ErrNotAdmin
-	default:
-		return "", refuse(ErrBadPassword, "password accepted, admin group membership not known")
 	}
+	for _, g := range policy.Groups {
+		// As given, and by its own name without the domain (a Mac bound to
+		// Active Directory knows "Domain Admins" by either).
+		short, _ := splitGroupName(g)
+		for _, cand := range []string{g, short} {
+			if cand != "" && macMember(cname, cand) == 1 {
+				return name, nil
+			}
+		}
+	}
+	if admin == 0 {
+		return "", ErrNotAdmin
+	}
+	return "", refuse(ErrBadPassword, "password accepted, admin group membership not known")
+}
+
+// macMember is salvanza_is_member for the group named group.
+func macMember(user *C.char, group string) C.int {
+	cgroup := C.CString(group)
+	defer C.free(unsafe.Pointer(cgroup))
+	return C.salvanza_is_member(user, cgroup)
 }
 
 // validMacAccount: a name PAM is given at all: printable, no path or
