@@ -45,6 +45,8 @@ type prefsView struct {
 	webHosts                 *tview.InputField
 	webAuth                  *tview.DropDown
 	webPass                  *tview.InputField
+	webAdmins                *tview.InputField
+	webSudo                  *tview.Checkbox
 	webOld                   api.WebSettings
 	// Who may reach it on the network
 	webAllowState                      *tview.TextView

@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/salvanza/salvanza_client/gui/api"
@@ -27,7 +28,211 @@ func webMain() {
 		{"off", "turn it off", webOffMain},
 		{"password", "set the web password (sign-in in Docker, Podman or Kubernetes, -auth password)", webPasswordMain},
 		{"allow", "who may reach it on the network: list, add, remove, same-network, card, any, local", webAllowMain},
+		{"admins", "more groups whose members are administrators here, such as \"domain admins\" (-sudo on|off: sudo's rights count)", webAdminsMain},
+		{"directory", "the directory of -auth directory: LDAPS or StartTLS servers, bind name form, base DN, administrators' group", webDirectoryMain},
 	})
+}
+
+func webAdminsMain(name string, args []string) {
+	fs, tokenFile := webFlags(name)
+	clearList := fs.Bool("clear", false, "remove every extra administrator group")
+	sudo := fs.String("sudo", "", "on: also let in the accounts sudo allows to run every command (Linux); off: not")
+	fs.Usage = func() {
+		fmt.Fprintln(fs.Output(), `Usage: salvanza-cli webui admins [-token-file <file>] [-sudo on|off] [-clear] ["group" ...]
+
+Without groups, shows the extra administrator groups. With groups, sets them:
+their members sign in to the web interface as administrators of this
+computer, beside root and the members of sudo, wheel or admin (Linux), admin
+(macOS) or Administrators (Windows). Directory groups count: on Linux through
+sssd or winbind, as id <account> shows them; on Windows as DOMAIN\group.
+Quote a name with spaces: "domain admins". A name without a domain matches
+the group in any domain; "domain admins@corp.example" or "CORP\domain admins"
+only that domain's. Run as administrator (Windows) or root.
+
+Options:`)
+		fs.PrintDefaults()
+	}
+	_ = fs.Parse(args)
+	groups := api.ParseGroupList(strings.Join(fs.Args(), ","))
+	sudoOn, sudoGiven := false, *sudo != ""
+	if sudoGiven {
+		switch strings.ToLower(*sudo) {
+		case "on":
+			sudoOn = true
+		case "off":
+		default:
+			fatal(fmt.Errorf("-sudo %q is not on or off", *sudo))
+		}
+	}
+	if *clearList && len(groups) > 0 {
+		fatal(errors.New("give groups or -clear, not both"))
+	}
+	if len(groups) == 0 && !*clearList && !sudoGiven {
+		webStatusAdmins(*tokenFile)
+		return
+	}
+	webChange(*tokenFile, func(w *api.WebSettings) error {
+		if *clearList {
+			w.AdminGroups = nil
+		} else if len(groups) > 0 {
+			w.AdminGroups = groups
+		}
+		if sudoGiven {
+			w.SudoAdmins = sudoOn
+		}
+		return nil
+	})
+}
+
+// webStatusAdmins prints the extra administrator groups.
+func webStatusAdmins(tokenFile string) {
+	t, err := openWebTarget(tokenFile)
+	if err != nil {
+		fatal(err)
+	}
+	var w api.WebSettings
+	if t.running {
+		st, err := t.client.GetWebInterface()
+		if err != nil {
+			fatal(webCallErr(err))
+		}
+		w = st.Effective
+	} else if w, err = api.ReadWebSettingsFile(t.configPath); err != nil {
+		fatal(webCallErr(err))
+	}
+	printAdmins(os.Stdout, w)
+}
+
+func printAdmins(out io.Writer, w api.WebSettings) {
+	groups := "none"
+	if len(w.AdminGroups) > 0 {
+		q := make([]string, len(w.AdminGroups))
+		for i, g := range w.AdminGroups {
+			q[i] = strconv.Quote(g)
+		}
+		groups = strings.Join(q, ", ")
+	}
+	sudo := "no"
+	if w.SudoAdmins {
+		sudo = "yes"
+	}
+	fmt.Fprintf(out, "Admin groups:  %s\nSudo rights:   %s (accounts sudo allows to run every command count, Linux)\n", groups, sudo)
+}
+
+func webDirectoryMain(name string, args []string) {
+	fs, tokenFile := webFlags(name)
+	urls := fs.String("url", "", "the directory's servers, commas between: ldaps://dc1.corp.example or ldap://ldap.corp.example (StartTLS; plain text is never used)")
+	ca := fs.String("ca", "", "PEM file of the certificate authorities of the servers' certificates (default: the system's); -ca= clears it")
+	user := fs.String("user", "", `the name to bind as, {user} for the account: "{user}@corp.example" (Active Directory) or "uid={user},ou=people,dc=corp,dc=example"`)
+	base := fs.String("base", "", "where accounts and groups are searched, such as dc=corp,dc=example")
+	bindDN := fs.String("bind-dn", "", "a service account to search for accounts with, when no -user form fits")
+	bindPw := fs.String("bind-password-file", "", "a file holding the service account's password (read when the web interface starts; never stored in the settings)")
+	group := fs.String("group", "", "the group whose members may sign in: its name (cn) or DN; nested groups count on Active Directory")
+	clearAll := fs.Bool("clear", false, "remove the directory setting")
+	fs.Usage = func() {
+		fmt.Fprintln(fs.Output(), `Usage: salvanza-cli webui directory [-token-file <file>] [-url <urls>] [-ca <file>] [-user <form>] [-base <dn>]
+       [-bind-dn <dn> -bind-password-file <file>] [-group <name or dn>] [-clear]
+
+Without options, shows the directory setting. The directory sign-in
+(salvanza-cli webui on -auth directory) checks accounts against Active
+Directory or another LDAP directory itself, for a container or NAS whose own
+accounts cannot be checked: it binds as the account over TLS, then checks
+that it is in the group. Options not given keep the value set before.
+Run as administrator (Windows) or root.
+
+Options:`)
+		fs.PrintDefaults()
+	}
+	_ = fs.Parse(args)
+	if fs.NArg() > 0 {
+		fs.Usage()
+		os.Exit(2)
+	}
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	delete(given, "token-file")
+	if len(given) == 0 {
+		t, err := openWebTarget(*tokenFile)
+		if err != nil {
+			fatal(err)
+		}
+		var w api.WebSettings
+		if t.running {
+			st, err := t.client.GetWebInterface()
+			if err != nil {
+				fatal(webCallErr(err))
+			}
+			w = st.Effective
+		} else if w, err = api.ReadWebSettingsFile(t.configPath); err != nil {
+			fatal(webCallErr(err))
+		}
+		printDirectory(os.Stdout, w.Directory)
+		return
+	}
+	if *clearAll && len(given) > 1 {
+		fatal(errors.New("give -clear alone"))
+	}
+	for _, p := range []*string{ca, bindPw} {
+		if *p == "" {
+			continue
+		}
+		abs, err := filepath.Abs(*p)
+		if err != nil {
+			fatal(err)
+		}
+		*p = abs
+	}
+	webChange(*tokenFile, func(w *api.WebSettings) error {
+		if *clearAll {
+			w.Directory = nil
+			return nil
+		}
+		var d api.WebDirectory
+		if w.Directory != nil {
+			d = *w.Directory
+		}
+		if given["url"] {
+			d.URLs = api.ParseHostList(*urls)
+		}
+		if given["ca"] {
+			d.CAFile = *ca
+		}
+		if given["user"] {
+			d.User = *user
+		}
+		if given["base"] {
+			d.Base = *base
+		}
+		if given["bind-dn"] {
+			d.BindDN = *bindDN
+		}
+		if given["bind-password-file"] {
+			d.BindPasswordFile = *bindPw
+		}
+		if given["group"] {
+			d.AdminGroup = *group
+		}
+		w.Directory = &d
+		return nil
+	})
+}
+
+func printDirectory(out io.Writer, d *api.WebDirectory) {
+	if d == nil {
+		fmt.Fprintln(out, "Directory:     not set")
+		return
+	}
+	val := func(s string) string {
+		if s == "" {
+			return "-"
+		}
+		return s
+	}
+	fmt.Fprintf(out, "Directory:     %s\nCA file:       %s\nBind as:       %s\nBase DN:       %s\nService acct:  %s\nPassword file: %s\nAdmin group:   %s\n",
+		val(strings.Join(d.URLs, ", ")), val(d.CAFile), val(d.User), val(d.Base), val(d.BindDN), val(d.BindPasswordFile), val(d.AdminGroup))
+	if why := d.Ready(); why != "" {
+		fmt.Fprintln(out, "Not complete:  "+why)
+	}
 }
 
 // webTarget is the service to change: through its API when it runs, in its
@@ -115,10 +320,10 @@ func webOnMain(name string, args []string) {
 	cert := fs.String("cert", "", "your own certificate (PEM), with -key; without them the service makes a self-signed one")
 	key := fs.String("key", "", "the private key (PEM) of -cert")
 	selfSigned := fs.Bool("self-signed", false, "go back to the service's own self-signed certificate")
-	auth := fs.String("auth", "", "how people sign in: system (the computer's administrators) or password (the web password)")
+	auth := fs.String("auth", "", "how people sign in: system (the computer's administrators), password (the web password) or directory (salvanza-cli webui directory)")
 	hosts := fs.String("hosts", "", "other host names browsers use to reach it, such as a reverse proxy's, separated by commas (-hosts= removes them)")
 	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "Usage: salvanza-cli webui on [-network | -local] [-port <n>] [-cert <file> -key <file> | -self-signed] [-auth system|password] [-hosts <names>]\n\nTurns the service's web interface on. Options not given keep the value set before.\nRun as administrator (Windows) or root.\n\nOptions:")
+		fmt.Fprintln(fs.Output(), "Usage: salvanza-cli webui on [-network | -local] [-port <n>] [-cert <file> -key <file> | -self-signed] [-auth system|password|directory] [-hosts <names>]\n\nTurns the service's web interface on. Options not given keep the value set before.\nRun as administrator (Windows) or root.\n\nOptions:")
 		fs.PrintDefaults()
 	}
 	_ = fs.Parse(args)
@@ -323,8 +528,11 @@ func printWebSettings(w io.Writer, s api.WebSettings, env []string, allow *api.A
 		cert = s.CertFile + " (key " + s.KeyFile + ")"
 	}
 	signIn := "the computer's administrators"
-	if s.AuthMode() == api.WebAuthPassword {
+	switch s.AuthMode() {
+	case api.WebAuthPassword:
 		signIn = "the web password"
+	case api.WebAuthDirectory:
+		signIn = "a directory's accounts (salvanza-cli webui directory)"
 	}
 	pw := "not set"
 	if s.PasswordSet {
@@ -334,6 +542,12 @@ func printWebSettings(w io.Writer, s api.WebSettings, env []string, allow *api.A
 		state, s.PortOrDefault(), where, cert, signIn, pw)
 	if len(s.ExtraHosts) > 0 {
 		fmt.Fprintf(w, "Other names:   %s\n", strings.Join(s.ExtraHosts, ", "))
+	}
+	switch s.AuthMode() {
+	case api.WebAuthSystem:
+		printAdmins(w, s)
+	case api.WebAuthDirectory:
+		printDirectory(w, s.Directory)
 	}
 	if allow == nil {
 		v := api.DescribeAllow(s.Allow, webCards())

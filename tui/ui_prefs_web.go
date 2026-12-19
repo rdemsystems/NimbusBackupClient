@@ -9,7 +9,10 @@ import (
 	"github.com/salvanza/salvanza_client/gui/api"
 )
 
-var webAuthModes = []string{"the computer's administrators", "the web password"}
+var webAuthModes = []string{"the computer's administrators", "the web password", "a directory (salvanza-cli webui directory)"}
+
+// webAuthValues are the setting's values of webAuthModes, in order.
+var webAuthValues = []string{api.WebAuthSystem, api.WebAuthPassword, api.WebAuthDirectory}
 
 // buildWebForm is the Preferences page for the service's web interface: the
 // same setting as salvanza-cli webui and the Windows installer.
@@ -23,9 +26,12 @@ func (p *prefsView) buildWebForm() *tview.Form {
 	p.webKey = tview.NewInputField().SetLabel("Its private key, PEM ").SetFieldWidth(50)
 	p.webPass = tview.NewInputField().SetLabel("New web password ").SetFieldWidth(30).SetMaskCharacter('*')
 	p.webHosts = tview.NewInputField().SetLabel("Other host names, such as a reverse proxy's (commas between) ").SetFieldWidth(40)
+	p.webAdmins = tview.NewInputField().SetLabel("More administrator groups, such as domain admins (commas between) ").SetFieldWidth(40)
+	p.webSudo = tview.NewCheckbox().SetLabel("Also accounts sudo allows to run every command (Linux) ")
 	f := styleForm(tview.NewForm()).AddFormItem(p.webOn).AddFormItem(p.webNetwork).AddFormItem(p.webPort).
-		AddFormItem(p.webAuth).AddFormItem(p.webCert).AddFormItem(p.webKey).AddFormItem(p.webPass).AddFormItem(p.webHosts)
-	addHint(f, tag(colDim)+"The service shows the app's screens in a browser, over HTTPS, to one signed in administrator at a time. Saving restarts it: a signed in browser signs in again. The web password (at least 12 characters) is only for application containers (Docker, Podman, Kubernetes, a Windows container): the service refuses it on a computer with its own accounts, an LXC, LXD, Proxmox or systemd-nspawn container included. Set web password saves only that. On the network, the same network may reach it unless the next page says otherwise.", 7)
+		AddFormItem(p.webAuth).AddFormItem(p.webCert).AddFormItem(p.webKey).AddFormItem(p.webPass).AddFormItem(p.webHosts).
+		AddFormItem(p.webAdmins).AddFormItem(p.webSudo)
+	addHint(f, tag(colDim)+"The service shows the app's screens in a browser, over HTTPS, to one signed in administrator at a time. Saving restarts it: a signed in browser signs in again. The web password (at least 12 characters) is only for application containers (Docker, Podman, Kubernetes, a Windows container): the service refuses it on a computer with its own accounts, an LXC, LXD, Proxmox or systemd-nspawn container included. Set web password saves only that. Administrators are root and the members of sudo, wheel or admin (Administrators on Windows) and of the groups listed here, directory groups included. On the network, the same network may reach it unless the next page says otherwise.", 8)
 	f.SetTitle(" Web interface ")
 	return f
 }
@@ -51,15 +57,18 @@ func (p *prefsView) fillWeb(st *api.WebStatus) {
 	p.webOn.SetChecked(w.Enabled)
 	p.webNetwork.SetChecked(w.Network)
 	p.webPort.SetText(strconv.Itoa(w.Port))
-	if w.AuthMode() == api.WebAuthPassword {
-		p.webAuth.SetCurrentOption(1)
-	} else {
-		p.webAuth.SetCurrentOption(0)
+	p.webAuth.SetCurrentOption(0)
+	for i, v := range webAuthValues {
+		if w.AuthMode() == v {
+			p.webAuth.SetCurrentOption(i)
+		}
 	}
 	p.webCert.SetText(w.CertFile)
 	p.webKey.SetText(w.KeyFile)
 	p.webPass.SetText("")
 	p.webHosts.SetText(strings.Join(w.ExtraHosts, ", "))
+	p.webAdmins.SetText(strings.Join(w.AdminGroups, ", "))
+	p.webSudo.SetChecked(w.SudoAdmins)
 	p.webSame.SetChecked(w.Allow.SameNetwork())
 	p.webCardsOff.SetText(strings.Join(w.Allow.CardsOff, ", "))
 	p.webCardsOn.SetText(strings.Join(w.Allow.CardsOn, ", "))
@@ -166,13 +175,14 @@ func (p *prefsView) saveWeb() {
 	w.Enabled = p.webOn.IsChecked()
 	w.Network = p.webNetwork.IsChecked()
 	w.Port = atoi(p.webPort)
-	if i, _ := p.webAuth.GetCurrentOption(); i == 1 {
-		w.Auth = api.WebAuthPassword
-	} else {
-		w.Auth = api.WebAuthSystem
+	w.Auth = api.WebAuthSystem
+	if i, _ := p.webAuth.GetCurrentOption(); i >= 0 && i < len(webAuthValues) {
+		w.Auth = webAuthValues[i]
 	}
 	w.CertFile, w.KeyFile = strings.TrimSpace(p.webCert.GetText()), strings.TrimSpace(p.webKey.GetText())
 	w.ExtraHosts = api.ParseHostList(p.webHosts.GetText())
+	w.AdminGroups = api.ParseGroupList(p.webAdmins.GetText())
+	w.SudoAdmins = p.webSudo.IsChecked()
 	allow, err := webAllowFromForm(p.webSame.IsChecked(), p.webAny.IsChecked(), p.webCardsOff.GetText(), p.webCardsOn.GetText(), p.webRanges.GetText())
 	if err != nil {
 		p.a.errorBox(err.Error())

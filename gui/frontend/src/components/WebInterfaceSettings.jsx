@@ -23,6 +23,17 @@ function normalAllow(a) {
 }
 
 const sameText = (a, b) => String(a).toLowerCase() === String(b).toLowerCase()
+
+// Group names typed as one line: commas or semicolons between them (a name
+// may hold spaces, as "domain admins" does), without repeats.
+export function parseGroups(text) {
+  const out = []
+  for (const g of String(text || '').split(/[,;\n]+/)) {
+    const name = g.trim()
+    if (name && !out.some((o) => sameText(o, name))) out.push(name)
+  }
+  return out
+}
 // Whether a card (its name or this range) is in a list.
 const listed = (list, c) => list.some((o) => sameText(o, c.name) || o === c.range)
 
@@ -38,6 +49,8 @@ export default function WebInterfaceSettings({ t, showStatus }) {
   const [entryError, setEntryError] = useState('')
   const [preview, setPreview] = useState(null)
   const [saving, setSaving] = useState(false)
+  const [adminGroups, setAdminGroups] = useState('')
+  const [sudoAdmins, setSudoAdmins] = useState(false)
 
   const fill = useCallback((st) => {
     setStatus(st)
@@ -45,6 +58,8 @@ export default function WebInterfaceSettings({ t, showStatus }) {
     setEnabled(!!s.enabled)
     setNetwork(!!s.network)
     setAllow(normalAllow(s.allow))
+    setAdminGroups((s.admin_groups || []).join(', '))
+    setSudoAdmins(!!s.sudo_admins)
   }, [])
 
   const load = useCallback(async () => {
@@ -138,7 +153,7 @@ export default function WebInterfaceSettings({ t, showStatus }) {
     }
     setSaving(true)
     try {
-      const st = await app.SetWebInterface({ ...status.stored, enabled, network, allow })
+      const st = await app.SetWebInterface({ ...status.stored, enabled, network, allow, admin_groups: parseGroups(adminGroups), sudo_admins: sudoAdmins })
       fill(st)
       if (showStatus) showStatus(`✅ ${tl('webuiSaved', 'Web interface setting saved')}`, 'success')
     } catch (err) {
@@ -181,6 +196,23 @@ export default function WebInterfaceSettings({ t, showStatus }) {
             <label className="tick-row">
               <input type="checkbox" checked={network} disabled={locked} onChange={(e) => setNetwork(e.target.checked)} />
               <span>{tl('webuiNetwork', 'Other computers may reach it (network)')}</span>
+            </label>
+          </div>
+
+          <div className="form-group webui-admins">
+            <label htmlFor="webui-admin-groups">{tl('webuiAdminGroups', 'More administrator groups (commas between)')}</label>
+            <input
+              id="webui-admin-groups"
+              type="text"
+              value={adminGroups}
+              disabled={locked}
+              placeholder="domain admins, Salvanza Admins"
+              onChange={(e) => setAdminGroups(e.target.value)}
+            />
+            <p className="webui-note">{tl('webuiAdminGroupsHelp', 'Administrators are root and the members of sudo, wheel or admin (Administrators on Windows), and the members of these groups. Directory groups count: on Linux as id shows them through sssd or winbind, on Windows as DOMAIN\\group. A name without a domain matches that group in any domain.')}</p>
+            <label className="tick-row">
+              <input type="checkbox" checked={sudoAdmins} disabled={locked} onChange={(e) => setSudoAdmins(e.target.checked)} />
+              <span>{tl('webuiSudoAdmins', 'Also the accounts sudo allows to run every command (Linux)')}</span>
             </label>
           </div>
 
