@@ -17,7 +17,6 @@ import (
 type fakeFaillock struct {
 	cfg    FaillockConfig
 	on     bool
-	known  bool
 	tally  map[string][]time.Time
 	unread bool
 }

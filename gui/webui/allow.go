@@ -103,7 +103,7 @@ func (s *Server) allowed(w http.ResponseWriter, r *http.Request) bool {
 		s.refuse(w, r, ip, "on the deny list: "+r.Method+" "+r.URL.Path, DeniedPage)
 		return false
 	}
-	if s.o.Allow != nil && !(ok && s.o.Allow(ip)) {
+	if s.o.Allow != nil && (!ok || !s.o.Allow(ip)) {
 		detail := "not on the allow list: " + r.Method + " " + r.URL.Path
 		if ok && s.o.Gateway != nil && s.o.Gateway(ip) {
 			detail = "the container network's gateway, which hides the browser's address (use host networking, or list it): " + r.Method + " " + r.URL.Path
