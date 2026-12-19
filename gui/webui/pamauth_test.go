@@ -3,6 +3,7 @@ package webui
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -240,7 +241,11 @@ func TestRunAuthHelperMissing(t *testing.T) {
 	// A helper that is there but fails the vetting is not "no helper": the
 	// sign-in is refused, never checked against the shadow file.
 	vetErr := errors.New("not owned by root")
-	_, err = RunAuthHelper("/bin/true", authproto.Request{}, func(string) error { return vetErr })
+	truePath, lerr := exec.LookPath("true") // /bin/true on Linux, /usr/bin/true on macOS
+	if lerr != nil {
+		t.Skip("no true program")
+	}
+	_, err = RunAuthHelper(truePath, authproto.Request{}, func(string) error { return vetErr })
 	if !errors.As(err, &unusable) || errors.As(err, &missing) || !errors.Is(err, vetErr) {
 		t.Errorf("a helper that fails the vetting: %v", err)
 	}
@@ -254,7 +259,7 @@ func TestRunAuthHelperMissing(t *testing.T) {
 	}
 	// A helper that started but answered nothing (a crash) refuses; it is
 	// not "no helper", which would fall back to the shadow file.
-	for _, prog := range []string{"/bin/true", "/bin/false"} {
+	for _, prog := range []string{"/bin/true", "/bin/false", "/usr/bin/true", "/usr/bin/false"} {
 		if _, err := os.Stat(prog); err != nil {
 			continue
 		}
