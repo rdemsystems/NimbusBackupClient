@@ -64,7 +64,7 @@ func (e *UnavailableError) Error() string {
 	if e.Detail == "" {
 		return e.Reason
 	}
-	return e.Reason + ": " + e.Detail
+	return e.Reason + " (" + e.Detail + ")"
 }
 
 // Is makes errors.Is(err, ErrUnavailable) true.

@@ -44,6 +44,9 @@ type Response struct {
 	// Code is the PAM return code, Message its text (pam_strerror).
 	Code    int    `json:"code,omitempty"`
 	Message string `json:"message,omitempty"`
+	// Notes are the messages PAM's modules gave with a refusal ("Your
+	// account has been locked"), for the access log.
+	Notes []string `json:"notes,omitempty"`
 	// User is the account's own name as the system knows it (getpwnam of
 	// PAM_USER): alice, alice@corp.example or CORP\alice, as sssd or winbind
 	// is set to name it. Empty when the lookup failed.

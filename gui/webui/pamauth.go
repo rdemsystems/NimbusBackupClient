@@ -147,6 +147,9 @@ func (p *PAMAuth) Check(account, password string) (string, error) {
 // refusalDetail is the access log's reason for a refusal by PAM.
 func (p *PAMAuth) refusalDetail(account string, r authproto.Response) string {
 	what := fmt.Sprintf("%s (PAM code %d)", r.Message, r.Code)
+	if len(r.Notes) > 0 {
+		what += "; PAM said: " + strings.Join(r.Notes, " / ")
+	}
 	switch r.Step {
 	case authproto.StepConversation:
 		return "PAM asked for more than a password (a one-time code or a new password), which the web sign-in cannot answer: " + what
@@ -157,10 +160,10 @@ func (p *PAMAuth) refusalDetail(account string, r authproto.Response) string {
 		case pamAcctExpired:
 			return "password accepted, account expired: " + what
 		case pamPermDenied:
-			return "password accepted, account refused by PAM's access rules (pam_access, or sssd's GPO access control: see the manual on ad_gpo_map_service): " + what
+			return "password accepted, account refused by PAM's access rules (pam_access, or sssd's GPO access control until salvanza is mapped, as ad_gpo_map_remote_interactive = +salvanza: see the manual): " + what
 		}
 		if why := p.Shadow.AccountNote(account); why != "" {
-			return "password accepted, account refused by PAM: " + why + ": " + what
+			return "password accepted, account refused by PAM (" + why + "): " + what
 		}
 		return "password accepted, account refused by PAM (locked, expired or not permitted here): " + what
 	case authproto.StepStart:
@@ -177,7 +180,9 @@ func (p *PAMAuth) refusalDetail(account string, r authproto.Response) string {
 		return "refused by PAM (the account may be locked or disabled): " + what
 	}
 	if why := p.Shadow.AccountNote(account); why != "" {
-		return "refused by PAM: " + why + ": " + what
+		// In brackets: "without a password: X" would read to the access
+		// log's filter as a password X and be removed.
+		return "refused by PAM (" + why + "): " + what
 	}
 	return "incorrect account name or password, or the account is locked: " + what
 }

@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 
 	"github.com/ebitengine/purego"
@@ -31,7 +32,6 @@ const (
 	pamSuccess             = 0
 	pamBufErr              = 5
 	pamConvErr             = 19
-	pamSilent              = 0x8000
 	pamDisallowNullAuthtok = 0x0001
 	pamUserItem            = 2
 	pamPromptEchoOff       = 1
@@ -111,6 +111,28 @@ var conv struct {
 	answered bool
 	// more: PAM asked for more than the password.
 	more bool
+	// notes are the messages PAM's modules showed (such as winbind's "Your
+	// account has been locked"), for the access log.
+	notes []string
+}
+
+// maxNotes and maxNoteLen bound what a module's messages may add.
+const (
+	maxNotes   = 4
+	maxNoteLen = 200
+)
+
+func addNote(p uintptr) {
+	if p == 0 || len(conv.notes) >= maxNotes {
+		return
+	}
+	s := strings.TrimSpace(strings.ToValidUTF8(goString(p), "?"))
+	if len(s) > maxNoteLen {
+		s = s[:maxNoteLen]
+	}
+	if s != "" {
+		conv.notes = append(conv.notes, s)
+	}
 }
 
 // converse is the PAM conversation function: the first prompt with echo
@@ -157,6 +179,7 @@ func converse(n, msgs, resp, _ uintptr) uintptr {
 			putPtr(out+uintptr(16*i), s)
 			conv.answered = true
 		case pamErrorMsg, pamTextInfo:
+			addNote(uintptr(binary.LittleEndian.Uint64(hdr[8:16])))
 		default:
 			conv.more = true
 			return fail()
@@ -231,11 +254,13 @@ func check(req authproto.Request) authproto.Response {
 	if rc != pamSuccess || h == 0 {
 		return authproto.Response{Result: authproto.ResultError, Step: authproto.StepStart, Code: int(rc), Message: goString(pamStrerror(0, rc))}
 	}
+	// Not PAM_SILENT: the modules' messages (an account locked, a password
+	// expired) are kept for the access log; the conversation shows nothing.
 	step := authproto.StepAuth
-	rc = pamAuthenticate(h, pamSilent|pamDisallowNullAuthtok)
+	rc = pamAuthenticate(h, pamDisallowNullAuthtok)
 	if rc == pamSuccess {
 		step = authproto.StepAccount
-		rc = pamAcctMgmt(h, pamSilent|pamDisallowNullAuthtok)
+		rc = pamAcctMgmt(h, pamDisallowNullAuthtok)
 	}
 	if rc != pamSuccess {
 		msg := goString(pamStrerror(h, rc))
@@ -243,7 +268,7 @@ func check(req authproto.Request) authproto.Response {
 		if conv.more {
 			step = authproto.StepConversation
 		}
-		return authproto.Response{Result: authproto.ResultRefused, Step: step, Code: int(rc), Message: msg}
+		return authproto.Response{Result: authproto.ResultRefused, Step: step, Code: int(rc), Message: msg, Notes: conv.notes}
 	}
 	name := req.User
 	var item uintptr

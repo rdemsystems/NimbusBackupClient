@@ -88,8 +88,9 @@ func TestPAMAuthRequestAndRefusals(t *testing.T) {
 		{authproto.Response{Result: authproto.ResultRefused, Step: authproto.StepConversation, Code: 19, Message: "Conversation error"}, "one-time code"},
 		{authproto.Response{Result: authproto.ResultRefused, Step: authproto.StepAccount, Code: 13, Message: "User account has expired"}, "account expired"},
 		{authproto.Response{Result: authproto.ResultRefused, Step: authproto.StepAccount, Code: 12, Message: "Authentication token is no longer valid"}, "must be changed"},
-		{authproto.Response{Result: authproto.ResultRefused, Step: authproto.StepAccount, Code: 6, Message: "Permission denied"}, "ad_gpo_map_service"},
+		{authproto.Response{Result: authproto.ResultRefused, Step: authproto.StepAccount, Code: 6, Message: "Permission denied"}, "ad_gpo_map_remote_interactive"},
 		{authproto.Response{Result: authproto.ResultRefused, Step: authproto.StepAuth, Code: 9, Message: "Authentication service cannot retrieve authentication info"}, "cannot reach"},
+		{authproto.Response{Result: authproto.ResultRefused, Step: authproto.StepAuth, Code: 7, Message: "Authentication failure", Notes: []string{"Your account has been locked."}}, "PAM said: Your account has been locked."},
 		{authproto.Response{Result: authproto.ResultError, Step: authproto.StepStart, Code: 3, Message: "Critical error"}, "could not check"},
 	} {
 		p, _ := fakePAM(t, c.resp, nil)

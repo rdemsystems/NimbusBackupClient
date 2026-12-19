@@ -189,6 +189,16 @@ func validAdminGroups(groups []string) error {
 		if strings.TrimSpace(g) == "" || len(g) > 256 || strings.ContainsAny(g, ",;:") {
 			return fmt.Errorf("web interface: %q is not a group name", g)
 		}
+		// DOMAIN\group or group@domain: both parts given, one domain only.
+		if i := strings.IndexAny(g, `\@`); i >= 0 {
+			name, domain := g[i+1:], g[:i]
+			if g[i] == '@' {
+				name, domain = g[:i], g[i+1:]
+			}
+			if strings.TrimSpace(name) == "" || strings.TrimSpace(domain) == "" || strings.ContainsAny(g[i+1:], `\@`) {
+				return fmt.Errorf("web interface: %q is not a group name (DOMAIN\\group or group@domain)", g)
+			}
+		}
 		for _, r := range g {
 			if r < 0x20 || r == 0x7f {
 				return fmt.Errorf("web interface: %q is not a group name", g)

@@ -17,6 +17,9 @@ func TestWebSettingsAdminGroupsAndDirectory(t *testing.T) {
 	}
 	for name, w := range map[string]WebSettings{
 		"colon":        {AdminGroups: []string{"a:b"}},
+		"no name":      {AdminGroups: []string{`CORP\`}},
+		"no domain":    {AdminGroups: []string{"admins@"}},
+		"two domains":  {AdminGroups: []string{`CORP\admins@corp.example`}},
 		"comma":        {AdminGroups: []string{"a,b"}},
 		"empty":        {AdminGroups: []string{" "}},
 		"control":      {AdminGroups: []string{"a\tb"}},

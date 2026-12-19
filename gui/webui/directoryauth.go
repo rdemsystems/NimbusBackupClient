@@ -3,6 +3,7 @@ package webui
 import (
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net"
@@ -88,13 +89,13 @@ func NewDirectoryAuth(cfg DirectoryConfig) (*DirectoryAuth, error) {
 	}
 	tc := &tls.Config{MinVersion: tls.VersionTLS12}
 	if cfg.CAFile != "" {
-		pem, err := os.ReadFile(cfg.CAFile) // #nosec G304 -- a file the administrator named
+		data, err := os.ReadFile(cfg.CAFile) // #nosec G304 -- a file the administrator named
 		if err != nil {
 			return nil, fmt.Errorf("directory sign-in: the certificate authority file: %w", err)
 		}
 		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM(pem) {
-			return nil, fmt.Errorf("directory sign-in: %s holds no PEM certificate", cfg.CAFile)
+		if !pool.AppendCertsFromPEM(data) {
+			return nil, fmt.Errorf("directory sign-in: %s holds no certificate this service can use%s", cfg.CAFile, pemProblem(data))
 		}
 		tc.RootCAs = pool
 	}
@@ -106,6 +107,22 @@ func NewDirectoryAuth(cfg DirectoryConfig) (*DirectoryAuth, error) {
 	d := &DirectoryAuth{cfg: cfg, tls: tc}
 	d.dial = d.dialTLS
 	return d, nil
+}
+
+// pemProblem says why the first certificate of a PEM file cannot be used,
+// such as the negative serial number of Samba's temporary certificate.
+func pemProblem(data []byte) string {
+	block, _ := pem.Decode(data)
+	if block == nil {
+		return " (no PEM block)"
+	}
+	if _, err := x509.ParseCertificate(block.Bytes); err != nil {
+		if strings.Contains(err.Error(), "negative serial") {
+			return ": " + err.Error() + " (Samba's temporary certificate has one: give the directory a proper certificate, or set GODEBUG=x509negativeserial=1 in the service's environment)"
+		}
+		return ": " + err.Error()
+	}
+	return ""
 }
 
 // Mode is "directory" (the sign-in page asks for an account and password,

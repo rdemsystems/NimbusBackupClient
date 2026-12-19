@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -116,7 +117,10 @@ func printAdmins(out io.Writer, w api.WebSettings) {
 	if w.SudoAdmins {
 		sudo = "yes"
 	}
-	fmt.Fprintf(out, "Admin groups:  %s\nSudo rights:   %s (accounts sudo allows to run every command count, Linux)\n", groups, sudo)
+	fmt.Fprintf(out, "Admin groups:  %s\n", groups)
+	if runtime.GOOS == "linux" || w.SudoAdmins {
+		fmt.Fprintf(out, "Sudo admins:   %s (whether accounts sudo allows to run every command may sign in)\n", sudo)
+	}
 }
 
 func webDirectoryMain(name string, args []string) {
