@@ -34,6 +34,19 @@ export function parseGroups(text) {
   }
   return out
 }
+// Addresses and ranges typed as one line: commas, semicolons or spaces
+// between them, without repeats (the service checks each).
+export function parseAddrs(text) {
+  const out = []
+  for (const a of String(text || '').split(/[\s,;]+/)) {
+    if (a && !out.includes(a)) out.push(a)
+  }
+  return out
+}
+
+// A count of seconds in whole minutes, at least 1.
+const minutesOf = (secs) => Math.max(1, Math.ceil((secs || 0) / 60))
+
 // Whether a card (its name or this range) is in a list.
 const listed = (list, c) => list.some((o) => sameText(o, c.name) || o === c.range)
 
@@ -51,6 +64,10 @@ export default function WebInterfaceSettings({ t, showStatus }) {
   const [saving, setSaving] = useState(false)
   const [adminGroups, setAdminGroups] = useState('')
   const [sudoAdmins, setSudoAdmins] = useState(false)
+  const [deny, setDeny] = useState('')
+  const [neverBlock, setNeverBlock] = useState('')
+  const [blockMinutes, setBlockMinutes] = useState('0')
+  const [unblocking, setUnblocking] = useState(false)
 
   const fill = useCallback((st) => {
     setStatus(st)
@@ -60,7 +77,25 @@ export default function WebInterfaceSettings({ t, showStatus }) {
     setAllow(normalAllow(s.allow))
     setAdminGroups((s.admin_groups || []).join(', '))
     setSudoAdmins(!!s.sudo_admins)
+    setDeny((s.deny || []).join(', '))
+    setNeverBlock((s.never_block || []).join(', '))
+    setBlockMinutes(String(s.block_minutes || 0))
   }, [])
+
+  // Lifts an automatic block (addr, or 'all') at once, without saving the
+  // rest of the form.
+  const unblock = async (addr) => {
+    if (!app.UnblockWebAddress) return
+    setUnblocking(true)
+    try {
+      setStatus(await app.UnblockWebAddress(addr))
+      if (showStatus) showStatus(`✅ ${tl('webuiUnblocked', 'Block lifted')}`, 'success')
+    } catch (err) {
+      if (showStatus) showStatus(`❌ ${err}`, 'error')
+    } finally {
+      setUnblocking(false)
+    }
+  }
 
   const load = useCallback(async () => {
     if (!app.GetWebInterface) { setLoadError(tl('webuiNoService', 'The service does not answer: start it to see this setting.')); return }
@@ -153,7 +188,11 @@ export default function WebInterfaceSettings({ t, showStatus }) {
     }
     setSaving(true)
     try {
-      const st = await app.SetWebInterface({ ...status.stored, enabled, network, allow, admin_groups: parseGroups(adminGroups), sudo_admins: sudoAdmins })
+      const minutes = parseInt(blockMinutes, 10)
+      const st = await app.SetWebInterface({
+        ...status.stored, enabled, network, allow, admin_groups: parseGroups(adminGroups), sudo_admins: sudoAdmins,
+        deny: parseAddrs(deny), never_block: parseAddrs(neverBlock), block_minutes: Number.isFinite(minutes) && minutes > 0 ? minutes : 0,
+      })
       fill(st)
       if (showStatus) showStatus(`✅ ${tl('webuiSaved', 'Web interface setting saved')}`, 'success')
     } catch (err) {
@@ -286,6 +325,41 @@ export default function WebInterfaceSettings({ t, showStatus }) {
               {warnings.map((w, i) => <p key={i}>{w}</p>)}
             </div>
           )}
+          <fieldset className="webui-allow webui-blocks" disabled={locked}>
+            <legend>{tl('webuiBlocksTitle', 'Refused and blocked addresses')}</legend>
+            <label htmlFor="webui-deny">{tl('webuiDeny', 'Never these addresses and ranges (deny list, commas between)')}</label>
+            <input id="webui-deny" type="text" value={deny} placeholder="203.0.113.0/24, 192.168.0.66" onChange={(e) => setDeny(e.target.value)} />
+            <p className="webui-note">{tl('webuiDenyHelp', 'The deny list wins over everything allowed above, this computer’s own addresses included.')}</p>
+            <label htmlFor="webui-never-block">{tl('webuiNeverBlock', 'Never block these automatically, such as a trusted proxy (commas between)')}</label>
+            <input id="webui-never-block" type="text" value={neverBlock} placeholder="192.168.0.10" onChange={(e) => setNeverBlock(e.target.value)} />
+            <label htmlFor="webui-block-minutes">{tl('webuiBlockMinutes', 'Blocked address time, in minutes (0 for the default)')}</label>
+            <input id="webui-block-minutes" type="number" min="0" max="10080" value={blockMinutes} onChange={(e) => setBlockMinutes(e.target.value)} />
+            <p className="webui-note">{tl('webuiBlockHelp', 'An address that reaches the limit of incorrect passwords cannot open the sign-in page for this time; a browser already signed in from it carries on. The default is twice pam_faillock’s unlock time where it is used, else 20 minutes. This computer’s own addresses and those never blocked are not blocked; their pauses still apply.')}</p>
+            {st.block_minutes > 0 && <p className="webui-note">{tl('webuiBlockNow', 'A new block lasts {minutes} minutes.').replace('{minutes}', st.block_minutes)}</p>}
+            {st.faillock && (
+              <p className="webui-note">
+                {(st.faillock.unlock_seconds > 0
+                  ? tl('webuiFaillock', 'pam_faillock locks an account for the whole computer after {deny} incorrect passwords within {interval} minutes, for {unlock} minutes. A browser that has not signed in here before stops one attempt short of that lock; one that has is warned first.')
+                  : tl('webuiFaillockNever', 'pam_faillock locks an account for the whole computer after {deny} incorrect passwords within {interval} minutes, until an administrator unlocks it. A browser that has not signed in here before stops one attempt short of that lock; one that has is warned first.'))
+                  .replace('{deny}', st.faillock.deny)
+                  .replace('{interval}', minutesOf(st.faillock.fail_interval_seconds))
+                  .replace('{unlock}', minutesOf(st.faillock.unlock_seconds))}
+              </p>
+            )}
+            <div className="webui-subhead">{tl('webuiBlockedNow', 'Blocked now')}</div>
+            {(st.blocks || []).length === 0 && <p className="webui-note">{tl('webuiBlockedNone', 'No address is blocked now.')}</p>}
+            {(st.blocks || []).map((b) => (
+              <div className="webui-range" key={b.addr}>
+                <span>{b.addr} {tl('webuiBlockedUntil', 'until {time}').replace('{time}', new Date(b.until).toLocaleString())}: {b.reason}</span>
+                <button className="btn btn-secondary btn-small" disabled={unblocking || !app.UnblockWebAddress} onClick={() => unblock(b.addr)}>
+                  {tl('webuiUnblock', 'Unblock')}
+                </button>
+              </div>
+            ))}
+            {(st.blocks || []).length > 1 && (
+              <button className="btn btn-secondary" disabled={unblocking || !app.UnblockWebAddress} onClick={() => unblock('all')}>{tl('webuiUnblockAll', 'Unblock all')}</button>
+            )}
+          </fieldset>
           <div className="info-box">
             {tl('webuiOutside', 'To reach the web interface from outside, use WireGuard or Tailscale rather than port forwarding or a DMZ.')}
           </div>
