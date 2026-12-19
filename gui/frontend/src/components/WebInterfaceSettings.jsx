@@ -206,7 +206,7 @@ export default function WebInterfaceSettings({ t, showStatus }) {
               type="text"
               value={adminGroups}
               disabled={locked}
-              placeholder="domain admins, Salvanza Admins"
+              placeholder="CORP\Salvanza Admins"
               onChange={(e) => setAdminGroups(e.target.value)}
             />
             <p className="webui-note">{tl('webuiAdminGroupsHelp', 'Administrators are root and the members of sudo, wheel or admin (Administrators on Windows), and the members of these groups. Directory groups count: on Linux as id shows them through sssd or winbind, on Windows as DOMAIN\\group. A name without a domain matches that group in any domain.')}</p>

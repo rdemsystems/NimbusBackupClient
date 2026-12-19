@@ -74,11 +74,19 @@ const DefaultIdle = 30 * time.Minute
 
 // Server is the web interface.
 type Server struct {
-	o        Options
-	sess     *sessions
-	lock     *lockout
-	hub      *hub
-	checks   chan struct{}
+	o    Options
+	sess *sessions
+	lock *lockout
+	// acct is the same lockout per account name (acctKey), so guesses from
+	// many addresses at one account are slowed too, before PAM sees them
+	// (pam_faillock would lock the account for every other way in).
+	acct   *lockout
+	hub    *hub
+	checks chan struct{}
+	// ipChecks counts the checks running per address (lockKey): one
+	// address may hold at most maxChecksPerIP of the check slots.
+	ipMu     sync.Mutex
+	ipChecks map[string]int
 	index    []byte
 	assets   http.Handler
 	hostOK   func(string) bool
@@ -102,6 +110,9 @@ const (
 	maxAccountBytes = 256
 	// maxParallelChecks is how many password checks run at once.
 	maxParallelChecks = 2
+	// maxChecksPerIP is how many of them one address may hold, so one
+	// address cannot keep every other sign-in out with slow checks.
+	maxChecksPerIP = 1
 	// signInRefused is the page's one message for a refused sign-in.
 	signInRefused = "The account name or password is incorrect, or this account is not permitted to sign in here."
 )
@@ -122,14 +133,16 @@ func New(o Options) (*Server, error) {
 		return nil, fmt.Errorf("web interface: the frontend has no index.html: %w", err)
 	}
 	s := &Server{
-		o:      o,
-		sess:   newSessions(o.Idle, o.Now),
-		lock:   newLockout(o.Now),
-		hub:    newHub(),
-		checks: make(chan struct{}, maxParallelChecks),
-		index:  index,
-		assets: http.FileServer(http.FS(o.Assets)),
-		stop:   make(chan struct{}),
+		o:        o,
+		sess:     newSessions(o.Idle, o.Now),
+		lock:     newLockout(o.Now),
+		acct:     newLockout(o.Now),
+		hub:      newHub(),
+		checks:   make(chan struct{}, maxParallelChecks),
+		ipChecks: map[string]int{},
+		index:    index,
+		assets:   http.FileServer(http.FS(o.Assets)),
+		stop:     make(chan struct{}),
 	}
 	s.hostOK = hostChecker(o.Network, o.ExtraHosts)
 	return s, nil
@@ -427,28 +440,17 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("Passwords longer than %d bytes are not accepted here.", MaxPasswordBytes)})
 		return
 	}
-	// At most maxParallelChecks password checks at once: each can take tens
-	// of megabytes (Argon2id, yescrypt) and a fair amount of time.
-	select {
-	case s.checks <- struct{}{}:
-	default:
-		s.o.Log.Log(EventSignInFailed, req.Account, ip, ua, "refused: other sign-ins are being checked")
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "Other sign-ins are being checked. Please try again in a moment.", "wait": 2})
-		return
-	}
-	if wait := s.lock.Begin(ip); wait > 0 {
-		<-s.checks
-		s.o.Log.Log(EventSignInFailed, req.Account, ip, ua, "refused while locked out")
-		writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": fmt.Sprintf("Too many incorrect passwords. Please try again in %d seconds.", int(wait.Seconds())+1), "wait": int(wait.Seconds()) + 1})
+	if no := s.beginCheck(ip, req.Account); no != nil {
+		s.o.Log.Log(EventSignInFailed, req.Account, ip, ua, no.detail)
+		writeJSON(w, no.status, map[string]any{"error": no.message, "wait": no.wait})
 		return
 	}
 	start := time.Now()
-	account, err := s.o.Auth.Check(req.Account, req.Password)
-	<-s.checks
+	account, err := checkFrom(s.o.Auth, req.Account, req.Password, ip)
 	if err != nil {
 		var un *UnavailableError
 		if errors.As(err, &un) {
-			s.lock.Cancel(ip)
+			s.endCheck(ip, req.Account, checkCancelled)
 			s.o.Log.Log(EventSignInFailed, req.Account, ip, ua, "sign-in unavailable: "+un.Error())
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": un.Reason})
 			return
@@ -467,14 +469,12 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 			detail = "not checked: " + err.Error()
 		}
 		s.o.Log.Log(EventSignInFailed, req.Account, ip, ua, detail)
-		if d := s.lock.End(ip, false); d > 0 {
-			s.o.Log.Log(EventLockout, req.Account, ip, ua, fmt.Sprintf("paused for %s after repeated incorrect passwords", d))
-		}
+		s.logPauses(req.Account, ip, ua, s.endCheck(ip, req.Account, checkFailed))
 		s.holdRefusal(start)
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": signInRefused})
 		return
 	}
-	s.lock.End(ip, true)
+	s.endCheck(ip, req.Account, checkPassed)
 	started, conflict, replaced := s.sess.Begin(sessionID(r), account, ip, ua, req.Force)
 	if conflict != nil {
 		// The password was right: only now may the page learn that someone
@@ -491,6 +491,109 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	s.o.Log.Log(EventSignIn, account, ip, ua, "")
 	s.setCookie(w, started.ID)
 	writeJSON(w, http.StatusOK, map[string]any{"account": started.Account, "csrf": started.CSRF})
+}
+
+// checkRefusal is why a password is not checked now.
+type checkRefusal struct {
+	status  int
+	message string
+	wait    int
+	detail  string
+}
+
+// Outcomes of a check (endCheck).
+const (
+	checkPassed = iota
+	checkFailed
+	checkCancelled
+)
+
+// acctKey is the name an account's lockout counts for: its own name without
+// a domain, in lower case, so alice, ALICE, alice@corp.example and
+// CORP\alice share one count.
+func acctKey(account string) string {
+	short, _ := accountNames(strings.TrimSpace(account))
+	return "account:" + strings.ToLower(short)
+}
+
+// beginCheck lets a password check start, or says why not: the address
+// holds a check slot already (maxChecksPerIP), every slot is taken
+// (maxParallelChecks: each check can take tens of megabytes and seconds),
+// or the address or the account is paused after incorrect passwords. When
+// it returns nil, endCheck must follow.
+func (s *Server) beginCheck(ip, account string) *checkRefusal {
+	key := lockKey(ip)
+	s.ipMu.Lock()
+	if s.ipChecks[key] >= maxChecksPerIP {
+		s.ipMu.Unlock()
+		return &checkRefusal{http.StatusServiceUnavailable, "Another sign-in from this computer is being checked. Please try again in a moment.", 2,
+			"refused: another sign-in from this address is being checked"}
+	}
+	s.ipChecks[key]++
+	s.ipMu.Unlock()
+	select {
+	case s.checks <- struct{}{}:
+	default:
+		s.releaseIP(key)
+		return &checkRefusal{http.StatusServiceUnavailable, "Other sign-ins are being checked. Please try again in a moment.", 2,
+			"refused: other sign-ins are being checked"}
+	}
+	paused := func(wait time.Duration, detail string) *checkRefusal {
+		<-s.checks
+		s.releaseIP(key)
+		secs := int(wait.Seconds()) + 1
+		return &checkRefusal{http.StatusTooManyRequests, fmt.Sprintf("Too many incorrect passwords. Please try again in %d seconds.", secs), secs, detail}
+	}
+	if wait := s.lock.Begin(ip); wait > 0 {
+		return paused(wait, "refused while locked out")
+	}
+	if wait := s.acct.Begin(acctKey(account)); wait > 0 {
+		s.lock.Cancel(ip)
+		return paused(wait, "refused while the account is paused after incorrect passwords")
+	}
+	return nil
+}
+
+func (s *Server) releaseIP(key string) {
+	s.ipMu.Lock()
+	if s.ipChecks[key] <= 1 {
+		delete(s.ipChecks, key)
+	} else {
+		s.ipChecks[key]--
+	}
+	s.ipMu.Unlock()
+}
+
+// pauses are the pauses a failed check started, for the address and for
+// the account (0: none).
+type pauses struct{ ip, account time.Duration }
+
+// endCheck ends a check beginCheck allowed, giving its slots back first.
+func (s *Server) endCheck(ip, account string, outcome int) pauses {
+	<-s.checks
+	s.releaseIP(lockKey(ip))
+	key := acctKey(account)
+	switch outcome {
+	case checkCancelled:
+		s.lock.Cancel(ip)
+		s.acct.Cancel(key)
+		return pauses{}
+	case checkPassed:
+		s.lock.End(ip, true)
+		s.acct.End(key, true)
+		return pauses{}
+	}
+	return pauses{ip: s.lock.End(ip, false), account: s.acct.End(key, false)}
+}
+
+// logPauses writes the pauses a failed check started to the access log.
+func (s *Server) logPauses(account, ip, ua string, p pauses) {
+	if p.ip > 0 {
+		s.o.Log.Log(EventLockout, account, ip, ua, fmt.Sprintf("paused for %s after repeated incorrect passwords", p.ip))
+	}
+	if p.account > 0 {
+		s.o.Log.Log(EventLockout, account, ip, ua, fmt.Sprintf("account paused for %s after repeated incorrect passwords (from any address)", p.account))
+	}
 }
 
 // holdRefusal waits until RefusalFloor has passed since start.
@@ -582,26 +685,19 @@ func (s *Server) confirmPassword(sent, account, ip, ua, method string) (string, 
 		s.o.Log.Log(EventConfirmFailed, account, ip, ua, method+": password longer than the limit, not checked")
 		return "", &ConfirmError{Message: fmt.Sprintf("Passwords longer than %d bytes are not accepted here.", MaxPasswordBytes)}
 	}
-	select {
-	case s.checks <- struct{}{}:
-	default:
-		return "", &ConfirmError{Message: "Other passwords are being checked. Please try again in a moment."}
-	}
-	if wait := s.lock.Begin(ip); wait > 0 {
-		<-s.checks
-		s.o.Log.Log(EventConfirmFailed, account, ip, ua, method+": refused while locked out")
-		return "", &ConfirmError{Message: fmt.Sprintf("Too many incorrect passwords. Please try again in %d seconds.", int(wait.Seconds())+1)}
+	if no := s.beginCheck(ip, account); no != nil {
+		s.o.Log.Log(EventConfirmFailed, account, ip, ua, method+": "+no.detail)
+		return "", &ConfirmError{Message: no.message}
 	}
 	start := time.Now()
-	got, err := s.o.Auth.Check(account, string(pw))
-	<-s.checks
+	got, err := checkFrom(s.o.Auth, account, string(pw), ip)
 	if err == nil && !strings.EqualFold(got, account) {
 		err = refuse(ErrBadPassword, "another account's password")
 	}
 	if err != nil {
 		var un *UnavailableError
 		if errors.As(err, &un) {
-			s.lock.Cancel(ip)
+			s.endCheck(ip, account, checkCancelled)
 			s.o.Log.Log(EventConfirmFailed, account, ip, ua, method+": unavailable: "+un.Error())
 			return "", &ConfirmError{Message: un.Reason}
 		}
@@ -614,13 +710,11 @@ func (s *Server) confirmPassword(sent, account, ip, ua, method string) (string, 
 			detail = "password accepted, but no longer an administrator"
 		}
 		s.o.Log.Log(EventConfirmFailed, account, ip, ua, method+": "+detail)
-		if d := s.lock.End(ip, false); d > 0 {
-			s.o.Log.Log(EventLockout, account, ip, ua, fmt.Sprintf("paused for %s after repeated incorrect passwords", d))
-		}
+		s.logPauses(account, ip, ua, s.endCheck(ip, account, checkFailed))
 		s.holdRefusal(start)
 		return "", &ConfirmError{Message: "The password is incorrect, or this account is no longer permitted to make this change."}
 	}
-	s.lock.End(ip, true)
+	s.endCheck(ip, account, checkPassed)
 	s.o.Log.Log(EventConfirm, account, ip, ua, method)
 	return string(pw), nil
 }

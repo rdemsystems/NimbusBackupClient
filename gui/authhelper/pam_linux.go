@@ -34,6 +34,8 @@ const (
 	pamConvErr             = 19
 	pamDisallowNullAuthtok = 0x0001
 	pamUserItem            = 2
+	pamTTYItem             = 3
+	pamRHostItem           = 4
 	pamPromptEchoOff       = 1
 	pamErrorMsg            = 3
 	pamTextInfo            = 4
@@ -57,6 +59,7 @@ var (
 	pamAcctMgmt     func(h uintptr, flags int32) int32
 	pamEnd          func(h uintptr, status int32) int32
 	pamGetItem      func(h uintptr, item int32, out *uintptr) int32
+	pamSetItem      func(h uintptr, item int32, value *byte) int32
 	pamStrerror     func(h uintptr, code int32) uintptr
 )
 
@@ -90,7 +93,8 @@ func load() error {
 			{&cGetgrouplist, libc, "getgrouplist"},
 			{&pamStart, libpam, "pam_start"}, {&pamAuthenticate, libpam, "pam_authenticate"},
 			{&pamAcctMgmt, libpam, "pam_acct_mgmt"}, {&pamEnd, libpam, "pam_end"},
-			{&pamGetItem, libpam, "pam_get_item"}, {&pamStrerror, libpam, "pam_strerror"},
+			{&pamGetItem, libpam, "pam_get_item"}, {&pamSetItem, libpam, "pam_set_item"},
+			{&pamStrerror, libpam, "pam_strerror"},
 		}
 		for _, b := range binds {
 			if _, err := purego.Dlsym(b.lib, b.name); err != nil {
@@ -237,7 +241,8 @@ func check(req authproto.Request) authproto.Response {
 	if err := load(); err != nil {
 		return authproto.Response{Result: authproto.ResultUnavailable, Message: err.Error()}
 	}
-	if req.Service == "" || req.User == "" || len(req.Password) == 0 || hasNUL(req.Service) || hasNUL(req.User) || hasNULBytes(req.Password) {
+	if req.Service == "" || req.User == "" || len(req.Password) == 0 || hasNUL(req.Service) || hasNUL(req.User) || hasNULBytes(req.Password) ||
+		hasNUL(req.RHost) || len(req.RHost) > 255 {
 		return authproto.Response{Result: authproto.ResultRefused, Step: authproto.StepStart, Message: "empty name or password, or one with a NUL"}
 	}
 	conv.password = req.Password
@@ -253,6 +258,23 @@ func check(req authproto.Request) authproto.Response {
 	rc := pamStart(&service[0], &user[0], cv, &h)
 	if rc != pamSuccess || h == 0 {
 		return authproto.Response{Result: authproto.ResultError, Step: authproto.StepStart, Code: int(rc), Message: goString(pamStrerror(0, rc))}
+	}
+	// Where the sign-in comes from, for pam_access's rules, pam_faillock and
+	// the system's log (auth.log names rhost=), and a TTY name so rules can
+	// tell the web sign-in from a console.
+	for _, it := range []struct {
+		item  int32
+		value string
+	}{{pamRHostItem, req.RHost}, {pamTTYItem, authproto.TTY}} {
+		if it.value == "" {
+			continue
+		}
+		v := cz(it.value)
+		if rc := pamSetItem(h, it.item, &v[0]); rc != pamSuccess {
+			msg := goString(pamStrerror(h, rc))
+			pamEnd(h, rc)
+			return authproto.Response{Result: authproto.ResultError, Step: authproto.StepStart, Code: int(rc), Message: "pam_set_item: " + msg}
+		}
 	}
 	// Not PAM_SILENT: the modules' messages (an account locked, a password
 	// expired) are kept for the access log; the conversation shows nothing.

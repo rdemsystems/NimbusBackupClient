@@ -24,6 +24,21 @@ type Authenticator interface {
 	Mode() string
 }
 
+// RemoteChecker is an Authenticator that is told the address a sign-in
+// comes from (PAM's PAM_RHOST, so pam_access's rules and the system's log
+// see it).
+type RemoteChecker interface {
+	CheckFrom(account, password, ip string) (string, error)
+}
+
+// checkFrom checks a sign-in from ip with a, telling it ip when it asks.
+func checkFrom(a Authenticator, account, password, ip string) (string, error) {
+	if rc, ok := a.(RemoteChecker); ok {
+		return rc.CheckFrom(account, password, ip)
+	}
+	return a.Check(account, password)
+}
+
 var (
 	// ErrBadPassword is a wrong account or password: the page says only that,
 	// so it does not tell which accounts exist.

@@ -61,6 +61,67 @@ func TestLoginParallelChecksAndLongPassword(t *testing.T) {
 	}
 }
 
+// One address holds at most one check slot: a second sign-in from it while
+// its first is checked is turned away, and another address still gets in.
+func TestLoginOneCheckPerAddress(t *testing.T) {
+	r := newRig(t)
+	ba := &blockingAuth{calls: make(chan struct{}, 8), release: make(chan struct{})}
+	r.s.o.Auth = ba
+	done := make(chan struct{})
+	go func() {
+		r.login(&browser{ip: "10.6.0.1"}, "admin", "x", false)
+		close(done)
+	}()
+	<-ba.calls
+	if w := r.login(&browser{ip: "10.6.0.1"}, "other", "x", false); w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "from this computer") {
+		t.Errorf("second check from one address: %d %s", w.Code, w.Body)
+	}
+	done2 := make(chan struct{})
+	go func() {
+		r.login(&browser{ip: "10.6.0.2"}, "admin2", "x", false)
+		close(done2)
+	}()
+	<-ba.calls
+	close(ba.release)
+	<-done
+	<-done2
+	r.s.ipMu.Lock()
+	if r.s.ipChecks[lockKey("10.6.0.1")] != 0 {
+		t.Errorf("slot kept: %v", r.s.ipChecks)
+	}
+	r.s.ipMu.Unlock()
+}
+
+// Incorrect passwords for one account from many addresses pause that
+// account, whatever form its name is typed in, before the system's own
+// lockout (pam_faillock) is reached; other accounts are not paused.
+func TestLoginAccountThrottle(t *testing.T) {
+	r := newRig(t)
+	r.s.o.Auth = refusingBadAuth{}
+	names := []string{"alice", "ALICE", `PBSTEST\alice`, "alice@pbstest.internal", "Alice"}
+	for i := 0; i < lockoutThreshold; i++ {
+		if w := r.login(&browser{ip: "10.7.0." + string(rune('1'+i))}, names[i], "x", false); w.Code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d: %d %s", i, w.Code, w.Body)
+		}
+	}
+	if w := r.login(&browser{ip: "10.7.1.1"}, "alice", "x", false); w.Code != http.StatusTooManyRequests {
+		t.Errorf("account not paused: %d %s", w.Code, w.Body)
+	}
+	if w := r.login(&browser{ip: "10.7.1.1"}, "bob", "x", false); w.Code != http.StatusUnauthorized {
+		t.Errorf("another account paused too, or the address: %d %s", w.Code, w.Body)
+	}
+	if acctKey(`CORP\Alice`) != acctKey("alice@x.example") || acctKey("alice") == acctKey("alice2") {
+		t.Error("account keys")
+	}
+}
+
+// refusingBadAuth refuses every password as incorrect, at once.
+type refusingBadAuth struct{}
+
+func (refusingBadAuth) Mode() string { return "system" }
+
+func (refusingBadAuth) Check(string, string) (string, error) { return "", ErrBadPassword }
+
 // refusingAuth refuses at once, a right password of a non-administrator.
 type refusingAuth struct{}
 

@@ -4,6 +4,7 @@ package webui
 
 import (
 	"errors"
+	"strings"
 	"syscall"
 	"unsafe"
 
@@ -76,12 +77,49 @@ func (w windowsAccounts) Check(account, password string) (string, error) {
 	if tokenIsAdmin(tok) {
 		return account, nil
 	}
-	if len(w.policy.Groups) > 0 {
-		if ok, _ := w.policy.ExtraAdmin(tokenGroupNames(tok)); ok {
-			return account, nil
-		}
+	if w.extraAdmin(tok) {
+		return account, nil
 	}
 	return "", ErrNotAdmin
+}
+
+// extraAdmin: the token holds one of the policy's groups. A group given
+// without a domain matches by name in any domain; one given with its domain
+// (CORP\Salvanza Admins, Salvanza Admins@corp.example) is looked up by
+// Windows (LookupAccountName, the DNS form as corp.example\Salvanza Admins)
+// and matched by its SID, so only that domain's group counts.
+func (w windowsAccounts) extraAdmin(tok windows.Token) bool {
+	var bare []string
+	var sids []*windows.SID
+	for _, g := range w.policy.Groups {
+		name, domain := splitGroupName(g)
+		if domain == "" {
+			bare = append(bare, g)
+			continue
+		}
+		for _, form := range []string{strings.TrimSpace(g), domain + `\` + name} {
+			if sid, _, _, err := windows.LookupSID("", form); err == nil && sid != nil {
+				sids = append(sids, sid)
+				break
+			}
+		}
+	}
+	if len(bare) > 0 {
+		if ok, _ := (AdminPolicy{Groups: bare}).ExtraAdmin(tokenGroupNames(tok)); ok {
+			return true
+		}
+	}
+	if len(sids) == 0 {
+		return false
+	}
+	for _, have := range tokenSIDs(tok) {
+		for _, want := range sids {
+			if have.Equals(want) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // tokenUserName is the token's account as DOMAIN\name, or typed when

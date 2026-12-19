@@ -1,28 +1,62 @@
 package webui
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestMatchGroup(t *testing.T) {
+	known := map[string]string{"pbstest": "pbstest.internal"}
 	cases := []struct {
 		want, have string
+		domains    map[string]string
 		ok         bool
 	}{
-		{"domain admins", "domain admins", true},
-		{"Domain Admins", "domain admins@pbstest.internal", true},
-		{"domain admins", `PBSTEST\Domain Admins`, true},
-		{"domain admins@pbstest.internal", `PBSTEST\domain admins`, true},
-		{`PBSTEST\domain admins`, "domain admins@pbstest.internal", true},
-		{`PBSTEST\domain admins`, "domain admins@other.internal", false},
-		{"domain admins@pbstest.internal", "domain admins", false},
-		{"Salvanza Admins", "salvanza admins@pbstest.internal", true},
-		{"salvanza admins", "salvanza", false},
-		{"", "", false},
-		{"admins", "domain admins", false},
+		{"domain admins", "domain admins", nil, true},
+		{"Domain Admins", "domain admins@pbstest.internal", nil, true},
+		{"domain admins", `PBSTEST\Domain Admins`, nil, true},
+		{"domain admins@pbstest.internal", "domain admins@PBSTEST.internal.", nil, true},
+		{`PBSTEST\domain admins`, `pbstest\Domain Admins`, nil, true},
+		// The short name and the DNS name are one domain only when the
+		// system says so, never guessed from the first label.
+		{"domain admins@pbstest.internal", `PBSTEST\domain admins`, nil, false},
+		{`PBSTEST\domain admins`, "domain admins@pbstest.internal", nil, false},
+		{"domain admins@pbstest.internal", `PBSTEST\domain admins`, known, true},
+		{`PBSTEST\domain admins`, "domain admins@pbstest.internal", known, true},
+		{`PBSTEST\x`, "x@pbstest.evil.example", nil, false},
+		{`PBSTEST\x`, "x@pbstest.evil.example", known, false},
+		{"x@pbstest.internal", `PBSTEST\x`, map[string]string{"pbstest": "pbstest.evil.example"}, false},
+		{`CORP\domain admins`, "domain admins@corp.partner.example", nil, false},
+		{"domain admins@corp.example", `CORP\domain admins`, nil, false},
+		{`PBSTEST\domain admins`, "domain admins@other.internal", known, false},
+		{"domain admins@pbstest.internal", "domain admins", known, false},
+		{"Salvanza Admins", "salvanza admins@pbstest.internal", nil, true},
+		{"salvanza admins", "salvanza", nil, false},
+		{"", "", nil, false},
+		{"admins", "domain admins", nil, false},
 	}
 	for _, c := range cases {
-		if got := MatchGroup(c.want, c.have); got != c.ok {
-			t.Errorf("MatchGroup(%q, %q) = %v, want %v", c.want, c.have, got, c.ok)
+		if got := MatchGroup(c.want, c.have, c.domains); got != c.ok {
+			t.Errorf("MatchGroup(%q, %q, %v) = %v, want %v", c.want, c.have, c.domains, got, c.ok)
 		}
+	}
+}
+
+func TestQualifiedForms(t *testing.T) {
+	p := AdminPolicy{Domains: map[string]string{"pbstest": "pbstest.internal"}}
+	got := strings.Join(p.QualifiedForms("Salvanza Admins@pbstest.internal"), "|")
+	if got != `Salvanza Admins@pbstest.internal|PBSTEST\Salvanza Admins|Salvanza Admins@pbstest.internal` {
+		t.Errorf("DNS form: %q", got)
+	}
+	got = strings.Join(p.QualifiedForms(`PBSTEST\Salvanza Admins`), "|")
+	if got != `PBSTEST\Salvanza Admins|Salvanza Admins@pbstest.internal|PBSTEST\Salvanza Admins` {
+		t.Errorf("short form: %q", got)
+	}
+	if f := p.QualifiedForms("Salvanza Admins@other.example"); len(f) != 1 {
+		t.Errorf("unknown domain: %q", f)
+	}
+	if f := p.QualifiedForms("Salvanza Admins"); f != nil {
+		t.Errorf("no domain: %q", f)
 	}
 }
 

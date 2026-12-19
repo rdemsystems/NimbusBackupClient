@@ -389,9 +389,13 @@ func TestLockout(t *testing.T) {
 	if w := r.login(b, "admin", "right", false); w.Code != http.StatusTooManyRequests {
 		t.Fatalf("locked: %d", w.Code)
 	}
-	// Another address is not locked. A non-admin's right password gets the
+	// Another address is not locked (for another account: this one is
+	// paused too, from any address). A non-admin's right password gets the
 	// same answer as a wrong one (the reason is in the access log only).
-	wrong := r.login(&browser{ip: "10.0.0.11"}, "admin", "nope", false)
+	if w := r.login(&browser{ip: "10.0.0.12"}, "admin", "right", false); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("account not paused from another address: %d", w.Code)
+	}
+	wrong := r.login(&browser{ip: "10.0.0.11"}, "user", "nope", false)
 	if w := r.login(&browser{ip: "10.0.0.10"}, "user", "right", false); w.Code != http.StatusUnauthorized ||
 		w.Body.String() != wrong.Body.String() {
 		t.Fatalf("non-admin elsewhere: %d %s, wrong password: %s", w.Code, w.Body, wrong.Body)
@@ -411,7 +415,7 @@ func TestLockout(t *testing.T) {
 	if w := r.login(b, "admin", "right", false); w.Code != http.StatusOK {
 		t.Fatalf("right password after the pause: %d", w.Code)
 	}
-	if r.s.lock.Wait("10.0.0.9") != 0 || r.logged(EventLockout) != 2 || r.logged(EventSignInFailed) < 7 {
+	if r.s.lock.Wait("10.0.0.9") != 0 || r.logged(EventLockout) != 4 || r.logged(EventSignInFailed) < 7 {
 		t.Errorf("log %v", r.lines)
 	}
 	for _, l := range r.lines {

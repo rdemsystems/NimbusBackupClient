@@ -29,7 +29,7 @@ func webMain() {
 		{"off", "turn it off", webOffMain},
 		{"password", "set the web password (sign-in in Docker, Podman or Kubernetes, -auth password)", webPasswordMain},
 		{"allow", "who may reach it on the network: list, add, remove, same-network, card, any, local", webAllowMain},
-		{"admins", "more groups whose members are administrators here, such as \"domain admins\" (-sudo on|off: sudo's rights count)", webAdminsMain},
+		{"admins", "more groups whose members are administrators here, such as \"CORP\\Salvanza Admins\" (-sudo on|off: sudo's rights count)", webAdminsMain},
 		{"directory", "the directory of -auth directory: LDAPS or StartTLS servers, bind name form, base DN, administrators' group", webDirectoryMain},
 	})
 }
@@ -46,9 +46,11 @@ their members sign in to the web interface as administrators of this
 computer, beside root and the members of sudo, wheel or admin (Linux), admin
 (macOS) or Administrators (Windows). Directory groups count: on Linux through
 sssd or winbind, as id <account> shows them; on Windows as DOMAIN\group.
-Quote a name with spaces: "domain admins". A name without a domain matches
-the group in any domain; "domain admins@corp.example" or "CORP\domain admins"
-only that domain's. Run as administrator (Windows) or root.
+Quote a name with spaces: "CORP\Salvanza Admins". Give the domain: "CORP\Salvanza
+Admins" or "Salvanza Admins@corp.example" matches only that domain's group
+(CORP and corp.example are one domain when the computer's own join says so).
+A name without a domain matches a group of that name in any domain the
+computer trusts, and a local one. Run as administrator (Windows) or root.
 
 Options:`)
 		fs.PrintDefaults()

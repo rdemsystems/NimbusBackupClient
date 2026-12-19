@@ -26,7 +26,7 @@ func (p *prefsView) buildWebForm() *tview.Form {
 	p.webKey = tview.NewInputField().SetLabel("Its private key, PEM ").SetFieldWidth(50)
 	p.webPass = tview.NewInputField().SetLabel("New web password ").SetFieldWidth(30).SetMaskCharacter('*')
 	p.webHosts = tview.NewInputField().SetLabel("Other host names, such as a reverse proxy's (commas between) ").SetFieldWidth(40)
-	p.webAdmins = tview.NewInputField().SetLabel("More administrator groups, such as domain admins (commas between) ").SetFieldWidth(40)
+	p.webAdmins = tview.NewInputField().SetLabel("More administrator groups, such as CORP\\Salvanza Admins (commas between) ").SetFieldWidth(40)
 	p.webSudo = tview.NewCheckbox().SetLabel("Also accounts sudo allows to run every command (Linux) ")
 	f := styleForm(tview.NewForm()).AddFormItem(p.webOn).AddFormItem(p.webNetwork).AddFormItem(p.webPort).
 		AddFormItem(p.webAuth).AddFormItem(p.webCert).AddFormItem(p.webKey).AddFormItem(p.webPass).AddFormItem(p.webHosts).

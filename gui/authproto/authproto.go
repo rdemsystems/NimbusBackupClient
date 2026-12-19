@@ -13,7 +13,14 @@ type Request struct {
 	// Password is sent as bytes (base64 in JSON), so both sides can wipe
 	// their copies.
 	Password []byte `json:"password"`
+	// RHost is the address the sign-in comes from, set as PAM_RHOST so
+	// pam_access's remote rules, pam_faillock and the system's log see it.
+	RHost string `json:"rhost,omitempty"`
 }
+
+// TTY is the PAM_TTY the helper sets: not a terminal, a name rules can
+// match (pam_access's "salvanza-web").
+const TTY = "salvanza-web"
 
 // Results of a check.
 const (

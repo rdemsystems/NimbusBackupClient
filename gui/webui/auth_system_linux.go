@@ -33,9 +33,17 @@ func SystemAuth(opts SystemOptions) Authenticator {
 			return LookupGroups(RunCommand, account)
 		},
 		SudoList: SudoList,
-		Debug:    opts.Debug,
+		ResolveGroup: func(name string) (uint32, bool) {
+			return ResolveGroupGID(RunCommand, name)
+		},
+		Domains: winbindDomains.get,
+		Debug:   opts.Debug,
 	}
 }
+
+// winbindDomains are the domains winbind knows, read at most every 10
+// minutes.
+var winbindDomains = &domainCache{read: func() map[string]string { return WinbindDomains(RunCommand) }}
 
 // SystemSignInNote is "": the computer's accounts can sign in here.
 func SystemSignInNote() string { return "" }

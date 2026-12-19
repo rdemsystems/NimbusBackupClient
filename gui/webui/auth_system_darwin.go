@@ -81,7 +81,7 @@ fail:
 // asks the account facility (expired, disabled). step says how far it got:
 // 0 pam_start, 1 authenticate, 2 account. canon gets the account's own short
 // name.
-static int salvanza_pam_check(const char *service, const char *user, const char *pw, int *step, char *canon, size_t canon_len) {
+static int salvanza_pam_check(const char *service, const char *user, const char *pw, const char *rhost, const char *tty, int *step, char *canon, size_t canon_len) {
 	struct pam_conv conv = { salvanza_conv, (void *)pw };
 	pam_handle_t *h = NULL;
 	*step = 0;
@@ -89,6 +89,17 @@ static int salvanza_pam_check(const char *service, const char *user, const char 
 	int rc = pam_start(service, user, &conv, &h);
 	if (rc != PAM_SUCCESS) {
 		return rc;
+	}
+	// Where the sign-in comes from, for the stack's rules and the log.
+	if (rhost != NULL && rhost[0] != 0) {
+		rc = pam_set_item(h, PAM_RHOST, rhost);
+		if (rc == PAM_SUCCESS) {
+			rc = pam_set_item(h, PAM_TTY, tty);
+		}
+		if (rc != PAM_SUCCESS) {
+			pam_end(h, rc);
+			return rc;
+		}
 	}
 	*step = 1;
 	// The Mac's stacks (authorization, checkpw) run pam_opendirectory with
@@ -159,6 +170,8 @@ import (
 	"sync"
 	"time"
 	"unsafe"
+
+	"github.com/salvanza/salvanza_client/gui/authproto"
 )
 
 // SystemAuth checks the Mac's own accounts (PAM), and lets in the members
@@ -196,8 +209,13 @@ func pamServiceName() string {
 }
 
 func (m macAuth) Check(account, password string) (string, error) {
+	return m.CheckFrom(account, password, "")
+}
+
+// CheckFrom is Check for a sign-in from ip, which PAM is told (PAM_RHOST).
+func (m macAuth) CheckFrom(account, password, ip string) (string, error) {
 	start := time.Now()
-	name, err := macCheck(account, password, m.policy)
+	name, err := macCheck(account, password, ip, m.policy)
 	if err != nil {
 		if d := macRefusalFloor - time.Since(start); d > 0 {
 			time.Sleep(d)
@@ -206,7 +224,7 @@ func (m macAuth) Check(account, password string) (string, error) {
 	return name, err
 }
 
-func macCheck(account, password string, policy AdminPolicy) (string, error) {
+func macCheck(account, password, ip string, policy AdminPolicy) (string, error) {
 	account = strings.TrimSpace(account)
 	if !validMacAccount(account) {
 		return "", refuse(ErrBadPassword, "account name not valid")
@@ -223,11 +241,18 @@ func macCheck(account, password string, policy AdminPolicy) (string, error) {
 		C.salvanza_wipe(pw)
 		C.free(unsafe.Pointer(pw))
 	}()
+	if strings.ContainsRune(ip, 0) {
+		ip = ""
+	}
+	rhost := C.CString(ip)
+	defer C.free(unsafe.Pointer(rhost))
+	tty := C.CString(authproto.TTY)
+	defer C.free(unsafe.Pointer(tty))
 	var canon [256]C.char
 	var step C.int
 	pamMu.Lock()
 	defer pamMu.Unlock() // getpwnam and getgrnam share static storage too
-	rc := C.salvanza_pam_check(service, user, pw, &step, &canon[0], C.size_t(len(canon)))
+	rc := C.salvanza_pam_check(service, user, pw, rhost, tty, &step, &canon[0], C.size_t(len(canon)))
 	if rc != C.PAM_SUCCESS {
 		what := C.GoString(C.salvanza_pam_strerror(rc))
 		switch {
@@ -251,15 +276,25 @@ func macCheck(account, password string, policy AdminPolicy) (string, error) {
 	if admin == 1 {
 		return name, nil
 	}
+	qualified := false
 	for _, g := range policy.Groups {
-		// As given; a name with a DNS domain also as DOMAIN\name, the form a
-		// Mac bound to Active Directory knows ("PBSTEST\Domain Admins").
-		// Never by the bare name when a domain was given: that could be
-		// another domain's group of the same name.
+		if _, d := splitGroupName(g); d != "" {
+			qualified = true
+		}
+	}
+	if qualified {
+		policy.Domains = macDomains.get()
+	}
+	for _, g := range policy.Groups {
+		// As given; a name with a domain also in the domain's other form
+		// when the Mac's own binding names both (the DNS name and the short
+		// name of the Active Directory node, "PBSTEST\Domain Admins").
+		// Never by the bare name when a domain was given, and never a short
+		// name guessed from the DNS name: either could be another domain's
+		// group of the same name.
 		cands := []string{g}
-		if short, domain := splitGroupName(g); strings.Contains(domain, ".") {
-			first, _, _ := strings.Cut(domain, ".")
-			cands = append(cands, strings.ToUpper(first)+`\`+short)
+		if forms := policy.QualifiedForms(g); len(forms) > 0 {
+			cands = forms
 		}
 		for _, cand := range cands {
 			if cand != "" && macMember(cname, cand) == 1 {

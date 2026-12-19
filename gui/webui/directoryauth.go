@@ -151,6 +151,9 @@ func (d *DirectoryAuth) dialTLS(u string) (dirConn, error) {
 		if err != nil {
 			return nil, err
 		}
+		// The time limit covers StartTLS too: a server that accepts the
+		// connection and then says nothing must not hold the check.
+		c.SetTimeout(d.cfg.Timeout)
 		if err := c.StartTLS(tc); err != nil {
 			_ = c.Close()
 			return nil, fmt.Errorf("StartTLS refused or failed (plain text is never used): %w", err)
@@ -208,11 +211,18 @@ func (d *DirectoryAuth) Check(account, password string) (string, error) {
 		return "", refuse(ErrBadPassword, "account name not valid")
 	}
 	upnForm := upnTemplate(d.cfg.UserTemplate)
+	// shortDomain is a NetBIOS domain typed (CORP\alice): the directory
+	// must confirm it after the bind (who am I), as it cannot be told from
+	// the DNS name.
+	shortDomain := ""
 	if upnForm && domain != "" {
 		// Only this directory's own domain: alice@other.example would bind
 		// as another domain's account.
 		_, tdom := accountNames(d.cfg.UserTemplate)
-		if !sameDomain(domain, tdom) {
+		switch {
+		case !strings.Contains(domain, "."):
+			shortDomain = domain
+		case !sameDomain(domain, tdom, nil):
 			return "", refuse(ErrBadPassword, "the account's domain "+domain+" is not this directory's ("+tdom+")")
 		}
 	}
@@ -262,13 +272,16 @@ func (d *DirectoryAuth) Check(account, password string) (string, error) {
 		}
 		entry = e
 	default:
-		e, err := d.boundEntry(c, bindName, short)
+		e, err := d.boundEntry(c, bindName, short, shortDomain)
 		if err != nil {
 			return "", refuse(ErrBadPassword, "password accepted, but "+err.Error())
 		}
 		entry = e
 	}
-	name := firstNonEmpty(entry.GetAttributeValue("sAMAccountName"), firstNonEmpty(entry.GetAttributeValue("uid"), short))
+	// The account's own name in the directory, never the name typed: a
+	// memberUid test with the typed name could match another account. An
+	// entry with neither attribute is tested by its DN only.
+	name := firstNonEmpty(entry.GetAttributeValue("sAMAccountName"), entry.GetAttributeValue("uid"))
 	admin, err := d.isAdmin(c, entry.DN, name)
 	if err != nil {
 		return "", refuse(ErrBadPassword, "password accepted, "+errAdminUnknown.Error()+": "+err.Error())
@@ -276,18 +289,26 @@ func (d *DirectoryAuth) Check(account, password string) (string, error) {
 	if !admin {
 		return "", ErrNotAdmin
 	}
-	return name, nil
+	return firstNonEmpty(name, firstNonEmpty(entry.GetAttributeValue("userPrincipalName"), entry.DN)), nil
 }
 
 // boundEntry finds the entry of the account bound as the UPN upn, and makes
 // sure it is that account: the server's own answer to "who am I" (RFC 4532)
 // when it gives one, else the entry holding that UPN, else (an account with
 // no UPN set binds by sAMAccountName@its DNS domain) the account named short
-// in that domain.
-func (d *DirectoryAuth) boundEntry(c dirConn, upn, short string) (*ldap.Entry, error) {
+// in that domain. shortDomain, a NetBIOS domain typed (CORP\alice), must be
+// the domain the server names in its answer (u:CORP\alice).
+func (d *DirectoryAuth) boundEntry(c dirConn, upn, short, shortDomain string) (*ldap.Entry, error) {
 	who := ""
 	if res, err := c.WhoAmI(nil); err == nil && res != nil {
 		who = res.AuthzID
+	}
+	if shortDomain != "" {
+		u, ok := strings.CutPrefix(who, "u:")
+		_, whoDomain := accountNames(u)
+		if !ok || !strings.Contains(u, `\`) || !strings.EqualFold(whoDomain, shortDomain) {
+			return nil, fmt.Errorf("the domain typed (%s) is not the one the directory names for this account (%q)", shortDomain, who)
+		}
 	}
 	if dn, ok := strings.CutPrefix(who, "dn:"); ok && dn != "" {
 		e, err := d.one(c, dn, ldap.ScopeBaseObject, "(objectClass=*)")
@@ -388,7 +409,10 @@ func (d *DirectoryAuth) isAdmin(c dirConn, userDN, name string) (bool, error) {
 		chain, []string{"1.1"}, nil)); err == nil && len(res.Entries) > 0 {
 		return true, nil
 	}
-	direct := fmt.Sprintf("(|(member=%s)(uniqueMember=%s)(memberUid=%s))", ldap.EscapeFilter(userDN), ldap.EscapeFilter(userDN), ldap.EscapeFilter(name))
+	direct := fmt.Sprintf("(|(member=%s)(uniqueMember=%s))", ldap.EscapeFilter(userDN), ldap.EscapeFilter(userDN))
+	if name != "" {
+		direct = fmt.Sprintf("(|(member=%s)(uniqueMember=%s)(memberUid=%s))", ldap.EscapeFilter(userDN), ldap.EscapeFilter(userDN), ldap.EscapeFilter(name))
+	}
 	res, err := c.Search(ldap.NewSearchRequest(gdn, ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, limit, false,
 		direct, []string{"1.1"}, nil))
 	if err != nil {

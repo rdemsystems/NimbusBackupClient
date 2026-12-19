@@ -19,6 +19,13 @@ type AdminPolicy struct {
 	// command as root (sudo -l -U), which covers rights given in sudoers
 	// and in directory sudo rules.
 	Sudo bool
+	// Domains maps the short (NetBIOS) name of each domain the computer
+	// knows to its DNS name, both in lower case, as the system itself says
+	// (winbind, the Mac's binding). Without an entry a NetBIOS name and a
+	// DNS name are different domains: a short name is never guessed from
+	// the first part of a DNS name, as another domain (a trust) may have
+	// that short name.
+	Domains map[string]string
 }
 
 // splitGroupName splits "DOMAIN\group", "group@domain" or "group" into the
@@ -39,9 +46,9 @@ func splitGroupName(s string) (name, domain string) {
 // it. A name without a domain ("domain admins") matches that group in any
 // domain and a local group of that name; a name with one ("domain
 // admins@corp.example" or "CORP\domain admins") matches only a group the
-// system names with that domain, where CORP and corp.example are the same
-// domain (the NetBIOS name is taken to be the first label of the DNS name).
-func MatchGroup(want, have string) bool {
+// system names with that same domain: CORP and corp.example are the same
+// domain only when domains says so (AdminPolicy.Domains).
+func MatchGroup(want, have string, domains map[string]string) bool {
 	wn, wd := splitGroupName(want)
 	hn, hd := splitGroupName(have)
 	if wn == "" || !strings.EqualFold(wn, hn) {
@@ -50,16 +57,43 @@ func MatchGroup(want, have string) bool {
 	if wd == "" {
 		return true
 	}
-	return hd != "" && sameDomain(wd, hd)
+	return hd != "" && sameDomain(wd, hd, domains)
 }
 
-func sameDomain(a, b string) bool {
-	a, b = strings.ToLower(strings.TrimSuffix(a, ".")), strings.ToLower(strings.TrimSuffix(b, "."))
-	if a == b {
-		return true
+// sameDomain reports whether a and b name the same domain: the same name
+// (case and a final dot ignored), or a NetBIOS name and the DNS name
+// domains gives it.
+func sameDomain(a, b string, domains map[string]string) bool {
+	canon := func(s string) string {
+		s = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(s), "."))
+		if dns, ok := domains[s]; ok && dns != "" {
+			return strings.ToLower(dns)
+		}
+		return s
 	}
-	first := func(s string) string { f, _, _ := strings.Cut(s, "."); return f }
-	return (!strings.Contains(a, ".") && a == first(b)) || (!strings.Contains(b, ".") && b == first(a))
+	a, b = canon(a), canon(b)
+	return a != "" && a == b
+}
+
+// QualifiedForms are the names a domain group want may have on this
+// computer: as given, and with the domain's other name (NetBIOS or DNS)
+// when Domains knows it. A name without a domain has no other form.
+func (p AdminPolicy) QualifiedForms(want string) []string {
+	name, domain := splitGroupName(want)
+	if name == "" || domain == "" {
+		return nil
+	}
+	out := []string{strings.TrimSpace(want)}
+	d := strings.ToLower(strings.TrimSuffix(domain, "."))
+	for nb, dns := range p.Domains {
+		switch d {
+		case nb:
+			out = append(out, name+"@"+dns, strings.ToUpper(nb)+`\`+name)
+		case strings.ToLower(dns):
+			out = append(out, strings.ToUpper(nb)+`\`+name, name+"@"+dns)
+		}
+	}
+	return out
 }
 
 // ExtraAdmin reports whether groups (the names the system gives an
@@ -70,7 +104,7 @@ func sameDomain(a, b string) bool {
 func (p AdminPolicy) ExtraAdmin(groups []string) (bool, string) {
 	for _, want := range p.Groups {
 		for _, g := range groups {
-			if MatchGroup(want, g) {
+			if MatchGroup(want, g, p.Domains) {
 				return true, g
 			}
 		}

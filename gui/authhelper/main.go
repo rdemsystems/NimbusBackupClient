@@ -31,7 +31,10 @@ func main() {
 	// PAM modules keep state per thread in places: the whole check runs on
 	// this one.
 	runtime.LockOSThread()
-	os.Exit(run(os.Stdin, os.Stdout))
+	// The answer goes to a private copy of standard output; standard output
+	// itself then points at standard error, so whatever a PAM module or a
+	// program it starts prints cannot get into the answer.
+	os.Exit(run(os.Stdin, answerOutput()))
 }
 
 func run(in io.Reader, out io.Writer) int {

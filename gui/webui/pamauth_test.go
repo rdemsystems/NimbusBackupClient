@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/salvanza/salvanza_client/gui/authproto"
 )
@@ -64,6 +65,7 @@ func TestPAMAuthAdmins(t *testing.T) {
 		p, _ := fakePAM(t, c.resp, nil)
 		p.Policy = c.policy
 		p.SudoList = func(string) (string, error) { return c.sudo, nil }
+		p.Domains = func() map[string]string { return map[string]string{"pbstest": "pbstest.internal"} }
 		got, err := p.Check("typed", "pw")
 		if !errors.Is(err, c.want) || got != c.canon {
 			t.Errorf("%s: %q, %v; want %q, %v", c.name, got, err, c.canon, c.want)
@@ -228,16 +230,27 @@ func TestLookupGroups(t *testing.T) {
 func TestRunAuthHelperMissing(t *testing.T) {
 	_, err := RunAuthHelper(filepath.Join(t.TempDir(), "no-helper"), authproto.Request{Service: "s", User: "u", Password: []byte("p")}, nil)
 	var missing *errHelperMissing
+	var unusable *errHelperUnusable
 	if !errors.As(err, &missing) {
 		t.Errorf("a helper that is not there: %v", err)
 	}
-	vetErr := errors.New("not owned by root")
-	_, err = RunAuthHelper("/bin/true", authproto.Request{}, func(string) error { return vetErr })
-	if !errors.As(err, &missing) || !errors.Is(err, vetErr) {
-		t.Errorf("a helper that fails the vetting: %v", err)
-	}
 	if runtime.GOOS == "windows" {
 		return
+	}
+	// A helper that is there but fails the vetting is not "no helper": the
+	// sign-in is refused, never checked against the shadow file.
+	vetErr := errors.New("not owned by root")
+	_, err = RunAuthHelper("/bin/true", authproto.Request{}, func(string) error { return vetErr })
+	if !errors.As(err, &unusable) || errors.As(err, &missing) || !errors.Is(err, vetErr) {
+		t.Errorf("a helper that fails the vetting: %v", err)
+	}
+	// Nor is one that cannot start (not executable).
+	noexec := filepath.Join(t.TempDir(), "helper")
+	if err := os.WriteFile(noexec, []byte("#!/bin/sh\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RunAuthHelper(noexec, authproto.Request{}, nil); !errors.As(err, &unusable) {
+		t.Errorf("a helper that cannot start: %v", err)
 	}
 	// A helper that started but answered nothing (a crash) refuses; it is
 	// not "no helper", which would fall back to the shadow file.
@@ -245,8 +258,121 @@ func TestRunAuthHelperMissing(t *testing.T) {
 		if _, err := os.Stat(prog); err != nil {
 			continue
 		}
-		if _, err := RunAuthHelper(prog, authproto.Request{}, nil); err == nil || errors.As(err, &missing) {
+		if _, err := RunAuthHelper(prog, authproto.Request{}, nil); err == nil || errors.As(err, &missing) || errors.As(err, &unusable) {
 			t.Errorf("%s: %v", prog, err)
+		}
+	}
+}
+
+// helperScript writes a shell script standing in for the helper.
+func helperScript(t *testing.T, body string) string {
+	t.Helper()
+	if _, err := os.Stat("/bin/sh"); err != nil || runtime.GOOS == "windows" {
+		t.Skip("no /bin/sh")
+	}
+	p := filepath.Join(t.TempDir(), "helper")
+	if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestRunAuthHelperAnswers(t *testing.T) {
+	var missing *errHelperMissing
+	var unusable *errHelperUnusable
+	for name, body := range map[string]string{
+		"crash, no output": "kill -KILL $$",
+		"garbage":          "cat > /dev/null; echo 'not json'",
+		"oversized":        "cat > /dev/null; head -c 2000000 /dev/zero",
+		"half an answer":   `cat > /dev/null; printf '{"result":"ok"'`,
+	} {
+		_, err := RunAuthHelper(helperScript(t, body), authproto.Request{User: "u"}, nil)
+		if err == nil || errors.As(err, &missing) || errors.As(err, &unusable) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	resp, err := RunAuthHelper(helperScript(t, `cat > /dev/null; echo '{"result":"refused","code":7}'`), authproto.Request{User: "u"}, nil)
+	if err != nil || resp.Result != authproto.ResultRefused || resp.Code != 7 {
+		t.Errorf("a refusal: %+v %v", resp, err)
+	}
+	// The request reaches the helper with the address in it.
+	out := filepath.Join(t.TempDir(), "req.json")
+	_, _ = RunAuthHelper(helperScript(t, "cat > "+out+"; echo '{\"result\":\"refused\"}'"), authproto.Request{User: "u", Password: []byte("p"), RHost: "192.0.2.7"}, nil)
+	if b, _ := os.ReadFile(out); !strings.Contains(string(b), `"rhost":"192.0.2.7"`) {
+		t.Errorf("request sent: %s", b)
+	}
+}
+
+// A helper that does not answer in time is stopped, with what it started.
+func TestRunAuthHelperTimeout(t *testing.T) {
+	old := HelperTimeout
+	HelperTimeout = 300 * time.Millisecond
+	defer func() { HelperTimeout = old }()
+	pidFile := filepath.Join(t.TempDir(), "child.pid")
+	prog := helperScript(t, "sleep 30 &\necho $! > "+pidFile+"\nwait")
+	start := time.Now()
+	_, err := RunAuthHelper(prog, authproto.Request{User: "u"}, nil)
+	if err == nil || !strings.Contains(err.Error(), "did not answer") {
+		t.Errorf("timeout: %v", err)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("took %s", d)
+	}
+	b, _ := os.ReadFile(pidFile)
+	pid := strings.TrimSpace(string(b))
+	if pid == "" || runtime.GOOS != "linux" {
+		return
+	}
+	for i := 0; i < 50; i++ {
+		st, err := os.ReadFile("/proc/" + pid + "/stat")
+		if err != nil || strings.Contains(string(st), ") Z ") {
+			return // gone (or a zombie waiting for its reaper)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Errorf("the helper's child %s still runs after the time limit", pid)
+}
+
+func TestPAMAuthHelperUnusableRefuses(t *testing.T) {
+	p, _ := fakePAM(t, authproto.Response{}, &errHelperUnusable{errors.New("not owned by root")})
+	p.Shadow = writeAccountFiles(t, shadowYescrypt+"\n")
+	if _, err := p.Check("alice", "Alice-test-pw1"); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("an unusable helper must not fall back to the shadow file: %v", err)
+	}
+}
+
+func TestPAMAuthRHostAndGroups(t *testing.T) {
+	p, last := fakePAM(t, authproto.Response{Result: authproto.ResultRefused, Code: 7}, nil)
+	_, _ = p.CheckFrom("alice", "pw", "192.0.2.9")
+	if last.RHost != "192.0.2.9" {
+		t.Errorf("PAM_RHOST sent: %q", last.RHost)
+	}
+	// The account and password are right but nothing says who it is: no
+	// groups, so not an administrator.
+	p, _ = fakePAM(t, authproto.Response{Result: authproto.ResultOK, User: "alice"}, nil)
+	var rf *Refusal
+	if _, err := p.Check("alice", "pw"); !errors.As(err, &rf) || !strings.Contains(rf.Detail, "not known") {
+		t.Errorf("UserKnown false, no group lookup: %v", err)
+	}
+	// A group given with its domain counts by its number, as the system
+	// resolves the name given; another domain's group of the same name
+	// does not.
+	ok := authproto.Response{Result: authproto.ResultOK, User: "alice@pbstest.internal", UserKnown: true, UID: 1500,
+		Groups: []string{"salvanza admins@pbstest.internal"}, GIDs: []uint32{1500, 1868801110}}
+	resolve := func(name string) (uint32, bool) {
+		if strings.EqualFold(name, `PBSTEST\Salvanza Admins`) || strings.EqualFold(name, "Salvanza Admins@pbstest.internal") {
+			return 1868801110, true
+		}
+		return 0, false
+	}
+	for want, admin := range map[string]bool{`PBSTEST\Salvanza Admins`: true, "Salvanza Admins@pbstest.internal": true,
+		`EVIL\Salvanza Admins`: false, "Salvanza Admins@pbstest.evil.example": false, "Salvanza Admins": true} {
+		p, _ := fakePAM(t, ok, nil)
+		p.Policy = AdminPolicy{Groups: []string{want}}
+		p.ResolveGroup = resolve
+		_, err := p.Check("alice", "pw")
+		if (err == nil) != admin {
+			t.Errorf("%q: %v", want, err)
 		}
 	}
 }

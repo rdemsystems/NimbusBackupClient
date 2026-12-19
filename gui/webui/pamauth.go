@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -38,6 +40,13 @@ type PAMAuth struct {
 	Groups func(account string) (name string, uid uint32, groups []string, gids []uint32, err error)
 	// SudoList runs sudo -l -U (Policy.Sudo).
 	SudoList func(account string) (string, error)
+	// ResolveGroup gives the number of the group the system knows by name
+	// (getent group), so an extra group given with its domain is matched
+	// exactly, by number, whatever form the system names it in.
+	ResolveGroup func(name string) (uint32, bool)
+	// Domains gives the short and DNS names of the domains the computer
+	// knows (AdminPolicy.Domains), nil when it knows none.
+	Domains func() map[string]string
 	// Debug writes to the service log (nil: nowhere).
 	Debug func(string)
 
@@ -53,8 +62,9 @@ type PAMAuth struct {
 const RefusalFloor = 3 * time.Second
 
 // HelperTimeout is how long one PAM check may take (a directory that does
-// not answer).
-const HelperTimeout = 30 * time.Second
+// not answer): short, as a check holds one of the service's two check
+// slots.
+var HelperTimeout = 10 * time.Second
 
 // Mode is "system".
 func (p *PAMAuth) Mode() string { return "system" }
@@ -63,13 +73,27 @@ func (p *PAMAuth) Mode() string { return "system" }
 // check falls back to the account files.
 type errHelperMissing struct{ err error }
 
-func (e *errHelperMissing) Error() string { return "the PAM helper cannot be run: " + e.err.Error() }
+func (e *errHelperMissing) Error() string { return "the PAM helper is not installed: " + e.err.Error() }
 func (e *errHelperMissing) Unwrap() error { return e.err }
+
+// errHelperUnusable: the helper is there but must not or cannot be run (it
+// fails the ownership check, or does not start). Signing in is refused
+// rather than checked against /etc/shadow, which would skip PAM's rules.
+type errHelperUnusable struct{ err error }
+
+func (e *errHelperUnusable) Error() string { return "the PAM helper cannot be used: " + e.err.Error() }
+func (e *errHelperUnusable) Unwrap() error { return e.err }
 
 // Check verifies account and password, then that the account is an
 // administrator. It returns the account's own name as the system knows it
 // (sssd may name alice "alice@corp.example").
 func (p *PAMAuth) Check(account, password string) (string, error) {
+	return p.CheckFrom(account, password, "")
+}
+
+// CheckFrom is Check for a sign-in from the address ip, which PAM is told
+// (PAM_RHOST).
+func (p *PAMAuth) CheckFrom(account, password, ip string) (string, error) {
 	account = strings.TrimSpace(account)
 	if !validPAMName(account) {
 		return "", refuse(ErrBadPassword, "account name not valid")
@@ -87,12 +111,16 @@ func (p *PAMAuth) Check(account, password string) (string, error) {
 	}
 	pw := []byte(password)
 	defer wipeBytes(pw)
-	resp, err := p.Run(p.Helper, authproto.Request{Service: service, User: account, Password: pw})
+	resp, err := p.Run(p.Helper, authproto.Request{Service: service, User: account, Password: pw, RHost: ip})
 	var missing *errHelperMissing
+	var unusable *errHelperUnusable
 	switch {
 	case errors.As(err, &missing):
 		p.note("Web interface: " + missing.Error() + ": sign-in is checked against /etc/shadow, so directory accounts cannot sign in")
 		return p.Shadow.Check(account, password)
+	case errors.As(err, &unusable):
+		p.note("Web interface: " + unusable.Error() + ": nobody can sign in until it is fixed (reinstall the package)")
+		return "", &UnavailableError{Reason: "Signing in cannot be checked on this computer now: see the service's log.", Detail: unusable.Error()}
 	case err != nil:
 		return "", refuse(ErrBadPassword, "PAM check failed: "+err.Error())
 	}
@@ -135,13 +163,52 @@ func (p *PAMAuth) Check(account, password string) (string, error) {
 			return name, nil
 		}
 	}
-	if ok, _ := p.Policy.ExtraAdmin(groups); ok {
+	if p.extraAdmin(groups, gids) {
 		return name, nil
 	}
 	if p.Policy.Sudo && sudoAdmin(p.SudoList, name) {
 		return name, nil
 	}
 	return "", ErrNotAdmin
+}
+
+// extraAdmin: one of the account's groups is one of the policy's. A group
+// given without a domain matches by name in any domain; one given with its
+// domain matches by name only in that same domain (or its other name, as
+// the system says), or by number when the system resolves the name given
+// (getent group 'CORP\Salvanza Admins') to a group the account is in.
+func (p *PAMAuth) extraAdmin(groups []string, gids []uint32) bool {
+	if len(p.Policy.Groups) == 0 {
+		return false
+	}
+	pol := p.Policy
+	qualified := false
+	for _, g := range pol.Groups {
+		if _, d := splitGroupName(g); d != "" {
+			qualified = true
+		}
+	}
+	if qualified && p.Domains != nil {
+		pol.Domains = p.Domains()
+	}
+	if ok, _ := pol.ExtraAdmin(groups); ok {
+		return true
+	}
+	if !qualified || p.ResolveGroup == nil {
+		return false
+	}
+	have := map[uint32]bool{}
+	for _, g := range gids {
+		have[g] = true
+	}
+	for _, want := range pol.Groups {
+		for _, form := range pol.QualifiedForms(want) {
+			if gid, ok := p.ResolveGroup(form); ok && have[gid] {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // refusalDetail is the access log's reason for a refusal by PAM.
@@ -247,14 +314,22 @@ func validPAMName(s string) bool {
 
 // RunAuthHelper runs the helper at path for one check: the request on its
 // standard input (wiped after), the answer on its standard output, at most
-// HelperTimeout. check, when given, vets the program first (owned by root,
-// not writable by others). A helper that is not there or cannot start gives
-// an *errHelperMissing.
+// HelperTimeout, after which the helper and whatever it started are
+// stopped. check, when given, vets the program first (owned by root, not
+// writable by others). A helper that is not there gives an
+// *errHelperMissing (the service falls back to the account files); one
+// that fails the vetting or cannot start, an *errHelperUnusable.
 func RunAuthHelper(path string, req authproto.Request, check func(string) error) (authproto.Response, error) {
 	var resp authproto.Response
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) { // #nosec G703 -- the service's own helper path (helperPath), only looked at
+		return resp, &errHelperMissing{err}
+	}
 	if check != nil {
 		if err := check(path); err != nil {
-			return resp, &errHelperMissing{err}
+			if errors.Is(err, fs.ErrNotExist) {
+				return resp, &errHelperMissing{err}
+			}
+			return resp, &errHelperUnusable{err}
 		}
 	}
 	in, err := json.Marshal(req)
@@ -271,10 +346,15 @@ func RunAuthHelper(path string, req authproto.Request, check func(string) error)
 	var out bytes.Buffer
 	cmd.Stdout = &limitWriter{w: &out, n: 1 << 20}
 	// A process a PAM module started may keep the output open: stop
-	// waiting for it soon after the helper itself has gone.
+	// waiting for it soon after the helper itself has gone. On a timeout
+	// the helper's whole process group is stopped, not the helper alone.
 	cmd.WaitDelay = 2 * time.Second
+	ownProcessGroup(cmd)
 	if err := cmd.Start(); err != nil {
-		return resp, &errHelperMissing{err}
+		if errors.Is(err, fs.ErrNotExist) {
+			return resp, &errHelperMissing{err}
+		}
+		return resp, &errHelperUnusable{err}
 	}
 	err = cmd.Wait()
 	if ctx.Err() == context.DeadlineExceeded {

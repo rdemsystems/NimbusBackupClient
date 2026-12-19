@@ -199,12 +199,29 @@ func TestDirectoryAuthActiveDirectory(t *testing.T) {
 	}
 	// Another domain's account is never bound: alice@child would be a
 	// different account from this directory's alice.
-	for _, typed := range []string{"alice@child.pbstest.internal", "alice@other.example", `OTHER\alice`} {
+	for _, typed := range []string{"alice@child.pbstest.internal", "alice@other.example", "alice@pbstest.internal.evil.example"} {
 		f := adDir()
 		d := newTestDirectory(t, DirectoryConfig{UserTemplate: "{user}@pbstest.internal"}, f)
 		if _, err := d.Check(typed, "alice-pw"); !errors.Is(err, ErrBadPassword) || len(f.binds) != 0 {
 			t.Errorf("%q: %v (binds %q)", typed, err, f.binds)
 		}
+	}
+	// A short (NetBIOS) domain is not guessed from the DNS name: it must
+	// be the one the directory names for the account after the bind.
+	for who, ok := range map[string]bool{`u:PBSTEST\alice`: true, `u:OTHER\alice`: false, "dn:CN=Alice,CN=Users,DC=pbstest,DC=internal": false, "": false} {
+		f := adDir()
+		f.who = who
+		f.noWho = who == ""
+		d := newTestDirectory(t, DirectoryConfig{UserTemplate: "{user}@pbstest.internal"}, f)
+		_, err := d.Check(`PBSTEST\alice`, "alice-pw")
+		if (err == nil) != ok {
+			t.Errorf(`PBSTEST\alice with who am I %q: %v`, who, err)
+		}
+	}
+	f = adDir()
+	d = newTestDirectory(t, DirectoryConfig{UserTemplate: "{user}@pbstest.internal"}, f)
+	if _, err := d.Check(`OTHER\alice`, "alice-pw"); !errors.Is(err, ErrBadPassword) {
+		t.Errorf(`OTHER\alice: %v`, err)
 	}
 	// The entry checked must be the account the server signed in.
 	f = adDir()
@@ -265,6 +282,20 @@ func TestDirectoryAuthLDAP(t *testing.T) {
 	}
 	if _, err := d.Check("dan", "dan-pw"); !errors.Is(err, ErrNotAdmin) {
 		t.Errorf("dan: %v", err)
+	}
+	// An entry with neither sAMAccountName nor uid: the group is tested by
+	// its DN only, never by the name typed (memberUid), and it is named by
+	// its DN.
+	f.users["uid=erin,ou=people,dc=pbstest,dc=internal"] = fakeUser{password: "erin-pw"}
+	f.groups["CN=salvanza-admins,ou=groups,dc=pbstest,dc=internal"] = append(f.groups["CN=salvanza-admins,ou=groups,dc=pbstest,dc=internal"], "uid=erin,ou=people,dc=pbstest,dc=internal")
+	f.searches = nil
+	if got, err := d.Check("erin", "erin-pw"); err != nil || got != "uid=erin,ou=people,dc=pbstest,dc=internal" {
+		t.Errorf("no uid attribute: %q, %v", got, err)
+	}
+	for _, s := range f.searches {
+		if strings.Contains(s, "memberUid") {
+			t.Errorf("memberUid tested with the typed name: %s", s)
+		}
 	}
 	// A name that would change the DN is escaped, so it binds as nobody.
 	if _, err := d.Check("carol,ou=people", "carol-pw"); !errors.Is(err, ErrBadPassword) {
