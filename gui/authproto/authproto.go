@@ -54,6 +54,11 @@ type Response struct {
 	// Groups are the names of every group of the account (getgrouplist):
 	// local, LDAP and Active Directory groups alike, the primary one too.
 	Groups []string `json:"groups,omitempty"`
+	// GIDs are the numbers of those groups. The computer's own administrator
+	// groups (sudo, wheel, admin) are matched by number against /etc/group,
+	// so a directory group that happens to have one of those names does not
+	// count as one.
+	GIDs []uint32 `json:"gids,omitempty"`
 	// GroupsError says why the groups could not be listed.
 	GroupsError string `json:"groups_error,omitempty"`
 }

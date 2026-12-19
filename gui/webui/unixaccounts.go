@@ -103,7 +103,13 @@ func (u UnixAccounts) Check(account, password string) (string, error) {
 	if len(user) > 2 && user[2] == "0" {
 		return account, nil
 	}
-	if ok, _ := u.Policy.AdminByGroups(unixGroupNames(account, user, groups)); ok {
+	names := unixGroupNames(account, user, groups)
+	for _, g := range names {
+		if isAdminGroup(g) {
+			return account, nil
+		}
+	}
+	if ok, _ := u.Policy.ExtraAdmin(names); ok {
 		return account, nil
 	}
 	if u.Policy.Sudo && sudoAdmin(u.SudoList, account) {
@@ -326,6 +332,25 @@ func unixGroupNames(account string, user []string, groups [][]string) []string {
 		}
 	}
 	return out
+}
+
+// LocalAdminGIDs are the numbers of the administrator groups (AdminGroups)
+// in the group file at path: the computer's own groups, never a directory's.
+func LocalAdminGIDs(path string) (map[uint32]bool, error) {
+	groups, err := readColonFile(path)
+	if err != nil {
+		return nil, err
+	}
+	out := map[uint32]bool{}
+	for _, g := range groups {
+		if len(g) < 3 || !isAdminGroup(g[0]) {
+			continue
+		}
+		if n, err := strconv.ParseUint(g[2], 10, 32); err == nil {
+			out[uint32(n)] = true
+		}
+	}
+	return out, nil
 }
 
 func isAdminGroup(name string) bool {

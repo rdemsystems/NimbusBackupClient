@@ -56,10 +56,16 @@ func (r *Refusal) Unwrap() error { return r.Base }
 func refuse(base error, detail string) error { return &Refusal{Base: base, Detail: detail} }
 
 // UnavailableError explains why sign-in cannot be checked here; it matches
-// ErrUnavailable with errors.Is.
-type UnavailableError struct{ Reason string }
+// ErrUnavailable with errors.Is. Reason is shown on the sign-in page;
+// Detail, for the access log only, may name servers and accounts.
+type UnavailableError struct{ Reason, Detail string }
 
-func (e *UnavailableError) Error() string { return e.Reason }
+func (e *UnavailableError) Error() string {
+	if e.Detail == "" {
+		return e.Reason
+	}
+	return e.Reason + ": " + e.Detail
+}
 
 // Is makes errors.Is(err, ErrUnavailable) true.
 func (e *UnavailableError) Is(target error) bool { return target == ErrUnavailable }

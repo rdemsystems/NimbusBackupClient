@@ -26,21 +26,15 @@ func TestMatchGroup(t *testing.T) {
 	}
 }
 
-func TestAdminByGroups(t *testing.T) {
+func TestExtraAdmin(t *testing.T) {
 	p := AdminPolicy{Groups: []string{"Salvanza Admins"}}
-	if ok, g := p.AdminByGroups([]string{"users", "sudo"}); !ok || g != "sudo" {
-		t.Errorf("sudo member: %v %q", ok, g)
+	if ok, _ := p.ExtraAdmin([]string{"users", "sudo", "wheel", "admin"}); ok {
+		t.Error("the built-in groups are not extra groups (they are matched by number, by the caller)")
 	}
-	if ok, _ := p.AdminByGroups([]string{"Sudo", "WHEEL"}); ok {
-		t.Error("the built-in groups match by their exact local name only")
-	}
-	if ok, _ := p.AdminByGroups([]string{"sudo@pbstest.internal"}); ok {
-		t.Error("a directory group named sudo is not the local sudo group")
-	}
-	if ok, g := p.AdminByGroups([]string{"domain users@pbstest.internal", "salvanza admins@pbstest.internal"}); !ok || g != "salvanza admins@pbstest.internal" {
+	if ok, g := p.ExtraAdmin([]string{"domain users@pbstest.internal", "salvanza admins@pbstest.internal"}); !ok || g != "salvanza admins@pbstest.internal" {
 		t.Errorf("extra group: %v %q", ok, g)
 	}
-	if ok, _ := (AdminPolicy{}).AdminByGroups([]string{"domain admins@pbstest.internal"}); ok {
+	if ok, _ := (AdminPolicy{}).ExtraAdmin([]string{"domain admins@pbstest.internal"}); ok {
 		t.Error("no extra groups set: a directory group does not count")
 	}
 }

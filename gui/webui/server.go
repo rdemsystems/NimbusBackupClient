@@ -49,7 +49,13 @@ type Options struct {
 	Gateway func(netip.Addr) bool
 	TLS     *tls.Config
 	Auth    Authenticator
-	Calls   *Dispatcher
+	// RefusalFloor is the least time a refused password takes to answer
+	// (RefusalFloor), so its time tells nothing: a wrong password, an
+	// unknown account and one that is not an administrator all take as
+	// long. It is waited after the check's slot is given back, so slow
+	// refusals do not hold up other sign-ins. 0: answer at once.
+	RefusalFloor time.Duration
+	Calls        *Dispatcher
 	// Assets is the built frontend (index.html at its root).
 	Assets fs.FS
 	// Log is the access log; Debug, if set, takes other notes (errors).
@@ -436,13 +442,14 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": fmt.Sprintf("Too many incorrect passwords. Please try again in %d seconds.", int(wait.Seconds())+1), "wait": int(wait.Seconds()) + 1})
 		return
 	}
+	start := time.Now()
 	account, err := s.o.Auth.Check(req.Account, req.Password)
 	<-s.checks
 	if err != nil {
 		var un *UnavailableError
 		if errors.As(err, &un) {
 			s.lock.Cancel(ip)
-			s.o.Log.Log(EventSignInFailed, req.Account, ip, ua, "sign-in unavailable: "+un.Reason)
+			s.o.Log.Log(EventSignInFailed, req.Account, ip, ua, "sign-in unavailable: "+un.Error())
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": un.Reason})
 			return
 		}
@@ -463,6 +470,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		if d := s.lock.End(ip, false); d > 0 {
 			s.o.Log.Log(EventLockout, req.Account, ip, ua, fmt.Sprintf("paused for %s after repeated incorrect passwords", d))
 		}
+		s.holdRefusal(start)
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": signInRefused})
 		return
 	}
@@ -483,6 +491,13 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	s.o.Log.Log(EventSignIn, account, ip, ua, "")
 	s.setCookie(w, started.ID)
 	writeJSON(w, http.StatusOK, map[string]any{"account": started.Account, "csrf": started.CSRF})
+}
+
+// holdRefusal waits until RefusalFloor has passed since start.
+func (s *Server) holdRefusal(start time.Time) {
+	if d := s.o.RefusalFloor - time.Since(start); d > 0 {
+		time.Sleep(d)
+	}
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
@@ -577,6 +592,7 @@ func (s *Server) confirmPassword(sent, account, ip, ua, method string) (string, 
 		s.o.Log.Log(EventConfirmFailed, account, ip, ua, method+": refused while locked out")
 		return "", &ConfirmError{Message: fmt.Sprintf("Too many incorrect passwords. Please try again in %d seconds.", int(wait.Seconds())+1)}
 	}
+	start := time.Now()
 	got, err := s.o.Auth.Check(account, string(pw))
 	<-s.checks
 	if err == nil && !strings.EqualFold(got, account) {
@@ -586,7 +602,7 @@ func (s *Server) confirmPassword(sent, account, ip, ua, method string) (string, 
 		var un *UnavailableError
 		if errors.As(err, &un) {
 			s.lock.Cancel(ip)
-			s.o.Log.Log(EventConfirmFailed, account, ip, ua, method+": unavailable: "+un.Reason)
+			s.o.Log.Log(EventConfirmFailed, account, ip, ua, method+": unavailable: "+un.Error())
 			return "", &ConfirmError{Message: un.Reason}
 		}
 		detail := "incorrect password"
@@ -601,6 +617,7 @@ func (s *Server) confirmPassword(sent, account, ip, ua, method string) (string, 
 		if d := s.lock.End(ip, false); d > 0 {
 			s.o.Log.Log(EventLockout, account, ip, ua, fmt.Sprintf("paused for %s after repeated incorrect passwords", d))
 		}
+		s.holdRefusal(start)
 		return "", &ConfirmError{Message: "The password is incorrect, or this account is no longer permitted to make this change."}
 	}
 	s.lock.End(ip, true)

@@ -307,7 +307,7 @@ func (w *webService) startLocked(eff api.WebSettings) error {
 	matcher := api.NewAllowMatcher(api.EffectiveAllow(eff), api.ApplicationContainer(webContainer()), eff.Network)
 	matcher.SetLog(writeDebugLog)
 	srv, err := webui.New(webui.Options{
-		Addr: addr, Network: eff.Network, ExtraHosts: eff.ExtraHosts, TLS: conf, Auth: auth, Calls: calls, Assets: dist,
+		Addr: addr, Network: eff.Network, ExtraHosts: eff.ExtraHosts, TLS: conf, Auth: auth, RefusalFloor: webui.RefusalFloor, Calls: calls, Assets: dist,
 		Log: w.accessLog, Debug: writeDebugLog, Title: product().Title,
 		Allow: matcher.Allowed, Gateway: matcher.BridgeGateway,
 	})

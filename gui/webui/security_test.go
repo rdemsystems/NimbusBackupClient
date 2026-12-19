@@ -61,6 +61,38 @@ func TestLoginParallelChecksAndLongPassword(t *testing.T) {
 	}
 }
 
+// refusingAuth refuses at once, a right password of a non-administrator.
+type refusingAuth struct{}
+
+func (refusingAuth) Mode() string { return "system" }
+
+func (refusingAuth) Check(string, string) (string, error) { return "", ErrNotAdmin }
+
+// A refusal takes at least RefusalFloor, waited after the check's slot is
+// given back: other sign-ins are checked meanwhile.
+func TestLoginRefusalFloor(t *testing.T) {
+	r := newRig(t)
+	r.s.o.Auth = refusingAuth{}
+	r.s.o.RefusalFloor = 300 * time.Millisecond
+	var wg sync.WaitGroup
+	for i := 0; i < maxParallelChecks+2; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			start := time.Now()
+			w := r.login(&browser{ip: "10.3.0." + string(rune('1'+i))}, "admin", "x", false)
+			if w.Code != http.StatusUnauthorized {
+				t.Errorf("refusal %d: %d %s", i, w.Code, w.Body)
+			}
+			if d := time.Since(start); d < r.s.o.RefusalFloor {
+				t.Errorf("refusal %d took %s, under the floor", i, d)
+			}
+		}(i)
+		time.Sleep(20 * time.Millisecond)
+	}
+	wg.Wait()
+}
+
 // Parallel attempts count from the start: an address gets no more checks
 // at once than it has tries left, and one at a time after a pause.
 func TestLockoutCountsPendingChecks(t *testing.T) {

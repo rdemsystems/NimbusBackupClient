@@ -305,6 +305,7 @@ func lookup(name string, r *authproto.Response) error {
 			if got < 0 || got > n {
 				return errors.New("the group list is not valid")
 			}
+			r.GIDs = append(r.GIDs, gids[:got]...)
 			for _, g := range gids[:got] {
 				if gr := cGetgrgid(g); gr != 0 {
 					var cell [8]byte

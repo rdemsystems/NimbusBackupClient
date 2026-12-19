@@ -16,6 +16,8 @@ type fakeDir struct {
 	groups   map[string][]string // group DN: member DNs
 	chain    bool                // answers LDAP_MATCHING_RULE_IN_CHAIN (Active Directory)
 	adCode   string              // the "data" code of a refused bind
+	who      string              // WhoAmI's answer, when set
+	noWho    bool                // WhoAmI not supported
 	bound    string
 	binds    []string
 	searches []string
@@ -23,6 +25,9 @@ type fakeDir struct {
 
 type fakeUser struct {
 	password, sam, uid, upn string
+	// noUPNEntry: the account binds by upn, but its entry holds no
+	// userPrincipalName; hidden: not found by searches (outside the base).
+	noUPNEntry, hidden bool
 }
 
 func (f *fakeDir) Bind(name, pw string) error {
@@ -44,7 +49,11 @@ func (f *fakeDir) Search(req *ldap.SearchRequest) (*ldap.SearchResult, error) {
 	f.searches = append(f.searches, req.BaseDN+" "+req.Filter)
 	res := &ldap.SearchResult{}
 	entry := func(dn string, u fakeUser) *ldap.Entry {
-		return ldap.NewEntry(dn, map[string][]string{"sAMAccountName": nonEmpty(u.sam), "uid": nonEmpty(u.uid), "userPrincipalName": nonEmpty(u.upn)})
+		upn := u.upn
+		if u.noUPNEntry {
+			upn = ""
+		}
+		return ldap.NewEntry(dn, map[string][]string{"sAMAccountName": nonEmpty(u.sam), "uid": nonEmpty(u.uid), "userPrincipalName": nonEmpty(upn)})
 	}
 	switch {
 	case strings.HasPrefix(req.Filter, "(memberOf:1.2.840.113556.1.4.1941:="):
@@ -74,14 +83,32 @@ func (f *fakeDir) Search(req *ldap.SearchRequest) (*ldap.SearchResult, error) {
 		}
 	default:
 		for dn, u := range f.users {
+			if u.hidden {
+				continue
+			}
 			if (u.sam != "" && strings.Contains(req.Filter, "(sAMAccountName="+u.sam+")")) ||
 				(u.uid != "" && strings.Contains(req.Filter, "(uid="+u.uid+")")) ||
-				(u.upn != "" && strings.Contains(strings.ToLower(req.Filter), "(userprincipalname="+strings.ToLower(u.upn)+")")) {
+				(u.upn != "" && !u.noUPNEntry && strings.Contains(strings.ToLower(req.Filter), "(userprincipalname="+strings.ToLower(u.upn)+")")) {
 				res.Entries = append(res.Entries, entry(dn, u))
 			}
 		}
 	}
 	return res, nil
+}
+
+// WhoAmI answers as Active Directory (u:PBSTEST\sam) or OpenLDAP (dn:...)
+// does, or as f.who says; f.noWho: not supported.
+func (f *fakeDir) WhoAmI([]ldap.Control) (*ldap.WhoAmIResult, error) {
+	if f.noWho {
+		return nil, &ldap.Error{ResultCode: ldap.LDAPResultProtocolError, Err: errors.New("unsupported extended operation")}
+	}
+	if f.who != "" {
+		return &ldap.WhoAmIResult{AuthzID: f.who}, nil
+	}
+	if u, ok := f.users[f.bound]; ok && u.sam != "" {
+		return &ldap.WhoAmIResult{AuthzID: `u:PBSTEST\` + u.sam}, nil
+	}
+	return &ldap.WhoAmIResult{AuthzID: "dn:" + f.bound}, nil
 }
 
 func (f *fakeDir) Close() error { return nil }
@@ -137,7 +164,6 @@ func newTestDirectory(t *testing.T, cfg DirectoryConfig, f *fakeDir) *DirectoryA
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.Floor = 0
 	d.dial = func(string) (dirConn, error) { return f, nil }
 	return d
 }
@@ -170,6 +196,47 @@ func TestDirectoryAuthActiveDirectory(t *testing.T) {
 		if _, err := d.Check("alice", "alice-pw"); !errors.As(err, &rf) || !strings.Contains(rf.Detail, want) {
 			t.Errorf("data %s: %v, want %q", code, err, want)
 		}
+	}
+	// Another domain's account is never bound: alice@child would be a
+	// different account from this directory's alice.
+	for _, typed := range []string{"alice@child.pbstest.internal", "alice@other.example", `OTHER\alice`} {
+		f := adDir()
+		d := newTestDirectory(t, DirectoryConfig{UserTemplate: "{user}@pbstest.internal"}, f)
+		if _, err := d.Check(typed, "alice-pw"); !errors.Is(err, ErrBadPassword) || len(f.binds) != 0 {
+			t.Errorf("%q: %v (binds %q)", typed, err, f.binds)
+		}
+	}
+	// The entry checked must be the account the server signed in.
+	f = adDir()
+	f.who = `u:PBSTEST\bob`
+	d = newTestDirectory(t, DirectoryConfig{UserTemplate: "{user}@pbstest.internal"}, f)
+	if _, err := d.Check("alice", "alice-pw"); !errors.As(err, &rf) || !strings.Contains(rf.Detail, "not the account") {
+		t.Errorf("who am I says another account: %v", err)
+	}
+	// Without WhoAmI: by the UPN, else by sAMAccountName in the template's
+	// domain only.
+	f = adDir()
+	f.noWho = true
+	d = newTestDirectory(t, DirectoryConfig{UserTemplate: "{user}@pbstest.internal"}, f)
+	if got, err := d.Check("alice", "alice-pw"); err != nil || got != "alice" {
+		t.Errorf("no WhoAmI: %q, %v", got, err)
+	}
+	f = adDir()
+	f.noWho = true
+	f.users["CN=Alice,CN=Users,DC=pbstest,DC=internal"] = fakeUser{password: "alice-pw", sam: "alice", noUPNEntry: true, upn: "alice@pbstest.internal"}
+	d = newTestDirectory(t, DirectoryConfig{UserTemplate: "{user}@pbstest.internal"}, f)
+	if got, err := d.Check("alice", "alice-pw"); err != nil || got != "alice" {
+		t.Errorf("no UPN attribute: %q, %v", got, err)
+	}
+	f = adDir()
+	f.noWho = true
+	// alice2 binds (its implicit UPN) but is outside the base; the only
+	// alice2 found is in another domain.
+	f.users["CN=Alice2,DC=child,DC=pbstest,DC=internal"] = fakeUser{password: "x", sam: "alice2", noUPNEntry: true, hidden: true, upn: "alice2@pbstest.internal"}
+	f.users["CN=Alice2,CN=Users,DC=pbstest,DC=other"] = fakeUser{sam: "alice2"}
+	d = newTestDirectory(t, DirectoryConfig{UserTemplate: "{user}@pbstest.internal"}, f)
+	if _, err := d.Check("alice2", "x"); err == nil {
+		t.Error("an entry of another domain was taken for the account")
 	}
 	// The group by its DN, nested through the chain rule.
 	f = adDir()
@@ -246,6 +313,7 @@ func TestNewDirectoryAuthChecks(t *testing.T) {
 		"no group":       func(c *DirectoryConfig) { c.AdminGroup = "" },
 		"no form":        func(c *DirectoryConfig) { c.UserTemplate = "" },
 		"form no {user}": func(c *DirectoryConfig) { c.UserTemplate = "admin@corp" },
+		"form no domain": func(c *DirectoryConfig) { c.UserTemplate = "{user}@" },
 		"no bind pw":     func(c *DirectoryConfig) { c.UserTemplate, c.BindDN = "", "cn=r" },
 		"missing CA":     func(c *DirectoryConfig) { c.CAFile = "/no/such/ca.pem" },
 	} {

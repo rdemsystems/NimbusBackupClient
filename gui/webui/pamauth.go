@@ -35,13 +35,9 @@ type PAMAuth struct {
 	Run func(path string, req authproto.Request) (authproto.Response, error)
 	// Groups lists an account's groups and gives its own name another way
 	// (id and getent), when the helper could not.
-	Groups func(account string) (name string, uid uint32, groups []string, err error)
+	Groups func(account string) (name string, uid uint32, groups []string, gids []uint32, err error)
 	// SudoList runs sudo -l -U (Policy.Sudo).
 	SudoList func(account string) (string, error)
-	// Floor is the least time a refusal takes, so its time tells nothing:
-	// a wrong password, an unknown account and an account that is not an
-	// administrator then all take as long.
-	Floor time.Duration
 	// Debug writes to the service log (nil: nowhere).
 	Debug func(string)
 
@@ -49,10 +45,11 @@ type PAMAuth struct {
 	lastNote string
 }
 
-// RefusalFloor is the least time a refused sign-in takes with PAM, as on
-// macOS: pam_unix waits about 2 seconds after a wrong password, and sssd
-// may take longer, while a right password of an account that is not an
-// administrator would come back at once.
+// RefusalFloor is the least time a refused sign-in takes (Options.
+// RefusalFloor), as on macOS: pam_unix waits about 2 seconds after a wrong
+// password, and sssd or a directory may take longer, while a right password
+// of an account that is not an administrator, or an unknown local account on
+// Windows, would come back at once.
 const RefusalFloor = 3 * time.Second
 
 // HelperTimeout is how long one PAM check may take (a directory that does
@@ -73,18 +70,6 @@ func (e *errHelperMissing) Unwrap() error { return e.err }
 // administrator. It returns the account's own name as the system knows it
 // (sssd may name alice "alice@corp.example").
 func (p *PAMAuth) Check(account, password string) (string, error) {
-	start := time.Now()
-	name, err := p.check(account, password)
-	var un *UnavailableError
-	if err != nil && !errors.As(err, &un) {
-		if d := p.Floor - time.Since(start); d > 0 {
-			time.Sleep(d)
-		}
-	}
-	return name, err
-}
-
-func (p *PAMAuth) check(account, password string) (string, error) {
 	account = strings.TrimSpace(account)
 	if !validPAMName(account) {
 		return "", refuse(ErrBadPassword, "account name not valid")
@@ -122,16 +107,16 @@ func (p *PAMAuth) check(account, password string) (string, error) {
 		return "", refuse(ErrBadPassword, fmt.Sprintf("PAM could not check the sign-in (step %s, code %d: %s)", resp.Step, resp.Code, resp.Message))
 	}
 	p.note("Web interface: sign-in is checked by PAM (service " + service + ")")
-	name, uid, groups := resp.User, resp.UID, resp.Groups
+	name, uid, groups, gids := resp.User, resp.UID, resp.Groups, resp.GIDs
 	if !resp.UserKnown || resp.GroupsError != "" {
 		if p.Groups == nil {
 			return "", refuse(ErrBadPassword, "password accepted, "+errAdminUnknown.Error()+": "+resp.GroupsError)
 		}
-		n, u, g, gerr := p.Groups(firstNonEmpty(resp.User, account))
+		n, u, g, ids, gerr := p.Groups(firstNonEmpty(resp.User, account))
 		if gerr != nil {
 			return "", refuse(ErrBadPassword, "password accepted, "+errAdminUnknown.Error()+": "+joinErr(resp.GroupsError, gerr.Error()))
 		}
-		name, uid, groups = n, u, g
+		name, uid, groups, gids = n, u, g, ids
 	}
 	if name == "" {
 		name = account
@@ -139,7 +124,18 @@ func (p *PAMAuth) check(account, password string) (string, error) {
 	if uid == 0 {
 		return name, nil
 	}
-	if ok, _ := p.Policy.AdminByGroups(groups); ok {
+	// sudo, wheel and admin by their numbers in /etc/group: a directory
+	// group may have one of those names.
+	local, err := LocalAdminGIDs(p.Shadow.Group)
+	if err != nil {
+		return "", &UnavailableError{Reason: "cannot read the group list: " + err.Error()}
+	}
+	for _, g := range gids {
+		if local[g] {
+			return name, nil
+		}
+	}
+	if ok, _ := p.Policy.ExtraAdmin(groups); ok {
 		return name, nil
 	}
 	if p.Policy.Sudo && sudoAdmin(p.SudoList, name) {
@@ -269,6 +265,9 @@ func RunAuthHelper(path string, req authproto.Request, check func(string) error)
 	cmd.Stdin = bytes.NewReader(in)
 	var out bytes.Buffer
 	cmd.Stdout = &limitWriter{w: &out, n: 1 << 20}
+	// A process a PAM module started may keep the output open: stop
+	// waiting for it soon after the helper itself has gone.
+	cmd.WaitDelay = 2 * time.Second
 	if err := cmd.Start(); err != nil {
 		return resp, &errHelperMissing{err}
 	}
@@ -277,12 +276,10 @@ func RunAuthHelper(path string, req authproto.Request, check func(string) error)
 		return resp, fmt.Errorf("PAM did not answer within %s", HelperTimeout)
 	}
 	if err != nil && out.Len() == 0 {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) && !ee.Exited() {
-			// Killed by a signal: a crash in a PAM module or the loader.
-			return resp, fmt.Errorf("the PAM helper stopped: %v", err)
-		}
-		return resp, &errHelperMissing{err}
+		// The helper started but gave no answer (a crash in a PAM module
+		// or the loader, a panic): refused, never the shadow file, which
+		// would skip PAM's own rules.
+		return resp, fmt.Errorf("the PAM helper stopped without an answer: %v", err)
 	}
 	if err := json.Unmarshal(out.Bytes(), &resp); err != nil {
 		return resp, fmt.Errorf("the PAM helper's answer cannot be read: %v", err)
@@ -305,32 +302,40 @@ func (l *limitWriter) Write(b []byte) (int, error) {
 
 // LookupGroups lists account's groups through the system's commands (id
 // and getent, which go through NSS as the helper does), when the helper
-// could not: its own name, uid and group names.
-func LookupGroups(run func(name string, args ...string) (string, error), account string) (string, uint32, []string, error) {
+// could not: its own name, uid, group names and group numbers.
+func LookupGroups(run func(name string, args ...string) (string, error), account string) (string, uint32, []string, []uint32, error) {
+	if _, err := strconv.ParseUint(account, 10, 64); err == nil {
+		// getent takes an all-digit key as a uid, which could be another
+		// account.
+		return "", 0, nil, nil, errors.New("an all-digit account name cannot be looked up")
+	}
 	pw, err := run("getent", "passwd", "--", account)
 	if err != nil {
-		return "", 0, nil, fmt.Errorf("getent passwd: %v", err)
+		return "", 0, nil, nil, fmt.Errorf("getent passwd: %v", err)
 	}
 	f := strings.Split(strings.TrimSpace(firstLine(pw)), ":")
 	if len(f) < 4 || f[0] == "" {
-		return "", 0, nil, errors.New("getent passwd: no entry")
+		return "", 0, nil, nil, errors.New("getent passwd: no entry")
 	}
 	uid, err := strconv.ParseUint(f[2], 10, 32)
 	if err != nil {
-		return "", 0, nil, errors.New("getent passwd: no uid")
+		return "", 0, nil, nil, errors.New("getent passwd: no uid")
 	}
 	ids, err := run("id", "-G", "--", f[0])
 	if err != nil {
-		return "", 0, nil, fmt.Errorf("id -G: %v", err)
+		return "", 0, nil, nil, fmt.Errorf("id -G: %v", err)
 	}
 	var groups []string
+	var gids []uint32
 	for i, g := range strings.Fields(ids) {
 		if i >= 256 {
 			break
 		}
-		if _, err := strconv.ParseUint(g, 10, 32); err != nil {
+		n, err := strconv.ParseUint(g, 10, 32)
+		if err != nil {
 			continue
 		}
+		gids = append(gids, uint32(n))
 		line, err := run("getent", "group", g)
 		if err != nil {
 			continue
@@ -339,7 +344,7 @@ func LookupGroups(run func(name string, args ...string) (string, error), account
 			groups = append(groups, name)
 		}
 	}
-	return f[0], uint32(uid), groups, nil
+	return f[0], uint32(uid), groups, gids, nil
 }
 
 func firstLine(s string) string {

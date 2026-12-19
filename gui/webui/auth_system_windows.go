@@ -67,15 +67,35 @@ func (w windowsAccounts) Check(account, password string) (string, error) {
 		return "", refuse(ErrBadPassword, windowsLogonDetail(errnoOf(callErr)))
 	}
 	defer func() { _ = tok.Close() }()
+	if domain != "." {
+		// A domain account, typed as CORP\alice or alice@corp.example:
+		// named as Windows names it, so the access log and the session
+		// show one name whatever form was typed.
+		account = tokenUserName(tok, account)
+	}
 	if tokenIsAdmin(tok) {
 		return account, nil
 	}
 	if len(w.policy.Groups) > 0 {
-		if ok, _ := w.policy.AdminByGroups(tokenGroupNames(tok)); ok {
+		if ok, _ := w.policy.ExtraAdmin(tokenGroupNames(tok)); ok {
 			return account, nil
 		}
 	}
 	return "", ErrNotAdmin
+}
+
+// tokenUserName is the token's account as DOMAIN\name, or typed when
+// Windows cannot name it.
+func tokenUserName(tok windows.Token, typed string) string {
+	tu, err := tok.GetTokenUser()
+	if err != nil || tu.User.Sid == nil {
+		return typed
+	}
+	name, domain, _, err := tu.User.Sid.LookupAccount("")
+	if err != nil || name == "" || domain == "" {
+		return typed
+	}
+	return domain + `\` + name
 }
 
 // tokenGroupNames are the names of the token's groups as DOMAIN\name (the

@@ -252,10 +252,16 @@ func macCheck(account, password string, policy AdminPolicy) (string, error) {
 		return name, nil
 	}
 	for _, g := range policy.Groups {
-		// As given, and by its own name without the domain (a Mac bound to
-		// Active Directory knows "Domain Admins" by either).
-		short, _ := splitGroupName(g)
-		for _, cand := range []string{g, short} {
+		// As given; a name with a DNS domain also as DOMAIN\name, the form a
+		// Mac bound to Active Directory knows ("PBSTEST\Domain Admins").
+		// Never by the bare name when a domain was given: that could be
+		// another domain's group of the same name.
+		cands := []string{g}
+		if short, domain := splitGroupName(g); strings.Contains(domain, ".") {
+			first, _, _ := strings.Cut(domain, ".")
+			cands = append(cands, strings.ToUpper(first)+`\`+short)
+		}
+		for _, cand := range cands {
 			if cand != "" && macMember(cname, cand) == 1 {
 				return name, nil
 			}

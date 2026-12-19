@@ -62,16 +62,12 @@ func sameDomain(a, b string) bool {
 	return (!strings.Contains(a, ".") && a == first(b)) || (!strings.Contains(b, ".") && b == first(a))
 }
 
-// AdminByGroups reports whether groups (the names the system gives an
-// account's groups) make it an administrator: one of AdminGroups by its
-// exact local name, or one of the policy's groups (MatchGroup). It also
-// returns the group that did, for the access log.
-func (p AdminPolicy) AdminByGroups(groups []string) (bool, string) {
-	for _, g := range groups {
-		if isAdminGroup(g) {
-			return true, g
-		}
-	}
+// ExtraAdmin reports whether groups (the names the system gives an
+// account's groups) include one of the policy's groups (MatchGroup), and
+// which. The system's own administrator groups are checked by the caller,
+// each the way its system knows them (on Linux by number in /etc/group, as
+// a directory group may be called sudo or admin too).
+func (p AdminPolicy) ExtraAdmin(groups []string) (bool, string) {
 	for _, want := range p.Groups {
 		for _, g := range groups {
 			if MatchGroup(want, g) {

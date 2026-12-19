@@ -7,7 +7,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/salvanza/salvanza_client/gui/authproto"
 )
@@ -34,6 +33,10 @@ func TestPAMAuthAdmins(t *testing.T) {
 	ok := func(user string, uid uint32, groups ...string) authproto.Response {
 		return authproto.Response{Result: authproto.ResultOK, User: user, UserKnown: true, UID: uid, Groups: groups}
 	}
+	withGIDs := func(r authproto.Response, gids ...uint32) authproto.Response {
+		r.GIDs = gids
+		return r
+	}
 	cases := []struct {
 		name   string
 		resp   authproto.Response
@@ -43,8 +46,11 @@ func TestPAMAuthAdmins(t *testing.T) {
 		canon  string
 	}{
 		{"root", ok("root", 0, "root"), AdminPolicy{}, "", nil, "root"},
-		{"sudo member", ok("alice", 1000, "alice", "sudo"), AdminPolicy{}, "", nil, "alice"},
-		{"wheel member", ok("bob", 1001, "bob", "wheel"), AdminPolicy{}, "", nil, "bob"},
+		// The local sudo group is 27 and wheel 10 (writeAccountFiles).
+		{"sudo member", withGIDs(ok("alice", 1000, "alice", "sudo"), 1000, 27), AdminPolicy{}, "", nil, "alice"},
+		{"wheel member", withGIDs(ok("bob", 1001, "bob", "wheel"), 1001, 10), AdminPolicy{}, "", nil, "bob"},
+		{"directory group named sudo", withGIDs(ok("mallory", 1600, "mallory", "sudo"), 1600, 1700000), AdminPolicy{}, "", ErrNotAdmin, ""},
+		{"directory group named admin", withGIDs(ok("mallory@pbstest.internal", 1600, "admin"), 1700001), AdminPolicy{}, "", ErrNotAdmin, ""},
 		{"not admin", ok("dave", 1003, "dave", "users"), AdminPolicy{}, "", ErrNotAdmin, ""},
 		{"directory name kept", ok("alice@pbstest.internal", 1500, "domain users@pbstest.internal", "salvanza admins@pbstest.internal"),
 			AdminPolicy{Groups: []string{"Salvanza Admins"}}, "", nil, "alice@pbstest.internal"},
@@ -145,34 +151,25 @@ func TestPAMAuthGroupsFallback(t *testing.T) {
 	// getent are asked instead.
 	p, _ := fakePAM(t, authproto.Response{Result: authproto.ResultOK, User: "alice", GroupsError: "getgrouplist failed"}, nil)
 	p.Policy = AdminPolicy{Groups: []string{"domain admins"}}
-	p.Groups = func(account string) (string, uint32, []string, error) {
-		return "alice@pbstest.internal", 1500, []string{"domain admins@pbstest.internal"}, nil
+	p.Groups = func(account string) (string, uint32, []string, []uint32, error) {
+		return "alice@pbstest.internal", 1500, []string{"domain admins@pbstest.internal"}, []uint32{1500, 1512}, nil
 	}
 	if got, err := p.Check("alice", "pw"); err != nil || got != "alice@pbstest.internal" {
 		t.Errorf("groups fallback: %q, %v", got, err)
 	}
-	p.Groups = func(string) (string, uint32, []string, error) { return "", 0, nil, errors.New("no getent") }
+	p.Policy = AdminPolicy{}
+	p.Groups = func(account string) (string, uint32, []string, []uint32, error) {
+		return "bob", 1001, []string{"bob", "wheel"}, []uint32{1001, 10}, nil
+	}
+	if got, err := p.Check("bob", "pw"); err != nil || got != "bob" {
+		t.Errorf("groups fallback, local wheel: %q, %v", got, err)
+	}
+	p.Groups = func(string) (string, uint32, []string, []uint32, error) {
+		return "", 0, nil, nil, errors.New("no getent")
+	}
 	var rf *Refusal
 	if _, err := p.Check("alice", "pw"); !errors.As(err, &rf) || !strings.Contains(rf.Detail, "not known") {
 		t.Errorf("no groups at all: %v", err)
-	}
-}
-
-func TestPAMAuthRefusalFloor(t *testing.T) {
-	p, _ := fakePAM(t, authproto.Response{Result: authproto.ResultOK, User: "dave", UserKnown: true, UID: 1003}, nil)
-	p.Floor = 150 * time.Millisecond
-	start := time.Now()
-	if _, err := p.Check("dave", "pw"); !errors.Is(err, ErrNotAdmin) {
-		t.Fatal(err)
-	}
-	if d := time.Since(start); d < p.Floor {
-		t.Errorf("a refusal took %s, less than the floor %s", d, p.Floor)
-	}
-	p, _ = fakePAM(t, authproto.Response{Result: authproto.ResultOK, User: "root", UserKnown: true}, nil)
-	p.Floor = 2 * time.Second
-	start = time.Now()
-	if _, err := p.Check("root", "pw"); err != nil || time.Since(start) > time.Second {
-		t.Errorf("a sign-in waits for nothing: %v after %s", err, time.Since(start))
 	}
 }
 
@@ -212,12 +209,18 @@ func TestLookupGroups(t *testing.T) {
 		}
 		return "", errors.New("exit status 2")
 	}
-	name, uid, groups, err := LookupGroups(run, "alice")
-	if err != nil || name != "alice@pbstest.internal" || uid != 1500 || len(groups) != 2 || groups[1] != "salvanza admins@pbstest.internal" {
-		t.Errorf("LookupGroups: %q %d %q %v", name, uid, groups, err)
+	name, uid, groups, gids, err := LookupGroups(run, "alice")
+	if err != nil || name != "alice@pbstest.internal" || uid != 1500 || len(groups) != 2 || groups[1] != "salvanza admins@pbstest.internal" ||
+		len(gids) != 3 || gids[2] != 9999 {
+		t.Errorf("LookupGroups: %q %d %q %v %v", name, uid, groups, gids, err)
 	}
-	if _, _, _, err := LookupGroups(run, "nobody"); err == nil {
+	if _, _, _, _, err := LookupGroups(run, "nobody"); err == nil {
 		t.Error("an unknown account has no groups")
+	}
+	if _, _, _, _, err := LookupGroups(func(string, ...string) (string, error) {
+		return "root:x:0:0::/root:/bin/sh\n", nil
+	}, "0"); err == nil {
+		t.Error("an all-digit name is looked up as a uid")
 	}
 }
 
@@ -235,10 +238,22 @@ func TestRunAuthHelperMissing(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		return
 	}
-	// A program that answers nothing counts as no helper.
-	if _, err := os.Stat("/bin/true"); err == nil {
-		if _, err := RunAuthHelper("/bin/true", authproto.Request{}, nil); err == nil {
-			t.Error("an empty answer is not an answer")
+	// A helper that started but answered nothing (a crash) refuses; it is
+	// not "no helper", which would fall back to the shadow file.
+	for _, prog := range []string{"/bin/true", "/bin/false"} {
+		if _, err := os.Stat(prog); err != nil {
+			continue
 		}
+		if _, err := RunAuthHelper(prog, authproto.Request{}, nil); err == nil || errors.As(err, &missing) {
+			t.Errorf("%s: %v", prog, err)
+		}
+	}
+}
+
+func TestLocalAdminGIDs(t *testing.T) {
+	u := writeAccountFiles(t, "")
+	got, err := LocalAdminGIDs(u.Group)
+	if err != nil || len(got) != 2 || !got[27] || !got[10] {
+		t.Errorf("LocalAdminGIDs: %v %v", got, err)
 	}
 }

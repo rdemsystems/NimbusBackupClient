@@ -45,16 +45,16 @@ type DirectoryConfig struct {
 type dirConn interface {
 	Bind(username, password string) error
 	Search(req *ldap.SearchRequest) (*ldap.SearchResult, error)
+	WhoAmI(controls []ldap.Control) (*ldap.WhoAmIResult, error)
 	Close() error
 }
 
 // DirectoryAuth checks a sign-in against a directory: a simple bind as the
 // account over TLS, then membership of the administrators' group.
 type DirectoryAuth struct {
-	cfg   DirectoryConfig
-	tls   *tls.Config
-	dial  func(u string) (dirConn, error)
-	Floor time.Duration
+	cfg  DirectoryConfig
+	tls  *tls.Config
+	dial func(u string) (dirConn, error)
 }
 
 // NewDirectoryAuth checks cfg and reads its certificate authorities.
@@ -98,7 +98,12 @@ func NewDirectoryAuth(cfg DirectoryConfig) (*DirectoryAuth, error) {
 		}
 		tc.RootCAs = pool
 	}
-	d := &DirectoryAuth{cfg: cfg, tls: tc, Floor: RefusalFloor}
+	if cfg.UserTemplate != "" && upnTemplate(cfg.UserTemplate) {
+		if _, dom := accountNames(cfg.UserTemplate); dom == "" || strings.Contains(dom, "{user}") {
+			return nil, errors.New("directory sign-in: the bind name form must end in the domain, as {user}@corp.example")
+		}
+	}
+	d := &DirectoryAuth{cfg: cfg, tls: tc}
 	d.dial = d.dialTLS
 	return d, nil
 }
@@ -149,32 +154,17 @@ func (d *DirectoryAuth) connect() (dirConn, error) {
 		}
 		errs = append(errs, u+": "+err.Error())
 	}
-	return nil, &UnavailableError{Reason: "the directory cannot be reached over TLS: " + strings.Join(errs, "; ")}
+	return nil, &UnavailableError{Reason: "The directory cannot be reached, so the sign-in cannot be checked now.", Detail: "no server answered over TLS: " + strings.Join(errs, "; ")}
 }
 
-// Check binds as the account with its password, then checks that it is in
-// the administrators' group. It returns the account's own name in the
-// directory (sAMAccountName, else uid).
-func (d *DirectoryAuth) Check(account, password string) (string, error) {
-	start := time.Now()
-	name, err := d.check(account, password)
-	var un *UnavailableError
-	if err != nil && !errors.As(err, &un) {
-		if w := d.Floor - time.Since(start); w > 0 {
-			time.Sleep(w)
-		}
-	}
-	return name, err
-}
-
-// accountNames reads a typed account: alice, alice@corp.example (also its
-// UPN) or CORP\alice.
-func accountNames(account string) (short, upn string) {
+// accountNames reads a typed account: alice, alice@corp.example or
+// CORP\alice, as its own name and the domain typed ("" for none).
+func accountNames(account string) (short, domain string) {
 	if i := strings.LastIndexByte(account, '\\'); i >= 0 {
-		return account[i+1:], ""
+		return account[i+1:], account[:i]
 	}
 	if i := strings.LastIndexByte(account, '@'); i >= 0 {
-		return account[:i], account
+		return account[:i], account[i+1:]
 	}
 	return account, ""
 }
@@ -184,7 +174,10 @@ func upnTemplate(t string) bool { return strings.Contains(t, "@") && !strings.Co
 
 var userAttrs = []string{"sAMAccountName", "uid", "userPrincipalName"}
 
-func (d *DirectoryAuth) check(account, password string) (string, error) {
+// Check binds as the account with its password, then checks that it is in
+// the administrators' group. It returns the account's own name in the
+// directory (sAMAccountName, else uid).
+func (d *DirectoryAuth) Check(account, password string) (string, error) {
 	account = strings.TrimSpace(account)
 	if !validPAMName(account) {
 		return "", refuse(ErrBadPassword, "account name not valid")
@@ -193,56 +186,70 @@ func (d *DirectoryAuth) check(account, password string) (string, error) {
 	if password == "" || strings.ContainsRune(password, 0) {
 		return "", refuse(ErrBadPassword, "empty password or one with a NUL")
 	}
-	short, upn := accountNames(account)
+	short, domain := accountNames(account)
 	if short == "" {
 		return "", refuse(ErrBadPassword, "account name not valid")
+	}
+	upnForm := upnTemplate(d.cfg.UserTemplate)
+	if upnForm && domain != "" {
+		// Only this directory's own domain: alice@other.example would bind
+		// as another domain's account.
+		_, tdom := accountNames(d.cfg.UserTemplate)
+		if !sameDomain(domain, tdom) {
+			return "", refuse(ErrBadPassword, "the account's domain "+domain+" is not this directory's ("+tdom+")")
+		}
 	}
 	c, err := d.connect()
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = c.Close() }()
-	userFilter := fmt.Sprintf("(&(|(objectClass=person)(objectClass=posixAccount))(|(sAMAccountName=%s)(uid=%s)%s))",
-		ldap.EscapeFilter(short), ldap.EscapeFilter(short), upnTerm(upn))
 	var entry *ldap.Entry
 	bindName := ""
 	switch {
 	case d.cfg.UserTemplate == "":
 		if err := c.Bind(d.cfg.BindDN, d.cfg.BindPassword); err != nil {
-			return "", &UnavailableError{Reason: "the directory refused the service account (" + d.cfg.BindDN + "): " + err.Error()}
+			return "", &UnavailableError{Reason: "The directory refused the service's own account, so the sign-in cannot be checked now.", Detail: d.cfg.BindDN + ": " + err.Error()}
 		}
-		e, err := d.one(c, d.cfg.BaseDN, ldap.ScopeWholeSubtree, userFilter)
+		upnTerm := ""
+		if strings.Contains(account, "@") {
+			upnTerm = "(userPrincipalName=" + ldap.EscapeFilter(account) + ")"
+		}
+		filter := fmt.Sprintf("(&(|(objectClass=person)(objectClass=posixAccount))(|(sAMAccountName=%s)(uid=%s)%s))",
+			ldap.EscapeFilter(short), ldap.EscapeFilter(short), upnTerm)
+		e, err := d.one(c, d.cfg.BaseDN, ldap.ScopeWholeSubtree, filter)
 		if err != nil {
 			return "", refuse(ErrBadPassword, "account not found in the directory: "+err.Error())
 		}
+		// The bind below is to this entry's own DN, so the entry is the
+		// account whose password is checked.
 		entry, bindName = e, e.DN
-	case upnTemplate(d.cfg.UserTemplate):
-		bindName = upn
-		if bindName == "" {
-			bindName = strings.ReplaceAll(d.cfg.UserTemplate, "{user}", short)
-		}
+	case upnForm:
+		bindName = strings.ReplaceAll(d.cfg.UserTemplate, "{user}", short)
 	default:
 		bindName = strings.ReplaceAll(d.cfg.UserTemplate, "{user}", ldap.EscapeDN(short))
 	}
 	if err := c.Bind(bindName, password); err != nil {
 		return "", refuse(ErrBadPassword, directoryBindDetail(err))
 	}
-	if entry == nil {
-		filter := userFilter
-		base, scope := d.cfg.BaseDN, ldap.ScopeWholeSubtree
-		if !upnTemplate(d.cfg.UserTemplate) {
-			base, scope, filter = bindName, ldap.ScopeBaseObject, "(objectClass=*)"
-		} else if upn == "" {
-			filter = fmt.Sprintf("(&(objectClass=person)(|(userPrincipalName=%s)(sAMAccountName=%s)))", ldap.EscapeFilter(bindName), ldap.EscapeFilter(short))
+	switch {
+	case entry != nil:
+		if err := c.Bind(d.cfg.BindDN, d.cfg.BindPassword); err != nil {
+			// Back to the service account to read the group.
+			return "", refuse(ErrBadPassword, "password accepted, but the service account cannot bind again: "+err.Error())
 		}
-		e, err := d.one(c, base, scope, filter)
+	case !upnForm:
+		e, err := d.one(c, bindName, ldap.ScopeBaseObject, "(objectClass=*)")
 		if err != nil {
 			return "", refuse(ErrBadPassword, "password accepted, but the account's entry cannot be read: "+err.Error())
 		}
 		entry = e
-	} else if err := c.Bind(d.cfg.BindDN, d.cfg.BindPassword); err != nil {
-		// Back to the service account to read the group.
-		return "", refuse(ErrBadPassword, "password accepted, but the service account cannot bind again: "+err.Error())
+	default:
+		e, err := d.boundEntry(c, bindName, short)
+		if err != nil {
+			return "", refuse(ErrBadPassword, "password accepted, but "+err.Error())
+		}
+		entry = e
 	}
 	name := firstNonEmpty(entry.GetAttributeValue("sAMAccountName"), firstNonEmpty(entry.GetAttributeValue("uid"), short))
 	admin, err := d.isAdmin(c, entry.DN, name)
@@ -255,11 +262,62 @@ func (d *DirectoryAuth) check(account, password string) (string, error) {
 	return name, nil
 }
 
-func upnTerm(upn string) string {
-	if upn == "" {
+// boundEntry finds the entry of the account bound as the UPN upn, and makes
+// sure it is that account: the server's own answer to "who am I" (RFC 4532)
+// when it gives one, else the entry holding that UPN, else (an account with
+// no UPN set binds by sAMAccountName@its DNS domain) the account named short
+// in that domain.
+func (d *DirectoryAuth) boundEntry(c dirConn, upn, short string) (*ldap.Entry, error) {
+	who := ""
+	if res, err := c.WhoAmI(nil); err == nil && res != nil {
+		who = res.AuthzID
+	}
+	if dn, ok := strings.CutPrefix(who, "dn:"); ok && dn != "" {
+		e, err := d.one(c, dn, ldap.ScopeBaseObject, "(objectClass=*)")
+		if err != nil {
+			return nil, fmt.Errorf("the account's entry cannot be read: %v", err)
+		}
+		return e, nil
+	}
+	whoName := ""
+	if u, ok := strings.CutPrefix(who, "u:"); ok {
+		whoName, _ = accountNames(u)
+	}
+	e, err := d.one(c, d.cfg.BaseDN, ldap.ScopeWholeSubtree,
+		fmt.Sprintf("(&(objectClass=person)(userPrincipalName=%s))", ldap.EscapeFilter(upn)))
+	if err != nil {
+		_, tdom := accountNames(upn)
+		e, err = d.one(c, d.cfg.BaseDN, ldap.ScopeWholeSubtree,
+			fmt.Sprintf("(&(objectClass=person)(sAMAccountName=%s))", ldap.EscapeFilter(short)))
+		if err != nil {
+			return nil, fmt.Errorf("the account's entry is not under %s: %v", d.cfg.BaseDN, err)
+		}
+		if !strings.EqualFold(dnDomain(e.DN), tdom) {
+			return nil, fmt.Errorf("the entry found (%s) is not in the domain %s", e.DN, tdom)
+		}
+	}
+	if whoName != "" && !strings.EqualFold(whoName, e.GetAttributeValue("sAMAccountName")) {
+		return nil, fmt.Errorf("the entry found (%s) is not the account the directory signed in (%s)", e.DN, who)
+	}
+	return e, nil
+}
+
+// dnDomain is the DNS domain of a DN's DC parts: corp.example for
+// CN=alice,CN=Users,DC=corp,DC=example.
+func dnDomain(dn string) string {
+	p, err := ldap.ParseDN(dn)
+	if err != nil {
 		return ""
 	}
-	return "(userPrincipalName=" + ldap.EscapeFilter(upn) + ")"
+	var labels []string
+	for _, rdn := range p.RDNs {
+		for _, a := range rdn.Attributes {
+			if strings.EqualFold(a.Type, "dc") {
+				labels = append(labels, a.Value)
+			}
+		}
+	}
+	return strings.Join(labels, ".")
 }
 
 // one finds exactly one entry.

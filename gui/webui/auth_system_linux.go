@@ -29,11 +29,10 @@ func SystemAuth(opts SystemOptions) Authenticator {
 		Run: func(path string, req authproto.Request) (authproto.Response, error) {
 			return RunAuthHelper(path, req, vetHelper)
 		},
-		Groups: func(account string) (string, uint32, []string, error) {
+		Groups: func(account string) (string, uint32, []string, []uint32, error) {
 			return LookupGroups(RunCommand, account)
 		},
 		SudoList: SudoList,
-		Floor:    RefusalFloor,
 		Debug:    opts.Debug,
 	}
 }
@@ -67,9 +66,16 @@ func pamService() string {
 }
 
 // vetHelper runs the helper only when it is a regular file owned by root
-// and nobody else may change it: the service runs it as root and hands it
-// passwords.
+// and nobody else may change it or replace it (its folder too): the service
+// runs it as root and hands it passwords.
 func vetHelper(path string) error {
+	if err := rootOnly(path, true); err != nil {
+		return err
+	}
+	return rootOnly(filepath.Dir(path), false)
+}
+
+func rootOnly(path string, file bool) error {
 	fi, err := os.Stat(path)
 	if err != nil {
 		return err
@@ -78,8 +84,11 @@ func vetHelper(path string) error {
 	if !ok {
 		return errors.New("cannot read its owner")
 	}
-	if !fi.Mode().IsRegular() || st.Uid != 0 || fi.Mode().Perm()&0o022 != 0 {
-		return fmt.Errorf("%s must be a program owned by root and writable only by root", path)
+	if file && !fi.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a program file", path)
+	}
+	if st.Uid != 0 || fi.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("%s must be owned by root and writable only by root", path)
 	}
 	return nil
 }
