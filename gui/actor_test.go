@@ -16,7 +16,8 @@ func TestActorWebPath(t *testing.T) {
 	bad := []string{"", "restore", "./restore", "/srv/../etc", "/srv/x/..", "/srv/a\x00b", "/srv/a\nb", "..", `/srv/a\..\b`}
 	if runtime.GOOS == "windows" {
 		good = []string{`D:\Restore`, `C:\`, `\\nas\share\Restore`, `D:/Restore`}
-		bad = append(bad, `D:Restore`, `\Restore`, `\\?\C:\x`, `\\.\PhysicalDrive0`, `C:\x:stream`, `C:\a\..\Windows`, "/srv/restore")
+		bad = append(bad, `D:Restore`, `\Restore`, `\\?\C:\x`, `\\.\PhysicalDrive0`, `/\?\C:\x`, `\/.\PhysicalDrive0`, `//?/C:/x`,
+			`C:\x:stream`, `C:\a\..\Windows`, "/srv/restore")
 	}
 	for _, p := range good {
 		if err := checkWebPath(p); err != nil {

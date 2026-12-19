@@ -74,13 +74,13 @@ var webCallNames = []string{
 	"ListSetSnapshots", "ListRollbacks", "PreviewRollback", "ScanUndelete", "CancelSetScan",
 	"ListSnapshots", "OpenSnapshotTree", "ListSnapshotChildren", "SnapshotSelectionBytes", "GetSnapshotMeta",
 	"CheckRestoreACLs", "SelectSnapshotByPatterns", "SearchFiles", "CancelSearch",
+	"AdminOverview", "AdminStatus", "AdminRights", "AdminListGroups", "AdminListSnapshots", "AdminSnapshotFiles",
+	"AdminGetNotes", "AdminListTasks", "AdminTaskLog", "AdminViewBlob",
 	// Restore, Undelete and Roll back, and the folder browser's places and
 	// New folder: CallerFuncs (web_restore.go), each for the account signed
 	// in, logged, and with the password again where files can be replaced
 	"RestoreSnapshotWith", "CancelRestore", "StartUndelete", "StartRollback", "UndoRollback", "DeleteRollbackCopies",
 	"ListFolderPlaces", "CreateFolder",
-	"AdminOverview", "AdminStatus", "AdminRights", "AdminListGroups", "AdminListSnapshots", "AdminSnapshotFiles",
-	"AdminGetNotes", "AdminListTasks", "AdminTaskLog", "AdminViewBlob",
 	// The web interface's own setting, to see (never to change)
 	"GetWebInterface",
 }

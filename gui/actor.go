@@ -87,7 +87,9 @@ func checkWebPath(path string) error {
 		return fmt.Errorf("%q is not a full path: %w", path, errWebPath)
 	}
 	if runtime.GOOS == "windows" {
-		if strings.HasPrefix(path, `\\?\`) || strings.HasPrefix(path, `\\.\`) || strings.HasPrefix(path, `//?/`) || strings.HasPrefix(path, `//./`) {
+		// Windows takes / and \ alike here, mixed too (/\?\, \/.\).
+		back := strings.ReplaceAll(path, "/", `\`)
+		if strings.HasPrefix(back, `\\?\`) || strings.HasPrefix(back, `\\.\`) {
 			return fmt.Errorf("%q is a device path: %w", path, errWebPath)
 		}
 		if strings.Contains(path[2:], ":") {
