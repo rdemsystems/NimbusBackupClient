@@ -33,6 +33,10 @@ type FaillockConfig struct {
 	UnlockTime time.Duration
 	// EvenDenyRoot: root is locked too (by default it never is).
 	EvenDenyRoot bool
+	// RootUnlockTime is how long root's lock lasts, when RootUnlockSet
+	// (root_unlock_time; otherwise UnlockTime).
+	RootUnlockTime time.Duration
+	RootUnlockSet  bool
 	// Dir is the folder of the tally files, one per account.
 	Dir string
 }
@@ -68,6 +72,12 @@ func (c *FaillockConfig) setFaillockOption(key, val string, hasVal bool) {
 			c.UnlockTime = 0
 		} else if n, ok := num(); ok {
 			c.UnlockTime = time.Duration(n) * time.Second
+		}
+	case "root_unlock_time":
+		if strings.TrimSpace(val) == "never" {
+			c.RootUnlockTime, c.RootUnlockSet = 0, true
+		} else if n, ok := num(); ok {
+			c.RootUnlockTime, c.RootUnlockSet = time.Duration(n)*time.Second, true
 		}
 	case "even_deny_root":
 		c.EvenDenyRoot = true
@@ -343,6 +353,12 @@ type FaillockState struct {
 	// Known: the account's count could be read (false: only the web
 	// interface's own count is used).
 	Known bool
+	// Recorded: pam_faillock has a record for the account (its tally file
+	// is there, even if empty after faillock --reset). Without one, the
+	// web interface's own count stands in: pam_faillock writes one at the
+	// first incorrect password of an account the system knows, and never
+	// for a name it does not know.
+	Recorded bool
 	// Times are the account's incorrect passwords pam_faillock keeps.
 	Times []time.Time
 }

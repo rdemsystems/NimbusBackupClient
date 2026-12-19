@@ -107,9 +107,12 @@ type Server struct {
 	// times, for faillockGate: an account the system does not know has no
 	// faillock count, so this count stands in for it and the page answers
 	// alike for every name.
-	fails  *failTimes
-	hub    *hub
-	checks chan struct{}
+	fails *failTimes
+	// running counts the checks of each account under way while
+	// pam_faillock is active (faillockGate).
+	running *inflight
+	hub     *hub
+	checks  chan struct{}
 	// ipChecks counts the checks running per address (lockKey): one
 	// address may hold at most maxChecksPerIP of the check slots.
 	ipMu     sync.Mutex
@@ -166,6 +169,7 @@ func New(o Options) (*Server, error) {
 		lock:     newLockout(o.Now),
 		acct:     newAccountLockout(o.Now),
 		fails:    &failTimes{m: map[string][]time.Time{}},
+		running:  &inflight{m: map[string]int{}},
 		hub:      newHub(),
 		checks:   make(chan struct{}, maxParallelChecks),
 		ipChecks: map[string]int{},
@@ -484,7 +488,9 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	// pam_faillock: never the attempt that locks the account from a
 	// browser not known for it; a known one is warned first.
-	if g := s.faillockGate(req.Account, known, req.AcceptLock); g != nil {
+	g, release := s.faillockGate(req.Account, ip, known, req.AcceptLock)
+	defer release()
+	if g != nil {
 		if g.block {
 			if left := s.autoBlock(ip, req.Account, ua, "stopped before pam_faillock's lock of the account"); left > g.wait {
 				g.wait = left
@@ -492,6 +498,10 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 			g.message = pauseMessage(g.wait)
 		}
 		s.o.Log.Log(EventSignInFailed, req.Account, ip, ua, g.detail)
+		if g.refused {
+			s.refuseUnchecked(w, req.Account, acct, ip, ua)
+			return
+		}
 		body := map[string]any{"error": g.message}
 		if g.wait > 0 {
 			body["wait"] = int(g.wait.Seconds()) + 1
@@ -534,14 +544,14 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 			detail = "not checked: " + err.Error()
 		}
 		s.o.Log.Log(EventSignInFailed, req.Account, ip, ua, detail)
-		s.noteFailure(req.Account, err)
+		s.noteFailure(req.Account, ip, err)
 		s.logPauses(req.Account, ip, ua, tk.end(checkFailed))
 		s.holdRefusal(start)
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": signInRefused})
 		return
 	}
 	tk.end(checkPassed)
-	s.fails.clear(acctKey(req.Account))
+	s.noteSuccess(req.Account, ip)
 	// The password was right: this browser is known for the account from
 	// now on, whether or not a session opens below.
 	s.setKnown(w, req.Account)
@@ -561,6 +571,34 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	s.o.Log.Log(EventSignIn, account, ip, ua, "")
 	s.setCookie(w, started.ID)
 	writeJSON(w, http.StatusOK, map[string]any{"account": started.Account, "csrf": started.CSRF})
+}
+
+// refuseUnchecked answers a sign-in faillockGate stopped as an incorrect
+// password, unchecked, and counts it as one everywhere an incorrect password
+// counts (the address's and the account's pauses, the web interface's own
+// count), so that what follows looks the same as for any other name.
+func (s *Server) refuseUnchecked(w http.ResponseWriter, account, acct, ip, ua string) {
+	start := time.Now()
+	if wait := s.lock.Begin(ip); wait > 0 {
+		secs := int(wait.Seconds()) + 1
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": fmt.Sprintf("Too many incorrect passwords. Please try again in %d seconds.", secs), "wait": secs})
+		return
+	}
+	var p pauses
+	if acct != "" {
+		if wait := s.acct.Begin(acct); wait > 0 {
+			s.lock.Cancel(ip)
+			secs := int(wait.Seconds()) + 1
+			writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": fmt.Sprintf("Too many incorrect passwords. Please try again in %d seconds.", secs), "wait": secs})
+			return
+		}
+		p.account = s.acct.End(acct, false)
+	}
+	p.ip = s.lock.End(ip, false)
+	s.noteFailure(account, ip, ErrBadPassword)
+	s.logPauses(account, ip, ua, p)
+	s.holdRefusal(start)
+	writeJSON(w, http.StatusUnauthorized, map[string]string{"error": signInRefused})
 }
 
 // checkRefusal is why a password is not checked now.
@@ -784,7 +822,9 @@ func (s *Server) confirmPassword(sent, account, ip, ua, method string) (string, 
 	}
 	// pam_faillock: a password typed again is never the attempt that
 	// locks the account; there is no warning step here, so it waits.
-	if g := s.faillockGate(account, true, false); g != nil {
+	g, release := s.faillockGate(account, ip, true, false)
+	defer release()
+	if g != nil {
 		msg := g.message
 		if g.warn {
 			msg = "One more incorrect password would make this computer lock this account (pam_faillock), so the password is not checked now. " + pauseMessage(g.wait)
@@ -822,13 +862,13 @@ func (s *Server) confirmPassword(sent, account, ip, ua, method string) (string, 
 			detail = "password accepted, but no longer an administrator"
 		}
 		s.o.Log.Log(EventConfirmFailed, account, ip, ua, method+": "+detail)
-		s.noteFailure(account, err)
+		s.noteFailure(account, ip, err)
 		s.logPauses(account, ip, ua, tk.end(checkFailed))
 		s.holdRefusal(start)
 		return "", &ConfirmError{Message: "The password is incorrect, or this account is no longer permitted to make this change."}
 	}
 	tk.end(checkPassed)
-	s.fails.clear(acctKey(account))
+	s.noteSuccess(account, ip)
 	s.o.Log.Log(EventConfirm, account, ip, ua, method)
 	return string(pw), nil
 }

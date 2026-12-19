@@ -29,7 +29,8 @@ func (f *fakeFaillock) Account(account string, _ time.Time) FaillockState {
 	if f.unread {
 		return FaillockState{Active: true, Config: f.cfg}
 	}
-	return FaillockState{Active: true, Config: f.cfg, Known: true, Times: f.tally[account]}
+	times, recorded := f.tally[account]
+	return FaillockState{Active: true, Config: f.cfg, Known: true, Recorded: recorded, Times: times}
 }
 
 func (f *fakeFaillock) Stack() (FaillockConfig, bool) { return f.cfg, f.on }
@@ -134,10 +135,10 @@ func TestFaillockUnknownBrowserStops(t *testing.T) {
 	if w := r.do(&browser{ip: "10.1.0.5"}, http.MethodGet, "/web/login", "", nil); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "blocked") {
 		t.Errorf("blocked address: %d %s", w.Code, w.Body)
 	}
-	// Another new browser elsewhere is stopped too (and blocked), without
-	// the check: the count is the account's.
-	if w := r.login(&browser{ip: "10.1.0.6"}, "admin", "right", false); w.Code != http.StatusTooManyRequests {
-		t.Errorf("another new browser: %d", w.Code)
+	// Another new browser elsewhere is stopped too, without the check (the
+	// count is the account's), but not blocked: it typed nothing incorrect.
+	if w := r.login(&browser{ip: "10.1.0.6"}, "admin", "right", false); w.Code != http.StatusTooManyRequests || r.logged(EventBlocked) != 1 {
+		t.Errorf("another new browser: %d, blocks %d", w.Code, r.logged(EventBlocked))
 	}
 	if len(fl.tally["admin"]) != 2 {
 		t.Errorf("tally %d: the web interface made the attempt that locks", len(fl.tally["admin"]))
@@ -254,6 +255,10 @@ func TestBlocksPersistAndIPv6(t *testing.T) {
 	// The signed in browser from that /64 carries on.
 	if w := r.do(in, http.MethodPost, "/web/call/Hello", `["x"]`, nil); w.Code != http.StatusOK {
 		t.Errorf("signed in session from a blocked address: %d %s", w.Code, w.Body)
+	}
+	// but signs in to nothing more from there.
+	if w := r.login(in, "user", "right", false); w.Code != http.StatusForbidden {
+		t.Errorf("sign-in from a signed in browser at a blocked address: %d", w.Code)
 	}
 	// The file holds it, readable by the owner only.
 	path := filepath.Join(dir, "web-blocks.json")
@@ -380,5 +385,86 @@ func TestBlockListLimitsAndRemove(t *testing.T) {
 	}
 	if n := len(b.List()); n != maxBlocks {
 		t.Errorf("%d blocks kept", n)
+	}
+	ll, _ := b.Add(netip.MustParseAddr("fe80::1%eth0"), time.Hour, "link-local")
+	if ll.Addr != "fe80::1" {
+		t.Errorf("link-local block: %+v", ll)
+	}
+	if _, on := b.Blocked(netip.MustParseAddr("fe80::2")); on {
+		t.Error("a link-local block covers the whole fe80::/64")
+	}
+}
+
+// Incorrect passwords over ssh (in pam_faillock's record, not typed here)
+// stop a new browser as an incorrect password would be answered, unchecked
+// and without a block; what follows is what any name gets.
+func TestFaillockSSHFailures(t *testing.T) {
+	r, fl := newBlockRig(t, true, "", nil, nil)
+	now := r.clk.now()
+	fl.tally["admin"] = []time.Time{now.Add(-2 * time.Minute), now.Add(-time.Minute)}
+	b := &browser{ip: "10.5.0.1"}
+	for i := 0; i < 2; i++ {
+		w := r.login(b, "admin", "right", false)
+		if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), signInRefused) || strings.Contains(w.Body.String(), "wait") {
+			t.Fatalf("try %d: %d %s", i, w.Code, w.Body)
+		}
+	}
+	if len(fl.tally["admin"]) != 2 || r.logged(EventBlocked) != 0 {
+		t.Fatalf("checked or blocked: tally %d, blocks %d", len(fl.tally["admin"]), r.logged(EventBlocked))
+	}
+	// Two refusals from this address, as for a name the system does not
+	// know: now the account's pause, and the address is blocked.
+	if w := r.login(b, "admin", "right", false); w.Code != http.StatusTooManyRequests || r.logged(EventBlocked) != 1 {
+		t.Errorf("third: %d, blocks %d", w.Code, r.logged(EventBlocked))
+	}
+	// faillock --reset leaves an empty record: the web interface's own
+	// count no longer holds the account.
+	fl.tally["admin"] = []time.Time{}
+	if w := r.login(&browser{ip: "10.5.0.2"}, "admin", "right", false); w.Code != http.StatusOK {
+		t.Errorf("after faillock --reset: %d %s", w.Code, w.Body)
+	}
+}
+
+// Two checks at once cannot both be the attempt that locks the account.
+func TestFaillockOneCheckAtTheEdge(t *testing.T) {
+	r, fl := newBlockRig(t, true, "", nil, nil)
+	fl.tally["admin"] = []time.Time{r.clk.now()}
+	g, release := r.s.faillockGate("admin", "10.6.0.1", false, false)
+	if g != nil {
+		t.Fatalf("first: %+v", g)
+	}
+	if g, _ := r.s.faillockGate("admin", "10.6.0.2", false, false); g == nil || g.status != http.StatusServiceUnavailable {
+		t.Errorf("second while the first runs: %+v", g)
+	}
+	release()
+	release()
+	g, release = r.s.faillockGate("admin", "10.6.0.2", false, false)
+	if g != nil {
+		t.Errorf("after the first ended: %+v", g)
+	}
+	release()
+	if len(r.s.running.m) != 0 {
+		t.Errorf("checks left counted: %v", r.s.running.m)
+	}
+	// With one count left, the known browser that accepted waits too.
+	fl.tally["admin"] = []time.Time{r.clk.now(), r.clk.now()}
+	r.s.running.mu.Lock()
+	release = r.s.running.take(acctKey("admin"))
+	r.s.running.mu.Unlock()
+	if g, _ := r.s.faillockGate("admin", "10.6.0.3", true, true); g == nil || g.status != http.StatusServiceUnavailable {
+		t.Errorf("accepted while another runs: %+v", g)
+	}
+	release()
+}
+
+func TestRootUnlockTime(t *testing.T) {
+	c := faillockDefaults()
+	c.parseFaillockConf([]byte("even_deny_root\nroot_unlock_time = 60\n"))
+	if !c.EvenDenyRoot || !c.RootUnlockSet || c.RootUnlockTime != time.Minute {
+		t.Errorf("root_unlock_time: %+v", c)
+	}
+	c.applyFaillockArgs([]string{"root_unlock_time=never"})
+	if !c.RootUnlockSet || c.RootUnlockTime != 0 {
+		t.Errorf("root_unlock_time=never: %+v", c)
 	}
 }

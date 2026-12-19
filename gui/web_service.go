@@ -252,7 +252,7 @@ func webBlockMinutes(set int, unlock time.Duration) int {
 	case set > 0:
 		return set
 	case unlock > 0:
-		return int((2*unlock + time.Minute - 1) / time.Minute)
+		return min(int((2*unlock+time.Minute-1)/time.Minute), api.MaxBlockMinutes)
 	}
 	return api.DefaultBlockMinutes
 }

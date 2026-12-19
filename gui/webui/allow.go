@@ -115,7 +115,8 @@ func (s *Server) allowed(w http.ResponseWriter, r *http.Request) bool {
 		s.watchGateway(ip, r.UserAgent())
 	}
 	if ok && s.o.Blocks != nil {
-		if b, blocked := s.o.Blocks.Blocked(ip); blocked && !s.signedIn(r) {
+		// A signed in browser carries on, but signs in to nothing more.
+		if b, blocked := s.o.Blocks.Blocked(ip); blocked && (r.URL.Path == "/web/login" || !s.signedIn(r)) {
 			s.refuse(w, r, ip, "blocked after repeated incorrect passwords until "+b.Until.Format(time.RFC3339)+": "+r.Method+" "+r.URL.Path, BlockedPage)
 			return false
 		}

@@ -63,6 +63,7 @@ func (f *systemFaillock) Stack() (FaillockConfig, bool) {
 
 func (f *systemFaillock) refreshLocked() {
 	f.at = time.Now()
+	wasOn, wasCfg := f.on, f.cfg
 	f.on, f.cfg = false, faillockDefaults()
 	note := ""
 	svc := f.service()
@@ -91,6 +92,12 @@ func (f *systemFaillock) refreshLocked() {
 		}
 		if err != nil {
 			note += "; the PAM rules could not all be read: " + err.Error()
+			// A rule found before is not dropped because a file cannot be
+			// read now.
+			if !f.on && wasOn {
+				f.on, f.cfg = true, wasCfg
+				note += "; pam_faillock as found before is still used"
+			}
 		}
 		if cerr != nil {
 			note += "; faillock's settings could not be read, its defaults are used: " + cerr.Error()
@@ -117,8 +124,10 @@ func (f *systemFaillock) Account(account string, _ time.Time) FaillockState {
 		return FaillockState{}
 	}
 	account = strings.TrimSpace(account)
-	if !cfg.EvenDenyRoot && f.isRoot(account) {
+	if root := f.isRoot(account); root && !cfg.EvenDenyRoot {
 		return FaillockState{Config: cfg}
+	} else if root && cfg.RootUnlockSet {
+		cfg.UnlockTime = cfg.RootUnlockTime
 	}
 	st := FaillockState{Active: true, Config: cfg}
 	if !tallyName(account) {
@@ -129,7 +138,7 @@ func (f *systemFaillock) Account(account string, _ time.Time) FaillockState {
 	case errors.Is(err, fs.ErrNotExist):
 		st.Known = true
 	case err == nil:
-		st.Known, st.Times = true, parseTally(b)
+		st.Known, st.Recorded, st.Times = true, true, parseTally(b)
 	}
 	return st
 }

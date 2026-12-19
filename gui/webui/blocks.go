@@ -24,6 +24,9 @@ import (
 // not in the rules and no time is set.
 const DefaultBlockTime = 20 * time.Minute
 
+// MaxBlockTime is the longest an automatic block lasts (api.MaxBlockMinutes).
+const MaxBlockTime = 7 * 24 * time.Hour
+
 // maxBlocks is how many blocks are kept at most; past it the one ending
 // soonest makes room.
 const maxBlocks = 4096
@@ -55,6 +58,11 @@ func blockKey(ip netip.Addr) netip.Prefix {
 	ip = ip.Unmap().WithZone("")
 	if ip.Is4() {
 		return netip.PrefixFrom(ip, 32)
+	}
+	// Link-local addresses are one per card, the zone left out: every
+	// card's would share fe80::/64.
+	if ip.IsLinkLocalUnicast() {
+		return netip.PrefixFrom(ip, 128)
 	}
 	p, _ := ip.Prefix(64)
 	return p

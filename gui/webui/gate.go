@@ -66,16 +66,58 @@ func (f *failTimes) recent(key string, now time.Time, interval time.Duration) []
 	return out
 }
 
-// noteFailure counts an incorrect password for account (failTimes). A right
-// password of an account that is not an administrator is not one: PAM
-// accepted it, and pam_faillock forgets the account's count then.
-func (s *Server) noteFailure(account string, err error) {
+// fromKey is the failTimes key of account's incorrect passwords from ip's
+// address (its /64 for IPv6, as the lockout counts it).
+func fromKey(ip, account string) string {
+	return "from:" + lockKey(ip) + " " + acctKey(account)
+}
+
+// noteFailure counts an incorrect password for account from ip (failTimes).
+// A right password of an account that is not an administrator is not one:
+// PAM accepted it, and pam_faillock forgets the account's count then.
+func (s *Server) noteFailure(account, ip string, err error) {
 	if errors.Is(err, ErrNotAdmin) {
-		s.fails.clear(acctKey(account))
+		s.noteSuccess(account, ip)
 		return
 	}
-	s.fails.add(acctKey(account), s.o.Now())
+	now := s.o.Now()
+	s.fails.add(acctKey(account), now)
+	s.fails.add(fromKey(ip, account), now)
 }
+
+// noteSuccess forgets account's incorrect passwords after a right one.
+func (s *Server) noteSuccess(account, ip string) {
+	s.fails.clear(acctKey(account))
+	s.fails.clear(fromKey(ip, account))
+}
+
+// inflight counts the password checks running per account (acctKey) while
+// pam_faillock is active, so that two at once cannot both be the attempt
+// that locks the account.
+type inflight struct {
+	mu sync.Mutex
+	m  map[string]int
+}
+
+// take counts a check for key and returns the function that ends it.
+func (f *inflight) take(key string) func() {
+	f.m[key]++
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			f.mu.Lock()
+			if f.m[key] <= 1 {
+				delete(f.m, key)
+			} else {
+				f.m[key]--
+			}
+			f.mu.Unlock()
+		})
+	}
+}
+
+// noRelease is faillockGate's release when nothing was taken.
+func noRelease() {}
 
 // gateAnswer is faillockGate's answer when the check does not go ahead.
 type gateAnswer struct {
@@ -87,40 +129,73 @@ type gateAnswer struct {
 	// the account, and may go on (loginRequest.AcceptLock).
 	warn bool
 	// block: the address is blocked too (a browser not known for the
-	// account).
+	// account, from an address that typed incorrect passwords for it).
 	block bool
+	// refused: answered as an incorrect password is (signInRefused, after
+	// RefusalFloor), as nothing the web interface counted explains a pause.
+	refused bool
+}
+
+// busyAnswer is faillockGate's answer while another check of the account
+// runs and both failing would lock it: the words beginCheck uses when every
+// slot is taken, as it says nothing about the account.
+func busyAnswer() *gateAnswer {
+	return &gateAnswer{status: http.StatusServiceUnavailable, message: "Other sign-ins are being checked. Please try again in a moment.",
+		wait: 2 * time.Second, detail: "not checked: another check of this account is running, and both failing would make pam_faillock lock it"}
 }
 
 // faillockGate decides, before a password is checked, whether pam_faillock
-// would lock the account if it were incorrect (nil: go ahead). The count is
-// pam_faillock's for the account, or the web interface's own when that is
-// higher (an account the system does not know has none, and its answers
-// must look the same).
+// would lock the account if it were incorrect. The count is pam_faillock's
+// for the account when it has a record, so that faillock --reset and the
+// end of a lock count at once; without one (a name the system does not
+// know, whose answers must look the same, or a record that cannot be read)
+// the web interface's own count stands in. A check that goes ahead is
+// counted until release is called (after noteFailure or noteSuccess), so
+// that two at once cannot both be the attempt that locks the account; a
+// second one that could be waits (busyAnswer).
 //
 // A browser not known for the account (knownBrowser) never makes that
-// attempt: it is answered as the account's pause is, and its address is
-// blocked. A known browser is warned first, and goes ahead only when the
-// person accepts (accepted); while the account is locked it is told so.
+// attempt. When the web interface's own count explains it, it is answered
+// as the account's pause is, and its address is blocked if it typed
+// incorrect passwords for the account itself; otherwise (incorrect
+// passwords over ssh or at the console) it is answered as an incorrect
+// password, so the answer tells nothing about the account. A known browser
+// is warned first, and goes ahead only when the person accepts (accepted);
+// while the account is locked it is told so.
 //
 // With deny 1 every incorrect password locks: nothing is stopped then, as
 // no browser could ever sign in.
-func (s *Server) faillockGate(account string, known, accepted bool) *gateAnswer {
+func (s *Server) faillockGate(account, ip string, known, accepted bool) (g *gateAnswer, release func()) {
 	if s.o.Faillock == nil {
-		return nil
+		return nil, noRelease
 	}
 	now := s.o.Now()
 	st := s.o.Faillock.Account(account, now)
 	c := st.Config
 	if !st.Active || c.Deny < 2 {
-		return nil
+		return nil, noRelease
 	}
 	o := c.outlook(st.Times, now)
 	counted, times := o.counted, o.times
-	if web := s.fails.recent(acctKey(account), now, c.FailInterval); len(web) > counted {
+	web := s.fails.recent(acctKey(account), now, c.FailInterval)
+	if !st.Recorded && len(web) > counted {
 		counted, times = len(web), web
 	}
-	if !o.locked && counted+1 < c.Deny {
-		return nil
+	key := acctKey(account)
+	s.running.mu.Lock()
+	defer s.running.mu.Unlock()
+	busy := s.running.m[key]
+	edge := o.locked || counted+1 >= c.Deny
+	switch {
+	case !edge && counted+busy+1 < c.Deny:
+		return nil, s.running.take(key)
+	case !edge:
+		return busyAnswer(), noRelease
+	case known && accepted && !o.locked:
+		if busy > 0 {
+			return busyAnswer(), noRelease
+		}
+		return nil, s.running.take(key)
 	}
 	// The wait until one more incorrect password no longer locks: until
 	// the count falls below deny-1, or the lock runs out.
@@ -138,19 +213,27 @@ func (s *Server) faillockGate(account string, known, accepted bool) *gateAnswer 
 	if known {
 		if o.locked {
 			return &gateAnswer{status: http.StatusTooManyRequests, message: faillockLockedMessage(o.lockLeft), wait: o.lockLeft,
-				detail: "refused before PAM: pam_faillock has locked this account"}
-		}
-		if accepted {
-			return nil
+				detail: "refused before PAM: pam_faillock has locked this account"}, noRelease
 		}
 		return &gateAnswer{status: http.StatusPreconditionRequired, message: faillockWarning(counted, c), wait: wait, warn: true,
-			detail: fmt.Sprintf("not checked: %d incorrect passwords within %s, pam_faillock locks at %d; the page was asked to warn first", counted, window, c.Deny)}
+			detail: fmt.Sprintf("not checked: %d incorrect passwords within %s, pam_faillock locks at %d; the page was asked to warn first", counted, window, c.Deny)}, noRelease
 	}
 	detail := fmt.Sprintf("refused before PAM: %d incorrect passwords within %s, and pam_faillock locks at %d; a browser that has not signed in to this account here before does not make the attempt that would lock it", counted, window, c.Deny)
 	if o.locked {
 		detail = "refused before PAM: pam_faillock has locked this account"
 	}
-	return &gateAnswer{status: http.StatusTooManyRequests, message: pauseMessage(wait), wait: wait, detail: detail, block: true}
+	if len(web)+1 < c.Deny {
+		// Not explained by what the web interface counted: as an
+		// incorrect password, and no block.
+		return &gateAnswer{status: http.StatusUnauthorized, message: signInRefused, refused: true,
+			detail: detail + " (the incorrect passwords were not typed here: over ssh or at the console)"}, noRelease
+	}
+	wait = countWait(web, c.Deny-1, c.FailInterval, now)
+	if o.locked && o.lockLeft > wait {
+		wait = o.lockLeft
+	}
+	own := len(s.fails.recent(fromKey(ip, account), now, c.FailInterval)) > 0
+	return &gateAnswer{status: http.StatusTooManyRequests, message: pauseMessage(wait), wait: wait, detail: detail, block: own}, noRelease
 }
 
 // pauseMessage is the page's message for a pause of d.
@@ -168,7 +251,7 @@ func (s *Server) BlockTime() time.Duration {
 	}
 	if s.o.Faillock != nil {
 		if c, on := s.o.Faillock.Stack(); on && c.UnlockTime > 0 {
-			return 2 * c.UnlockTime
+			return min(2*c.UnlockTime, MaxBlockTime)
 		}
 	}
 	return DefaultBlockTime

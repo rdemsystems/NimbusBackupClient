@@ -187,9 +187,10 @@ Shows the addresses blocked now after repeated incorrect passwords (when the
 block ends, and why), how long a new block lasts, and pam_faillock as the
 web sign-in finds it (Linux). An address is blocked when it reaches the
 limit of incorrect passwords: 5 in a row, or, where pam_faillock is used,
-the attempt from a browser that has not signed in here before that would
-lock the account for the whole computer. A blocked address cannot open the
-sign-in page; a browser already signed in from it carries on. An IPv6
+when a browser that has not signed in here before is stopped short of the
+lock of the account after incorrect passwords from that address. A blocked
+address cannot open the sign-in page or sign in; a browser already signed
+in from it carries on. An IPv6
 address is blocked by its /64. The default time is twice pam_faillock's
 unlock time where it is used, else 20 minutes. salvanza-cli webui unblock
 lifts a block. Run as administrator (Windows) or root.
