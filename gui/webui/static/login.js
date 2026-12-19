@@ -6,6 +6,8 @@
     return isNaN(d) ? '' : d.toLocaleString()
   }
   let idleMinutes = 30
+  // passwordOnly: the web password, no account name (no account field).
+  let passwordOnly = false
   const endedText = (n) => {
     switch (n.reason) {
       case 'force': return 'This session was closed at ' + when(n.at) + ' by a sign-in from ' + n.ip + ' (as ' + n.account + ').'
@@ -34,6 +36,7 @@
       document.title = st.title
     }
     if (st.mode === 'password') {
+      passwordOnly = true
       $('account-row').hidden = true
       $('intro').textContent = 'Sign in with the web password.'
     }
@@ -80,13 +83,36 @@
       }
       step('signin')
       say(j.error || ('Sign-in failed (HTTP ' + r.status + ').'), j.warning)
+      if (j.field === 'account' || j.field === 'password') {
+        $(j.field).setAttribute('aria-invalid', 'true')
+        $(j.field).focus()
+      }
     }).catch(() => say('The service cannot be reached.')).finally(() => {
       for (const b of buttons) $(b).disabled = false
     })
   }
 
+  // An empty field is outlined and named, and nothing is sent: it is not an
+  // incorrect password and counts nowhere.
+  const missing = (id, text) => {
+    say(text)
+    $(id).setAttribute('aria-invalid', 'true')
+    $(id).focus()
+  }
+  for (const id of ['account', 'password']) {
+    $(id).addEventListener('input', () => $(id).removeAttribute('aria-invalid'))
+  }
+
   $('signin').addEventListener('submit', (e) => {
     e.preventDefault()
+    if (!passwordOnly && !$('account').value.trim()) {
+      missing('account', 'Enter the account name.')
+      return
+    }
+    if (!$('password').value) {
+      missing('password', 'Enter the password.')
+      return
+    }
     const pw = $('password').value
     $('password').value = ''
     signIn(pw, false)

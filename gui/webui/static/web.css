@@ -22,6 +22,9 @@
   display: block; width: 100%; box-sizing: border-box; margin-top: 4px;
   padding: 8px 10px; border: 1px solid #c5ccd6; border-radius: 6px; font-size: 1rem;
 }
+.salvanza-web-card input[aria-invalid="true"] {
+  border-color: #b42318; box-shadow: 0 0 0 2px rgba(180, 35, 24, 0.25);
+}
 .salvanza-web-muted { color: #4a5568; font-size: 0.9rem; }
 .salvanza-web-notice { background: #fff7e0; border: 1px solid #e8c770; padding: 8px 10px; border-radius: 6px; }
 .salvanza-web-error { color: #b42318; min-height: 1.2em; }

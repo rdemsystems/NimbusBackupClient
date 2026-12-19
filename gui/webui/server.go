@@ -462,6 +462,12 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, st)
 }
 
+// The answers to a sign-in with an empty field (the page shows the same).
+const (
+	enterAccount  = "Enter the account name."
+	enterPassword = "Enter the password."
+)
+
 type loginRequest struct {
 	Account  string `json:"account"`
 	Password string `json:"password"`
@@ -483,6 +489,17 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if len(req.Password) > MaxPasswordBytes {
 		s.o.Log.Log(EventSignInFailed, req.Account, ip, ua, "password longer than the limit, not checked")
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("Passwords longer than %d bytes are not accepted here.", MaxPasswordBytes)})
+		return
+	}
+	// An empty account name or password is never checked, so it is not an
+	// incorrect password and counts nowhere (the page stops it before
+	// sending; this answers anything else that sends one).
+	if s.o.Auth.Mode() != "password" && strings.TrimSpace(req.Account) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": enterAccount, "field": "account"})
+		return
+	}
+	if req.Password == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": enterPassword, "field": "password"})
 		return
 	}
 	// A browser that has signed in to this account before is not held by
