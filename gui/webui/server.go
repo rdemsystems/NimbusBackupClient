@@ -462,10 +462,6 @@ type loginRequest struct {
 	Account  string `json:"account"`
 	Password string `json:"password"`
 	Force    bool   `json:"force"`
-	// AcceptLock: the page showed the warning that an incorrect password
-	// now locks the account for the whole computer (faillockGate), and the
-	// person chose to go on.
-	AcceptLock bool `json:"acceptLock,omitempty"`
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -491,8 +487,9 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	acct := acctKey(req.Account)
 	known := s.knownBrowser(r, req.Account)
 	// pam_faillock: never the attempt that locks the account from a
-	// browser not known for it; a known one is warned first.
-	g, release := s.faillockGate(req.Account, ip, known, req.AcceptLock)
+	// browser not known for it; a known one was warned with the incorrect
+	// password before (failureNote), and goes ahead.
+	g, release := s.faillockGate(req.Account, ip, known, known)
 	defer release()
 	if g != nil {
 		if g.block {
@@ -503,33 +500,20 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		}
 		s.o.Log.Log(EventSignInFailed, req.Account, ip, ua, g.detail)
 		if g.refused {
-			s.refuseUnchecked(w, req.Account, acct, ip, ua, req.AcceptLock)
+			s.refuseUnchecked(w, req.Account, acct, ip, ua)
 			return
 		}
 		body := map[string]any{"error": g.message}
 		if g.wait > 0 {
 			body["wait"] = int(g.wait.Seconds()) + 1
 		}
-		if g.warn {
-			body["lockWarning"] = true
-		}
 		writeJSON(w, g.status, body)
 		return
 	}
-	// The web's own lock of the account name: every browser is warned
-	// before the attempt that, if incorrect, locks it (the count is the
-	// name's, whether or not the account exists), unless it accepted the
-	// warning (beginCheck).
-	tk, no := s.beginCheck(ip, acct, !known, !req.AcceptLock)
+	tk, no := s.beginCheck(ip, acct, !known)
 	if no != nil {
 		s.o.Log.Log(EventSignInFailed, req.Account, ip, ua, no.detail)
-		body := map[string]any{"error": no.message}
-		if no.warn {
-			body["lockWarning"] = true
-		} else {
-			body["wait"] = no.wait
-		}
-		writeJSON(w, no.status, body)
+		writeJSON(w, no.status, map[string]any{"error": no.message, "wait": no.wait})
 		return
 	}
 	tk.known = known
@@ -560,9 +544,11 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		}
 		s.o.Log.Log(EventSignInFailed, req.Account, ip, ua, detail)
 		s.noteFailure(req.Account, ip, err)
-		s.logPauses(req.Account, ip, ua, tk.end(checkFailed))
+		p := tk.end(checkFailed)
+		s.logPauses(req.Account, ip, ua, p)
+		note := s.failureNote(req.Account, acct, known, p)
 		s.holdRefusal(start)
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": signInRefused})
+		writeJSON(w, http.StatusUnauthorized, refusedBody(note))
 		return
 	}
 	tk.end(checkPassed)
@@ -592,9 +578,8 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 // password, unchecked, and counts it as one everywhere an incorrect password
 // counts (the address's and the account name's counts, the web interface's
 // own count), so that what follows looks the same as for any other name:
-// the same warning step before the attempt that locks the name on the web,
-// and the same lock.
-func (s *Server) refuseUnchecked(w http.ResponseWriter, account, acct, ip, ua string, accepted bool) {
+// the same warning with it and the same lock.
+func (s *Server) refuseUnchecked(w http.ResponseWriter, account, acct, ip, ua string) {
 	start := time.Now()
 	paused := func(wait time.Duration) {
 		writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": pauseMessage(wait), "wait": int(wait.Seconds()) + 1})
@@ -603,22 +588,27 @@ func (s *Server) refuseUnchecked(w http.ResponseWriter, account, acct, ip, ua st
 		paused(wait)
 		return
 	}
-	wait, n := s.acct.BeginHeld(acct, true, !accepted)
-	if wait > 0 {
+	if wait := s.acct.Begin(acct); wait > 0 {
 		s.lock.Cancel(ip)
-		paused(wait)
-		return
-	}
-	if n > 0 {
-		s.lock.Cancel(ip)
-		writeJSON(w, http.StatusPreconditionRequired, map[string]any{"error": webLockWarning(n), "lockWarning": true})
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": nameLockedMessage(wait), "wait": int(wait.Seconds()) + 1})
 		return
 	}
 	p := pauses{account: s.acct.End(acct, false), ip: s.lock.End(ip, false)}
 	s.noteFailure(account, ip, ErrBadPassword)
 	s.logPauses(account, ip, ua, p)
+	note := s.failureNote(account, acct, false, p)
 	s.holdRefusal(start)
-	writeJSON(w, http.StatusUnauthorized, map[string]string{"error": signInRefused})
+	writeJSON(w, http.StatusUnauthorized, refusedBody(note))
+}
+
+// refusedBody is the answer to an incorrect password, with note (what one
+// more will do, or that the name is now locked) when there is one.
+func refusedBody(note string) map[string]string {
+	body := map[string]string{"error": signInRefused}
+	if note != "" {
+		body["warning"] = note
+	}
+	return body
 }
 
 // checkRefusal is why a password is not checked now.
@@ -627,8 +617,6 @@ type checkRefusal struct {
 	message string
 	wait    int
 	detail  string
-	// warn: the warning before the attempt that locks the account name.
-	warn bool
 }
 
 // Outcomes of a check (checkTicket.end).
@@ -666,9 +654,7 @@ type checkTicket struct {
 // or the address is paused, or the account name (acct, an acctKey; "" for
 // none) is locked after incorrect passwords and hold (a browser that has
 // signed in to the account before is not held, though its check counts).
-// With warn, a check that could be the one that locks the name is not
-// made: the answer is the warning (checkRefusal.warn).
-func (s *Server) beginCheck(ip, acct string, hold, warn bool) (*checkTicket, *checkRefusal) {
+func (s *Server) beginCheck(ip, acct string, hold bool) (*checkTicket, *checkRefusal) {
 	key := lockKey(ip)
 	s.ipMu.Lock()
 	if s.ipChecks[key] >= maxChecksPerIP {
@@ -694,17 +680,13 @@ func (s *Server) beginCheck(ip, acct string, hold, warn bool) (*checkTicket, *ch
 		return paused(wait, "refused while this address is paused after incorrect passwords")
 	}
 	if acct != "" {
-		wait, n := s.acct.BeginHeld(acct, hold, warn)
-		if wait > 0 {
+		if wait := s.acct.BeginHeld(acct, hold); wait > 0 {
 			s.lock.Cancel(ip)
-			return paused(wait, "refused while the account name is locked on the web after incorrect passwords")
-		}
-		if n > 0 {
-			s.lock.Cancel(ip)
-			<-s.checks
-			s.releaseIP(key)
-			return nil, &checkRefusal{status: http.StatusPreconditionRequired, message: webLockWarning(n), warn: true,
-				detail: fmt.Sprintf("not checked: %d incorrect passwords in a row for this account name; the page was asked to warn first", n)}
+			t, no := paused(wait, "refused while the account name is locked on the web after incorrect passwords")
+			if hold && s.acct.Held(acct) > 0 {
+				no.message = nameLockedMessage(wait)
+			}
+			return t, no
 		}
 	}
 	return &checkTicket{s: s, ip: ip, acct: acct}, nil
@@ -895,7 +877,7 @@ func (s *Server) confirmPassword(sent, account, ip, ua, method string) (string, 
 	// elsewhere) never holds a password typed again here, but these count
 	// to it as any incorrect password does; the address's count and pause
 	// hold them too.
-	tk, no := s.beginCheck(ip, acctKey(account), false, false)
+	tk, no := s.beginCheck(ip, acctKey(account), false)
 	if no != nil {
 		s.o.Log.Log(EventConfirmFailed, account, ip, ua, method+": "+no.detail)
 		return "", &ConfirmError{Message: no.message}

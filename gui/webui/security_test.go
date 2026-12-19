@@ -93,30 +93,35 @@ func TestLoginOneCheckPerAddress(t *testing.T) {
 }
 
 // failName types lockoutThreshold incorrect passwords for name from new
-// browsers at ips (prefix + a digit), going on past the warning before the
-// last.
-func (r *rig) failName(t *testing.T, name, prefix string) {
+// browsers at ips (prefix + a digit); the last answer is returned.
+func (r *rig) failName(t *testing.T, name, prefix string) map[string]any {
 	t.Helper()
-	for i := 0; i < lockoutThreshold-1; i++ {
-		if w := r.login(&browser{ip: prefix + string(rune('1'+i))}, name, "x", false); w.Code != http.StatusUnauthorized {
+	var m map[string]any
+	for i := 0; i < lockoutThreshold; i++ {
+		w := r.login(&browser{ip: prefix + string(rune('1'+i))}, name, "x", false)
+		if w.Code != http.StatusUnauthorized {
 			t.Fatalf("%s attempt %d: %d %s", name, i, w.Code, w.Body)
 		}
+		m = decode(t, w)
 	}
-	w := r.login(&browser{ip: prefix + "8"}, name, "x", false)
-	if m := decode(t, w); w.Code != http.StatusPreconditionRequired || m["lockWarning"] != true {
-		t.Fatalf("%s: no warning before the last attempt: %d %v", name, w.Code, m)
-	}
-	if res := r.loginAccept(&browser{ip: prefix + "9"}, name, "x"); res.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("%s last attempt: %d", name, res.StatusCode)
-	}
+	return m
 }
 
+// The notes with incorrect passwords, as the page shows them under the
+// error.
+const (
+	wantNext   = "If the next password is also incorrect, sign-in to this web page will be locked for this account for 10 minutes."
+	wantLocked = "The password was incorrect three times. Sign-in to this web page is now locked for this account for 10 minutes."
+	wantHeld   = "Sign-in to this web page is locked for this account. Try again in 10 minutes."
+)
+
 // Incorrect passwords for one account name from many addresses lock that
-// name as typed (any case) on the web for a flat accountLock, after a
-// warning before the attempt that locks it; the same short name in another
-// domain, and other names, are not locked. A browser that signed in to the
-// account before (known browser) is not held by the lock, but only for
-// that account, and only with an untouched cookie; it is warned too.
+// name as typed (any case) on the web for a flat accountLock; the answer to
+// the second warns, the third says it is now locked, and every name, made
+// up or not, gets the same. The same short name in another domain, and
+// other names, are not locked. A browser that signed in to the account
+// before (known browser) is not held by the lock, but only for that
+// account, and only with an untouched cookie.
 func TestLoginAccountThrottle(t *testing.T) {
 	r := newRig(t)
 	home := &browser{ip: "10.7.9.1"}
@@ -135,32 +140,24 @@ func TestLoginAccountThrottle(t *testing.T) {
 	if w := r.do(home, http.MethodPost, "/web/logout", `{}`, nil); w.Code != http.StatusOK {
 		t.Fatalf("sign-out: %d", w.Code)
 	}
-	if w := r.login(&browser{ip: "10.7.0.1"}, "admin", "x", false); w.Code != http.StatusUnauthorized {
-		t.Fatalf("first: %d", w.Code)
+	var notes []any
+	for i, name := range []string{"admin", "ADMIN", "aDmin"} {
+		w := r.login(&browser{ip: "10.7.0." + string(rune('1'+i))}, name, "x", false)
+		m := decode(t, w)
+		if w.Code != http.StatusUnauthorized || m["error"] != signInRefused {
+			t.Fatalf("try %d: %d %v", i, w.Code, m)
+		}
+		notes = append(notes, m["warning"])
 	}
-	if w := r.login(&browser{ip: "10.7.0.2"}, "ADMIN", "x", false); w.Code != http.StatusUnauthorized {
-		t.Fatalf("second: %d", w.Code)
+	if notes[0] != nil || notes[1] != wantNext || notes[2] != wantLocked {
+		t.Fatalf("notes: %v", notes)
 	}
-	w = r.login(&browser{ip: "10.7.0.3"}, "Admin", "right", false)
-	m := decode(t, w)
-	want := "Two incorrect passwords have been entered for this account. If the next password is also incorrect, sign-in to this web page will be locked for this account for 10 minutes."
-	if w.Code != http.StatusPreconditionRequired || m["error"] != want || m["lockWarning"] != true {
-		t.Fatalf("warning: %d %v", w.Code, m)
+	// A name that does not exist gets the same notes at the same points.
+	if m := r.failName(t, "nobody", "10.7.5."); m["warning"] != wantLocked {
+		t.Errorf("made-up name: %v", m)
 	}
-	// A name that does not exist gets the same warning at the same point.
-	r.login(&browser{ip: "10.7.5.1"}, "nobody", "x", false)
-	r.login(&browser{ip: "10.7.5.2"}, "nobody", "x", false)
-	if w := r.login(&browser{ip: "10.7.5.3"}, "nobody", "x", false); decode(t, w)["error"] != want {
-		t.Errorf("made-up name: %d %s", w.Code, w.Body)
-	}
-	if res := r.loginAccept(&browser{ip: "10.7.0.4"}, "aDmin", "x"); res.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("third: %d", res.StatusCode)
-	}
-	if w := r.login(&browser{ip: "10.7.1.1"}, "admin", "right", false); w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), "10 minutes") {
+	if w := r.login(&browser{ip: "10.7.1.1"}, "admin", "right", false); w.Code != http.StatusTooManyRequests || decode(t, w)["error"] != wantHeld {
 		t.Errorf("account not locked: %d %s", w.Code, w.Body)
-	}
-	if res := r.loginAccept(&browser{ip: "10.7.1.3"}, "admin", "right"); res.StatusCode != http.StatusTooManyRequests {
-		t.Errorf("accepting passed the lock: %d", res.StatusCode)
 	}
 	if d := r.s.acct.Wait(acctKey("admin")); d != accountLock {
 		t.Errorf("account lock %s, want %s", d, accountLock)
@@ -182,12 +179,9 @@ func TestLoginAccountThrottle(t *testing.T) {
 	if w := r.login(&browser{ip: "10.7.9.3", known: home.known + "x"}, "admin", "right", false); w.Code != http.StatusTooManyRequests {
 		t.Errorf("a cookie with a broken signature passed: %d", w.Code)
 	}
-	// The known browser is warned, then let past the account's lock.
-	if w := r.login(home, "admin", "right", false); w.Code != http.StatusPreconditionRequired {
-		t.Errorf("known browser not warned: %d %s", w.Code, w.Body)
-	}
-	if res := r.loginAccept(home, "admin", "right"); res.StatusCode != http.StatusOK {
-		t.Errorf("known browser held by the account's lock: %d", res.StatusCode)
+	// The known browser is let past the account's lock, with no step.
+	if w := r.login(home, "admin", "right", false); w.Code != http.StatusOK {
+		t.Errorf("known browser held by the account's lock: %d %s", w.Code, w.Body)
 	}
 	r.do(home, http.MethodPost, "/web/logout", `{}`, nil)
 	// Locks stay flat: after the lock, the full three again lock it for
@@ -298,23 +292,12 @@ func TestLockoutCountsPendingChecks(t *testing.T) {
 		t.Fatalf("not paused after three: %s", pause)
 	}
 	// Not held: a check that is not held by the pause still counts.
-	if d, _ := l.BeginHeld(ip, false, false); d != 0 {
+	if d := l.BeginHeld(ip, false); d != 0 {
 		t.Fatalf("not held, yet refused: %s", d)
 	}
 	l.Cancel(ip)
-	// The warning counts the checks under way: with one incorrect password
-	// and one check running, a third is warned, not checked.
-	w := newAccountLockout(clk.now)
-	w.Begin("n")
-	w.End("n", false)
-	if d, n := w.BeginHeld("n", true, true); d != 0 || n != 0 {
-		t.Fatalf("second check: %s %d", d, n)
-	}
-	if d, n := w.BeginHeld("n", true, true); d != 0 || n == 0 {
-		t.Errorf("a parallel check slipped past the warning: %s %d", d, n)
-	}
-	if d, n := w.BeginHeld("n", true, false); d != 0 || n != 0 {
-		t.Errorf("accepted: %s %d", d, n)
+	if l.Held(ip) != addressPause {
+		t.Errorf("held %s", l.Held(ip))
 	}
 	clk.add(addressPause + time.Second)
 	if d := l.Begin(ip); d != 0 {

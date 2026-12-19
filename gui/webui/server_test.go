@@ -393,14 +393,10 @@ func TestLockout(t *testing.T) {
 			t.Fatalf("try %d: %d", i, w.Code)
 		}
 	}
-	// The warning before the attempt that locks the name; then that
-	// attempt, the address's third: the address is paused (this rig
-	// blocks nothing) and the name locked.
-	if w := r.login(b, "admin", "nope", false); w.Code != http.StatusPreconditionRequired {
-		t.Fatalf("no warning: %d %s", w.Code, w.Body)
-	}
-	if res := r.loginAccept(b, "admin", "nope"); res.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("third: %d", res.StatusCode)
+	// The third, the address's third too: the address is paused (this rig
+	// blocks nothing) and the name locked, and the answer says so.
+	if w := r.login(b, "admin", "nope", false); w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "now locked") {
+		t.Fatalf("third: %d %s", w.Code, w.Body)
 	}
 	// Locked: even the right password is not checked.
 	if w := r.login(b, "admin", "right", false); w.Code != http.StatusTooManyRequests {
@@ -417,21 +413,17 @@ func TestLockout(t *testing.T) {
 	}
 	wrong := r.login(&browser{ip: "10.0.0.11"}, "user", "nope", false)
 	if w := r.login(&browser{ip: "10.0.0.10"}, "user", "right", false); w.Code != http.StatusUnauthorized ||
-		w.Body.String() != wrong.Body.String() {
+		decode(t, w)["error"] != decode(t, wrong)["error"] {
 		t.Fatalf("non-admin elsewhere: %d %s, incorrect password: %s", w.Code, w.Body, wrong.Body)
 	}
 	if !strings.Contains(strings.Join(r.lines, ""), "not an administrator") {
 		t.Errorf("the reason is not in the access log: %v", r.lines)
 	}
-	// After the pause and the lock, one more incorrect password (after the
-	// warning, which says three) pauses and locks again, as long: flat.
+	// After the pause and the lock, one more incorrect password pauses and
+	// locks again, as long: flat, and the answer says four times.
 	r.clk.add(addressPause + time.Second)
-	w := r.login(b, "admin", "nope", false)
-	if m := decode(t, w); w.Code != http.StatusPreconditionRequired || !strings.HasPrefix(m["error"].(string), "Three incorrect passwords") {
-		t.Fatalf("warning after the lock: %d %v", w.Code, m)
-	}
-	if res := r.loginAccept(b, "admin", "nope"); res.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("after the pause: %d", res.StatusCode)
+	if w := r.login(b, "admin", "nope", false); w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "incorrect four times") {
+		t.Fatalf("after the pause: %d %s", w.Code, w.Body)
 	}
 	if d := r.s.lock.Wait("10.0.0.9"); d != addressPause {
 		t.Errorf("second pause %s", d)
@@ -440,7 +432,7 @@ func TestLockout(t *testing.T) {
 		t.Errorf("second lock %s", d)
 	}
 	r.clk.add(addressPause + time.Second)
-	if res := r.loginAccept(b, "admin", "right"); res.StatusCode != http.StatusOK {
+	if res := r.login(b, "admin", "right", false).Result(); res.StatusCode != http.StatusOK {
 		t.Fatalf("right password after the pause: %d", res.StatusCode)
 	}
 	if r.s.lock.Wait("10.0.0.9") != 0 || r.s.acct.Count(acctKey("admin")) != 0 || r.logged(EventLockout) != 4 || r.logged(EventSignInFailed) < 7 {

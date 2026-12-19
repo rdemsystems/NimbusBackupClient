@@ -465,13 +465,50 @@ func countedText(counted int) (string, string) {
 	return n, "incorrect passwords have been entered"
 }
 
-// webLockWarning is what every browser is told before the attempt that, if
-// incorrect, locks the account name on the web (accountLock); browsers not
-// held by that lock are told too, as it holds everyone else.
-func webLockWarning(counted int) string {
-	n, what := countedText(counted)
-	return fmt.Sprintf("%s %s for this account. If the next password is also incorrect, sign-in to this web page will be locked for this account for %s.",
-		n, what, minutesText(accountLock))
+// Notes given under "incorrect" (failureNote), and the answer while an
+// account name is locked on the web.
+const nextLocksWeb = "If the next password is also incorrect, sign-in to this web page will be locked for this account for %s."
+
+// webLockNext is the note with the incorrect password that leaves one more
+// before the account name's lock on the web.
+func webLockNext() string { return fmt.Sprintf(nextLocksWeb, minutesText(accountLock)) }
+
+// faillockNext is the note with the incorrect password that leaves one
+// more before pam_faillock locks the account for the whole computer.
+func faillockNext(c FaillockConfig) string {
+	lock := "this computer will lock the account until an administrator unlocks it (faillock --reset)"
+	if c.UnlockTime > 0 {
+		lock = "this computer will lock the account for " + minutesText(c.UnlockTime)
+	}
+	return "If the next password is also incorrect, " + lock + ". The lock also applies to SSH and to signing in at this computer's own screen."
+}
+
+// timesText is "three times" for 3.
+func timesText(n int) string {
+	w, _ := countedText(n)
+	return strings.ToLower(w) + " times"
+}
+
+// webLockedNow is the note with the incorrect password that locks the
+// account name on the web.
+func webLockedNow(n int) string {
+	return fmt.Sprintf("The password was incorrect %s. Sign-in to this web page is now locked for this account for %s.", timesText(n), minutesText(accountLock))
+}
+
+// faillockLockedNow is the note with the incorrect password that made
+// pam_faillock lock the account.
+func faillockLockedNow(n int, c FaillockConfig) string {
+	lock := "until an administrator unlocks it (faillock --reset)"
+	if c.UnlockTime > 0 {
+		lock = "for " + minutesText(c.UnlockTime)
+	}
+	return fmt.Sprintf("The password was incorrect %s. This computer has now locked this account %s, SSH and signing in at this computer's own screen included.", timesText(n), lock)
+}
+
+// nameLockedMessage is the answer to a sign-in while the account name is
+// locked on the web, left to go.
+func nameLockedMessage(left time.Duration) string {
+	return "Sign-in to this web page is locked for this account. Try again in " + minutesText(left) + "."
 }
 
 // faillockWarning is what a known browser is told before the attempt

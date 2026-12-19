@@ -291,17 +291,13 @@ func lockKey(ip string) string {
 // Begin starts a password check for ip. It returns 0 when the check may go
 // ahead (End must follow), or how long ip must wait first.
 func (l *lockout) Begin(ip string) time.Duration {
-	d, _ := l.BeginHeld(ip, true, false)
-	return d
+	return l.BeginHeld(ip, true)
 }
 
 // BeginHeld is Begin, held by a pause only when hold (a browser that has
 // signed in to an account before is not held by the account's lock; its
-// check still counts). With warn, a check that could be the one that
-// reaches lockoutThreshold (counting the checks under way, so parallel
-// requests cannot slip past) does not start: it returns 0 and the count
-// to warn of (> 0), and End must not follow.
-func (l *lockout) BeginHeld(ip string, hold, warn bool) (time.Duration, int) {
+// check still counts).
+func (l *lockout) BeginHeld(ip string, hold bool) time.Duration {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
@@ -309,18 +305,11 @@ func (l *lockout) BeginHeld(ip string, hold, warn bool) (time.Duration, int) {
 	f := l.m[key]
 	if f != nil && hold {
 		if d := f.until.Sub(now); d > 0 {
-			return d, 0
+			return d
 		}
 	}
 	if d := l.globalWaitLocked(now); d > 0 {
-		return d, 0
-	}
-	if warn && f != nil && f.count+f.pending >= lockoutThreshold-1 {
-		n := f.count
-		if n < 1 {
-			n = 1
-		}
-		return 0, n
+		return d
 	}
 	if f != nil {
 		allowed := lockoutThreshold - f.count
@@ -328,17 +317,17 @@ func (l *lockout) BeginHeld(ip string, hold, warn bool) (time.Duration, int) {
 			allowed = 1 // paused before: one try at a time after the pause
 		}
 		if f.pending >= allowed {
-			return busyWait, 0
+			return busyWait
 		}
 	} else {
 		if !l.tidyLocked(now) {
-			return busyWait, 0 // every address kept is locked out: nothing is forgotten early
+			return busyWait // every address kept is locked out: nothing is forgotten early
 		}
 		f = &ipFails{last: now}
 		l.m[key] = f
 	}
 	f.pending++
-	return 0, 0
+	return 0
 }
 
 // End ends a check Begin allowed: ok for a right password, which clears
@@ -394,6 +383,19 @@ func (l *lockout) EndUncounted(ip string) {
 	if len(l.recent) > globalFailLimit {
 		l.recent = l.recent[len(l.recent)-globalFailLimit:]
 	}
+}
+
+// Held is how long ip's own pause still lasts (0: none), leaving out the
+// limit over every address.
+func (l *lockout) Held(ip string) time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if f := l.m[l.key(ip)]; f != nil {
+		if d := f.until.Sub(l.now()); d > 0 {
+			return d
+		}
+	}
+	return 0
 }
 
 // Count is how many incorrect passwords in a row ip has (0: none, or a

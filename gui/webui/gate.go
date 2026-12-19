@@ -125,8 +125,8 @@ type gateAnswer struct {
 	message string
 	detail  string
 	wait    time.Duration
-	// warn: a known browser is told that an incorrect password now locks
-	// the account, and may go on (loginRequest.AcceptLock).
+	// warn: an incorrect password now would lock the account, and the
+	// caller may not make that attempt (a password typed again).
 	warn bool
 	// block: the address is blocked too (a browser not known for the
 	// account, from an address that typed incorrect passwords for it).
@@ -160,8 +160,9 @@ func busyAnswer() *gateAnswer {
 // incorrect passwords for the account itself; otherwise (incorrect
 // passwords over ssh or at the console) it is answered as an incorrect
 // password, so the answer tells nothing about the account. A known browser
-// is warned first, and goes ahead only when the person accepts (accepted);
-// while the account is locked it is told so.
+// may make it (accepted: it was warned with the incorrect password before,
+// failureNote); a password typed again may not (accepted false: warn).
+// While the account is locked a known browser is told so.
 //
 // With deny 1 every incorrect password locks: nothing is stopped then, as
 // no browser could ever sign in.
@@ -234,6 +235,68 @@ func (s *Server) faillockGate(account, ip string, known, accepted bool) (g *gate
 	}
 	own := len(s.fails.recent(fromKey(ip, account), now, c.FailInterval)) > 0
 	return &gateAnswer{status: http.StatusTooManyRequests, message: pauseMessage(wait), wait: wait, detail: detail, block: own}, noRelease
+}
+
+// failureNote is what the answer to an incorrect password for account
+// (acct its acctKey) says under "incorrect": that pam_faillock has now
+// locked the account, or the name is now locked on the web, or what one
+// more incorrect password will do. For a browser not known for the account
+// only the web interface's own count of it is used, so the note is the same
+// for every name, made up or not, whatever was typed over SSH; a known
+// browser (known) has signed in to the account, and is told of
+// pam_faillock's own record too.
+func (s *Server) failureNote(account, acct string, known bool, p pauses) string {
+	n := s.acct.Count(acct)
+	fl, counted, c := s.faillockAfter(account, known)
+	switch {
+	case fl == faillockLocked:
+		return faillockLockedNow(counted, c)
+	case p.account > 0:
+		return webLockedNow(n)
+	case fl == faillockOneLeft:
+		return faillockNext(c)
+	case n == lockoutThreshold-1:
+		return webLockNext()
+	}
+	return ""
+}
+
+// Where pam_faillock stands for an account after an incorrect password.
+const (
+	faillockFar = iota
+	faillockOneLeft
+	faillockLocked
+)
+
+// faillockAfter is where pam_faillock stands for account (faillockFar when
+// it is not used for it), counted as failureNote says.
+func (s *Server) faillockAfter(account string, known bool) (state, counted int, c FaillockConfig) {
+	if s.o.Faillock == nil {
+		return faillockFar, 0, FaillockConfig{}
+	}
+	now := s.o.Now()
+	st := s.o.Faillock.Account(account, now)
+	c = st.Config
+	if !st.Active || c.Deny < 2 {
+		return faillockFar, 0, c
+	}
+	web := len(s.fails.recent(acctKey(account), now, c.FailInterval))
+	counted = web
+	locked := web >= c.Deny
+	if known {
+		o := c.outlook(st.Times, now)
+		counted, locked = o.counted, o.locked
+		if !st.Recorded && web > counted {
+			counted, locked = web, web >= c.Deny
+		}
+	}
+	switch {
+	case locked:
+		return faillockLocked, counted, c
+	case counted+1 >= c.Deny:
+		return faillockOneLeft, counted, c
+	}
+	return faillockFar, counted, c
 }
 
 // pauseMessage is the page's message for a pause of d.
