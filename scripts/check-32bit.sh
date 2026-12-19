@@ -96,10 +96,18 @@ wait
 for res in "$tmp"/test-*.res; do
   cat "$res"
   if grep -q '^FAIL' "$res"; then
-    sed 's/^/    /' "${res%.res}.log" | grep -vE '^\s+ok\s' | head -60
+    # The failing tests' own lines first: a chatty package's first 60 lines
+    # are rarely the ones that failed.
+    grep -E -- '--- FAIL|^FAIL|^panic:|_test\.go:[0-9]+:' "${res%.res}.log" | head -60 | sed 's/^/    /'
+    echo "    ..."
+    grep -vE '^\s*ok\s' "${res%.res}.log" | tail -30 | sed 's/^/    /'
     fails=$((fails + 1))
   fi
 done
+# CHECK32_LOG_DIR keeps every test log (the local CI keeps them with its own).
+if [ -n "${CHECK32_LOG_DIR:-}" ] && mkdir -p "$CHECK32_LOG_DIR"; then
+  cp "$tmp"/test-*.log "$CHECK32_LOG_DIR"/ 2>/dev/null
+fi
 echo "   (the tests above ran side by side in $(($(date +%s) - t4)) s)"
 
 echo "32-bit check: $fails failed, $(($(date +%s) - t_all)) s"
