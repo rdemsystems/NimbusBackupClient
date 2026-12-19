@@ -13,6 +13,7 @@ import RadioGroup from './components/RadioGroup'
 import PassphraseModal from './components/PassphraseModal'
 import ShareLoginDialog from './components/ShareLoginDialog'
 import ConfirmHost, { askConfirm } from './components/ConfirmDialog'
+import FolderPickerHost, { pickFolder } from './components/FolderPicker'
 import TabStrip from './components/TabStrip'
 import ThemePicker, { hasStoredTheme, applyStoredTheme, heroFromAccent, setDark } from './components/ThemePicker'
 import EncryptionKeyField from './components/EncryptionKeyField'
@@ -1723,6 +1724,9 @@ function App() {
       }
       // Its turn has come: off the waiting list.
       if (data.name) setPendingQueue(q => q.filter(n => n !== data.name))
+      // On the web page a restore may have been started from another browser,
+      // or before the page was loaded again: its card (with Stop) shows too.
+      if (IN_WEB_PAGE) setRestoreLoading(true)
       setRestoreProgress(Math.round((data.percent || 0) * 100))
       // The card's own detail line: the status line is shared, and a backup
       // running at the same time writes its own lines there.
@@ -3836,6 +3840,13 @@ function App() {
   }
 
   const handleBrowseRestoreDest = async () => {
+    if (IN_WEB_PAGE) {
+      // The web page has no system folder dialog: its own folder browser
+      // shows the folders of the computer the service runs on.
+      const dir = await pickFolder({ title: tl('fpRestoreTitle', 'Restore to which folder?'), start: restoreDestPath })
+      if (dir) setRestoreDestPath(dir)
+      return
+    }
     if (!OpenRestoreDestDialog) {
       showStatus(t('wailsRuntimeUnavailable'), 'error')
       return
@@ -3998,7 +4009,7 @@ function App() {
   }, [snapShow])
 
   const handleRestoreSnapshot = async () => {
-    if (!RestoreSnapshot) {
+    if (!window.go?.main?.App?.RestoreSnapshotWith) {
       showStatus(t('wailsRuntimeUnavailable'), 'error')
       return
     }
@@ -4480,6 +4491,10 @@ function App() {
     t, tl, formatBytesDual, WaitBar, EventsOn, showStatus, restartAsAdmin,
     ListSetSnapshots, ScanUndelete, StartUndelete, CancelSetScan, PreviewRollback, StartRollback,
     ListRollbacks, UndoRollback, DeleteRollbackCopies, OpenRestoreDestDialog,
+    // The web page picks a folder with its own browser (FolderPicker.jsx).
+    pickDestFolder: IN_WEB_PAGE
+      ? (start) => pickFolder({ title: tl('fpUndeleteTitle', 'Put the files in which folder?'), start })
+      : null,
     GetServiceStatus, InstallService, StartBackgroundService, StopBackgroundService, RemoveService,
     onStartFailed: (msg) => { setRestoreLoading(false); showStatus(`❌ ${msg}`, 'error') },
     os: systemInfo.os,
@@ -4541,21 +4556,15 @@ function App() {
         <button className={`nav-btn ${activeTab === 'backup' ? 'active' : ''}`} onClick={() => setActiveTab('backup')}>
           {t('tabBackup')}
         </button>
-        <WebOff tip={webNotYet} block>
-          <button className={`nav-btn ${activeTab === 'restore' ? 'active' : ''}`} onClick={() => openWizard('restore')} disabled={IN_WEB_PAGE}>
-            {t('tabRestore')}
-          </button>
-        </WebOff>
-        <WebOff tip={webNotYet} block>
-          <button className={`nav-btn ${activeTab === 'undelete' ? 'active' : ''}`} onClick={() => openWizard('undelete')} disabled={IN_WEB_PAGE}>
-            {tl('navUndelete', 'Undelete')}
-          </button>
-        </WebOff>
-        <WebOff tip={webNotYet} block>
-          <button className={`nav-btn ${activeTab === 'rollback' ? 'active' : ''}`} onClick={() => openWizard('rollback')} disabled={IN_WEB_PAGE}>
-            {tl('navRollback', 'Roll back')}
-          </button>
-        </WebOff>
+        <button className={`nav-btn ${activeTab === 'restore' ? 'active' : ''}`} onClick={() => openWizard('restore')}>
+          {t('tabRestore')}
+        </button>
+        <button className={`nav-btn ${activeTab === 'undelete' ? 'active' : ''}`} onClick={() => openWizard('undelete')}>
+          {tl('navUndelete', 'Undelete')}
+        </button>
+        <button className={`nav-btn ${activeTab === 'rollback' ? 'active' : ''}`} onClick={() => openWizard('rollback')}>
+          {tl('navRollback', 'Roll back')}
+        </button>
         <button className={`nav-btn ${activeTab === 'manage' ? 'active' : ''}`} onClick={() => setActiveTab('manage')}>
           {tl('navManage', 'Manage')}
         </button>
@@ -6104,16 +6113,12 @@ function App() {
                                 )}
                                 {(
                                   <>
-                                    <WebOff tip={webNotYet} block>
-                                      <button role="menuitem" className="set-more-item" onClick={() => openWizard('undelete', job.id)} disabled={IN_WEB_PAGE}>
-                                        {tl('undeleteShortcut', 'Undelete removed files...')}
-                                      </button>
-                                    </WebOff>
-                                    <WebOff tip={webNotYet} block>
-                                      <button role="menuitem" className="set-more-item" onClick={() => openWizard('rollback', job.id)} disabled={IN_WEB_PAGE}>
-                                        {tl('rollbackShortcut', 'Roll back to chosen snapshot...')}
-                                      </button>
-                                    </WebOff>
+                                    <button role="menuitem" className="set-more-item" onClick={() => openWizard('undelete', job.id)}>
+                                      {tl('undeleteShortcut', 'Undelete removed files...')}
+                                    </button>
+                                    <button role="menuitem" className="set-more-item" onClick={() => openWizard('rollback', job.id)}>
+                                      {tl('rollbackShortcut', 'Roll back to chosen snapshot...')}
+                                    </button>
                                   </>
                                 )}
                                 <button
@@ -8202,6 +8207,7 @@ function App() {
         }}
       />
       <ConfirmHost />
+      {IN_WEB_PAGE && <FolderPickerHost />}
     </div>
   )
 }
