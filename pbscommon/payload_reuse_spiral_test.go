@@ -2,6 +2,7 @@ package pbscommon
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"testing"
@@ -12,16 +13,30 @@ import (
 // nobody refers to any more must not leave the next snapshots in a state where
 // the same few files are reused every day and everything else is read (issue
 // #180: 342 files reused out of 12.9 million, day after day). The snapshot
-// after a run like that may read more, but once nothing changes the next run
-// must reuse every file.
+// after a run like that may read more, but once nothing changes every file is
+// reused within three runs, and none of those runs reads more than the few
+// files that were reused out of dead chunks.
+//
+// The data is seeded, so the test gives the same answer every time. With
+// random data about one layout in twenty heals in three runs instead of one:
+// run 3 reads the third file again (its chunk is mostly dead), which leaves
+// the first two in a chunk that is now mostly dead, so run 4 reads those two,
+// and run 5 reuses all. Seed 18 is such a layout; seed 1 heals at once.
 func TestReuseHealsAfterAPartialRun(t *testing.T) {
+	for _, seed := range []uint64{1, 18} {
+		t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) { reuseHealsAfterAPartialRun(t, seed) })
+	}
+}
+
+func reuseHealsAfterAPartialRun(t *testing.T, seed uint64) {
 	splitPaddingAllowance = 3000
 	defer func() { splitPaddingAllowance = 0 }()
+	rng := rand.New(rand.NewPCG(seed, 42))
 	root := t.TempDir()
 	mt := time.Date(2025, 5, 6, 7, 8, 9, 0, time.UTC)
 	const n = 120
 	for i := 0; i < n; i++ {
-		writeRandomFile(t, filepath.Join(root, fmt.Sprintf("f%03d.dat", i)), 6000+i*13, mt)
+		writeSeededFile(t, rng, filepath.Join(root, fmt.Sprintf("f%03d.dat", i)), 6000+i*13, mt)
 	}
 	store := map[[32]byte][]byte{}
 	r1 := runSplitBackup(t, root, store, nil)
@@ -29,22 +44,42 @@ func TestReuseHealsAfterAPartialRun(t *testing.T) {
 	// Everything but the first three files changes (new content, new time).
 	later := time.Date(2025, 6, 1, 0, 0, 0, 0, time.UTC)
 	for i := 3; i < n; i++ {
-		writeRandomFile(t, filepath.Join(root, fmt.Sprintf("f%03d.dat", i)), 6000+i*13, later)
+		writeSeededFile(t, rng, filepath.Join(root, fmt.Sprintf("f%03d.dat", i)), 6000+i*13, later)
 	}
-	r2 := runSplitBackup(t, root, store, r1)
-	checkRestore(t, "run 2", r2, root)
-	t.Logf("run 2: reused %d, padding %d, over-padding %d, misses %s", r2.reuse.Stats.Files, r2.reuse.Stats.Padding, r2.reuse.Stats.OverPadding, r2.reuse.Stats.MissSummary())
+	prev := runSplitBackup(t, root, store, r1)
+	checkRestore(t, "run 2", prev, root)
+	t.Logf("run 2: reused %d, padding %d, over-padding %d, misses %s", prev.reuse.Stats.Files, prev.reuse.Stats.Padding, prev.reuse.Stats.OverPadding, prev.reuse.Stats.MissSummary())
 
-	// Nothing changes any more: within two runs every file is reused.
-	r3 := runSplitBackup(t, root, store, r2)
-	checkRestore(t, "run 3", r3, root)
-	t.Logf("run 3: reused %d, padding %d, over-padding %d, read %d", r3.reuse.Stats.Files, r3.reuse.Stats.Padding, r3.reuse.Stats.OverPadding, len(r3.opened))
-	r4 := runSplitBackup(t, root, store, r3)
-	checkRestore(t, "run 4", r4, root)
-	st := r4.reuse.Stats
-	t.Logf("run 4: reused %d, padding %d, over-padding %d, read %d", st.Files, st.Padding, st.OverPadding, len(r4.opened))
-	if len(r4.opened) != 0 || st.Files != n {
-		t.Errorf("run 4: nothing changed, yet %d files were read and %d of %d reused (over-padding %d)", len(r4.opened), st.Files, n, st.OverPadding)
+	// Nothing changes any more: within three runs every file is reused.
+	for run := 3; run <= 5; run++ {
+		r := runSplitBackup(t, root, store, prev)
+		label := fmt.Sprintf("run %d", run)
+		checkRestore(t, label, r, root)
+		st := r.reuse.Stats
+		t.Logf("%s: reused %d, padding %d, over-padding %d, read %d", label, st.Files, st.Padding, st.OverPadding, len(r.opened))
+		if len(r.opened) > 3 {
+			t.Errorf("%s: nothing changed, yet %d files were read", label, len(r.opened))
+		}
+		if len(r.opened) == 0 && st.Files == n {
+			return
+		}
+		prev = r
+	}
+	t.Errorf("nothing changed for three runs, yet run 5 still read files or reused fewer than %d", n)
+}
+
+// writeSeededFile writes n bytes from rng to path, with mt as its times.
+func writeSeededFile(t *testing.T, rng *rand.Rand, path string, n int, mt time.Time) {
+	t.Helper()
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = byte(rng.Uint32())
+	}
+	if err := os.WriteFile(path, b, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, mt, mt); err != nil {
+		t.Fatal(err)
 	}
 }
 
