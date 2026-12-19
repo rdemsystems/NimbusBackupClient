@@ -63,6 +63,17 @@ const (
 	// it).
 	EventBlocked   = "address-blocked"
 	EventUnblocked = "address-unblocked"
+	// Files written from the page: a restore started or stopped, an
+	// undelete, a roll back, its undo, the deletion of what a roll back
+	// kept, and a folder made in the folder browser. Each with who, from
+	// where, which Backup Set or backup, which snapshot, and where to.
+	EventRestore         = "restore"
+	EventRestoreStop     = "restore-stop"
+	EventUndelete        = "undelete"
+	EventRollback        = "rollback"
+	EventRollbackUndo    = "rollback-undo"
+	EventRollbackDeleted = "rollback-copies-deleted"
+	EventFolderCreated   = "folder-created"
 )
 
 // Log writes one event. detail is free text (no secrets); fields are more

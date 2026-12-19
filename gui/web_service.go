@@ -70,8 +70,15 @@ var webCallNames = []string{
 	"CreateBackupSplitPlan", "ListDirectory", "ListPhysicalDisks", "GetBackupRuns", "GetBackupPauseState",
 	"PauseBackupRun", "ResumeBackupRun", "CancelBackupRun", "PauseBackup", "ResumeBackup", "CancelBackup",
 	"GetMessageLog", "ListLogFiles", "ReadLog", "FindRunLog",
-	// Looking at what is on the server (no restore yet)
+	// Looking at what is on the server
 	"ListSetSnapshots", "ListRollbacks", "PreviewRollback", "ScanUndelete", "CancelSetScan",
+	"ListSnapshots", "OpenSnapshotTree", "ListSnapshotChildren", "SnapshotSelectionBytes", "GetSnapshotMeta",
+	"CheckRestoreACLs", "SelectSnapshotByPatterns", "SearchFiles", "CancelSearch",
+	// Restore, Undelete and Roll back, and the folder browser's places and
+	// New folder: CallerFuncs (web_restore.go), each for the account signed
+	// in, logged, and with the password again where files can be replaced
+	"RestoreSnapshotWith", "CancelRestore", "StartUndelete", "StartRollback", "UndoRollback", "DeleteRollbackCopies",
+	"ListFolderPlaces", "CreateFolder",
 	"AdminOverview", "AdminStatus", "AdminRights", "AdminListGroups", "AdminListSnapshots", "AdminSnapshotFiles",
 	"AdminGetNotes", "AdminListTasks", "AdminTaskLog", "AdminViewBlob",
 	// The web interface's own setting, to see (never to change)
@@ -488,6 +495,9 @@ func (w *webService) dispatcher() (*webui.Dispatcher, error) {
 		}); err != nil {
 			return nil, err
 		}
+	}
+	if err := webFileCalls(a, d); err != nil {
+		return nil, err
 	}
 	d.Log = writeDebugLog
 	return d, nil
