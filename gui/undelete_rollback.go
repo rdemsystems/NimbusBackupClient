@@ -31,8 +31,9 @@ var setScanCancel atomic.Bool
 // CancelSetScan stops a running Undelete scan or Roll back preview.
 func (a *App) CancelSetScan() { setScanCancel.Store(true) }
 
+// In the service they go to the web page (emitEvent).
 func (a *App) scanProgress(phase, detail string, done, total int) {
-	if a.ctx == nil || a.isServiceProcess {
+	if a.ctx == nil {
 		return
 	}
 	a.emitEvent("setscan:progress", map[string]interface{}{
@@ -315,12 +316,21 @@ type UndeleteItem struct {
 // puts them back where they were (never replacing a file that has come back
 // since); otherwise they go under dest, in a folder per set folder.
 func (a *App) StartUndelete(jobID string, items []UndeleteItem, dest string, verify bool) error {
+	return a.undeleteFor(appActor, jobID, items, dest, verify)
+}
+
+// undeleteFor is StartUndelete for who (actor.go): the folders it writes to
+// are dest, or the set's own folders.
+func (a *App) undeleteFor(who actor, jobID string, items []UndeleteItem, dest string, verify bool) error {
 	job, err := a.loadSetJob(jobID)
 	if err != nil {
 		return err
 	}
 	if len(items) == 0 {
 		return fmt.Errorf("no files selected")
+	}
+	if err := who.mayWriteSet(job, dest); err != nil {
+		return err
 	}
 	cfg, err := a.resolveRestorePBS(job.PBSServerID)
 	if err != nil {
@@ -625,6 +635,11 @@ func safetyName(setName string) string {
 // number the user confirmed in the preview); if the folders changed since,
 // nothing is done.
 func (a *App) StartRollback(jobID string, snapshotUnix int64, policy string, backupFirst bool, confirmRemove int, verify bool) error {
+	return a.rollbackFor(appActor, jobID, snapshotUnix, policy, backupFirst, confirmRemove, verify)
+}
+
+// rollbackFor is StartRollback for who (actor.go).
+func (a *App) rollbackFor(who actor, jobID string, snapshotUnix int64, policy string, backupFirst bool, confirmRemove int, verify bool) error {
 	switch policy {
 	case rollbackReplace, rollbackMissing, rollbackExact:
 	default:
@@ -632,6 +647,9 @@ func (a *App) StartRollback(jobID string, snapshotUnix int64, policy string, bac
 	}
 	job, err := a.loadSetJob(jobID)
 	if err != nil {
+		return err
+	}
+	if err := who.mayWriteSet(job, ""); err != nil {
 		return err
 	}
 	runningJobsMutex.Lock()
@@ -1070,19 +1088,39 @@ func checkManifestPath(path string) error {
 // files it restored are deleted, the files it moved aside go back, folders it
 // removed are made again and folders it created are removed if empty.
 func (a *App) UndoRollback(manifestPath string) (string, error) {
+	return a.undoRollbackFor(appActor, manifestPath)
+}
+
+// openRollbackRecord reads the roll back record at manifestPath with its
+// Backup Set, after checking that it is one (checkManifestPath,
+// checkRollbackRecord). what is the word for what was not done ("changed",
+// "deleted").
+func (a *App) openRollbackRecord(manifestPath, what string) (*rollbackManifest, ScheduledJob, error) {
 	if err := checkManifestPath(manifestPath); err != nil {
-		return "", err
+		return nil, ScheduledJob{}, err
 	}
 	m, err := readRollbackManifest(manifestPath)
 	if err != nil {
-		return "", err
+		return nil, ScheduledJob{}, err
 	}
 	job, err := a.loadSetJob(m.JobID)
 	if err != nil {
-		return "", fmt.Errorf("the Backup Set of this roll back cannot be read (%v); nothing was changed", err)
+		return nil, ScheduledJob{}, fmt.Errorf("the Backup Set of this roll back cannot be read (%v); nothing was %s", err, what)
 	}
 	if err := checkRollbackRecord(job, manifestPath, m); err != nil {
-		return "", fmt.Errorf("%w; nothing was changed", err)
+		return nil, ScheduledJob{}, fmt.Errorf("%w; nothing was %s", err, what)
+	}
+	return m, job, nil
+}
+
+// undoRollbackFor is UndoRollback for who (actor.go).
+func (a *App) undoRollbackFor(who actor, manifestPath string) (string, error) {
+	m, job, err := a.openRollbackRecord(manifestPath, "changed")
+	if err != nil {
+		return "", err
+	}
+	if err := who.mayWriteSet(job, ""); err != nil {
+		return "", err
 	}
 	if m.Status == "undone" {
 		return "", fmt.Errorf("this roll back has already been undone")
@@ -1201,19 +1239,17 @@ func removeEmptyTree(root, keep string) {
 // DeleteRollbackCopies deletes a roll back's safety folder (the old versions
 // it kept). The roll back can no longer be undone afterwards.
 func (a *App) DeleteRollbackCopies(manifestPath string) error {
-	if err := checkManifestPath(manifestPath); err != nil {
-		return err
-	}
-	m, err := readRollbackManifest(manifestPath)
+	return a.deleteRollbackCopiesFor(appActor, manifestPath)
+}
+
+// deleteRollbackCopiesFor is DeleteRollbackCopies for who (actor.go).
+func (a *App) deleteRollbackCopiesFor(who actor, manifestPath string) error {
+	m, job, err := a.openRollbackRecord(manifestPath, "deleted")
 	if err != nil {
 		return err
 	}
-	job, err := a.loadSetJob(m.JobID)
-	if err != nil {
-		return fmt.Errorf("the Backup Set of this roll back cannot be read (%v); nothing was deleted", err)
-	}
-	if err := checkRollbackRecord(job, manifestPath, m); err != nil {
-		return fmt.Errorf("%w; nothing was deleted", err)
+	if err := who.mayWriteSet(job, ""); err != nil {
+		return err
 	}
 	for _, r := range m.SafetyRoots {
 		if err := checkManifestPath(filepath.Join(r, "rollback.json")); err != nil {
