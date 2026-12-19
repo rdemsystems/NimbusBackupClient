@@ -44,6 +44,25 @@ type Options struct {
 	// (RefusedPage) and a line in the access log (not more than one each
 	// 10 minutes for one address, and 20 a minute in all).
 	Allow func(netip.Addr) bool
+	// Deny, when set, is asked before Allow: an address it names is refused
+	// whatever the allow list says (DeniedPage), this computer's own too.
+	Deny func(netip.Addr) bool
+	// Blocks are the automatic blocks (nil: no address is blocked
+	// automatically). A blocked address is refused (BlockedPage) unless the
+	// request belongs to a session already signed in from it.
+	Blocks *BlockList
+	// BlockTime is how long an automatic block lasts (0: twice
+	// pam_faillock's unlock_time when it is in the sign-in's rules, else
+	// DefaultBlockTime).
+	BlockTime time.Duration
+	// NeverBlock, when set, names the addresses never blocked
+	// automatically (this computer's own, trusted proxies); loopback never
+	// is. Their address pauses still apply.
+	NeverBlock func(netip.Addr) bool
+	// Faillock, when set, is pam_faillock's state (Linux, the computer's
+	// own sign-in): a browser not known for the account never makes the
+	// attempt that would lock it, and a known one is warned first.
+	Faillock FaillockSource
 	// Gateway, when set, says an address is the gateway of a container's
 	// network: many different browsers from it give NATWarning.
 	Gateway func(netip.Addr) bool
@@ -81,9 +100,14 @@ type Server struct {
 	// from many addresses at one account are slowed too. Its pauses are
 	// short and flat (accountPause), and a known browser of the account
 	// (knownBrowser) is not held by them. The guesses it lets through still
-	// reach PAM, where pam_faillock may count them as it counts ssh's: the
-	// threshold here is not below faillock's own.
-	acct   *lockout
+	// reach PAM, where pam_faillock may count them as it counts ssh's;
+	// Options.Faillock keeps them below faillock's lock (faillockGate).
+	acct *lockout
+	// fails are the incorrect passwords per account (acctKey) with their
+	// times, for faillockGate: an account the system does not know has no
+	// faillock count, so this count stands in for it and the page answers
+	// alike for every name.
+	fails  *failTimes
 	hub    *hub
 	checks chan struct{}
 	// ipChecks counts the checks running per address (lockKey): one
@@ -141,6 +165,7 @@ func New(o Options) (*Server, error) {
 		sess:     newSessions(o.Idle, o.Now),
 		lock:     newLockout(o.Now),
 		acct:     newAccountLockout(o.Now),
+		fails:    &failTimes{m: map[string][]time.Time{}},
 		hub:      newHub(),
 		checks:   make(chan struct{}, maxParallelChecks),
 		ipChecks: map[string]int{},
@@ -238,6 +263,8 @@ func (s *Server) idleLoop() {
 			return
 		case <-t.C:
 			s.checkIdle()
+			// Blocks whose time is up end in the access log on time.
+			s.o.Blocks.Prune()
 		}
 	}
 }
@@ -425,6 +452,10 @@ type loginRequest struct {
 	Account  string `json:"account"`
 	Password string `json:"password"`
 	Force    bool   `json:"force"`
+	// AcceptLock: the page showed the warning that an incorrect password
+	// now locks the account for the whole computer (faillockGate), and the
+	// person chose to go on.
+	AcceptLock bool `json:"acceptLock,omitempty"`
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -447,8 +478,29 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	// A browser that has signed in to this account before is not held by
 	// the account's pause (knownBrowser); the address's still holds it.
 	acct := acctKey(req.Account)
-	if s.knownBrowser(r, req.Account) {
+	known := s.knownBrowser(r, req.Account)
+	if known {
 		acct = ""
+	}
+	// pam_faillock: never the attempt that locks the account from a
+	// browser not known for it; a known one is warned first.
+	if g := s.faillockGate(req.Account, known, req.AcceptLock); g != nil {
+		if g.block {
+			if left := s.autoBlock(ip, req.Account, ua, "stopped before pam_faillock's lock of the account"); left > g.wait {
+				g.wait = left
+			}
+			g.message = pauseMessage(g.wait)
+		}
+		s.o.Log.Log(EventSignInFailed, req.Account, ip, ua, g.detail)
+		body := map[string]any{"error": g.message}
+		if g.wait > 0 {
+			body["wait"] = int(g.wait.Seconds()) + 1
+		}
+		if g.warn {
+			body["faillockWarning"] = true
+		}
+		writeJSON(w, g.status, body)
+		return
 	}
 	tk, no := s.beginCheck(ip, acct)
 	if no != nil {
@@ -482,12 +534,14 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 			detail = "not checked: " + err.Error()
 		}
 		s.o.Log.Log(EventSignInFailed, req.Account, ip, ua, detail)
+		s.noteFailure(req.Account, err)
 		s.logPauses(req.Account, ip, ua, tk.end(checkFailed))
 		s.holdRefusal(start)
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": signInRefused})
 		return
 	}
 	tk.end(checkPassed)
+	s.fails.clear(acctKey(req.Account))
 	// The password was right: this browser is known for the account from
 	// now on, whether or not a session opens below.
 	s.setKnown(w, req.Account)
@@ -626,10 +680,13 @@ func (t *checkTicket) end(outcome int) pauses {
 	return p
 }
 
-// logPauses writes the pauses a failed check started to the access log.
+// logPauses writes the pauses a failed check started to the access log;
+// an address paused (it reached the limit of incorrect passwords) is
+// blocked too (autoBlock).
 func (s *Server) logPauses(account, ip, ua string, p pauses) {
 	if p.ip > 0 {
 		s.o.Log.Log(EventLockout, account, ip, ua, fmt.Sprintf("paused for %s after repeated incorrect passwords", p.ip))
+		s.autoBlock(ip, account, ua, fmt.Sprintf("%d or more incorrect passwords in a row from this address", lockoutThreshold))
 	}
 	if p.account > 0 {
 		s.o.Log.Log(EventLockout, account, ip, ua, fmt.Sprintf("account paused for %s after repeated incorrect passwords (from any address)", p.account))
@@ -725,6 +782,16 @@ func (s *Server) confirmPassword(sent, account, ip, ua, method string) (string, 
 		s.o.Log.Log(EventConfirmFailed, account, ip, ua, method+": password longer than the limit, not checked")
 		return "", &ConfirmError{Message: fmt.Sprintf("Passwords longer than %d bytes are not accepted here.", MaxPasswordBytes)}
 	}
+	// pam_faillock: a password typed again is never the attempt that
+	// locks the account; there is no warning step here, so it waits.
+	if g := s.faillockGate(account, true, false); g != nil {
+		msg := g.message
+		if g.warn {
+			msg = "One more incorrect password would make this computer lock this account (pam_faillock), so the password is not checked now. " + pauseMessage(g.wait)
+		}
+		s.o.Log.Log(EventConfirmFailed, account, ip, ua, method+": "+g.detail)
+		return "", &ConfirmError{Message: msg}
+	}
 	// The session's own account: its pause (guesses at it from elsewhere)
 	// never holds a password typed again here, and these are not counted
 	// to it; the address's pause still holds them.
@@ -755,11 +822,13 @@ func (s *Server) confirmPassword(sent, account, ip, ua, method string) (string, 
 			detail = "password accepted, but no longer an administrator"
 		}
 		s.o.Log.Log(EventConfirmFailed, account, ip, ua, method+": "+detail)
+		s.noteFailure(account, err)
 		s.logPauses(account, ip, ua, tk.end(checkFailed))
 		s.holdRefusal(start)
 		return "", &ConfirmError{Message: "The password is incorrect, or this account is no longer permitted to make this change."}
 	}
 	tk.end(checkPassed)
+	s.fails.clear(acctKey(account))
 	s.o.Log.Log(EventConfirm, account, ip, ua, method)
 	return string(pw), nil
 }

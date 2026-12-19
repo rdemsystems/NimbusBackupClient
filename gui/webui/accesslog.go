@@ -58,6 +58,11 @@ const (
 	// that a container's network hides the browsers' addresses.
 	EventRefused    = "address-refused"
 	EventNATWarning = "nat-warning"
+	// An address blocked after repeated incorrect passwords (BlockList),
+	// and the end of a block (its time is up, or an administrator lifted
+	// it).
+	EventBlocked   = "address-blocked"
+	EventUnblocked = "address-unblocked"
 )
 
 // Log writes one event. detail is free text (no secrets); fields are more

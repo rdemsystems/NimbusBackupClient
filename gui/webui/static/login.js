@@ -41,34 +41,48 @@
     ;(st.mode === 'password' ? $('password') : $('account')).focus()
   }).catch(() => say('The service cannot be reached.'))
 
-  const signIn = (password, force) => {
+  const buttons = ['go', 'force', 'lock-go']
+  // Shows one of the page's steps: the sign-in form, the open session
+  // question, or the warning before an attempt that could lock the account.
+  const step = (id) => {
+    for (const s of ['signin', 'conflict', 'lockwarn']) $(s).hidden = s !== id
+  }
+
+  const signIn = (password, force, acceptLock) => {
     say('')
-    $('go').disabled = true
-    $('force').disabled = true
+    for (const b of buttons) $(b).disabled = true
     return fetch('/web/login', {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'salvanza' },
-      body: JSON.stringify({ account: $('account').value.trim(), password, force }),
+      body: JSON.stringify({ account: $('account').value.trim(), password, force, acceptLock: !!acceptLock }),
     }).then(async (r) => {
+      // A JSON answer, or a plain one (an address refused or blocked).
+      const text = await r.text().catch(() => '')
       let j = {}
-      try { j = await r.json() } catch { /* no body */ }
+      try { j = JSON.parse(text) } catch { j = { error: text.replace(/^403 Forbidden\s*/, '').trim() } }
       if (r.ok) {
         location.replace('/')
         return
       }
       if (r.status === 409 && j.open) {
-        $('signin').hidden = true
-        $('conflict').hidden = false
+        step('conflict')
         $('conflict-text').textContent = 'A session is already open from ' + j.open.ip + ' (signed in ' + when(j.open.since) + ' as ' + j.open.account + '). Close it and continue?'
         $('password2').value = ''
         $('password2').focus()
         return
       }
+      if (r.status === 428 && j.faillockWarning) {
+        step('lockwarn')
+        $('lockwarn-text').textContent = j.error
+        $('password3').value = ''
+        $('password3').focus()
+        return
+      }
+      step('signin')
       say(j.error || ('Sign-in failed (HTTP ' + r.status + ').'))
     }).catch(() => say('The service cannot be reached.')).finally(() => {
-      $('go').disabled = false
-      $('force').disabled = false
+      for (const b of buttons) $(b).disabled = false
     })
   }
 
@@ -76,7 +90,7 @@
     e.preventDefault()
     const pw = $('password').value
     $('password').value = ''
-    signIn(pw, false)
+    signIn(pw, false, false)
   })
   $('force').addEventListener('click', () => {
     const pw = $('password2').value
@@ -85,14 +99,27 @@
       say('Type the password again to continue.')
       return
     }
-    signIn(pw, true)
+    signIn(pw, true, false)
   })
   $('password2').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') $('force').click()
   })
-  $('cancel').addEventListener('click', () => {
-    $('conflict').hidden = true
-    $('signin').hidden = false
-    say('')
+  $('lock-go').addEventListener('click', () => {
+    const pw = $('password3').value
+    $('password3').value = ''
+    if (!pw) {
+      say('Type the password again to continue.')
+      return
+    }
+    signIn(pw, false, true)
   })
+  $('password3').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') $('lock-go').click()
+  })
+  for (const id of ['cancel', 'lock-cancel']) {
+    $(id).addEventListener('click', () => {
+      step('signin')
+      say('')
+    })
+  }
 })()

@@ -1,0 +1,384 @@
+package webui
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
+
+// fakeFaillock is pam_faillock with made-up tallies, counting the rig's
+// incorrect passwords as PAM would (fakeAuth refuses them).
+type fakeFaillock struct {
+	cfg    FaillockConfig
+	on     bool
+	known  bool
+	tally  map[string][]time.Time
+	unread bool
+}
+
+func (f *fakeFaillock) Account(account string, _ time.Time) FaillockState {
+	if !f.on || (account == "root" && !f.cfg.EvenDenyRoot) {
+		return FaillockState{}
+	}
+	if f.unread {
+		return FaillockState{Active: true, Config: f.cfg}
+	}
+	return FaillockState{Active: true, Config: f.cfg, Known: true, Times: f.tally[account]}
+}
+
+func (f *fakeFaillock) Stack() (FaillockConfig, bool) { return f.cfg, f.on }
+
+// faillockAuth is fakeAuth that also writes pam_faillock's tally: an
+// incorrect password of an account the system knows adds a record, a right
+// one clears it.
+type faillockAuth struct {
+	fl  *fakeFaillock
+	now func() time.Time
+}
+
+func (faillockAuth) Mode() string { return "system" }
+func (a faillockAuth) Check(account, password string) (string, error) {
+	name, err := fakeAuth{}.Check(account, password)
+	if account == "admin" || account == "user" {
+		if err != nil && password != "right" {
+			a.fl.tally[account] = append(a.fl.tally[account], a.now())
+		} else {
+			delete(a.fl.tally, account)
+		}
+	}
+	return name, err
+}
+
+// newBlockRig is a rig with pam_faillock (when on), automatic blocks kept
+// in dir, and the deny and never block lists given.
+func newBlockRig(t *testing.T, on bool, dir string, deny, never []string) (*rig, *fakeFaillock) {
+	t.Helper()
+	r := newRig(t)
+	fl := &fakeFaillock{cfg: faillockDefaults(), on: on, tally: map[string][]time.Time{}}
+	path := ""
+	if dir != "" {
+		path = filepath.Join(dir, "web-blocks.json")
+	}
+	bl, err := LoadBlockList(path, r.clk.now, r.s.o.Log, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := r.s.o
+	o.Auth = faillockAuth{fl: fl, now: r.clk.now}
+	o.Faillock = fl
+	o.Blocks = bl
+	o.Deny = listMatch(deny)
+	o.NeverBlock = listMatch(never)
+	s, err := New(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.s, r.h = s, s.Handler()
+	return r, fl
+}
+
+func listMatch(list []string) func(netip.Addr) bool {
+	var ps []netip.Prefix
+	for _, e := range list {
+		ps = append(ps, netip.MustParsePrefix(e))
+	}
+	return func(ip netip.Addr) bool {
+		for _, p := range ps {
+			if p.Contains(ip) {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+func (r *rig) loginAccept(b *browser, account, pw string) *http.Response {
+	body, _ := json.Marshal(loginRequest{Account: account, Password: pw, AcceptLock: true})
+	w := r.do(b, http.MethodPost, "/web/login", string(body), nil)
+	if w.Code == http.StatusOK {
+		var j struct{ CSRF string }
+		_ = json.Unmarshal(w.Body.Bytes(), &j)
+		b.csrf = j.CSRF
+	}
+	return w.Result()
+}
+
+// A browser that has never signed in to the account stops at deny-1: the
+// third password is never checked, so the web interface never makes
+// pam_faillock lock the account, and the address is blocked.
+func TestFaillockUnknownBrowserStops(t *testing.T) {
+	r, fl := newBlockRig(t, true, t.TempDir(), nil, nil)
+	b := &browser{ip: "10.1.0.5"}
+	for i := 0; i < 2; i++ {
+		if w := r.login(b, "admin", "nope", false); w.Code != http.StatusUnauthorized {
+			t.Fatalf("try %d: %d %s", i, w.Code, w.Body)
+		}
+	}
+	w := r.login(b, "admin", "right", false)
+	if w.Code != http.StatusTooManyRequests || len(fl.tally["admin"]) != 2 {
+		t.Fatalf("third try: %d %s, tally %d", w.Code, w.Body, len(fl.tally["admin"]))
+	}
+	if !strings.Contains(w.Body.String(), "Too many incorrect passwords") || strings.Contains(w.Body.String(), "faillock") {
+		t.Errorf("answer tells more than the account's pause: %s", w.Body)
+	}
+	if r.logged(EventBlocked) != 1 {
+		t.Errorf("not blocked: %v", r.lines)
+	}
+	// The address can no longer open the sign-in page.
+	if w := r.do(&browser{ip: "10.1.0.5"}, http.MethodGet, "/web/login", "", nil); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "blocked") {
+		t.Errorf("blocked address: %d %s", w.Code, w.Body)
+	}
+	// Another new browser elsewhere is stopped too (and blocked), without
+	// the check: the count is the account's.
+	if w := r.login(&browser{ip: "10.1.0.6"}, "admin", "right", false); w.Code != http.StatusTooManyRequests {
+		t.Errorf("another new browser: %d", w.Code)
+	}
+	if len(fl.tally["admin"]) != 2 {
+		t.Errorf("tally %d: the web interface made the attempt that locks", len(fl.tally["admin"]))
+	}
+	// An account the system does not know has no tally: the web
+	// interface's own count stops it at the same point, so the answers are
+	// alike.
+	for i := 0; i < 2; i++ {
+		r.login(&browser{ip: "10.1.1." + string(rune('1'+i))}, "nobody", "nope", false)
+	}
+	if w := r.login(&browser{ip: "10.1.1.9"}, "nobody", "nope", false); w.Code != http.StatusTooManyRequests {
+		t.Errorf("unknown account: %d %s", w.Code, w.Body)
+	}
+	// root is left out of pam_faillock by default: not stopped.
+	for i := 0; i < 3; i++ {
+		if w := r.login(&browser{ip: "10.1.2.1"}, "root", "nope", false); w.Code != http.StatusUnauthorized {
+			t.Errorf("root try %d: %d", i, w.Code)
+		}
+	}
+	// Once the oldest leaves fail_interval, a new browser may try again.
+	r.clk.add(16 * time.Minute)
+	if w := r.login(&browser{ip: "10.1.0.7"}, "admin", "right", false); w.Code != http.StatusOK {
+		t.Errorf("after the window: %d %s", w.Code, w.Body)
+	}
+}
+
+// A browser that has signed in to the account before is warned at deny-1,
+// and checked only once the person accepts.
+func TestFaillockKnownBrowserWarned(t *testing.T) {
+	r, fl := newBlockRig(t, true, "", nil, nil)
+	home := &browser{ip: "10.2.0.5"}
+	if w := r.login(home, "admin", "right", false); w.Code != http.StatusOK {
+		t.Fatalf("first sign-in: %d", w.Code)
+	}
+	r.do(home, http.MethodPost, "/web/logout", `{}`, nil)
+	home.csrf = ""
+	for i := 0; i < 2; i++ {
+		if w := r.login(home, "admin", "nope", false); w.Code != http.StatusUnauthorized {
+			t.Fatalf("try %d: %d", i, w.Code)
+		}
+	}
+	w := r.login(home, "admin", "right", false)
+	m := decode(t, w)
+	if w.Code != http.StatusPreconditionRequired || m["faillockWarning"] != true || len(fl.tally["admin"]) != 2 {
+		t.Fatalf("warning: %d %v", w.Code, m)
+	}
+	if want := "Two incorrect passwords have been entered for this account. If the next password is also incorrect, this computer will lock the account for 10 minutes."; !strings.HasPrefix(m["error"].(string), want) {
+		t.Errorf("warning text: %s", m["error"])
+	}
+	if r.logged(EventBlocked) != 0 {
+		t.Error("a known browser's address was blocked")
+	}
+	// Accepted, an incorrect password is checked (and locks, as faillock
+	// would); while locked the known browser is told so.
+	if res := r.loginAccept(home, "admin", "nope"); res.StatusCode != http.StatusUnauthorized || len(fl.tally["admin"]) != 3 {
+		t.Fatalf("accepted: %d, tally %d", res.StatusCode, len(fl.tally["admin"]))
+	}
+	w = r.login(home, "admin", "right", false)
+	if w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), "locked this account") {
+		t.Errorf("while locked: %d %s", w.Code, w.Body)
+	}
+	// After the lock, a right password signs in (and clears the counts).
+	r.clk.add(11 * time.Minute)
+	if res := r.loginAccept(home, "admin", "right"); res.StatusCode != http.StatusOK || len(fl.tally["admin"]) != 0 {
+		t.Errorf("after the lock: %d", res.StatusCode)
+	}
+}
+
+// Without pam_faillock (Debian's default), nothing changes: 5 incorrect
+// passwords before the pauses.
+func TestNoFaillockUnchanged(t *testing.T) {
+	r, _ := newBlockRig(t, false, "", nil, nil)
+	for i := 0; i < lockoutThreshold; i++ {
+		if w := r.login(&browser{ip: "10.3.0.1"}, "admin", "nope", false); w.Code != http.StatusUnauthorized {
+			t.Fatalf("try %d: %d %s", i, w.Code, w.Body)
+		}
+	}
+	// The fifth started the address's pause, and so its block.
+	if r.logged(EventBlocked) != 1 || r.s.BlockTime() != DefaultBlockTime {
+		t.Errorf("block %d, time %s", r.logged(EventBlocked), r.s.BlockTime())
+	}
+	if w := r.do(&browser{ip: "10.3.0.1"}, http.MethodGet, "/web/login", "", nil); w.Code != http.StatusForbidden {
+		t.Errorf("blocked address: %d", w.Code)
+	}
+	// Another address: the account is paused (1 minute), as before.
+	if w := r.login(&browser{ip: "10.3.0.2"}, "admin", "right", false); w.Code != http.StatusTooManyRequests {
+		t.Errorf("account pause: %d", w.Code)
+	}
+}
+
+// Blocks are kept in their file across restarts, expired ones dropped; an
+// IPv6 address is blocked by its /64; a session signed in from a blocked
+// address carries on; unblock lifts one at once.
+func TestBlocksPersistAndIPv6(t *testing.T) {
+	dir := t.TempDir()
+	r, _ := newBlockRig(t, false, dir, nil, nil)
+	// In brackets: the rig adds the port.
+	in := &browser{ip: "[2001:db8:1:2::10]"}
+	if w := r.login(in, "admin", "right", false); w.Code != http.StatusOK {
+		t.Fatalf("sign-in: %d", w.Code)
+	}
+	for i := 0; i < lockoutThreshold; i++ {
+		r.login(&browser{ip: "[2001:db8:1:2::" + string(rune('a'+i)) + "]"}, "user", "nope", false)
+	}
+	if r.logged(EventBlocked) != 1 {
+		t.Fatalf("not blocked: %v", r.lines)
+	}
+	if w := r.do(&browser{ip: "[2001:db8:1:2:ffff::1]"}, http.MethodGet, "/web/login", "", nil); w.Code != http.StatusForbidden {
+		t.Errorf("another address in the /64: %d", w.Code)
+	}
+	if w := r.do(&browser{ip: "[2001:db8:1:3::1]"}, http.MethodGet, "/web/login", "", nil); w.Code != http.StatusOK {
+		t.Errorf("another /64: %d", w.Code)
+	}
+	// The signed in browser from that /64 carries on.
+	if w := r.do(in, http.MethodPost, "/web/call/Hello", `["x"]`, nil); w.Code != http.StatusOK {
+		t.Errorf("signed in session from a blocked address: %d %s", w.Code, w.Body)
+	}
+	// The file holds it, readable by the owner only.
+	path := filepath.Join(dir, "web-blocks.json")
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
+		t.Errorf("file mode %v", fi.Mode().Perm())
+	}
+	again, err := LoadBlockList(path, r.clk.now, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l := again.List(); len(l) != 1 || l[0].Addr != "2001:db8:1:2::/64" {
+		t.Fatalf("after a restart: %+v", l)
+	}
+	// Expired ones are dropped when read.
+	later := func() time.Time { return r.clk.now().Add(DefaultBlockTime + time.Second) }
+	if gone, _ := LoadBlockList(path, later, nil, nil); len(gone.List()) != 0 {
+		t.Errorf("expired block read back: %+v", gone.List())
+	}
+	// Unblock by any address in the /64.
+	if _, err := r.s.o.Blocks.Remove("2001:db8:1:2::77", "a test"); err != nil {
+		t.Fatal(err)
+	}
+	if r.logged(EventUnblocked) != 1 {
+		t.Errorf("unblock not logged: %v", r.lines)
+	}
+	if _, err := r.s.o.Blocks.Remove("2001:db8:1:2::77", "a test"); err == nil {
+		t.Error("unblocking twice worked")
+	}
+	if w := r.do(&browser{ip: "[2001:db8:1:2::ab]"}, http.MethodGet, "/web/login", "", nil); w.Code != http.StatusOK {
+		t.Errorf("after unblock: %d", w.Code)
+	}
+	// Time up: the block ends by itself, with a line in the access log.
+	a := netip.MustParseAddr("192.0.2.9")
+	r.s.o.Blocks.Add(a, time.Minute, "test")
+	r.clk.add(2 * time.Minute)
+	r.s.o.Blocks.Prune()
+	if _, on := r.s.o.Blocks.Blocked(a); on || r.logged(EventUnblocked) != 2 {
+		t.Errorf("block did not end: %v", r.lines)
+	}
+}
+
+// Loopback, this computer's own addresses and the never block list are
+// never blocked (their pauses still apply); the deny list wins over the
+// allow list.
+func TestNeverBlockAndDenyWins(t *testing.T) {
+	r, _ := newBlockRig(t, false, "", []string{"192.168.5.0/24"}, []string{"10.9.0.1/32"})
+	allow := listMatch([]string{"192.168.0.0/16", "10.0.0.0/8", "127.0.0.0/8"})
+	o := r.s.o
+	o.Allow = allow
+	s, err := New(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.s, r.h = s, s.Handler()
+	for _, ip := range []string{"127.0.0.1", "10.9.0.1"} {
+		for i := 0; i < lockoutThreshold; i++ {
+			r.login(&browser{ip: ip}, "user", "nope", false)
+		}
+		if w := r.login(&browser{ip: ip}, "user", "nope", false); w.Code != http.StatusTooManyRequests {
+			t.Errorf("%s not paused: %d", ip, w.Code)
+		}
+	}
+	if r.logged(EventBlocked) != 0 || !strings.Contains(strings.Join(r.lines, ""), "never blocked") {
+		t.Errorf("never block: %v", r.lines)
+	}
+	if w := r.do(&browser{ip: "192.168.5.7"}, http.MethodGet, "/web/login", "", nil); w.Code != http.StatusForbidden || w.Body.String() != DeniedPage {
+		t.Errorf("denied though allowed: %d %s", w.Code, w.Body)
+	}
+	if w := r.do(&browser{ip: "192.168.6.7"}, http.MethodGet, "/web/login", "", nil); w.Code != http.StatusOK {
+		t.Errorf("allowed: %d", w.Code)
+	}
+	if !strings.Contains(strings.Join(r.lines, ""), "on the deny list") {
+		t.Errorf("deny not logged: %v", r.lines)
+	}
+}
+
+// A password typed again for a change is never the attempt that locks.
+func TestFaillockConfirmWaits(t *testing.T) {
+	r, fl := newBlockRig(t, true, "", nil, nil)
+	b := &browser{ip: "10.4.0.1"}
+	if w := r.login(b, "admin", "right", false); w.Code != http.StatusOK {
+		t.Fatal(w.Code)
+	}
+	fl.tally["admin"] = []time.Time{r.clk.now().Add(-time.Minute), r.clk.now()}
+	if _, err := r.s.confirmPassword("bm9wZQ==", "admin", b.ip, "", "Change"); err == nil || !strings.Contains(err.Error(), "would make this computer lock") {
+		t.Errorf("confirm: %v", err)
+	}
+	if len(fl.tally["admin"]) != 2 {
+		t.Error("the password typed again was checked")
+	}
+}
+
+func TestBlockListLimitsAndRemove(t *testing.T) {
+	now := time.Date(2026, 12, 19, 9, 0, 0, 0, time.UTC)
+	b, _ := LoadBlockList("", func() time.Time { return now }, nil, nil)
+	first, added := b.Add(netip.MustParseAddr("::ffff:192.0.2.1"), time.Hour, "x")
+	if !added || first.Addr != "192.0.2.1" {
+		t.Errorf("mapped IPv4: %+v", first)
+	}
+	if _, added := b.Add(netip.MustParseAddr("192.0.2.1"), 2*time.Hour, "y"); added {
+		t.Error("blocked twice")
+	}
+	if e, _ := b.Blocked(netip.MustParseAddr("192.0.2.1")); !e.Until.Equal(now.Add(2 * time.Hour)) {
+		t.Errorf("the later end is not kept: %+v", e)
+	}
+	b.Add(netip.MustParseAddr("192.0.2.200"), time.Hour, "z")
+	b.Add(netip.MustParseAddr("198.51.100.1"), time.Hour, "z")
+	if l, err := b.Remove("192.0.2.0/24", "t"); err != nil || len(l) != 2 {
+		t.Errorf("range: %v %v", l, err)
+	}
+	if _, err := b.Remove("bogus", "t"); err == nil {
+		t.Error("bogus address accepted")
+	}
+	if l, err := b.Remove("all", "t"); err != nil || len(l) != 1 {
+		t.Errorf("all: %v %v", l, err)
+	}
+	for i := 0; i < maxBlocks+5; i++ {
+		a := netip.AddrFrom4([4]byte{10, byte(i >> 16), byte(i >> 8), byte(i)})
+		b.Add(a, time.Duration(i+1)*time.Second, "many")
+	}
+	if n := len(b.List()); n != maxBlocks {
+		t.Errorf("%d blocks kept", n)
+	}
+}
