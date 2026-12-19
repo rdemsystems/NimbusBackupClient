@@ -45,7 +45,7 @@ func (d *demoBackend) webStatusLocked() *api.WebStatus {
 		if !d.webUnblocked {
 			now := time.Now()
 			st.Blocks = []api.WebBlock{{Addr: "192.168.1.66", Since: now.Add(-5 * time.Minute), Until: now.Add(15 * time.Minute),
-				Reason: "5 or more incorrect passwords in a row from this address"}}
+				Reason: "3 or more incorrect passwords in a row from this address"}}
 		}
 	}
 	st.BlockMinutes = w.BlockMinutes

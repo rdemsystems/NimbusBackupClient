@@ -186,12 +186,13 @@ func webBlocksMain(name string, args []string) {
 Shows the addresses blocked now after repeated incorrect passwords (when the
 block ends, and why), how long a new block lasts, and pam_faillock as the
 web sign-in finds it (Linux). An address is blocked when it reaches the
-limit of incorrect passwords: 5 in a row, or, where pam_faillock is used,
-when a browser that has not signed in here before is stopped short of the
-lock of the account after incorrect passwords from that address. A blocked
-address cannot open the sign-in page or sign in; a browser already signed
-in from it carries on. Only that one
-address is blocked, IPv6 too. The default time is twice pam_faillock's
+limit of incorrect passwords: 3 in a row from it, for any account names,
+or, where pam_faillock is used, when a browser that has not signed in here
+before is stopped short of the lock of the account after incorrect
+passwords from that address. A blocked address cannot open the sign-in
+page or sign in; a browser already signed in from it carries on. Only that
+one address is blocked, IPv6 too. This computer's own addresses and those
+on the never block list are paused for 10 minutes instead. The default time is twice pam_faillock's
 unlock time where it is used, else 20 minutes. salvanza-cli webui unblock
 lifts a block. Run as administrator (Windows) or root.
 
