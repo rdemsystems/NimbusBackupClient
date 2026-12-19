@@ -229,8 +229,8 @@ func TestNoFaillockUnchanged(t *testing.T) {
 }
 
 // Blocks are kept in their file across restarts, expired ones dropped; an
-// IPv6 address is blocked by its /64; a session signed in from a blocked
-// address carries on; unblock lifts one at once.
+// IPv6 address is blocked alone, not its /64; a session signed in from a
+// blocked address carries on; unblock lifts one at once.
 func TestBlocksPersistAndIPv6(t *testing.T) {
 	dir := t.TempDir()
 	r, _ := newBlockRig(t, false, dir, nil, nil)
@@ -240,18 +240,18 @@ func TestBlocksPersistAndIPv6(t *testing.T) {
 		t.Fatalf("sign-in: %d", w.Code)
 	}
 	for i := 0; i < lockoutThreshold; i++ {
-		r.login(&browser{ip: "[2001:db8:1:2::" + string(rune('a'+i)) + "]"}, "user", "nope", false)
+		r.login(&browser{ip: "[2001:db8:1:2::10]"}, "user", "nope", false)
 	}
 	if r.logged(EventBlocked) != 1 {
 		t.Fatalf("not blocked: %v", r.lines)
 	}
-	if w := r.do(&browser{ip: "[2001:db8:1:2:ffff::1]"}, http.MethodGet, "/web/login", "", nil); w.Code != http.StatusForbidden {
-		t.Errorf("another address in the /64: %d", w.Code)
+	if w := r.do(&browser{ip: "[2001:db8:1:2::10]"}, http.MethodGet, "/web/login", "", nil); w.Code != http.StatusForbidden {
+		t.Errorf("the blocked address: %d", w.Code)
 	}
-	if w := r.do(&browser{ip: "[2001:db8:1:3::1]"}, http.MethodGet, "/web/login", "", nil); w.Code != http.StatusOK {
-		t.Errorf("another /64: %d", w.Code)
+	if w := r.do(&browser{ip: "[2001:db8:1:2:ffff::1]"}, http.MethodGet, "/web/login", "", nil); w.Code != http.StatusOK {
+		t.Errorf("another address in the same /64: %d", w.Code)
 	}
-	// The signed in browser from that /64 carries on.
+	// The signed in browser at that address carries on.
 	if w := r.do(in, http.MethodPost, "/web/call/Hello", `["x"]`, nil); w.Code != http.StatusOK {
 		t.Errorf("signed in session from a blocked address: %d %s", w.Code, w.Body)
 	}
@@ -272,7 +272,7 @@ func TestBlocksPersistAndIPv6(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if l := again.List(); len(l) != 1 || l[0].Addr != "2001:db8:1:2::/64" {
+	if l := again.List(); len(l) != 1 || l[0].Addr != "2001:db8:1:2::10" {
 		t.Fatalf("after a restart: %+v", l)
 	}
 	// Expired ones are dropped when read.
@@ -280,17 +280,20 @@ func TestBlocksPersistAndIPv6(t *testing.T) {
 	if gone, _ := LoadBlockList(path, later, nil, nil); len(gone.List()) != 0 {
 		t.Errorf("expired block read back: %+v", gone.List())
 	}
-	// Unblock by any address in the /64.
-	if _, err := r.s.o.Blocks.Remove("2001:db8:1:2::77", "a test"); err != nil {
+	// Another address of the /64 unblocks nothing; the address itself does.
+	if _, err := r.s.o.Blocks.Remove("2001:db8:1:2::77", "a test"); err == nil {
+		t.Error("another address unblocked it")
+	}
+	if _, err := r.s.o.Blocks.Remove("2001:db8:1:2::10", "a test"); err != nil {
 		t.Fatal(err)
 	}
 	if r.logged(EventUnblocked) != 1 {
 		t.Errorf("unblock not logged: %v", r.lines)
 	}
-	if _, err := r.s.o.Blocks.Remove("2001:db8:1:2::77", "a test"); err == nil {
+	if _, err := r.s.o.Blocks.Remove("2001:db8:1:2::10", "a test"); err == nil {
 		t.Error("unblocking twice worked")
 	}
-	if w := r.do(&browser{ip: "[2001:db8:1:2::ab]"}, http.MethodGet, "/web/login", "", nil); w.Code != http.StatusOK {
+	if w := r.do(&browser{ip: "[2001:db8:1:2::10]"}, http.MethodGet, "/web/login", "", nil); w.Code != http.StatusOK {
 		t.Errorf("after unblock: %d", w.Code)
 	}
 	// Time up: the block ends by itself, with a line in the access log.

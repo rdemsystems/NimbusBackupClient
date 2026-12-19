@@ -393,8 +393,7 @@ type WebStatus struct {
 	Faillock *WebFaillock `json:"faillock,omitempty"`
 }
 
-// WebBlock is one address blocked after repeated incorrect passwords: an
-// IPv4 address, or an IPv6 address's /64.
+// WebBlock is one address blocked after repeated incorrect passwords.
 type WebBlock struct {
 	Addr   string    `json:"addr"`
 	Since  time.Time `json:"since"`

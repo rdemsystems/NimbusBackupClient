@@ -42,11 +42,11 @@ func TestAddrListChange(t *testing.T) {
 func TestPrintBlocks(t *testing.T) {
 	until := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
 	st := &api.WebStatus{Running: true, BlockMinutes: 20, Faillock: &api.WebFaillock{Deny: 3, FailIntervalSeconds: 900, UnlockSeconds: 600},
-		Blocks: []api.WebBlock{{Addr: "2001:db8:1:2::/64", Since: until.Add(-20 * time.Minute), Until: until, Reason: "stopped before pam_faillock's lock of the account"}}}
+		Blocks: []api.WebBlock{{Addr: "2001:db8:1:2::10", Since: until.Add(-20 * time.Minute), Until: until, Reason: "stopped before pam_faillock's lock of the account"}}}
 	var b bytes.Buffer
 	printBlocks(&b, st)
 	out := b.String()
-	for _, want := range []string{"pam_faillock:  3 incorrect passwords within 15m0s lock an account for 10m0s", "Block time:    20 minutes (the default)", "2001:db8:1:2::/64 until", "webui unblock"} {
+	for _, want := range []string{"pam_faillock:  3 incorrect passwords within 15m0s lock an account for 10m0s", "Block time:    20 minutes (the default)", "2001:db8:1:2::10 until", "webui unblock"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}

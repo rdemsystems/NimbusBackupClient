@@ -33,8 +33,7 @@ const maxBlocks = 4096
 
 // Block is one automatic block.
 type Block struct {
-	// Addr is the address blocked: an IPv4 address, or the /64 of an IPv6
-	// one (one computer can pick any address in its /64).
+	// Addr is the one address blocked.
 	Addr   string    `json:"addr"`
 	Since  time.Time `json:"since"`
 	Until  time.Time `json:"until"`
@@ -53,19 +52,12 @@ type BlockList struct {
 	debug func(string)
 }
 
-// blockKey is what a block covers for ip: the address itself, or its /64.
+// blockKey is what a block covers for ip: that one address, IPv6 too. The
+// page is meant for the local network, where an IPv6 /64 can hold every
+// computer, the administrator's included; wider blocks are the deny list's.
 func blockKey(ip netip.Addr) netip.Prefix {
 	ip = ip.Unmap().WithZone("")
-	if ip.Is4() {
-		return netip.PrefixFrom(ip, 32)
-	}
-	// Link-local addresses are one per card, the zone left out: every
-	// card's would share fe80::/64.
-	if ip.IsLinkLocalUnicast() {
-		return netip.PrefixFrom(ip, 128)
-	}
-	p, _ := ip.Prefix(64)
-	return p
+	return netip.PrefixFrom(ip, ip.BitLen())
 }
 
 // blockString is how a block's address is shown and kept.

@@ -190,8 +190,8 @@ limit of incorrect passwords: 5 in a row, or, where pam_faillock is used,
 when a browser that has not signed in here before is stopped short of the
 lock of the account after incorrect passwords from that address. A blocked
 address cannot open the sign-in page or sign in; a browser already signed
-in from it carries on. An IPv6
-address is blocked by its /64. The default time is twice pam_faillock's
+in from it carries on. Only that one
+address is blocked, IPv6 too. The default time is twice pam_faillock's
 unlock time where it is used, else 20 minutes. salvanza-cli webui unblock
 lifts a block. Run as administrator (Windows) or root.
 
@@ -270,8 +270,7 @@ func webUnblockMain(name string, args []string) {
 		fmt.Fprintln(fs.Output(), `Usage: salvanza-cli webui unblock [-token-file <file>] <address|range|all>
 
 Lifts the automatic block of an address blocked after repeated incorrect
-passwords (salvanza-cli webui blocks lists them; an IPv6 address is blocked
-by its /64, and any address in it lifts it), of every block in a range, or of
+passwords (salvanza-cli webui blocks lists them), of every block in a range, or of
 all. The access log records it. The service must be running.
 
 Options:`)
