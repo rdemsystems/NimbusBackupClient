@@ -4054,7 +4054,9 @@ function App() {
     const includes = Array.from(selectedPaths)
 
     restoreRanRef.current = restoreChoiceKey
-    setRestoreLoading(true)
+    // On the web page the service may ask for the password first: the card
+    // shows with the first progress the service sends (restore:progress).
+    if (!IN_WEB_PAGE) setRestoreLoading(true)
     setRestoreProgress(0)
     setRestoreStats({ startTime: null, bytesDone: 0, bytesTotal: 0, speed: 0 })
     setRestoreMessage('')
@@ -4501,7 +4503,8 @@ function App() {
   }
   const startSetRestore = () => {
     setLastRestoreResult(null)
-    setRestoreLoading(true)
+    // As for a restore: on the web page the card waits for the first progress.
+    if (!IN_WEB_PAGE) setRestoreLoading(true)
     setRestoreProgress(0)
     setRestoreStats({ startTime: null, bytesDone: 0, bytesTotal: 0, speed: 0 })
     setRestoreMessage('')
