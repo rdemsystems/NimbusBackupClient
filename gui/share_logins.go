@@ -723,15 +723,8 @@ func connectShareConn(key, root string, c *shareConn) {
 	shareUseMu.Unlock()
 }
 
-// serverInUse reports whether a share of server other than the one keyed
-// skip is connected or being connected here.
-func serverInUse(server, skip string) bool {
-	shareUseMu.Lock()
-	defer shareUseMu.Unlock()
-	return serverInUseLocked(server, skip)
-}
-
-// serverInUseLocked is serverInUse with shareUseMu held.
+// serverInUseLocked reports whether a share of server other than the one
+// keyed skip is connected or being connected here. Caller holds shareUseMu.
 func serverInUseLocked(server, skip string) bool {
 	prefix := `\\` + strings.ToLower(server) + `\`
 	for k, c := range shareConns {
