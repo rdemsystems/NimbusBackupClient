@@ -483,9 +483,7 @@ func (a *App) ReloadConfig() {
 		}
 		return
 	}
-	newConfig := LoadConfig()
-	a.config = newConfig
-	applySpeedLimits(newConfig)
+	applySpeedLimits(a.swapConfig(LoadConfig))
 	writeDebugLog("Config reloaded from disk")
 }
 

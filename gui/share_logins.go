@@ -100,6 +100,22 @@ var shareLoginsMu sync.Mutex
 // is neither lost nor brought back by the other's copy.
 var shareSaveMu sync.Mutex
 
+// swapConfig puts settings read again from disk in place of a.config, as
+// ReloadConfig does: under shareSaveMu, so a login being saved is on disk
+// before the settings are read again (otherwise its save would write the
+// copy read without it, and lose it), and under shareLoginsMu, which
+// a.shareLogins reads a.config under. Taken in that order, as everywhere;
+// the caller holds neither.
+func (a *App) swapConfig(load func() *Config) *Config {
+	shareSaveMu.Lock()
+	defer shareSaveMu.Unlock()
+	c := load()
+	shareLoginsMu.Lock()
+	a.config = c
+	shareLoginsMu.Unlock()
+	return c
+}
+
 // shareLogins is the saved logins map in use (never to be changed).
 func (a *App) shareLogins() map[string]*ShareLogin {
 	shareLoginsMu.Lock()
@@ -308,7 +324,9 @@ func (a *App) checkShareAccessFor(who actor, paths []string) ([]ShareAccess, err
 	if who.Web {
 		var out []ShareAccess
 		var rest []string
-		for _, p := range paths {
+		// A drive letter mapped to a share is held to the rule as that
+		// share, before anything tries it.
+		for _, p := range resolveMappedDrives(paths) {
 			if server, _, ok := splitShare(p); ok && a.savedShareLogin(server) == nil {
 				out = append(out, ShareAccess{Path: p, Server: server, NeedLogin: true,
 					Error: fmt.Sprintf("no network share login is saved for \\\\%s: %v", server, errWebShare)})
@@ -559,7 +577,7 @@ func (t *restoreTargets) ioError(err error) error {
 	var shares []string
 	for _, r := range t.roots {
 		if _, root, ok := splitShare(r); ok {
-			if strings.Contains(text, strings.ToLower(r)) || strings.Contains(text, strings.ToLower(root)) {
+			if textNamesPath(text, strings.ToLower(r)) || textNamesPath(text, strings.ToLower(root)) {
 				return shareIOError(r, err)
 			}
 			shares = append(shares, r)
@@ -575,6 +593,28 @@ func (t *restoreTargets) ioError(err error) error {
 		return shareIOError(shares[0], err)
 	}
 	return err
+}
+
+// textNamesPath reports whether text names path p itself or a path below
+// it: p followed by the end, a separator, or what ends a path in a message
+// (a quote, ':', ',', ';', ')' or a space). \\srv\share is not named by an
+// error about \\srv\share2.
+func textNamesPath(text, p string) bool {
+	p = strings.TrimRight(p, `\/`)
+	if p == "" {
+		return false
+	}
+	for from := 0; ; {
+		i := strings.Index(text[from:], p)
+		if i < 0 {
+			return false
+		}
+		end := from + i + len(p)
+		if end == len(text) || strings.ContainsRune(`\/"':,;) `+"\t\r\n", rune(text[end])) {
+			return true
+		}
+		from += i + 1
+	}
 }
 
 // shareIOError is err with the reason in words (shareIOReason) when path is

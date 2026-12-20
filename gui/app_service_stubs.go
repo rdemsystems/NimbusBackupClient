@@ -58,8 +58,7 @@ func (a *App) ShowToastNotification(title, message string, isError bool) {}
 // equivalent lives in main.go; both satisfy the optional ReloadConfig interface
 // the API server probes after a config-changing request.
 func (a *App) ReloadConfig() {
-	a.config = LoadConfig()
-	applySpeedLimits(a.config)
+	applySpeedLimits(a.swapConfig(LoadConfig))
 	writeDebugLog("Config reloaded from disk")
 }
 
