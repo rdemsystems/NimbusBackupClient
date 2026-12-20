@@ -1012,17 +1012,37 @@ func (a *App) applyRollbackMoves(ctx context.Context, p *rollbackPlan, policy st
 }
 
 // missingParents returns the folders above rel (inside dir) that do not
-// exist yet, so an undo can remove the ones the restore created.
+// exist yet, so an undo can remove the ones the restore created, deepest
+// first. They are looked at from the top down, each without following a
+// link (Lstat), and none below a link: a link to another computer is never
+// looked through (the restore itself asks its link guard about it).
 func missingParents(dir, rel string) []string {
-	var out []string
-	cur := filepath.Dir(filepath.Join(dir, filepath.FromSlash(rel)))
 	stop := filepath.Clean(dir)
-	for cur != stop && len(cur) > len(stop) {
-		if _, err := os.Stat(pbscommon.OSPath(cur)); err == nil {
-			break
+	parent := filepath.Dir(filepath.Join(stop, filepath.FromSlash(rel)))
+	if len(parent) <= len(stop) || !strings.HasPrefix(parent, stop) {
+		return nil
+	}
+	var out []string
+	cur, missing := stop, false
+	for _, name := range strings.Split(strings.Trim(parent[len(stop):], `\/`), string(filepath.Separator)) {
+		if name == "" {
+			continue
+		}
+		cur = filepath.Join(cur, name)
+		if !missing {
+			fi, err := os.Lstat(pbscommon.OSPath(cur))
+			if err == nil {
+				if pbscommon.IsLinkEntry(cur, fi) {
+					return nil
+				}
+				continue
+			}
+			missing = true
 		}
 		out = append(out, cur)
-		cur = filepath.Dir(cur)
+	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
 	}
 	return out
 }
