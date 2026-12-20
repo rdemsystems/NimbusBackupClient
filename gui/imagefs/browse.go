@@ -101,11 +101,11 @@ func unsafeEntryPathFor(p string, windows bool) string {
 	for _, name := range strings.Split(p, "/") {
 		switch {
 		case name == "" || name == "." || name == "..":
-			return fmt.Sprintf("the name %q in %q is not a file name: it is not restored", name, p)
+			return fmt.Sprintf("the name %q is not a file name: it is not restored", name)
 		case strings.ContainsRune(name, 0):
-			return fmt.Sprintf("a name in %q holds a NUL character: it is not restored", p)
+			return "a name holds a NUL character: it is not restored"
 		case windows && strings.ContainsAny(name, `\:`):
-			return fmt.Sprintf("the name %q in %q holds a \\ or a :, which Windows takes as a path: it is not restored", name, p)
+			return `the name holds a \ or a :, which Windows takes as a path: it is not restored`
 		}
 	}
 	return ""

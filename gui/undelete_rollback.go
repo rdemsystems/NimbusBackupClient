@@ -873,7 +873,7 @@ func (a *App) rollbackFor(who actor, jobID string, snapshotUnix int64, policy st
 			}
 			summary := fmt.Sprintf("Restored %d files, replaced %d, removed %d", len(manifest.Restored)-moved, moved, removed)
 			if len(manifest.MoveFailed) > 0 {
-				summary += fmt.Sprintf("; %d files could not be set aside and were left as they are (first: %s)", len(manifest.MoveFailed), manifest.MoveFailed[0])
+				summary += fmt.Sprintf("; first file not set aside: %s", manifest.MoveFailed[0])
 			}
 			return summary + ". Previous versions kept in " + filepath.Dir(manifestPath)
 		},
@@ -882,6 +882,9 @@ func (a *App) rollbackFor(who actor, jobID string, snapshotUnix int64, policy st
 		Warnings: func() string {
 			if manifest == nil || len(manifest.MoveFailed) == 0 {
 				return ""
+			}
+			if len(manifest.MoveFailed) == 1 {
+				return "1 file could not be set aside and was left as it is"
 			}
 			return fmt.Sprintf("%d files could not be set aside and were left as they are", len(manifest.MoveFailed))
 		},

@@ -187,7 +187,7 @@ func imagePicks(vols []imagefs.ImageVolume, job RestoreJob) (picks []imagefs.Pic
 			}
 			seen[k] = true
 			if why := imagefs.UnsafeEntryPath(e.Path); why != "" {
-				refused = append(refused, v.Display+": "+why)
+				refused = append(refused, k+": "+why)
 				continue
 			}
 			if d := rewrite(k); d != "" {
