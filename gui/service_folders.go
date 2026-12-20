@@ -82,14 +82,22 @@ func plainPath(p string) string {
 // there, with its links and junctions followed, its short names made long
 // and its capitals as they are on disk (finalPath), and the rest of p after
 // it. It fails closed: an error when a part that is there cannot be
-// followed, when it cannot be told whether a part is there, or when not even
-// the top is there; the callers then refuse. os.Lstat and finalPath are given
-// the same form of the path (the plain one, as os gives it to the system),
-// so a part both find is the same part. From the web page it is only asked
-// after the link check (checkWebReach, the link guard) has allowed the way,
-// so no link to another computer is followed here.
+// followed, or when it cannot be told whether a part is there; the callers
+// then refuse. A path none of which is there (a drive that is not) is p
+// itself: with nothing on the way there is no link to follow. A path on a
+// network share (\\server\share\...) is p itself too: the service's own
+// folders are on this computer, a share is reached with its saved login only
+// once the call holds it, and a link on a share is the server's (WEB.md,
+// the link check's limits). os.Lstat and finalPath are given the same form
+// of the path (the plain one, as os gives it to the system), so a part both
+// find is the same part. From the web page it is only asked after the link
+// check (checkWebReach, the link guard) has allowed the way, so no link to
+// another computer is followed here.
 func resolvedPath(p string) (string, error) {
 	p = filepath.Clean(plainPath(p))
+	if runtime.GOOS == "windows" && strings.HasPrefix(strings.ReplaceAll(p, "/", `\`), `\\`) {
+		return p, nil
+	}
 	rest := ""
 	for cur := p; ; {
 		_, err := os.Lstat(cur)
@@ -108,7 +116,7 @@ func resolvedPath(p string) (string, error) {
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
-			return "", fmt.Errorf("%s is on no drive or volume that is there", quotePath(p))
+			return p, nil
 		}
 		if rest == "" {
 			rest = filepath.Base(cur)
