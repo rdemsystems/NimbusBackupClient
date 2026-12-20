@@ -27,6 +27,10 @@ func (a *App) SaveConfig(config *Config) error {
 	// Always taken after webSettingsMu; nothing holding it takes that one.
 	debugSettingsMu.Lock()
 	defer debugSettingsMu.Unlock()
+	// And for the network share logins (SetShareLogin, DeleteShareLogin):
+	// taken after debugSettingsMu; nothing holding it takes either of those.
+	shareSaveMu.Lock()
+	defer shareSaveMu.Unlock()
 	// M-04: the frontend never receives the stored secrets (GetConfigWithHostname
 	// returns "" + a *_set marker), so an empty value here means "keep the existing
 	// one", not "clear it". Only overwrite when the user supplied a new value.
@@ -100,8 +104,10 @@ func (a *App) SaveConfig(config *Config) error {
 		return err
 	}
 
-	// Update in-memory config
+	// Update in-memory config (under shareLoginsMu: a.shareLogins reads it)
+	shareLoginsMu.Lock()
 	a.config = config
+	shareLoginsMu.Unlock()
 	applySpeedLimits(config)
 	writeDebugLog("Config saved successfully and loaded into app")
 	return nil

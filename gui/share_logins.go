@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -92,6 +93,12 @@ func shareServerByte(c byte) bool {
 // in place under the lock (copy on write), so a reader holding the map it got
 // can read it while the logins change.
 var shareLoginsMu sync.Mutex
+
+// shareSaveMu is held by a change of the saved logins from the change through
+// the saving of the settings, and by SaveConfig from its reading of the logins
+// through putting the new settings in place: a login saved or removed meanwhile
+// is neither lost nor brought back by the other's copy.
+var shareSaveMu sync.Mutex
 
 // shareLogins is the saved logins map in use (never to be changed).
 func (a *App) shareLogins() map[string]*ShareLogin {
@@ -246,6 +253,8 @@ func (a *App) SetShareLogin(server, username, password, testPath string) error {
 			return err
 		}
 	}
+	shareSaveMu.Lock()
+	defer shareSaveMu.Unlock()
 	a.changeShareLogins(func(m map[string]*ShareLogin) { m[key] = login })
 	if err := a.config.Save(); err != nil {
 		return fmt.Errorf("failed to save the login for %s: %w", server, err)
@@ -260,6 +269,8 @@ func (a *App) DeleteShareLogin(server string) error {
 		return a.serviceCall("DeleteShareLogin", server)
 	}
 	key := shareKey(strings.TrimLeft(server, `\/`))
+	shareSaveMu.Lock()
+	defer shareSaveMu.Unlock()
 	if a.shareLogins()[key] == nil {
 		return fmt.Errorf("no login is saved for %s", server)
 	}
@@ -370,6 +381,9 @@ type shareConn struct {
 var (
 	shareUseMu sync.Mutex
 	shareConns = map[string]*shareConn{} // share root, lower case
+	// shareDropping are the servers (lower case) whose connections are being
+	// dropped for another user name (connectShareConn); closed when done.
+	shareDropping = map[string]chan struct{}{}
 	// shareConflict and shareDropServer stand in for Windows in tests:
 	// whether a connect failed because this session is connected to the
 	// server under another user name, and dropping the session's
@@ -532,14 +546,33 @@ func (t *restoreTargets) release() {
 	t.releases = nil
 }
 
-// ioError is shareIOError for the first target on a share.
+// ioError is shareIOError for the target on a share that err is about: the
+// one its text names, or the only one on a share. With several and none
+// named, err is left as it is rather than put on the wrong share.
 func (t *restoreTargets) ioError(err error) error {
+	if err == nil {
+		return nil
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	text := strings.ToLower(err.Error())
+	var shares []string
 	for _, r := range t.roots {
-		if _, _, ok := splitShare(r); ok {
-			return shareIOError(r, err)
+		if _, root, ok := splitShare(r); ok {
+			if strings.Contains(text, strings.ToLower(r)) || strings.Contains(text, strings.ToLower(root)) {
+				return shareIOError(r, err)
+			}
+			shares = append(shares, r)
 		}
+	}
+	var pe *os.PathError
+	if errors.As(err, &pe) {
+		if _, _, ok := splitShare(pe.Path); !ok {
+			return err // about a folder on this computer
+		}
+	}
+	if len(shares) == 1 {
+		return shareIOError(shares[0], err)
 	}
 	return err
 }
@@ -591,9 +624,20 @@ func shareFailure(failed map[string]error, path string) error {
 // wait stops with ctx's error, and the connection, once made, is let go.
 func acquireShare(ctx context.Context, root string, login *ShareLogin, exact bool) error {
 	key := strings.ToLower(root)
+	server, _, _ := splitShare(root)
 	for {
 		shareUseMu.Lock()
 		c := shareConns[key]
+		if dropping := shareDropping[strings.ToLower(server)]; c == nil && dropping != nil {
+			// The server's connections are being dropped: a new one waits.
+			shareUseMu.Unlock()
+			select {
+			case <-dropping:
+				continue
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
 		if c != nil && c.closing != nil {
 			closing := c.closing
 			shareUseMu.Unlock()
@@ -640,14 +684,34 @@ func acquireShare(ctx context.Context, root string, login *ShareLogin, exact boo
 // those connections are dropped and it tries again, but only when no share
 // of that server is in use here (the server's IPC$ of a share listing
 // included): otherwise that is the reason it fails.
+//
+// While the server's connections are dropped and this one is made again, the
+// server is marked (shareDropping): a share of it that is not connected yet
+// waits for that in acquireShare, so the drop cannot cut off a connection
+// made meanwhile.
 func connectShareConn(key, root string, c *shareConn) {
 	err := shareConnect(root, c.as.Username, c.as.Password)
 	if err != nil && shareConflict(err) {
-		if server, _, ok := splitShare(root); ok && !serverInUse(server, key) {
-			shareDropServer(root)
-			err = shareConnect(root, c.as.Username, c.as.Password)
-		} else if ok {
-			err = fmt.Errorf("another share of \\\\%s is in use under another user name; Windows takes one user name per server: %w", server, err)
+		if server, _, ok := splitShare(root); ok {
+			skey := strings.ToLower(server)
+			shareUseMu.Lock()
+			inUse := serverInUseLocked(server, key) || shareDropping[skey] != nil
+			var done chan struct{}
+			if !inUse {
+				done = make(chan struct{})
+				shareDropping[skey] = done
+			}
+			shareUseMu.Unlock()
+			if inUse {
+				err = fmt.Errorf("another share of \\\\%s is in use under another user name; Windows takes one user name per server: %w", server, err)
+			} else {
+				shareDropServer(root)
+				err = shareConnect(root, c.as.Username, c.as.Password)
+				shareUseMu.Lock()
+				delete(shareDropping, skey)
+				close(done)
+				shareUseMu.Unlock()
+			}
 		}
 	}
 	shareUseMu.Lock()
@@ -664,6 +728,11 @@ func connectShareConn(key, root string, c *shareConn) {
 func serverInUse(server, skip string) bool {
 	shareUseMu.Lock()
 	defer shareUseMu.Unlock()
+	return serverInUseLocked(server, skip)
+}
+
+// serverInUseLocked is serverInUse with shareUseMu held.
+func serverInUseLocked(server, skip string) bool {
 	prefix := `\\` + strings.ToLower(server) + `\`
 	for k, c := range shareConns {
 		if k != skip && strings.HasPrefix(k, prefix) && c.closing == nil {

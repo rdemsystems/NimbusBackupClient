@@ -385,3 +385,65 @@ func TestShareConflictKeepsServerInUse(t *testing.T) {
 	}
 	releaseShare(`\\nas\s2`)
 }
+
+// While a server's connections are dropped for another user name, a share of
+// that server asked for meanwhile waits, and is connected after the drop
+// (which would otherwise cut it off).
+func TestShareDropMakesOthersWait(t *testing.T) {
+	f := useFakeShares(t, "right")
+	oldConflict, oldDrop := shareConflict, shareDropServer
+	t.Cleanup(func() { shareConflict, shareDropServer = oldConflict, oldDrop })
+	conflictErr := errors.New("conflict")
+	shareConflict = func(err error) bool { return errors.Is(err, conflictErr) }
+	var mu sync.Mutex
+	var order []string
+	note := func(s string) { mu.Lock(); order = append(order, s); mu.Unlock() }
+	inDrop, letDrop := make(chan struct{}), make(chan struct{})
+	shareDropServer = func(root string) {
+		close(inDrop)
+		<-letDrop
+		note("drop")
+	}
+	connect := shareConnect
+	first := true
+	shareConnect = func(root, user, pass string) error {
+		mu.Lock()
+		conflict := first && strings.HasSuffix(root, `\s1`)
+		first = first && !conflict
+		mu.Unlock()
+		if conflict {
+			return conflictErr
+		}
+		note("connect " + root)
+		mu.Lock()
+		defer mu.Unlock()
+		return connect(root, user, pass)
+	}
+	login := &ShareLogin{Server: "nas", Username: "u", Password: "right"}
+	done1 := make(chan error, 1)
+	go func() { done1 <- acquireShare(context.Background(), `\\nas\s1`, login, false) }()
+	<-inDrop
+	done2 := make(chan error, 1)
+	go func() { done2 <- acquireShare(context.Background(), `\\nas\s3`, login, false) }()
+	select {
+	case err := <-done2:
+		t.Fatalf("a share of the server was connected during the drop: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(letDrop)
+	if err := <-done1; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done2; err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	got := strings.Join(order, ",")
+	mu.Unlock()
+	if !strings.HasPrefix(got, "drop,") || !strings.Contains(got, `connect \\nas\s3`) {
+		t.Errorf("order %s", got)
+	}
+	_ = f
+	releaseShare(`\\nas\s1`)
+	releaseShare(`\\nas\s3`)
+}

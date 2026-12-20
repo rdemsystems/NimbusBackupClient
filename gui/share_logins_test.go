@@ -293,6 +293,54 @@ func TestSaveConfigKeepsShareLogins(t *testing.T) {
 	}
 }
 
+// A login saved and removed while settings are saved from the window is not
+// brought back by the window's save (nor one saved lost).
+func TestSaveConfigShareLoginRace(t *testing.T) {
+	strictHome(t)
+	useFakeShares(t, "right")
+	a := &App{config: &Config{PBSServers: map[string]*PBSServer{},
+		BaseURL: "https://pbs.example:8007", AuthID: "backup@pbs!t", Secret: "s", Datastore: "store",
+		ShareLogins: map[string]*ShareLogin{"nas": {Server: "nas", Username: "u", Password: "secret"}}}}
+	if err := a.config.Save(); err != nil {
+		t.Fatal(err)
+	}
+	const n = 40
+	windows := make([]*Config, n)
+	for i := range windows {
+		windows[i] = a.config.sanitized()
+	}
+	done := make(chan error, 1)
+	go func() {
+		for _, c := range windows {
+			if err := a.SaveConfig(c); err != nil {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
+	for i := 0; i < n; i++ {
+		server := "tmp" + strings.Repeat("x", i%5)
+		if err := a.SetShareLogin(server, "u", "right", ""); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.DeleteShareLogin(server); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := a.SetShareLogin("kept", "u", "right", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []map[string]*ShareLogin{a.shareLogins(), LoadConfig().ShareLogins} {
+		if len(m) != 2 || m["nas"] == nil || m["kept"] == nil {
+			t.Errorf("logins after the saves: %v", m)
+		}
+	}
+}
+
 // An export without secrets has the logins without passwords; with them,
 // the passwords too. Importing a file without the password keeps the one
 // stored here.
