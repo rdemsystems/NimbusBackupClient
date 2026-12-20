@@ -170,13 +170,14 @@ var errImageInPlace = fmt.Errorf("files from a disk image go into a folder, neve
 // imagePicks is what a job covers in the listed volumes and where each item
 // goes: below the folder with the folders above it, or (flat) with the ticked
 // items straight in it.
-func imagePicks(vols []imagefs.ImageVolume, job RestoreJob) []imagefs.Pick {
+// An entry whose name could lead out of the folder (imagefs.UnsafeEntryPath)
+// is never picked: it is in refused, with the reason.
+func imagePicks(vols []imagefs.ImageVolume, job RestoreJob) (picks []imagefs.Pick, refused []string) {
 	includes := pbscommon.NormalizeIncludes(job.Includes)
 	rewrite := func(p string) string { return filepath.Join(job.Dest, filepath.FromSlash(p)) }
 	if job.Flat && len(includes) > 0 {
 		rewrite = flatRewriter(job.Dest, job.Includes)
 	}
-	var picks []imagefs.Pick
 	seen := map[string]bool{}
 	add := func(v *imagefs.ImageVolume, rel string) {
 		for _, e := range imagefs.PickEntries(v.Entries, rel) {
@@ -185,6 +186,10 @@ func imagePicks(vols []imagefs.ImageVolume, job RestoreJob) []imagefs.Pick {
 				continue
 			}
 			seen[k] = true
+			if why := imagefs.UnsafeEntryPath(e.Path); why != "" {
+				refused = append(refused, v.Display+": "+why)
+				continue
+			}
 			if d := rewrite(k); d != "" {
 				picks = append(picks, imagefs.Pick{Vol: v, Entry: e, Dest: d})
 			}
@@ -205,14 +210,17 @@ func imagePicks(vols []imagefs.ImageVolume, job RestoreJob) []imagefs.Pick {
 			}
 		}
 	}
-	return picks
+	return picks, refused
 }
 
 // extractImage writes a job's picks from listed volumes.
 func extractImage(vols []imagefs.ImageVolume, job RestoreJob, progress func(file string)) (RestoreResult, error) {
 	var res RestoreResult
-	picks := imagePicks(vols, job)
+	picks, refused := imagePicks(vols, job)
 	if len(picks) == 0 {
+		if len(refused) > 0 {
+			return res, fmt.Errorf("nothing restored: %d entries have names that are not file names (%s)", len(refused), refused[0])
+		}
 		return res, fmt.Errorf("nothing in the disk image matches what was ticked")
 	}
 	ch := job.Choices
@@ -235,8 +243,9 @@ func extractImage(vols []imagefs.ImageVolume, job RestoreJob, progress func(file
 	if err != nil {
 		return res, err
 	}
-	if n := len(out.Failed); n > 0 {
-		return res, fmt.Errorf("%d files restored, %d could not be, for example %s", res.Files, n, out.Failed[0])
+	failed := append(refused, out.Failed...)
+	if n := len(failed); n > 0 {
+		return res, fmt.Errorf("%d files restored, %d could not be, for example %s", res.Files, n, failed[0])
 	}
 	return res, nil
 }

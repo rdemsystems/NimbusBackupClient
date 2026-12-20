@@ -376,10 +376,22 @@ func restoreImageSnapshot(opts RestoreOptions, mode RestoreMode, progress func(f
 	}
 	var picks []pick
 	seen := map[string]bool{}
+	// unsafe are the entries whose names could lead out of the folder
+	// restored to (imagefs.UnsafeEntryPath): reported, never joined to a
+	// destination.
+	var unsafe []pbscommon.PXARExtractedFile
 	add := func(v *imageVolume, rel string, dest func(e imagefs.Entry) string) {
 		for _, e := range pickEntries(v.Entries, rel) {
 			if k := v.Display + "/" + e.Path; !seen[k] {
 				seen[k] = true
+				if why := imagefs.UnsafeEntryPath(e.Path); why != "" {
+					// Logged with the others (SKIPPED (error)); its reason
+					// names the entry, as it has no place to be restored to.
+					why = v.Display + ": " + why
+					unsafe = append(unsafe, pbscommon.PXARExtractedFile{ArchivePath: k, Size: e.Size, IsDir: e.IsDir,
+						Skipped: true, Ext: &pbscommon.PXARFileExtras{SkipReason: why}})
+					continue
+				}
 				if d := dest(e); d != "" {
 					picks = append(picks, pick{v, e, d})
 				}
@@ -493,6 +505,9 @@ func restoreImageSnapshot(opts RestoreOptions, mode RestoreMode, progress func(f
 		}
 	}
 	if len(picks) == 0 {
+		if len(unsafe) > 0 {
+			return fmt.Errorf("nothing restored: %d entries have names that are not file names (%s)", len(unsafe), unsafe[0].Ext.SkipReason)
+		}
 		return fmt.Errorf("restore matched no files for the requested path(s): %s", strings.Join(opts.IncludePaths, ", "))
 	}
 
@@ -515,7 +530,7 @@ func restoreImageSnapshot(opts RestoreOptions, mode RestoreMode, progress func(f
 		return picks[i].entry.Record < picks[j].entry.Record
 	})
 	ranges := map[string][][2]int64{}
-	var extracted []pbscommon.PXARExtractedFile
+	extracted := unsafe
 	// What of an NTFS file's details is put back: each choice on its own, as a
 	// folder restore has them (permissions, owners, streams and extended
 	// attributes, attributes, times).

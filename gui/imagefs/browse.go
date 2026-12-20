@@ -83,6 +83,34 @@ func WithoutSystemFolders(entries []Entry) []Entry {
 	return out
 }
 
+// UnsafeEntryPath says why an entry's path (its names joined with /, as the
+// volume's listing gives it) must not be restored, "" when it may. A name is
+// taken from the disk image as it is written there, so a crafted volume can
+// hold any bytes: an empty name, "." or "..", a NUL, and on Windows a \ (a
+// folder separator there), a : (a drive or a stream) or a / inside a name
+// would lead the file out of the folder it is restored to. No volume of a
+// real system has such names, so they are refused everywhere.
+func UnsafeEntryPath(p string) string {
+	return unsafeEntryPathFor(p, runtime.GOOS == "windows")
+}
+
+func unsafeEntryPathFor(p string, windows bool) string {
+	if p == "" {
+		return "the entry has no name"
+	}
+	for _, name := range strings.Split(p, "/") {
+		switch {
+		case name == "" || name == "." || name == "..":
+			return fmt.Sprintf("the name %q in %q is not a file name: it is not restored", name, p)
+		case strings.ContainsRune(name, 0):
+			return fmt.Sprintf("a name in %q holds a NUL character: it is not restored", p)
+		case windows && strings.ContainsAny(name, `\:`):
+			return fmt.Sprintf("the name %q in %q holds a \\ or a :, which Windows takes as a path: it is not restored", name, p)
+		}
+	}
+	return ""
+}
+
 // PickEntries returns the entries a selection of rel (a volume-relative
 // path, "" for the whole volume) covers: the entry itself and, for a folder,
 // everything below it. entries are sorted by path.
