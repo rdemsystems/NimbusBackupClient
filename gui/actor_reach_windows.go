@@ -14,6 +14,18 @@ import (
 // maxReachHops bounds the links and junctions followed for one path.
 const maxReachHops = 32
 
+// errWebLink is a link to a share whose server has a saved login: the login
+// serves the share's own path only. It is an errWebPath.
+var errWebLink error = webLinkError{}
+
+type webLinkError struct{}
+
+func (webLinkError) Error() string {
+	return `use the share's own path (\\server\share\folder), which the service opens with its saved login`
+}
+
+func (webLinkError) Is(target error) bool { return target == errWebPath }
+
 // Stand-ins for tests: how a path's parts are looked at (without following
 // a link: no network is reached) and where a link points.
 var (
@@ -90,7 +102,7 @@ func checkReachStart(path, cur string) error {
 			case saved:
 				// The share's login is used for a share's own path only:
 				// through a link, Windows would reach it as the computer.
-				return fmt.Errorf("%q leads through a link to %s: give the share's own path, which the service opens with its saved login: %w", path, cur, errWebPath)
+				return fmt.Errorf("%q leads through a link to %s: %w", path, cur, errWebLink)
 			}
 			return fmt.Errorf("%q leads through a link to %s, and no network share login is saved for \\\\%s: %w", path, cur, server, errWebShare)
 		}

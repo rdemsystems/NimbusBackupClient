@@ -88,13 +88,16 @@ func TestCheckWebReach(t *testing.T) {
 		`C:\wr\toz\x`:          "a network drive",
 		// A saved share's login is for its own path only: through a link
 		// Windows would reach it as the computer.
-		`C:\wr\tonas\a`: "give the share's own path",
+		`C:\wr\tonas\a`: "use the share's own path",
 		`Z:\x`:          "a network drive",
 	} {
 		err := checkWebReach(p)
 		if err == nil || !strings.Contains(err.Error(), why) {
 			t.Errorf("%s: %v (want %q)", p, err, why)
 		}
+	}
+	if err := checkWebReach(`C:\wr\tonas\a`); !errors.Is(err, errWebPath) || errors.Is(err, errWebShare) {
+		t.Errorf("a link to a saved share: %v (want a path error, not a missing login)", err)
 	}
 	if len(looked) == 0 {
 		t.Error("nothing looked at")
