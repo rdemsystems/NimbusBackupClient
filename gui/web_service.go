@@ -585,11 +585,18 @@ func webJobCall(a *App, c *webui.Caller, args []json.RawMessage, update bool) er
 	// (checkWebPath: a share only on a server with a saved login, no \\?\,
 	// \\.\ or \??\ forms), as a backup would otherwise reach that server as
 	// the computer's own account.
+	// A new folder on this computer that leads to a share through a link
+	// (Windows) is refused the same way (checkWebReach).
 	for _, d := range ch.job.BackupDirs {
-		if ch.oldDirs[strings.ToLower(d)] || !looksRemote(d) {
+		if ch.oldDirs[strings.ToLower(d)] {
 			continue
 		}
-		if err := checkWebPath(d); err != nil {
+		if looksRemote(d) {
+			if err := checkWebPath(d); err != nil {
+				return fmt.Errorf("folder to back up: %w", err)
+			}
+		}
+		if err := checkWebReach(d); err != nil {
 			return fmt.Errorf("folder to back up: %w", err)
 		}
 	}
