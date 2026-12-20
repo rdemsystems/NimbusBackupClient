@@ -274,12 +274,17 @@ func TestWindowsLinkForWithoutRecord(t *testing.T) {
 		t.Errorf("allowed target: %+v", lm)
 	}
 	// With a guard (the web page), a target on another computer is never
-	// looked at, whatever the guard says: a folder link. (Without one, the
-	// app's restore, it is looked at as before; not tried here, as that
-	// would reach the network.)
+	// looked at, whatever the guard says: a folder link.
 	remote := `\\wr-no-such-host.invalid\share\f.txt`
 	if lm, _ := windowsLinkFor(PXARTreeEntry{LinkTarget: remote}, nil, link, allowAll); lm == nil || lm.Kind != LinkKindDir || lm.Print != remote {
 		t.Errorf("remote target with a guard: %+v", lm)
+	}
+	// Without one (the app's restore) it is looked at as before: a share
+	// that has no such folder (on this computer itself, so nothing leaves
+	// it) gives a file link, not a folder link.
+	local := `\\127.0.0.1\wr-no-such-share-5bq7\f.txt`
+	if lm, _ := windowsLinkFor(PXARTreeEntry{LinkTarget: local}, nil, link, nil); lm == nil || lm.Kind != LinkKindFile {
+		t.Errorf("share target in the app: %+v", lm)
 	}
 }
 
