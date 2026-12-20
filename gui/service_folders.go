@@ -1,12 +1,13 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 )
 
 // The service's own folders are never written to from the web page: they
@@ -80,26 +81,34 @@ func plainPath(p string) string {
 // resolvedPath is p as the system reaches it: the deepest part of it that is
 // there, with its links and junctions followed, its short names made long
 // and its capitals as they are on disk (finalPath), and the rest of p after
-// it. "" when not even the top is there. From the web page it is
-// only asked after the link check (checkWebReach, the link guard) has
-// allowed the way, so no link to another computer is followed here.
-func resolvedPath(p string) string {
+// it. It fails closed: an error when a part that is there cannot be
+// followed, when it cannot be told whether a part is there, or when not even
+// the top is there; the callers then refuse. os.Lstat and finalPath are given
+// the same form of the path (the plain one, as os gives it to the system),
+// so a part both find is the same part. From the web page it is only asked
+// after the link check (checkWebReach, the link guard) has allowed the way,
+// so no link to another computer is followed here.
+func resolvedPath(p string) (string, error) {
 	p = filepath.Clean(plainPath(p))
 	rest := ""
 	for cur := p; ; {
-		if _, err := os.Lstat(cur); err == nil {
+		_, err := os.Lstat(cur)
+		if err == nil {
 			r, err := finalPath(cur)
 			if err != nil {
-				return ""
+				return "", fmt.Errorf("%s cannot be followed to the folder it leads to: %w", quotePath(cur), err)
 			}
 			if rest == "" {
-				return filepath.Clean(r)
+				return filepath.Clean(r), nil
 			}
-			return filepath.Join(r, rest)
+			return filepath.Join(r, rest), nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return "", fmt.Errorf("%s cannot be looked at: %w", quotePath(cur), err)
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
-			return ""
+			return "", fmt.Errorf("%s is on no drive or volume that is there", quotePath(p))
 		}
 		if rest == "" {
 			rest = filepath.Base(cur)
@@ -125,16 +134,15 @@ func serviceFolderHolding(p, resolved string, folders []string) string {
 // names (resolvedPath), is still in dir as the system gives it. Call it after
 // checkWebReach.
 func keyFileStaysIn(f, dir string) bool {
-	r := resolvedPath(f)
-	if r == "" {
+	r, err := resolvedPath(f)
+	if err != nil {
 		return false
 	}
-	for _, d := range []string{dir, resolvedPath(dir)} {
-		if d != "" && withinFolder(r, d) {
-			return true
-		}
+	if withinFolder(r, dir) {
+		return true
 	}
-	return false
+	rd, err := resolvedPath(dir)
+	return err == nil && withinFolder(r, rd)
 }
 
 // errServiceFolder is the refusal of a path in the service's own folder f.
@@ -146,42 +154,49 @@ func errServiceFolder(p, f string) error {
 // service's own folders (serviceOwnFolders). Call it after checkWebReach.
 func checkServiceFolder(p string) error {
 	folders := serviceOwnFolders()
-	if f := serviceFolderHolding(p, resolvedPath(p), folders); f != "" {
+	if f := serviceFolderHolding(p, "", folders); f != "" {
+		return errServiceFolder(p, f)
+	}
+	r, err := resolvedPath(p)
+	if err != nil {
+		return errUnresolved(p, err)
+	}
+	if f := serviceFolderHolding(p, r, folders); f != "" {
 		return errServiceFolder(p, f)
 	}
 	return nil
 }
 
+// errUnresolved is the refusal of a path whose way could not be followed
+// (resolvedPath): it is not written to from the web page, as it cannot be
+// told where it leads.
+func errUnresolved(p string, err error) error {
+	return fmt.Errorf("%s is not written to from the web page, as it cannot be told where it leads: %w", quotePath(p), err)
+}
+
 // newServiceFolderGuard is the place guard of one restore, undelete or roll
 // back from the web page (RestoreOptions.PlaceGuard): the place of each file,
 // folder and link is refused when it is in one of the service's own folders,
-// as it is spelled or as its folder leads (resolvedPath, kept per folder).
-// The restore asks it after its link guard, so the folders on the way have
-// been allowed before they are followed here.
+// as it is spelled or as its folder leads now (resolvedPath), or when its
+// folder cannot be followed. Nothing is kept between calls: the restore asks
+// it when it first looks at an entry and again just before it creates the
+// file and before it moves it into place, so a folder on the way swapped for
+// a link during the run is seen at the next entry's write. The restore asks
+// it after its link guard, so the folders on the way have been allowed before
+// they are followed here.
 func newServiceFolderGuard() func(fullPath string) string {
 	folders := serviceOwnFolders()
-	var mu sync.Mutex
-	resolved := map[string]string{}
 	return func(fullPath string) string {
 		p := filepath.Clean(plainPath(fullPath))
 		if f := serviceFolderHolding(p, "", folders); f != "" {
 			return errServiceFolder(fullPath, f).Error()
 		}
-		dir := filepath.Dir(p)
-		mu.Lock()
-		r, ok := resolved[dir]
-		if !ok {
-			r = resolvedPath(dir)
-			if len(resolved) >= 4096 {
-				resolved = map[string]string{}
-			}
-			resolved[dir] = r
+		r, err := resolvedPath(filepath.Dir(p))
+		if err != nil {
+			return errUnresolved(fullPath, err).Error()
 		}
-		mu.Unlock()
-		if r != "" {
-			if f := serviceFolderHolding(p, filepath.Join(r, filepath.Base(p)), folders); f != "" {
-				return errServiceFolder(fullPath, f).Error()
-			}
+		if f := serviceFolderHolding(p, filepath.Join(r, filepath.Base(p)), folders); f != "" {
+			return errServiceFolder(fullPath, f).Error()
 		}
 		return ""
 	}

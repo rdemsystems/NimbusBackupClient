@@ -286,6 +286,8 @@ func (a *App) createFolderFor(who actor, parent, name string) (DirEntry, error) 
 	if !fi.IsDir() {
 		return DirEntry{}, fmt.Errorf("%s is not a folder", parent)
 	}
+	// The plain path, as the checks above looked at it (os.Lstat and
+	// finalPath are given the same form): what was checked is what is made.
 	p := filepath.Join(parent, name)
 	if err := os.Mkdir(p, 0o755); err != nil {
 		if os.IsExist(err) {

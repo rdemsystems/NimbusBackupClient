@@ -75,6 +75,10 @@ func (c *Config) repointMovedKeyPaths(dir string) []string {
 		}
 	}
 	fix(&c.EncryptionKeyFile)
+	// LoadConfig runs it on settings just read, not yet in use; the lock
+	// keeps it safe should it ever be run on the settings in use.
+	pbsServersMu.Lock()
+	defer pbsServersMu.Unlock()
 	for _, s := range c.PBSServers {
 		if s != nil {
 			fix(&s.EncryptionKeyFile)

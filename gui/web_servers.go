@@ -201,11 +201,13 @@ func webCheckKeyFiles(a *App, files ...string) error {
 		if checkWebPath(f) != nil || !pathWithin(f, dir) {
 			return notIn
 		}
+		// Spelled in the folder: it must also lead there.
+		leads := fmt.Errorf("from the web page a key file is only taken from the service's own folder %s: %s is in that folder but leads outside it through a symbolic link or junction", dir, quotePath(f))
 		if err := checkWebReach(f); err != nil {
-			return fmt.Errorf("%w: %w", notIn, err)
+			return fmt.Errorf("%w (%w)", leads, err)
 		}
 		if !keyFileStaysIn(f, dir) {
-			return fmt.Errorf("%w: it leads elsewhere through a symbolic link or junction", notIn)
+			return leads
 		}
 	}
 	return nil

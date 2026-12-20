@@ -53,7 +53,14 @@ type SetSnapshot struct {
 	Archives  []string `json:"archives"` // raw names of this set's archives in it
 }
 
+// loadSetJobHook, when set (by tests only), is called at each loadSetJob:
+// it counts how often a call reads the set from the settings.
+var loadSetJobHook func(jobID string)
+
 func (a *App) loadSetJob(jobID string) (ScheduledJob, error) {
+	if loadSetJobHook != nil {
+		loadSetJobHook(jobID)
+	}
 	jobs, err := a.GetScheduledJobs()
 	if err != nil {
 		return ScheduledJob{}, fmt.Errorf("failed to load Backup Sets: %w", err)

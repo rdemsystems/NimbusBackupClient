@@ -147,6 +147,80 @@ func TestWebServiceFolderNotWritten(t *testing.T) {
 	}
 }
 
+// The service folder check fails closed: a part of the way that is there
+// but cannot be followed (a link or junction to nothing) is refused, by the
+// check and by the place guard. The place guard keeps nothing between calls:
+// a folder swapped for a link to the service's folder during a run is seen
+// at the next file. On Windows a name ending in a dot or a space is not
+// taken from the page, so C:\ProgramData\Salvanza. is not a way into the
+// service's folder.
+func TestServiceFolderFailsClosed(t *testing.T) {
+	r := newWebRig(t)
+	dir, err := getConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	web := webActor("mick")
+
+	// A link to nothing.
+	gone := filepath.Join(r.dir, "gone")
+	if err := os.Mkdir(gone, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dangling := filepath.Join(r.dir, "dangling")
+	linkFolderTo(t, dangling, gone)
+	if err := os.Remove(gone); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resolvedPath(filepath.Join(dangling, "x")); err == nil {
+		t.Error("a link to nothing was resolved")
+	}
+	if err := checkServiceFolder(filepath.Join(dangling, "x")); err == nil || !strings.Contains(err.Error(), "cannot be told where it leads") {
+		t.Errorf("check through a link to nothing: %v", err)
+	}
+	g := web.placeGuard()
+	if why := g(filepath.Join(dangling, "x", "f.txt")); !strings.Contains(why, "cannot be told where it leads") {
+		t.Errorf("guard through a link to nothing: %q", why)
+	}
+
+	// A folder swapped for a link between two files of a run.
+	swap := filepath.Join(r.dir, "swap")
+	if err := os.Mkdir(swap, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if why := g(filepath.Join(swap, "a.txt")); why != "" {
+		t.Fatalf("plain folder: %q", why)
+	}
+	if err := os.Remove(swap); err != nil {
+		t.Fatal(err)
+	}
+	linkFolderTo(t, swap, dir)
+	if why := g(filepath.Join(swap, "b.txt")); !strings.Contains(why, "service's own folder") {
+		t.Errorf("the same folder, now a link to the service's folder: %q", why)
+	}
+
+	if runtime.GOOS != "windows" {
+		return
+	}
+	for _, p := range []string{dir + ".", dir + " ", filepath.Join(dir+".", "x"), filepath.Join(dir+" ", "keys")} {
+		if err := checkWebPath(p); err == nil || !strings.Contains(err.Error(), "ends with a dot or a space") {
+			t.Errorf("path %q: %v", p, err)
+		}
+		if err := web.mayWrite(p); err == nil {
+			t.Errorf("write %q taken", p)
+		}
+	}
+	for _, parent := range []string{dir + ".", dir + " "} {
+		if _, err := r.a.createFolderFor(web, parent, "r7"); err == nil {
+			t.Errorf("new folder in %q made", parent)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "r7")); err == nil {
+		t.Error("a folder was made in the service's folder")
+		_ = os.Remove(filepath.Join(dir, "r7"))
+	}
+}
+
 // writeTestKey writes a new key file at path.
 func writeTestKey(t *testing.T, path string) {
 	t.Helper()
@@ -212,10 +286,10 @@ func TestServiceKeyFileLinks(t *testing.T) {
 	if _, err := readServiceKeyFile(inLink); err == nil {
 		t.Error("read through a folder link")
 	}
-	if _, err := serviceKeyArg(args(t, inLink)); err == nil || !strings.Contains(err.Error(), "leads elsewhere") {
+	if _, err := serviceKeyArg(args(t, inLink)); err == nil || !strings.Contains(err.Error(), "is in that folder but leads outside it through a symbolic link or junction") {
 		t.Errorf("key call through a folder link: %v", err)
 	}
-	if err := webCheckKeyFiles(r.a, inLink); err == nil || !strings.Contains(err.Error(), "leads elsewhere") {
+	if err := webCheckKeyFiles(r.a, inLink); err == nil || !strings.Contains(err.Error(), "is in that folder but leads outside it through a symbolic link or junction") {
 		t.Errorf("from the page through a folder link: %v", err)
 	}
 	if _, err := r.a.GenerateEncryptionKeyFile(filepath.Join(lnk, "new.json")); err == nil {
@@ -361,13 +435,26 @@ func TestRollbackSafetyLinks(t *testing.T) {
 	}
 }
 
-// A roll back preview loads the set once: an unknown set is refused, from
-// the page and the app alike, before anything is compared.
+// A roll back preview reads the set from the settings once (loadSetJobHook
+// counts it), whether it goes on to compare or stops on the way; an unknown
+// set is refused, from the page and the app alike.
 func TestPreviewRollbackLoadsOnce(t *testing.T) {
 	r := newWebRig(t)
+	loads := 0
+	loadSetJobHook = func(string) { loads++ }
+	t.Cleanup(func() { loadSetJobHook = nil })
 	for _, who := range []actor{appActor, webActor("mick")} {
+		loads = 0
 		if _, err := r.a.previewRollbackFor(who, "no-such-set", 1); err == nil {
 			t.Errorf("web %v: unknown set previewed", who.Web)
+		}
+		if loads != 1 {
+			t.Errorf("web %v: unknown set read %d times", who.Web, loads)
+		}
+		loads = 0
+		_, _ = r.a.previewRollbackFor(who, r.job.ID, 1) // goes on to the server, which the rig has not
+		if loads != 1 {
+			t.Errorf("web %v: the set read %d times by a preview", who.Web, loads)
 		}
 	}
 }

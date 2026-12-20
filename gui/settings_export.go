@@ -84,6 +84,9 @@ func (a *App) buildSettingsExport(includeSecrets bool) ([]byte, error) {
 		servers := a.config.serversSnapshot()
 		cfgCopy.PBSServers = make(map[string]*PBSServer, len(servers))
 		for id, srv := range servers {
+			if srv == nil {
+				continue
+			}
 			srvCopy := *srv
 			if !includeSecrets {
 				srvCopy.Secret = ""

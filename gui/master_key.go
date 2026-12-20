@@ -457,12 +457,16 @@ func (a *App) replaceStoredPassphrase(path, passphrase string) int {
 		a.config.EncryptionKeyPassphrase = passphrase
 		n++
 	}
-	for _, s := range a.config.serversSnapshot() {
+	// The servers in use, written under the lock: a request from the web page
+	// may be reading them (it reads copies made under the same lock).
+	pbsServersMu.Lock()
+	for _, s := range a.config.PBSServers {
 		if s != nil && s.EncryptionKeyFile != "" && keyCacheID(s.EncryptionKeyFile) == id && s.EncryptionKeyPassphrase != "" {
 			s.EncryptionKeyPassphrase = passphrase
 			n++
 		}
 	}
+	pbsServersMu.Unlock()
 	if n > 0 {
 		if err := a.config.Save(); err != nil {
 			writeDebugLog(fmt.Sprintf("ChangeEncryptionKeyPassphrase: saving the new remembered passphrase: %v", err))

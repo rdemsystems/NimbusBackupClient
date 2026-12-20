@@ -706,11 +706,12 @@ func serviceKeyArg(args []json.RawMessage) (string, error) {
 	if p == "" || !pathWithin(p, dir) {
 		return "", fmt.Errorf("the service only handles keys in its own folder %s", dir)
 	}
+	leads := fmt.Errorf("the service only handles keys in its own folder %s: %s is in that folder but leads outside it through a symbolic link or junction", dir, quotePath(p))
 	if err := checkWebReach(p); err != nil {
-		return "", fmt.Errorf("the service only handles keys in its own folder %s: %w", dir, err)
+		return "", fmt.Errorf("%w (%w)", leads, err)
 	}
 	if !keyFileStaysIn(p, dir) {
-		return "", fmt.Errorf("the service only handles keys in its own folder %s: %s leads elsewhere through a symbolic link or junction", dir, quotePath(p))
+		return "", leads
 	}
 	return p, nil
 }

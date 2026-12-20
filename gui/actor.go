@@ -208,6 +208,13 @@ func checkWebPath(path string) error {
 		if part == ".." {
 			return fmt.Errorf("%s holds a \"..\": %w", quotePath(path), errWebPath)
 		}
+		// Windows drops a dot or space at the end of a name in a plain path
+		// (C:\ProgramData\Salvanza. is C:\ProgramData\Salvanza), and keeps
+		// it in other forms: such a path is not taken, so every check and
+		// every write see one name.
+		if runtime.GOOS == "windows" && (strings.HasSuffix(part, ".") || strings.HasSuffix(part, " ")) {
+			return fmt.Errorf("%s holds a name that ends with a dot or a space (%q), which Windows does not keep: %w", quotePath(path), part, errWebPath)
+		}
 	}
 	return nil
 }

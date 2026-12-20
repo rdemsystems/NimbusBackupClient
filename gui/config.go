@@ -26,8 +26,11 @@ var configSaveMu sync.Mutex
 // around the map change, never across Save or another call that reads it.
 var pbsServersMu sync.RWMutex
 
-// serversSnapshot is a copy of c's PBSServers map, read under pbsServersMu:
-// for a walk of the servers that another request could change meanwhile.
+// serversSnapshot is a copy of c's PBSServers map and of each server in it,
+// read under pbsServersMu: for a walk of the servers that another request
+// could change meanwhile. The servers are copies, so a field written later
+// (under the lock, as replaceStoredPassphrase does) is not read while it is
+// written; a change made to a copy is not kept. Nil entries stay nil.
 func (c *Config) serversSnapshot() map[string]*PBSServer {
 	if c == nil {
 		return nil
@@ -36,7 +39,12 @@ func (c *Config) serversSnapshot() map[string]*PBSServer {
 	defer pbsServersMu.RUnlock()
 	out := make(map[string]*PBSServer, len(c.PBSServers))
 	for id, s := range c.PBSServers {
-		out[id] = s
+		if s == nil {
+			out[id] = nil
+			continue
+		}
+		cp := *s
+		out[id] = &cp
 	}
 	return out
 }
@@ -272,7 +280,9 @@ func (c *Config) sanitized() *Config {
 		servers := c.serversSnapshot()
 		cp.PBSServers = make(map[string]*PBSServer, len(servers))
 		for k, v := range servers {
-			cp.PBSServers[k] = v.sanitized()
+			if v != nil {
+				cp.PBSServers[k] = v.sanitized()
+			}
 		}
 	}
 	cp.ShareLogins = sanitizedShareLogins(c.ShareLogins)
