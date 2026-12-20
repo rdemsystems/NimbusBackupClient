@@ -72,7 +72,7 @@ func TestLinkGuardAtArchivePlace(t *testing.T) {
 	if !caseFolds {
 		t.Skip("the guard is asked where names that differ in case can be one (Windows, macOS)")
 	}
-	archive := caseArchive(t, []caseEntry{{name: "above/folder/inside"}, {name: "top"}})
+	archive := caseArchive(t, []caseEntry{{name: "above/folder/inside"}, {name: "topfile"}})
 	for _, includes := range [][]string{nil, {"above/folder/inside"}} {
 		for i := 0; i < 4; i++ {
 			parallel, kinds := i%2 == 1, OverwriteAll()
