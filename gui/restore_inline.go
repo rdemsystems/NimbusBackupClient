@@ -173,6 +173,15 @@ type RestoreOptions struct {
 	// and connect to it there when it is on a network share (restore_app.go).
 	TargetRoot func(root string) error
 
+	// LinkGuard, when set, is asked about each symbolic link or junction met
+	// in the place of a folder below where the restore writes, before anything
+	// is looked at or written through it, and about the place a restored link
+	// without a recorded kind points to before that is looked at: "" lets it
+	// be followed, otherwise what is below it is left out with that reason
+	// (pbscommon.PXARReader.SetLinkGuard). The web page's restores refuse a
+	// link that leads to another computer (actor.linkGuard).
+	LinkGuard func(dir string) string
+
 	// KeepExisting stops Mode original from forcing Overwrite: a file that
 	// exists at its target path is left alone and reported as skipped.
 	KeepExisting bool
@@ -1470,8 +1479,12 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 			return fmt.Errorf("reading the snapshot's file list for an in-place restore: %w", err)
 		}
 		// Validate immediately so the user sees the cross-host / cross-OS
-		// refusal before any chunk is downloaded.
-		if _, err := buildPathRewriter(opts, meta); err != nil {
+		// refusal before any chunk is downloaded. The folder itself goes to
+		// TargetRoot once the archives to restore are known (below): this is
+		// the first archive's, which a multi-folder restore may not take.
+		check := opts
+		check.TargetRoot = nil
+		if _, err := buildPathRewriter(check, meta); err != nil {
 			return err
 		}
 		// In-place implies overwrite. Files in OriginalPath are by definition
@@ -1498,7 +1511,9 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 	var rewriter pbscommon.PathRewriter
 	if mode != RestoreModeOriginal || opts.ArchiveRoots == nil {
 		var err error
-		rewriter, err = buildPathRewriter(opts, meta)
+		noTarget := opts
+		noTarget.TargetRoot = nil // given below, for the archives restored
+		rewriter, err = buildPathRewriter(noTarget, meta)
 		if err != nil {
 			return err
 		}
@@ -1629,12 +1644,20 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 	// In place, each folder of a multi-folder snapshot goes back to its own
 	// original path: all of them are checked (and given to TargetRoot) before
 	// the first is written, so one refused does not leave the others half done.
-	if mode == RestoreModeOriginal && opts.ArchiveRoots == nil && len(archiveNames) > 1 {
+	// Only the folders of the archives restored are: another folder of the
+	// snapshot, not selected, is neither checked nor connected to. One
+	// without metadata of its own goes where the first archive's does.
+	if mode == RestoreModeOriginal && opts.ArchiveRoots == nil {
 		for _, pa := range planned {
-			if m := metaByArchive[pa.name]; m != nil && m.OriginalPath != "" {
-				if _, err := buildPathRewriter(opts, m); err != nil {
-					return err
+			m := metaByArchive[pa.name]
+			if len(archiveNames) <= 1 || m == nil || m.OriginalPath == "" {
+				if opts.TargetRoot == nil {
+					continue // checked above
 				}
+				m = meta
+			}
+			if _, err := buildPathRewriter(opts, m); err != nil {
+				return err
 			}
 		}
 	}
@@ -1824,6 +1847,9 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 		}, nil, func(reader *pbscommon.PXARReader) error {
 			stage("transferring", archiveDetail)
 			reader.SetHashFiles(opts.VerifyAfterRestore)
+			if opts.LinkGuard != nil {
+				reader.SetLinkGuard(opts.LinkGuard)
+			}
 			reader.SetRestoreOwnership(opts.restoreOwners())
 			if opts.OwnerMap != nil && opts.restoreOwners() {
 				reader.SetOwnerMap(opts.OwnerMap)

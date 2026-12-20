@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+
+	"pbscommon"
 )
 
 // DirEntry is one row in the Explorer-style folder tree the frontend renders
@@ -78,6 +80,26 @@ func (a *App) listDirectoryFor(who actor, path string) ([]DirEntry, error) {
 		name := e.Name()
 		info, err := e.Info()
 		isDir := e.IsDir()
+		if who.Web && err == nil && pbscommon.IsLinkEntry(filepath.Join(path, name), info) {
+			// From the web page a link or junction is looked through only
+			// where a path typed there may lead (checkWebReach, which looks
+			// at each part without following it): one that leads to another
+			// computer is listed as a folder, unopened, and refused when
+			// opened.
+			p := filepath.Join(path, name)
+			note := ""
+			if checkWebReach(p) == nil {
+				target, terr := os.Stat(p)
+				if terr != nil {
+					continue // a broken link, as below
+				}
+				isDir = target.IsDir()
+			} else {
+				isDir, note = true, "a link to another computer"
+			}
+			result = append(result, DirEntry{Name: name, Path: p, IsDir: isDir, Note: note})
+			continue
+		}
 		if err == nil && info.Mode()&os.ModeSymlink != 0 {
 			// A symlink/junction: resolve whether the TARGET is a directory so
 			// it renders (and is selectable) correctly rather than as a file.

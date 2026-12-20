@@ -522,6 +522,9 @@ func restoreImageSnapshot(opts RestoreOptions, mode RestoreMode, progress func(f
 	meta := opts.imageMetaChoices()
 	rs := imagefs.NewRestorer(meta, writeBackupLog)
 	names := imagefs.NewNames()
+	if g, ok := names.(interface{ SetLinkGuard(func(string) string) }); ok && opts.LinkGuard != nil {
+		g.SetLinkGuard(opts.LinkGuard)
+	}
 	var links, linkPicks []job // links made, and links to make
 	for n, p := range picks {
 		if cancelled() {
@@ -802,6 +805,10 @@ func restoreImageSymlink(opts RestoreOptions, names imagefs.Names, dest string, 
 		res.Skipped, res.Extras().SkipReason = true, "symbolic link whose target this file system reader does not give"
 		return res
 	}
+	if why := imageLinkRefused(opts, dest, e.LinkTarget); why != "" {
+		res.Skipped, res.Extras().SkipReason = true, why
+		return res
+	}
 	if why, expected := names.Claim(e.Path, dest, opts.imageOverwrite(true)); why != "" {
 		res.Skipped, res.Expected, res.Extras().SkipReason = true, expected, why
 		return res
@@ -812,6 +819,26 @@ func restoreImageSymlink(opts RestoreOptions, names imagefs.Names, dest string, 
 		return res
 	}
 	return res
+}
+
+// imageLinkRefused says why a restore with a link guard (the web page's) does
+// not make the symbolic link dest of a Linux volume, pointing to target, on
+// Windows: os.Symlink looks at the target to choose a file or folder link,
+// which for a target on another computer would reach that computer. "" when
+// it may be made (always elsewhere).
+func imageLinkRefused(opts RestoreOptions, dest, target string) string {
+	if opts.LinkGuard == nil {
+		return ""
+	}
+	t := filepath.FromSlash(target)
+	resolved := t
+	if filepath.VolumeName(t) == "" && !strings.HasPrefix(t, string(filepath.Separator)) {
+		resolved = filepath.Join(filepath.Dir(dest), t)
+	}
+	if pbscommon.LinkTargetRemote(t) || filepath.VolumeName(resolved) != "" && opts.LinkGuard(resolved) != "" {
+		return "symbolic link to " + target + " not made from the web page: its target may be on another computer"
+	}
+	return ""
 }
 
 // restoreImageNTFSLink recreates a symbolic link or junction of an NTFS

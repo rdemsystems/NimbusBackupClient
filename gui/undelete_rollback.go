@@ -377,6 +377,7 @@ func (a *App) undeleteFor(who actor, jobID string, items []UndeleteItem, dest st
 		Verify:     verify,
 		Runs:       runs,
 		Shares:     setWriteDirs(job, dest),
+		LinkGuard:  who.linkGuard(),
 	})
 	return run, nil
 }
@@ -710,6 +711,7 @@ func (a *App) rollbackFor(who actor, jobID string, snapshotUnix int64, policy st
 		Dest:       "(original location)",
 		Verify:     verify,
 		Shares:     setWriteDirs(job, ""),
+		LinkGuard:  who.linkGuard(),
 		BeforeSlot: func(ctx context.Context, emit func(float64, string), stage func(string, string)) error {
 			if !backupFirst {
 				return nil
@@ -740,7 +742,7 @@ func (a *App) rollbackFor(who actor, jobID string, snapshotUnix int64, policy st
 				}
 			}
 			stage("safety", "")
-			m, mpath, runs, err := a.applyRollbackMoves(ctx, plan, policy, verify, emit)
+			m, mpath, runs, err := a.applyRollbackMoves(ctx, plan, policy, verify, emit, who.linkGuard())
 			manifest, manifestPath = m, mpath
 			return runs, err
 		},
@@ -816,8 +818,11 @@ func (a *App) waitForSetRun(ctx context.Context, job ScheduledJob, since time.Ti
 
 // applyRollbackMoves moves every file the roll back will replace or remove
 // into the safety folder, records it in rollback.json, removes folders an
-// exact roll back empties, and returns the restores still to run.
-func (a *App) applyRollbackMoves(ctx context.Context, p *rollbackPlan, policy string, verify bool, emit func(float64, string)) (*rollbackManifest, string, []RestoreOptions, error) {
+// exact roll back empties, and returns the restores still to run. guard, when
+// set (the web page), is asked about the folder of each file before it is
+// moved or removed (RestoreOptions.LinkGuard): a file in a folder reached
+// through a link it refuses is left where it is.
+func (a *App) applyRollbackMoves(ctx context.Context, p *rollbackPlan, policy string, verify bool, emit func(float64, string), guard func(string) string) (*rollbackManifest, string, []RestoreOptions, error) {
 	stamp := time.Now().Format("20060102-150405")
 	m := &rollbackManifest{
 		JobID: p.job.ID, SetName: p.job.Name, SnapshotID: p.snap.ID, Policy: policy,
@@ -902,12 +907,28 @@ func (a *App) applyRollbackMoves(ctx context.Context, p *rollbackPlan, policy st
 	done := 0
 	includes := map[string][]string{}
 	roots := map[string]string{}
+	guarded := map[string]string{}
+	refused := func(dir string) string {
+		if guard == nil {
+			return ""
+		}
+		why, ok := guarded[dir]
+		if !ok {
+			why = guard(dir)
+			guarded[dir] = why
+		}
+		return why
+	}
 	move := func(w folderWork, rel, kind string) bool {
 		from := filepath.Join(w.f.Dir, filepath.FromSlash(rel))
 		to := filepath.Join(w.safety, filepath.FromSlash(rel))
 		done++
 		if done%200 == 0 || done == total {
 			emit(0.03+0.07*float64(done)/float64(max(total, 1)), fmt.Sprintf("Moving files aside: %d of %d", done, total))
+		}
+		if why := refused(filepath.Dir(from)); why != "" {
+			m.MoveFailed = append(m.MoveFailed, fmt.Sprintf("%s: %s", from, why))
+			return false
 		}
 		// OSPath: a name Windows takes for a device (com1, nul.txt) is only
 		// reached in its \\?\ form.
@@ -952,6 +973,9 @@ func (a *App) applyRollbackMoves(ctx context.Context, p *rollbackPlan, policy st
 			sort.Slice(dirs, func(i, j int) bool { return len(dirs[i].Path) > len(dirs[j].Path) })
 			for _, d := range dirs {
 				full := filepath.Join(w.f.Dir, filepath.FromSlash(d.Path))
+				if refused(filepath.Dir(full)) != "" {
+					continue
+				}
 				if os.Remove(pbscommon.OSPath(full)) == nil {
 					m.RemovedDirs = append(m.RemovedDirs, full)
 				}
@@ -1175,10 +1199,29 @@ func (a *App) undoRollbackFor(who actor, manifestPath string) (string, error) {
 		movedFrom[mv.From] = true
 	}
 	var problems []string
+	// From the web page, nothing is removed or put back through a link that
+	// leads where a path typed there may not (actor.linkGuard).
+	guard, guarded := who.linkGuard(), map[string]string{}
+	refused := func(p string) string {
+		if guard == nil {
+			return ""
+		}
+		dir := filepath.Dir(p)
+		why, ok := guarded[dir]
+		if !ok {
+			why = guard(dir)
+			guarded[dir] = why
+		}
+		return why
+	}
 	deleted := 0
 	for _, p := range m.Restored {
 		if movedFrom[p] {
 			continue // removed below, just before its old version goes back
+		}
+		if why := refused(p); why != "" {
+			problems = append(problems, fmt.Sprintf("%s: %s", p, why))
+			continue
 		}
 		if err := removeFileForce(p); err != nil && !os.IsNotExist(err) {
 			problems = append(problems, fmt.Sprintf("%s: %v", p, err))
@@ -1192,6 +1235,10 @@ func (a *App) undoRollbackFor(who actor, manifestPath string) (string, error) {
 		// no longer resolves from the safety folder.
 		if _, err := os.Lstat(pbscommon.OSPath(mv.To)); err != nil {
 			problems = append(problems, fmt.Sprintf("%s: the kept copy is gone", mv.From))
+			continue
+		}
+		if why := refused(mv.From); why != "" {
+			problems = append(problems, fmt.Sprintf("%s: %s", mv.From, why))
 			continue
 		}
 		if err := os.MkdirAll(pbscommon.OSPath(filepath.Dir(mv.From)), 0o755); err != nil {
@@ -1209,12 +1256,16 @@ func (a *App) undoRollbackFor(who actor, manifestPath string) (string, error) {
 		back++
 	}
 	for _, d := range m.RemovedDirs {
-		_ = os.MkdirAll(pbscommon.OSPath(d), 0o755)
+		if refused(d) == "" {
+			_ = os.MkdirAll(pbscommon.OSPath(d), 0o755)
+		}
 	}
 	dirs := append([]string(nil), m.CreatedDirs...)
 	sort.Slice(dirs, func(i, j int) bool { return len(dirs[i]) > len(dirs[j]) })
 	for _, d := range dirs {
-		_ = os.Remove(pbscommon.OSPath(d)) // only succeeds when empty
+		if refused(d) == "" {
+			_ = os.Remove(pbscommon.OSPath(d)) // only succeeds when empty
+		}
 	}
 	if len(problems) == 0 {
 		m.Status = "undone"
@@ -1339,6 +1390,8 @@ type setRestoreOp struct {
 	// Shares are the folders written to; those on a network share are
 	// connected with their server's saved login while the operation runs.
 	Shares []string
+	// LinkGuard is given to each restore (RestoreOptions.LinkGuard).
+	LinkGuard func(dir string) string
 	// BeforeSlot runs before the operation slot is taken (Roll back waits
 	// there for the backup it started, which needs the slot itself). Stop
 	// cancels its ctx.
@@ -1459,6 +1512,7 @@ func (a *App) runSetRestore(op setRestoreOp) string {
 					detail = fmt.Sprintf("snapshot %d/%d", i+1, len(runs))
 				}
 				o.Ctx = ctx
+				o.LinkGuard = op.LinkGuard
 				o.OnProgress = func(p float64, msg string) {
 					if detail != "" {
 						msg = detail + ": " + msg

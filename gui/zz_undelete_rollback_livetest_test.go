@@ -193,7 +193,7 @@ func undeleteRollbackLive(t *testing.T, mode string) {
 		pv := plan.preview
 		t.Logf("%s preview: unchanged %d, missing %d, changed %d, new %d (%d folders), unknown %d",
 			label, pv.Unchanged, pv.MissingCount, pv.ChangedCount, pv.NewCount, pv.NewDirCount, pv.Unknown)
-		m, mp, runs, err := a.applyRollbackMoves(context.Background(), plan, policy, true, func(float64, string) {})
+		m, mp, runs, err := a.applyRollbackMoves(context.Background(), plan, policy, true, func(float64, string) {}, nil)
 		if err != nil {
 			t.Fatalf("%s: %v", label, err)
 		}

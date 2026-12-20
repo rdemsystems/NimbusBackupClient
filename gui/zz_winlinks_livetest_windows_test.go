@@ -221,7 +221,7 @@ func undeleteRollbackLinks(t *testing.T, id, src, base string) {
 	if plan.preview.NewCount != 1 || plan.preview.MissingCount != 0 || plan.preview.ChangedCount != 0 {
 		t.Errorf("roll back preview: want only the added junction as new")
 	}
-	m, mp, runs, err := a.applyRollbackMoves(context.Background(), plan, rollbackExact, false, func(float64, string) {})
+	m, mp, runs, err := a.applyRollbackMoves(context.Background(), plan, rollbackExact, false, func(float64, string) {}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

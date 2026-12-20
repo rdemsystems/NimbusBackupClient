@@ -89,6 +89,19 @@ func looksRemote(path string) bool {
 	return strings.HasPrefix(back, `\\`) || strings.HasPrefix(back, `\?`)
 }
 
+// linkGuard is what a restore, an undelete or a roll back for who asks about
+// each symbolic link or junction it meets below the folders checked above,
+// before anything is looked at or written through it
+// (RestoreOptions.LinkGuard): for the web page on Windows, one that leads to
+// another computer, or to a network drive, is refused as a path typed there
+// would be (checkWebReach). nil for the app, and on other systems.
+func (w actor) linkGuard() func(dir string) string {
+	if !w.Web {
+		return nil
+	}
+	return webLinkGuard
+}
+
 // mayRead is mayWrite for reading (a folder listed in the folder browser).
 func (w actor) mayRead(path string) error {
 	return w.mayWrite(path)
