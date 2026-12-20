@@ -66,17 +66,9 @@ func (a *App) pinFingerprintLocal(id, fingerprint string) error {
 	if err := security.ValidateFingerprint(fingerprint); err != nil {
 		return fmt.Errorf("invalid certificate fingerprint: %w", err)
 	}
-	live, err := a.config.GetPBSServer(id)
-	if err != nil {
-		return err
-	}
-	// A copy, changed and then put in place by UpdatePBSServer under the
-	// lock: the server in use may be read meanwhile.
-	pbsServersMu.RLock()
-	pbs := *live
-	pbsServersMu.RUnlock()
-	pbs.CertFingerprint = fingerprint
-	if err := a.config.UpdatePBSServer(&pbs); err != nil {
+	// Only the fingerprint, under the lock (SetPBSServerFingerprint): the
+	// server may be read, or its other fields changed, meanwhile.
+	if err := a.config.SetPBSServerFingerprint(id, fingerprint); err != nil {
 		writeDebugLog(fmt.Sprintf("pinFingerprintLocal: could not persist fingerprint for %q: %v", id, err))
 		return fmt.Errorf("unable to save the fingerprint (config.json not writable?): %w", err)
 	}

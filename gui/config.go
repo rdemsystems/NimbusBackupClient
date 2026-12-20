@@ -869,6 +869,24 @@ func (c *Config) UpdatePBSServer(pbs *PBSServer) error {
 	return c.Save()
 }
 
+// SetPBSServerFingerprint pins fingerprint as the certificate of server id and
+// saves the settings: only that field is changed, on a copy put in place under
+// pbsServersMu, so a reader holding the server as it was sees it whole, and
+// a change of its other fields made meanwhile is kept.
+func (c *Config) SetPBSServerFingerprint(id, fingerprint string) error {
+	pbsServersMu.Lock()
+	existing, ok := c.PBSServers[id]
+	if !ok || existing == nil {
+		pbsServersMu.Unlock()
+		return fmt.Errorf("PBS server '%s' not found", id)
+	}
+	pbs := *existing
+	pbs.CertFingerprint = fingerprint
+	c.PBSServers[id] = &pbs
+	pbsServersMu.Unlock()
+	return c.Save()
+}
+
 // DeletePBSServer removes a PBS server from the configuration
 func (c *Config) DeletePBSServer(id string) error {
 	pbsServersMu.Lock()
