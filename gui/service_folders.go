@@ -30,7 +30,7 @@ func serviceOwnFolders() []string {
 		}
 		d = filepath.Clean(d)
 		out = append(out, d)
-		if r, err := filepath.EvalSymlinks(d); err == nil && r != d {
+		if r, err := finalPath(d); err == nil && r != d {
 			out = append(out, filepath.Clean(r))
 		}
 	}
@@ -79,8 +79,8 @@ func plainPath(p string) string {
 
 // resolvedPath is p as the system reaches it: the deepest part of it that is
 // there, with its links and junctions followed, its short names made long
-// and its capitals as they are on disk (filepath.EvalSymlinks), and the rest
-// of p after it. "" when not even the top is there. From the web page it is
+// and its capitals as they are on disk (finalPath), and the rest of p after
+// it. "" when not even the top is there. From the web page it is
 // only asked after the link check (checkWebReach, the link guard) has
 // allowed the way, so no link to another computer is followed here.
 func resolvedPath(p string) string {
@@ -88,7 +88,7 @@ func resolvedPath(p string) string {
 	rest := ""
 	for cur := p; ; {
 		if _, err := os.Lstat(cur); err == nil {
-			r, err := filepath.EvalSymlinks(cur)
+			r, err := finalPath(cur)
 			if err != nil {
 				return ""
 			}
