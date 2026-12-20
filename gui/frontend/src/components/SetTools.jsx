@@ -308,7 +308,8 @@ export function UndeletePage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
     ranRef.current = choiceKey
     try {
       onStarted()
-      await ui.StartUndelete(jobId, chosen.map(f => ({ archive: f.archive, path: f.path, snapshotUnix: f.snapshotUnix })), dest === 'original' ? '' : destPath, verify)
+      // The run's id: Stop on the restore card stops this run (App.jsx).
+      ui.onRunStarted?.(await ui.StartUndelete(jobId, chosen.map(f => ({ archive: f.archive, path: f.path, snapshotUnix: f.snapshotUnix })), dest === 'original' ? '' : destPath, verify))
     } catch (err) {
       ui.onStartFailed(String(err))
     }
@@ -619,7 +620,7 @@ export function RollbackPage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
     setError('')
     try {
       onStarted()
-      await ui.StartRollback(jobId, snapUnix, policy, backupFirst, policy === 'exact' ? preview.newCount : 0, verify)
+      ui.onRunStarted?.(await ui.StartRollback(jobId, snapUnix, policy, backupFirst, policy === 'exact' ? preview.newCount : 0, verify))
     } catch (e) {
       ui.onStartFailed(String(e))
     }

@@ -46,10 +46,13 @@ const ABOUT_LINK_LABEL = {
   source: 'aboutLinkSource', issues: 'aboutLinkIssues', license: 'aboutLinkLicense',
 }
 import { describe as describeSchedule, badgeKey, scheduleProblem, jobScheduling, jobTriggers } from './components/schedules'
-import RestoreOwnerFields, { sendRestoreOwnerMap } from './components/RestoreOwnerFields'
+import RestoreOwnerFields, { restoreOwnersRequest } from './components/RestoreOwnerFields'
 // Wails runtime imports (will be available when built with Wails)
 let OpenSnapshotTree, ListSnapshotChildren, SnapshotSelectionBytes
 let GetConfigWithHostname, TestConnection, StartBackup, StartMachineBackup, ListSnapshots, ListSnapshotContents, GetSnapshotMeta, RestoreSnapshot, OpenRestoreDestDialog, ListPhysicalDisks, GetVersion, EventsOn, SearchFiles, CancelSearch, CancelBackup, CancelRestore, GetBrand, OpenBrowser, ListDirectory
+let CancelRestoreRun
+// restoreCardRunRef while the call that starts the page's run has not answered.
+const RUN_PENDING = '?'
 let SaveScheduledJob, UpdateScheduledJob, GetScheduledJobs, DeleteScheduledJob, SetScheduledJobEnabled, RunScheduledJobNow, GetJobHistory, GetMessageLog, GetSystemInfo, GetLastBackupDirs
 // Multi-PBS functions
 let ListPBSServers, GetPBSServer, AddPBSServer, UpdatePBSServer, DeletePBSServer, SetDefaultPBSServer, GetDefaultPBSID, TestPBSConnection
@@ -107,6 +110,7 @@ if (window.go) {
   CancelSearch = window.go.main.App.CancelSearch
   CancelBackup = window.go.main.App.CancelBackup
   CancelRestore = window.go.main.App.CancelRestore
+  CancelRestoreRun = window.go.main.App.CancelRestoreRun
   ListPhysicalDisks = window.go.main.App.ListPhysicalDisks
   ListDirectory = window.go.main.App.ListDirectory
   GetVersion = window.go.main.App.GetVersion
@@ -1111,6 +1115,15 @@ function App() {
   // A machine backup's finish forecast: what data and free space cost here.
   const imageEtaRef = useRef(newImageEta())
   const restoreSamplesRef = useRef([])
+  // The run the restore card belongs to (gui/restore_runs.go): Stop stops
+  // that run, waiting or running, and another run's progress and end do not
+  // show on the card. RUN_PENDING while the call that starts this page's run
+  // has not answered yet; '' when the page started none (it then takes the
+  // first run it hears of, as one started from another browser).
+  const restoreCardRunRef = useRef('')
+  const restoreEarlyEndsRef = useRef({}) // ends heard while RUN_PENDING, by run
+  const restoreStopWantedRef = useRef(false) // Stop pressed while RUN_PENDING
+  const restoreCompleteRef = useRef(null)
   // When the current restore stage began, for estimating the steps after the
   // transfer (folder timestamps, ACLs, verify) from their "N of M" counts.
   const restoreStageStartRef = useRef({ stage: '', t: 0 })
@@ -1725,6 +1738,10 @@ function App() {
       }
       // Its turn has come: off the waiting list.
       if (data.name) setPendingQueue(q => q.filter(n => n !== data.name))
+      // The card shows one run (restoreCardRunRef): not another's progress.
+      const cardRun = restoreCardRunRef.current
+      if (data.run && cardRun && data.run !== cardRun) return
+      if (data.run && !cardRun) restoreCardRunRef.current = data.run
       // On the web page a restore may have been started from another browser,
       // or before the page was loaded again: its card (with Stop) shows too.
       if (IN_WEB_PAGE) setRestoreLoading(true)
@@ -1787,6 +1804,23 @@ function App() {
       })
     })
     const unsubC = EventsOn('restore:complete', (data) => {
+      const cardRun = restoreCardRunRef.current
+      if (data.run && cardRun === RUN_PENDING) {
+        // Perhaps this page's run, ended before its start call answered:
+        // kept until the answer says which run is the page's.
+        restoreEarlyEndsRef.current[data.run] = data
+        if (GetJobHistory) GetJobHistory().then(h => setJobHistory(h || []))
+        return
+      }
+      if (data.run && cardRun && data.run !== cardRun) {
+        // Another run's end: the card goes on showing its own.
+        if (GetJobHistory) GetJobHistory().then(h => setJobHistory(h || []))
+        return
+      }
+      restoreCompleteRef.current(data)
+    })
+    restoreCompleteRef.current = (data) => {
+      restoreCardRunRef.current = ''
       setRestoreLoading(false)
       setActiveRestoreName('')
       setRestoreStage({ stage: '', detail: '' })
@@ -1805,7 +1839,7 @@ function App() {
       showStatus(shown, type)
       setLastRestoreResult({ kind: data.kind || 'restore', type, message: shown })
       if (GetJobHistory) GetJobHistory().then(h => setJobHistory(h || []))
-    })
+    }
     return () => {
       if (unsubP) unsubP()
       if (unsubG) unsubG()
@@ -3644,17 +3678,59 @@ function App() {
     }
   }
 
+  // Stop on the restore card: the card's own run, waiting or running
+  // (restoreCardRunRef); CancelRestore (the running one) only when the card
+  // does not know its run.
+  const stopCardRun = async () => {
+    const run = restoreCardRunRef.current
+    if (run && CancelRestoreRun) await CancelRestoreRun(run)
+    else await CancelRestore()
+  }
   const handleStopRestore = async () => {
     if (!CancelRestore) {
       showStatus(`❌ ${t('stopRestoreUnavailable')}`, 'error')
       return
     }
     try {
-      await CancelRestore()
+      if (restoreCardRunRef.current === RUN_PENDING) {
+        // Its start call has not answered yet: stopped once it has.
+        restoreStopWantedRef.current = true
+      } else {
+        await stopCardRun()
+      }
       showStatus(`⏹️ ${t('stopRestoreInProgress')}`, 'info')
     } catch (err) {
       showStatus(`❌ ${err}`, 'error')
     }
+  }
+  // This page starts a run: the card is that run's from now on.
+  const beginCardRun = () => {
+    restoreCardRunRef.current = RUN_PENDING
+    restoreEarlyEndsRef.current = {}
+    restoreStopWantedRef.current = false
+  }
+  // The start call answered with the run's id.
+  const adoptCardRun = (run) => {
+    if (restoreCardRunRef.current !== RUN_PENDING) return
+    const id = typeof run === 'string' ? run : ''
+    restoreCardRunRef.current = id
+    const early = id ? restoreEarlyEndsRef.current[id] : null
+    restoreEarlyEndsRef.current = {}
+    if (early) {
+      restoreStopWantedRef.current = false
+      restoreCompleteRef.current(early)
+      return
+    }
+    if (restoreStopWantedRef.current) {
+      restoreStopWantedRef.current = false
+      stopCardRun().catch(err => showStatus(`❌ ${err}`, 'error'))
+    }
+  }
+  // The start call failed: no run.
+  const dropCardRun = () => {
+    if (restoreCardRunRef.current === RUN_PENDING) restoreCardRunRef.current = ''
+    restoreEarlyEndsRef.current = {}
+    restoreStopWantedRef.current = false
   }
 
   // A new server or backup ID: the listed snapshots and the open one no
@@ -4066,10 +4142,11 @@ function App() {
     setRestoreMessage('')
     showStatus(`${t('statusRestoring').replace('{time}', selectedSnapshot.time)}`, 'info')
 
+    beginCardRun()
     try {
-      await sendRestoreOwnerMap() // components/RestoreOwnerFields.jsx
-      // Every option salvanza-cli restore has (gui/restore_choices.go).
-      await window.go.main.App.RestoreSnapshotWith({
+      // Every option salvanza-cli restore has (gui/restore_choices.go), and
+      // the owner fields with it (components/RestoreOwnerFields.jsx).
+      const run = await window.go.main.App.RestoreSnapshotWith({
         pbs_id: restorePBSID || '',
         backup_id: selectedSnapshot.backup_id || restoreBackupId,
         snapshot_id: selectedSnapshot.id,
@@ -4079,9 +4156,12 @@ function App() {
         allow_cross_host: restoreAllowCrossHost,
         verify: restoreOptions.verify,
         choices: restoreChoices(restoreOptions, effectiveMode === 'original'),
+        owners: restoreOwnersRequest(),
       })
+      adoptCardRun(run)
       // Completion arrives via the restore:complete event.
     } catch (err) {
+      dropCardRun()
       setRestoreLoading(false)
       showStatus(`❌ ${err}`, 'error')
     }
@@ -4502,10 +4582,13 @@ function App() {
       ? (start) => pickFolder({ title: tl('fpUndeleteTitle', 'Put the files in which folder?'), start })
       : null,
     GetServiceStatus, InstallService, StartBackgroundService, StopBackgroundService, RemoveService,
-    onStartFailed: (msg) => { setRestoreLoading(false); showStatus(`❌ ${msg}`, 'error') },
+    onStartFailed: (msg) => { dropCardRun(); setRestoreLoading(false); showStatus(`❌ ${msg}`, 'error') },
+    // The run StartUndelete or StartRollback started, for Stop on the card.
+    onRunStarted: adoptCardRun,
     os: systemInfo.os,
   }
   const startSetRestore = () => {
+    beginCardRun()
     setLastRestoreResult(null)
     // As for a restore: on the web page the card waits for the first progress.
     if (!IN_WEB_PAGE) setRestoreLoading(true)

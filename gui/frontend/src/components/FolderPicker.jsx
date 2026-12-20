@@ -55,7 +55,7 @@ export default function FolderPickerHost() {
   const [path, setPath] = useState('') // '' shows the places
   const [typed, setTyped] = useState('')
   const [items, setItems] = useState([])
-  const [mark, setMark] = useState(0)
+  const [mark, setMark] = useState(-1) // the highlighted row, -1 for none
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [naming, setNaming] = useState(false)
@@ -97,8 +97,11 @@ export default function FolderPickerHost() {
       setPath(dir)
       setTyped(dir)
       setItems(list || [])
+      // Nothing is highlighted in a folder just opened, so Choose takes the
+      // folder itself; going up highlights the folder come from, and a new
+      // folder is highlighted once made.
       const i = selectName ? (list || []).findIndex((e) => e.name === selectName) : -1
-      setMark(i >= 0 ? i : 0)
+      setMark(i)
     } catch (err) {
       if (gen !== loadGen.current) return
       if (fallBack && dir !== '') {
@@ -155,12 +158,14 @@ export default function FolderPickerHost() {
 
   const onListKey = (e) => {
     if (busy) return
+    if (items.length === 0 && e.key !== 'Backspace' && e.key !== 'ArrowLeft') return
     if (e.key === 'ArrowDown') { e.preventDefault(); setMark((m) => Math.min(items.length - 1, m + 1)) }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setMark((m) => Math.max(0, m - 1)) }
     else if (e.key === 'Home') { e.preventDefault(); setMark(0) }
     else if (e.key === 'End') { e.preventDefault(); setMark(Math.max(0, items.length - 1)) }
     else if (e.key === 'PageDown') { e.preventDefault(); setMark((m) => Math.min(items.length - 1, m + 10)) }
     else if (e.key === 'PageUp') { e.preventDefault(); setMark((m) => Math.max(0, m - 10)) }
+    else if (e.key === ' ' && mark >= 0) { e.preventDefault(); setMark(-1) } // Space: back to the open folder itself
     else if (e.key === 'Enter' || e.key === 'ArrowRight') { e.preventDefault(); if (items[mark]) go(items[mark].path) }
     else if (e.key === 'Backspace' || e.key === 'ArrowLeft') { e.preventDefault(); goUp() }
   }
@@ -185,7 +190,12 @@ export default function FolderPickerHost() {
 
   const title = req.title || tl('fpTitle', 'Choose a folder')
   const where = path === '' ? tl('fpPlaces', 'Drives and mounted folders') : path
-  const canChoose = path !== '' && !busy
+  // What Choose returns: the highlighted folder, or else the one open. Not
+  // while the path box holds a path not opened yet (it may not exist; Choose
+  // would return the folder still open).
+  const target = mark >= 0 && items[mark] ? items[mark].path : path
+  const typedPending = typed.trim() !== path
+  const canChoose = target !== '' && !busy && !typedPending
 
   return (
     <div
@@ -253,7 +263,7 @@ export default function FolderPickerHost() {
           role="listbox"
           tabIndex={0}
           aria-label={where}
-          aria-activedescendant={items[mark] ? `fp-row-${mark}` : undefined}
+          aria-activedescendant={mark >= 0 && items[mark] ? `fp-row-${mark}` : undefined}
           onKeyDown={onListKey}
           style={{
             margin: '10px 18px 0', border: '1px solid var(--bd-e2e8f0, #e2e8f0)', borderRadius: '6px',
@@ -272,7 +282,7 @@ export default function FolderPickerHost() {
               data-row={i}
               role="option"
               aria-selected={i === mark}
-              onClick={() => setMark(i)}
+              onClick={() => setMark((m) => (m === i ? -1 : i))}
               onDoubleClick={() => go(e.path)}
               style={{
                 padding: '6px 10px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '14px',
@@ -286,6 +296,13 @@ export default function FolderPickerHost() {
         </div>
         <div style={{ padding: '8px 18px 0', fontSize: '12px', color: 'var(--fg-64748b, #64748b)' }}>
           {tl('fpKeysHint', 'Enter or a double click opens a folder; Backspace goes up.')}
+        </div>
+        <div style={{ padding: '6px 18px 0', fontSize: '13px', overflowWrap: 'anywhere' }} aria-live="polite" data-testid="fp-target">
+          {typedPending
+            ? tl('fpOpenTypedFirst', 'Press Enter or Open to go to the folder typed before choosing it.')
+            : target
+              ? <>{tl('fpTarget', 'Folder to use:')} <span style={{ fontFamily: 'var(--mono, monospace)' }}>{target}</span></>
+              : null}
         </div>
         {naming ? (
           <form
@@ -324,7 +341,7 @@ export default function FolderPickerHost() {
             <button className="btn btn-secondary" style={{ margin: 0 }} onClick={() => close(null)}>
               {tl('cancel', 'Cancel')}
             </button>
-            <button className="btn" style={{ margin: 0 }} onClick={() => close(path)} disabled={!canChoose}>
+            <button className="btn" style={{ margin: 0 }} onClick={() => close(target)} disabled={!canChoose}>
               {tl('fpChoose', 'Choose this folder')}
             </button>
           </div>

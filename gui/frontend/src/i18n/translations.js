@@ -1548,6 +1548,8 @@ const translations = {
     fpNewName: "Nom du nouveau dossier",
     fpMake: "Créer le dossier",
     fpChoose: "Choisir ce dossier",
+    fpTarget: "Dossier retenu :",
+    fpOpenTypedFirst: "Appuyez sur Entrée ou Ouvrir pour aller au dossier saisi avant de le choisir.",
   },
   en: {
     // Header
@@ -3088,6 +3090,8 @@ const translations = {
     fpNewName: "Name of the new folder",
     fpMake: "Make folder",
     fpChoose: "Choose this folder",
+    fpTarget: "Folder to use:",
+    fpOpenTypedFirst: "Press Enter or Open to go to the folder typed before choosing it.",
   },
   it: {
     // Header
@@ -4650,6 +4654,8 @@ const translations = {
     fpNewName: "Nome della nuova cartella",
     fpMake: "Crea cartella",
     fpChoose: "Scegli questa cartella",
+    fpTarget: "Cartella da usare:",
+    fpOpenTypedFirst: "Premi Invio o Apri per andare alla cartella digitata prima di sceglierla.",
   },
   de: {
     // Header
@@ -6200,6 +6206,8 @@ const translations = {
     fpNewName: "Name des neuen Ordners",
     fpMake: "Ordner anlegen",
     fpChoose: "Diesen Ordner wählen",
+    fpTarget: "Zu verwendender Ordner:",
+    fpOpenTypedFirst: "Drücken Sie Eingabe oder Öffnen, um zum eingegebenen Ordner zu wechseln, bevor Sie ihn wählen.",
   },
   pl: {
     // Header
@@ -7786,6 +7794,8 @@ const translations = {
     fpNewName: "Nazwa nowego folderu",
     fpMake: "Utwórz folder",
     fpChoose: "Wybierz ten folder",
+    fpTarget: "Folder do użycia:",
+    fpOpenTypedFirst: "Naciśnij Enter lub Otwórz, aby przejść do wpisanego folderu przed jego wyborem.",
   },
   es: {
     // Header
@@ -9338,6 +9348,8 @@ const translations = {
     fpNewName: "Nombre de la nueva carpeta",
     fpMake: "Crear carpeta",
     fpChoose: "Elegir esta carpeta",
+    fpTarget: "Carpeta que se usará:",
+    fpOpenTypedFirst: "Pulse Intro o Abrir para ir a la carpeta escrita antes de elegirla.",
   },
   bg: {
     // Header
@@ -10886,6 +10898,8 @@ const translations = {
     fpNewName: "Име на новата папка",
     fpMake: "Създай папка",
     fpChoose: "Избери тази папка",
+    fpTarget: "Папка за използване:",
+    fpOpenTypedFirst: "Натиснете Enter или Отвори, за да отидете до въведената папка, преди да я изберете.",
   },
   cs: {
     // Header
@@ -12445,6 +12459,8 @@ const translations = {
     fpNewName: "Název nové složky",
     fpMake: "Vytvořit složku",
     fpChoose: "Vybrat tuto složku",
+    fpTarget: "Použitá složka:",
+    fpOpenTypedFirst: "Stiskněte Enter nebo Otevřít a přejděte do zadané složky, než ji vyberete.",
   },
   el: {
     // Header
@@ -14010,6 +14026,8 @@ const translations = {
     fpNewName: "Όνομα νέου φακέλου",
     fpMake: "Δημιουργία φακέλου",
     fpChoose: "Επιλογή αυτού του φακέλου",
+    fpTarget: "Φάκελος που θα χρησιμοποιηθεί:",
+    fpOpenTypedFirst: "Πατήστε Enter ή Άνοιγμα για να μεταβείτε στον φάκελο που πληκτρολογήσατε πριν τον επιλέξετε.",
   },
   hu: {
     // Header
@@ -15558,6 +15576,8 @@ const translations = {
     fpNewName: "Az új mappa neve",
     fpMake: "Mappa létrehozása",
     fpChoose: "Ezt a mappát választom",
+    fpTarget: "Használandó mappa:",
+    fpOpenTypedFirst: "Nyomja meg az Entert vagy a Megnyitást, hogy a beírt mappába lépjen, mielőtt kiválasztja.",
   },
   lv: {
     // Header
@@ -17117,6 +17137,8 @@ const translations = {
     fpNewName: "Jaunās mapes nosaukums",
     fpMake: "Izveidot mapi",
     fpChoose: "Izvēlēties šo mapi",
+    fpTarget: "Izmantojamā mape:",
+    fpOpenTypedFirst: "Nospiediet Enter vai Atvērt, lai pārietu uz ievadīto mapi, pirms to izvēlaties.",
   },
   lt: {
     // Header
@@ -18679,6 +18701,8 @@ const translations = {
     fpNewName: "Naujo aplanko pavadinimas",
     fpMake: "Sukurti aplanką",
     fpChoose: "Pasirinkti šį aplanką",
+    fpTarget: "Naudojamas aplankas:",
+    fpOpenTypedFirst: "Paspauskite Enter arba Atidaryti, kad pereitumėte į įvestą aplanką prieš jį pasirinkdami.",
   },
   nl: {
     // Header
@@ -20227,6 +20251,8 @@ const translations = {
     fpNewName: "Naam van de nieuwe map",
     fpMake: "Map maken",
     fpChoose: "Deze map kiezen",
+    fpTarget: "Te gebruiken map:",
+    fpOpenTypedFirst: "Druk op Enter of Openen om naar de getypte map te gaan voordat u die kiest.",
   },
   pt: {
     // Header
@@ -21787,6 +21813,8 @@ const translations = {
     fpNewName: "Nome da nova pasta",
     fpMake: "Criar pasta",
     fpChoose: "Escolher esta pasta",
+    fpTarget: "Pasta a usar:",
+    fpOpenTypedFirst: "Prima Enter ou Abrir para ir para a pasta escrita antes de a escolher.",
   },
   ro: {
     // Header
@@ -23349,6 +23377,8 @@ const translations = {
     fpNewName: "Numele dosarului nou",
     fpMake: "Creează dosarul",
     fpChoose: "Alege acest dosar",
+    fpTarget: "Dosarul folosit:",
+    fpOpenTypedFirst: "Apăsați Enter sau Deschide pentru a merge la dosarul tastat înainte de a-l alege.",
   },
   sk: {
     // Header
@@ -24920,6 +24950,8 @@ const translations = {
     fpNewName: "Názov nového priečinka",
     fpMake: "Vytvoriť priečinok",
     fpChoose: "Vybrať tento priečinok",
+    fpTarget: "Použitý priečinok:",
+    fpOpenTypedFirst: "Stlačte Enter alebo Otvoriť a prejdite do zadaného priečinka, skôr ako ho vyberiete.",
   },
   tr: {
     // Header
@@ -26468,6 +26500,8 @@ const translations = {
     fpNewName: "Yeni klasörün adı",
     fpMake: "Klasör oluştur",
     fpChoose: "Bu klasörü seç",
+    fpTarget: "Kullanılacak klasör:",
+    fpOpenTypedFirst: "Seçmeden önce yazılan klasöre gitmek için Enter veya Aç düğmesine basın.",
   },
   uk: {
     // Header
@@ -28053,6 +28087,8 @@ const translations = {
     fpNewName: "Назва нової папки",
     fpMake: "Створити папку",
     fpChoose: "Вибрати цю папку",
+    fpTarget: "Папка, що буде використана:",
+    fpOpenTypedFirst: "Натисніть Enter або Відкрити, щоб перейти до введеної папки, перш ніж вибрати її.",
   },
   zh: {
     // Header
@@ -29596,6 +29632,8 @@ const translations = {
     fpNewName: "新文件夹的名称",
     fpMake: "创建文件夹",
     fpChoose: "选择此文件夹",
+    fpTarget: "要使用的文件夹：",
+    fpOpenTypedFirst: "请先按 Enter 或“打开”转到输入的文件夹，再选择它。",
   }
 
 }

@@ -4,17 +4,15 @@ import { useEffect, useState } from 'react'
 // (GAP-1 of the restore matrix): for a restore onto a computer where the same
 // people have other numbers. Shown only where it does anything, a restore
 // run as root on Unix (RestoreOwnerMapAvailable). The official client has no
-// such option. The values are sent with sendRestoreOwnerMap just before the
-// restore starts; the Go side checks them and uses them for that restore only.
+// such option. The values go inside the restore's own request
+// (restoreOwnersRequest, RestoreRequest.owners); the Go side checks them and
+// uses them for that restore only.
 
 const values = { owner: '', uids: '', gids: '' }
 
-// sendRestoreOwnerMap hands the fields to the next restore. It throws with
-// the reason when a name or number is not understood.
-export async function sendRestoreOwnerMap() {
-  const app = window.go?.main?.App
-  if (!app?.SetRestoreOwnerMap) return
-  await app.SetRestoreOwnerMap(values.owner, values.uids, values.gids)
+// restoreOwnersRequest is the fields as RestoreRequest's "owners".
+export function restoreOwnersRequest() {
+  return { owner: values.owner, map_uids: values.uids, map_gids: values.gids }
 }
 
 export default function RestoreOwnerFields({ tl }) {
