@@ -8,6 +8,7 @@ export const REPO = 'https://github.com/salvanza/salvanza_client'
 // Same ids as gui/manuals.go; path is the file's place in the repository.
 export const MANUALS = [
   { id: 'gui', path: 'docs/manual/GUI.md', label: 'manualGui' },
+  { id: 'web', path: 'docs/manual/WEB.md', label: 'manualWeb' },
   { id: 'cli', path: 'docs/manual/CLI.md', label: 'manualCli' },
   { id: 'bmr', path: 'docs/manual/BMR.md', label: 'manualBmr' },
   { id: 'restore', path: 'docs/RESTORE_GUIDE.md', label: 'manualRestore' },

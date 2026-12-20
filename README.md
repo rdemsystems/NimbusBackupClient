@@ -120,6 +120,7 @@ Salvanza is the new name of Proxmox Backup Client, and the upgrade is automatic.
 | Manual | Covers |
 |---|---|
 | **[GUI manual](docs/manual/GUI.md)** | Install, PBS servers and encryption keys, Backup Sets and schedules, incremental backups, progress, restore, Undelete, Roll back, managing a server, Reports, logs, Preferences, the background service, troubleshooting |
+| **[Web interface manual](docs/manual/WEB.md)** | The app's screens in a browser, served by the background service on Windows, Linux, macOS and in a container: turning it on, who may reach it, certificates, signing in, sessions and the access log, what asks for the password again |
 | **[Text-mode window manual](docs/manual/TUI.md)** | `salvanza-cli tui`: the app in a terminal, for servers and SSH sessions: every screen and key |
 | **[Command line manual](docs/manual/CLI.md)** | `salvanza-cli backup-folder`, `backup-disk`, `attach-nbd`, `restore`, the listing and management commands and `key`: every flag, config files, exit codes, scheduling |
 | **[Bare-metal restore manual](docs/manual/BMR.md)** | The restore ISO, step by step; smaller disks; `vm` backups onto Proxmox VE; physical to virtual; different hardware; backing up a whole computer from the ISO; the 32-bit ISO |

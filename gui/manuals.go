@@ -10,12 +10,12 @@ import (
 
 // The user manuals, built into the app so Help works offline and always
 // matches this version. go:embed cannot reach outside the gui module, so
-// gui/docs mirrors the repo's docs/ folder for these four files (same layout,
+// gui/docs mirrors the repo's docs/ folder for these five files (same layout,
 // so their relative links resolve the same way). docs/ is the copy to edit;
 // TestEmbeddedManualsMatchDocs fails when the two differ: copy the edited
 // files from docs/ over gui/docs.
 //
-//go:embed docs/manual/GUI.md docs/manual/CLI.md docs/manual/BMR.md docs/RESTORE_GUIDE.md
+//go:embed docs/manual/GUI.md docs/manual/WEB.md docs/manual/CLI.md docs/manual/BMR.md docs/RESTORE_GUIDE.md
 var manualFS embed.FS
 
 type manualInfo struct {
@@ -25,12 +25,14 @@ type manualInfo struct {
 
 var manuals = map[string]manualInfo{
 	"gui":     {"docs/manual/GUI.md", "Proxmox-Backup-Client-GUI-manual.md"},
+	"web":     {"docs/manual/WEB.md", "Proxmox-Backup-Client-web-interface-manual.md"},
 	"cli":     {"docs/manual/CLI.md", "Proxmox-Backup-Client-command-line-manual.md"},
 	"bmr":     {"docs/manual/BMR.md", "Proxmox-Backup-Client-bare-metal-restore-manual.md"},
 	"restore": {"docs/RESTORE_GUIDE.md", "Proxmox-Backup-Client-restore-scenarios.md"},
 }
 
-// GetManual returns one manual's Markdown ("gui", "cli", "bmr" or "restore").
+// GetManual returns one manual's Markdown ("gui", "web", "cli", "bmr" or
+// "restore").
 func (a *App) GetManual(id string) (string, error) {
 	m, ok := manuals[id]
 	if !ok {

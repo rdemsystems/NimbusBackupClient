@@ -39,7 +39,7 @@ go build -tags service -trimpath -ldflags "-s -w -X main.appVersion=2.0.0" -o bu
 
 This gives `gui\build\bin\salvanza-gui.exe` (the app) and `gui\build\bin\salvanza-svc.exe` (the background service, which also takes `-list-sets`, `-undelete` and `-rollback`). Keep them in the same folder. The app finds its brand from its file name (`gui/brand.go`): `salvanza-gui.exe` is Salvanza, and a copy named `nimbusbackup-gui.exe` or `etitechbackup-gui.exe` (with the service as `nimbusbackup-svc.exe` or `etitechbackup-svc.exe`) is that brand, with its own folders. Use the version from `gui/wails.json` (`productVersion`).
 
-The app's Help page shows the manuals from `gui/docs/`, copies of `docs/manual/GUI.md`, `CLI.md`, `BMR.md` and `docs/RESTORE_GUIDE.md`. No build step copies them: after editing a manual in `docs/`, copy it over the one in `gui/docs/` yourself. `TestEmbeddedManualsMatchDocs` (`gui/manuals_test.go`, part of `make test`) fails while the copies differ.
+The app's Help page shows the manuals from `gui/docs/`, copies of `docs/manual/GUI.md`, `WEB.md`, `CLI.md`, `BMR.md` and `docs/RESTORE_GUIDE.md`. No build step copies them: after editing a manual in `docs/`, copy it over the one in `gui/docs/` yourself. `TestEmbeddedManualsMatchDocs` (`gui/manuals_test.go`, part of `make test`) fails while the copies differ.
 
 To build the Windows GUI on Linux, `./build_gui_windows_docker.sh` runs `wails build` in a `golang:1.25` container. It does not build the service.
 
