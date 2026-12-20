@@ -136,10 +136,15 @@ func TestFinishPassesAskThePlaceGuard(t *testing.T) {
 		}
 	}
 	old := time.Unix(1_000_000_000, 0)
+	// An attribute this system can set, so the attributes pass has one to set.
+	flag := uint64(1)
+	if applyFlagsOS != nil && applyFlagsSupported != 0 {
+		flag = applyFlagsSupported & -applyFlagsSupported
+	}
 	files := FileSlice{
 		{Path: sub, ArchivePath: "sub", IsDir: true, RawMode: 0o40700, Mode: os.ModeDir | 0o700,
 			ModTime: old.Unix(), ModTimeSet: true, Unlocked: true, PrevMode: 0o500,
-			Meta: &EntryMeta{Flags: 1}, MetaOpts: EntryMetaOptions{Attributes: true}},
+			Meta: &EntryMeta{Flags: flag}, MetaOpts: EntryMetaOptions{Attributes: true}},
 	}
 	asked := map[string]int{}
 	guard := swapTestGuard(t, svc)
@@ -162,7 +167,7 @@ func TestFinishPassesAskThePlaceGuard(t *testing.T) {
 	if err != nil || len(notes) != 1 || !strings.Contains(notes[0], "service folder") {
 		t.Errorf("folder details: %q, %v", notes, err)
 	}
-	if notes, _ := ApplyEntryFlagsOf(list); applyFlagsOS != nil && (len(notes) == 0 || !strings.Contains(strings.Join(notes, "\n"), "service folder")) {
+	if notes, _ := ApplyEntryFlagsOf(list); applyFlagsOS != nil && flag&applyFlagsSupported != 0 && !strings.Contains(strings.Join(notes, "\n"), "service folder") {
 		t.Errorf("attributes: %q", notes)
 	}
 	if err := RelockDirsOf(list); err != nil {
