@@ -108,7 +108,9 @@ func init() {
 		"GetScheduledJobs", "GetJobHistory", "GetLastBackupDirs", "DryRunBackupSet", "CreateBackupSplitPlan",
 		"ListDirectory", "ListPhysicalDisks", "GetBackupRuns", "GetBackupPauseState", "GetMessageLog",
 		"ListLogFiles", "ReadLog", "FindRunLog",
-		"ListSetSnapshots", "ListRollbacks", "PreviewRollback", "ScanUndelete", "ListSnapshots", "OpenSnapshotTree",
+		// CancelSetScan stops the caller's own scans and previews only, and
+		// takes no scan id (cancelSetScans).
+		"ListSetSnapshots", "ListRollbacks", "PreviewRollback", "ScanUndelete", "CancelSetScan", "ListSnapshots", "OpenSnapshotTree",
 		"ListSnapshotChildren", "SnapshotSelectionBytes", "GetSnapshotMeta", "CheckRestoreACLs",
 		"SelectSnapshotByPatterns", "SearchFiles", "CancelSearch",
 		"AdminOverview", "AdminStatus", "AdminRights", "AdminListGroups", "AdminListSnapshots", "AdminSnapshotFiles",
@@ -721,9 +723,9 @@ func webJobCall(a *App, c *webui.Caller, args []json.RawMessage, update bool) er
 }
 
 // webTestConfigArg is the server form the page tests. An empty secret
-// stands for the stored one only for the same server and account: with
-// another address or account the stored secret would go to a server it was
-// not made for, so the page must give it.
+// stands for the stored one only for the same server address, certificate
+// and account: with another address, certificate or account the stored
+// secret would go to a server it was not made for, so the page must give it.
 func webTestConfigArg(a *App, args []json.RawMessage) (*Config, error) {
 	if len(args) != 1 {
 		return nil, fmt.Errorf("takes 1 argument, %d given", len(args))
@@ -735,6 +737,11 @@ func webTestConfigArg(a *App, args []json.RawMessage) (*Config, error) {
 	cur := a.configNow()
 	if cfg.Secret == "" && (cur == nil || !sameServerURL(cfg.BaseURL, cur.BaseURL) || cfg.AuthID != cur.AuthID) {
 		return nil, errors.New("give the secret or password: the stored one is only used for the same server address and account")
+	}
+	if cfg.Secret == "" && !storedSecretMayFollow(
+		&PBSServer{BaseURL: cur.BaseURL, CertFingerprint: cur.CertFingerprint},
+		&PBSServer{BaseURL: cfg.BaseURL, CertFingerprint: cfg.CertFingerprint}) {
+		return nil, errStoredSecretElsewhere
 	}
 	// The test checks the key files too (Config.Validate), as the service.
 	if err := webCheckKeyFiles(a, cfg.EncryptionKeyFile, cfg.MasterPubkeyFile); err != nil {

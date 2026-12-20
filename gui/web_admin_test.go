@@ -95,6 +95,43 @@ func TestWebWritesNeedAdmin(t *testing.T) {
 	}
 }
 
+// An account that is not an administrator may stop its own Undelete scan or
+// Roll back preview (it may start them), never another account's: the call
+// takes no scan id, and one given is refused before anything is stopped.
+func TestWebCancelSetScanOwnOnly(t *testing.T) {
+	r := newWebRig(t)
+	w := &webService{app: r.a, runs: nil}
+	d, err := w.dispatcher()
+	if err != nil {
+		t.Fatal(err)
+	}
+	caller := func(name string) *webui.Caller {
+		c := webui.NewCaller(name, "10.0.0.8", func() (string, error) { return "fake-typed", nil }, webui.NewAccessLog(func(string) {}))
+		c.Admin = false
+		return c
+	}
+	alice, bob := caller("alice"), caller("bob")
+	ca, da, err := startSetScan(webActorOf(alice))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer da()
+	cb, db, err := startSetScan(webActorOf(bob))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db()
+	if _, err := d.CallAs(alice, "CancelSetScan", args(t, "bob")); err == nil || cb() || ca() {
+		t.Fatalf("a scan id given: %v, alice stopped %v, bob stopped %v", err, ca(), cb())
+	}
+	if _, err := d.CallAs(alice, "CancelSetScan", nil); err != nil {
+		t.Fatalf("alice's stop refused: %v", err)
+	}
+	if !ca() || cb() {
+		t.Fatalf("alice's stop: alice stopped %v, bob stopped %v", ca(), cb())
+	}
+}
+
 // Every call on the web allow list that is not one of webReadCalls is
 // refused to an account that is not an administrator, through the page's
 // dispatcher, before its arguments are read: a write call added without

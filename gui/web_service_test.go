@@ -234,6 +234,40 @@ func TestWebPasswordStartRefusedOutsideContainer(t *testing.T) {
 	}
 }
 
+// A connection test with an empty secret uses the stored one only for the
+// same address and pinned certificate: a changed fingerprint or a changed
+// address (here only the port) gets errStoredSecretElsewhere.
+func TestWebConnectionTestKeepsSecretWithItsCertificate(t *testing.T) {
+	deployTestDir(t)
+	a := &App{config: &Config{BaseURL: "https://pbs.example:8007", AuthID: "backup@pbs!t", Secret: "s3cret",
+		CertFingerprint: fpOf("AA")}}
+	raw := func(v any) []json.RawMessage {
+		b, _ := json.Marshal(v)
+		return []json.RawMessage{b}
+	}
+	if _, err := webTestConfigArg(a, raw(Config{BaseURL: "https://PBS.example:8007/", AuthID: "backup@pbs!t", CertFingerprint: strings.ToLower(fpOf("AA"))})); err != nil {
+		t.Errorf("same server and certificate refused: %v", err)
+	}
+	for name, c := range map[string]Config{
+		"other fingerprint": {BaseURL: "https://pbs.example:8007", AuthID: "backup@pbs!t", CertFingerprint: fpOf("BB")},
+		"no fingerprint":    {BaseURL: "https://pbs.example:8007", AuthID: "backup@pbs!t"},
+		"other address":     {BaseURL: "https://evil.example:8007", AuthID: "backup@pbs!t", CertFingerprint: fpOf("AA")},
+	} {
+		if _, err := webTestConfigArg(a, raw(c)); err == nil {
+			t.Errorf("%s: the stored secret would be used", name)
+		}
+	}
+	if _, err := webTestConfigArg(a, raw(Config{BaseURL: "https://pbs.example:8007", AuthID: "backup@pbs!t", CertFingerprint: fpOf("BB")})); !errors.Is(err, errStoredSecretElsewhere) {
+		t.Errorf("other fingerprint: %v", err)
+	}
+	if _, err := webTestConfigArg(a, raw(Config{BaseURL: "https://pbs.example:8443", AuthID: "backup@pbs!t", CertFingerprint: fpOf("AA")})); err == nil {
+		t.Error("other port: the stored secret would be used")
+	}
+	if _, err := webTestConfigArg(a, raw(Config{BaseURL: "https://evil.example:8007", AuthID: "backup@pbs!t", CertFingerprint: fpOf("BB"), Secret: "typed"})); err != nil {
+		t.Errorf("a typed secret refused: %v", err)
+	}
+}
+
 // An empty secret stands for the stored one only for the same server and
 // account (and the same mail server and user).
 func TestWebStoredSecretsStayWithTheirServer(t *testing.T) {
