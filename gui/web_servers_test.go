@@ -17,7 +17,9 @@ import (
 // secret or the key.
 func TestWebServerAndKeyCalls(t *testing.T) {
 	r := newWebRig(t)
-	r.a.config = &Config{PBSServers: map[string]*PBSServer{
+	// The new server's key file is one the settings use already (a key file
+	// elsewhere: TestWebKeyFilesFromThePage).
+	r.a.config = &Config{EncryptionKeyFile: `C:\keys\k.json`, PBSServers: map[string]*PBSServer{
 		"pbs1": {ID: "pbs1", Name: "Main", BaseURL: "https://pbs.example:8007", AuthID: "backup@pbs!t", Secret: "stored-token-secret", Datastore: "store"},
 	}}
 	var done []string

@@ -11,6 +11,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"security"
 
@@ -49,7 +50,7 @@ var webServerKeyCalls = []string{
 func webServerCalls(a *App, d *webui.Dispatcher) error {
 	calls := map[string]webui.CallerFunc{
 		"AddPBSServer": func(c *webui.Caller, args []json.RawMessage) (any, error) {
-			pbs, err := webNewServerArg(args)
+			pbs, err := webNewServerArg(a, args)
 			if err != nil {
 				return nil, err
 			}
@@ -162,7 +163,7 @@ var webKeyVerb = map[string]string{
 }
 
 // webNewServerArg reads a new server from the page.
-func webNewServerArg(args []json.RawMessage) (*PBSServer, error) {
+func webNewServerArg(a *App, args []json.RawMessage) (*PBSServer, error) {
 	if len(args) != 1 {
 		return nil, fmt.Errorf("takes 1 argument, %d given", len(args))
 	}
@@ -170,7 +171,53 @@ func webNewServerArg(args []json.RawMessage) (*PBSServer, error) {
 	if err := json.Unmarshal(args[0], &pbs); err != nil {
 		return nil, fmt.Errorf("argument 1: %w", err)
 	}
+	if err := webCheckKeyFiles(a, pbs.EncryptionKeyFile, pbs.MasterPubkeyFile); err != nil {
+		return nil, err
+	}
 	return &pbs, nil
+}
+
+// webCheckKeyFiles holds the encryption key file and the master public key
+// file a server form from the page names to the service's own folder, as the
+// key calls are (serviceKeyArg): checking a server's settings opens them as
+// the service, and one on a network share would reach that server as the
+// computer itself. A file the settings already use (for any server) is
+// taken as it is: it was chosen on this computer. Nothing is opened here.
+func webCheckKeyFiles(a *App, files ...string) error {
+	dir, err := getConfigDir()
+	if err != nil {
+		return err
+	}
+	for _, f := range files {
+		f = strings.TrimSpace(f)
+		if f == "" || webKeyFileInUse(a, f) {
+			continue
+		}
+		if checkWebPath(f) != nil || !pathWithin(f, dir) {
+			return fmt.Errorf("from the web page a key file is only taken from the service's own folder %s: %s is not in it", dir, quotePath(f))
+		}
+	}
+	return nil
+}
+
+// webKeyFileInUse reports whether the settings use f already, as a server's
+// encryption key or master public key.
+func webKeyFileInUse(a *App, f string) bool {
+	if a == nil || a.config == nil {
+		return false
+	}
+	used := []string{a.config.EncryptionKeyFile, a.config.MasterPubkeyFile}
+	for _, s := range a.config.PBSServers {
+		if s != nil {
+			used = append(used, s.EncryptionKeyFile, s.MasterPubkeyFile)
+		}
+	}
+	for _, u := range used {
+		if u != "" && u == f {
+			return true
+		}
+	}
+	return false
 }
 
 // webServerFields are the access log's fields for a server: its id, name,

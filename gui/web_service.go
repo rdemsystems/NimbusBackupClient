@@ -536,6 +536,40 @@ type webJobChange struct {
 	oldBefore, oldAfter, verb string
 	// oldDirs are the stored set's folders, in lower case.
 	oldDirs map[string]bool
+	// oldDisks are the stored set's disks (canonicalDevicePath).
+	oldDisks map[string]bool
+}
+
+// webPresentDisks lists the disks of this computer; tests put a stand-in
+// here.
+var webPresentDisks = physicalDisksWithPartitions
+
+// webCheckSetDisks holds the disks of a machine set from the page that the
+// set did not have to the disks of this computer: a run opens each as a
+// device, and a path typed in their place (a file on a network share, say)
+// would be opened by the service as the computer itself.
+func webCheckSetDisks(ch webJobChange) error {
+	var present map[string]bool
+	for _, d := range ch.job.DriveLetters {
+		dev := canonicalDevicePath(d)
+		if ch.oldDisks[dev] {
+			continue
+		}
+		if present == nil {
+			disks, err := webPresentDisks()
+			if err != nil {
+				return fmt.Errorf("the disks of this computer cannot be listed: %w", err)
+			}
+			present = map[string]bool{}
+			for _, p := range disks {
+				present[canonicalDevicePath(p.DevicePath)] = true
+			}
+		}
+		if !present[dev] {
+			return fmt.Errorf("disk to back up: %s is not a disk of this computer", quotePath(d))
+		}
+	}
+	return nil
 }
 
 // webJobArg reads a Backup Set from the page. A new set (update false) may
@@ -569,6 +603,10 @@ func webJobArg(a *App, args []json.RawMessage, update bool) (webJobChange, error
 		ch.oldDirs = map[string]bool{}
 		for _, d := range stored.BackupDirs {
 			ch.oldDirs[strings.ToLower(d)] = true
+		}
+		ch.oldDisks = map[string]bool{}
+		for _, d := range stored.DriveLetters {
+			ch.oldDisks[canonicalDevicePath(d)] = true
 		}
 	case stored != nil:
 		return ch, fmt.Errorf("a Backup Set with the ID %q exists already", job.ID)
@@ -607,6 +645,9 @@ func webJobCall(a *App, c *webui.Caller, args []json.RawMessage, update bool) er
 			return fmt.Errorf("folder to back up: %w", err)
 		}
 	}
+	if err := webCheckSetDisks(ch); err != nil {
+		return err
+	}
 	if ch.commands {
 		if err := c.Confirm(); err != nil {
 			return err
@@ -643,6 +684,10 @@ func webTestConfigArg(a *App, args []json.RawMessage) (*Config, error) {
 	if cfg.Secret == "" && (a.config == nil || !sameServerURL(cfg.BaseURL, a.config.BaseURL) || cfg.AuthID != a.config.AuthID) {
 		return nil, errors.New("give the secret or password: the stored one is only used for the same server address and account")
 	}
+	// The test checks the key files too (Config.Validate), as the service.
+	if err := webCheckKeyFiles(a, cfg.EncryptionKeyFile, cfg.MasterPubkeyFile); err != nil {
+		return nil, err
+	}
 	return &cfg, nil
 }
 
@@ -664,6 +709,9 @@ func webServerArg(a *App, args []json.RawMessage) (*PBSServer, error) {
 		if !sameServerURL(existing.BaseURL, pbs.BaseURL) || existing.AuthID != pbs.AuthID || existing.Username != pbs.Username {
 			return nil, errors.New("give the secret or password: the stored one is only kept for the same server address and account")
 		}
+	}
+	if err := webCheckKeyFiles(a, pbs.EncryptionKeyFile, pbs.MasterPubkeyFile); err != nil {
+		return nil, err
 	}
 	return &pbs, nil
 }
