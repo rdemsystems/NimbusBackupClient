@@ -73,6 +73,12 @@ func (w actor) mayWriteSet(job ScheduledJob, dest string) error {
 	}
 	for _, d := range setWriteDirs(job, "") {
 		if err := checkServiceFolder(d); err != nil {
+			if driveNotReady(err) {
+				// A drive with nothing in it (a card reader, a DVD drive):
+				// nothing can be written there now, and the restore's place
+				// guard asks again before each write if it comes back.
+				continue
+			}
 			return fmt.Errorf("folder %s of Backup Set %q: %w", d, job.Name, err)
 		}
 	}

@@ -8,3 +8,6 @@ import "path/filepath"
 func finalPath(p string) (string, error) {
 	return filepath.EvalSymlinks(p)
 }
+
+// driveNotReady: no drive letters here (driveNotReady on Windows).
+func driveNotReady(error) bool { return false }

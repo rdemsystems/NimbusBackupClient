@@ -33,6 +33,26 @@ func linkFolderTo(t *testing.T, link, target string) {
 	}
 }
 
+// A share of this very computer, or an administrative one, leads back to its
+// own drives (\\localhost\C$\ProgramData): refused, without connecting.
+func TestOwnShareRefused(t *testing.T) {
+	host, _ := os.Hostname()
+	for _, p := range []string{
+		`\\localhost\data\x`, `\\LOCALHOST.\data`, `\\127.0.0.1\data`, `\\127.1\data`,
+		`\\[::1]\data`, `\\0--1.ipv6-literal.net\data`, `\\2130706433\data`,
+		`\\` + host + `\data`, `\\nas\C$\x`, `\\nas\ADMIN$`, `\\.\data`,
+	} {
+		if err := ownShare(p); err == nil {
+			t.Errorf("%s taken", p)
+		}
+	}
+	for _, p := range []string{`\\nas\data\x`, `\\192.0.2.7\backup`, `\\nas.example.com\data`} {
+		if err := ownShare(p); err != nil {
+			t.Errorf("%s: %v", p, err)
+		}
+	}
+}
+
 func isServiceFolderErr(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "service's own folder")
 }
