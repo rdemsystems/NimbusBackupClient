@@ -24,12 +24,12 @@ var (
 
 // checkWebReach follows path through the symbolic links and junctions on
 // its way (each part looked at without following it, so nothing is opened
-// on another computer) and refuses one that leads to a network share whose
-// server has no saved login, or to a drive letter that is a network drive,
-// as the service would reach that server as the computer itself. A folder
-// on a share with a saved login is not followed further (it is read with
-// that login). Parts that do not exist yet end the walk: nothing is there
-// to lead elsewhere.
+// on another computer) and refuses one that leads to a network share or to
+// a drive letter that is a network drive, as the service would reach that
+// server as the computer itself: a share's saved login is used for the
+// share's own path only. A folder on a share with a saved login, given by
+// its own path, is not followed further (it is read with that login). Parts
+// that do not exist yet end the walk: nothing is there to lead elsewhere.
 func checkWebReach(path string) error {
 	cur := filepath.Clean(path)
 	for hop := 0; hop <= maxReachHops; hop++ {
@@ -76,13 +76,21 @@ func checkReachStart(path, cur string) error {
 	}
 	if strings.HasPrefix(back, `\\`) && !isVolumePath(back) {
 		if server, _, ok := splitShare(back); ok {
+			saved := false
 			if webShareLogin != nil {
-				if _, saved := webShareLogin(server); saved && validShareServer(server) {
-					return nil
-				}
+				_, saved = webShareLogin(server)
+				saved = saved && validShareServer(server)
 			}
-			if cur == filepath.Clean(path) {
+			direct := cur == filepath.Clean(path)
+			switch {
+			case saved && direct:
+				return nil
+			case direct:
 				return fmt.Errorf("%q is on a network share, and no network share login is saved for \\\\%s: %w", path, server, errWebShare)
+			case saved:
+				// The share's login is used for a share's own path only:
+				// through a link, Windows would reach it as the computer.
+				return fmt.Errorf("%q leads through a link to %s: give the share's own path, which the service opens with its saved login: %w", path, cur, errWebPath)
 			}
 			return fmt.Errorf("%q leads through a link to %s, and no network share login is saved for \\\\%s: %w", path, cur, server, errWebShare)
 		}

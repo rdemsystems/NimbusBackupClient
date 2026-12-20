@@ -26,9 +26,10 @@ func (r reachInfo) IsDir() bool        { return r.mode.IsDir() }
 func (r reachInfo) Sys() any           { return nil }
 
 // A path on this computer that leads through a link or a junction to a
-// network share is held to the share rule; nothing is opened on the way
-// (looked at without following), and a share with a saved login, a volume
-// mounted in a folder, or a part not there yet ends the walk.
+// network share is refused (with or without a saved login, which serves
+// the share's own path only); nothing is opened on the way (looked at
+// without following), and a volume mounted in a folder or a part not there
+// yet ends the walk.
 func TestCheckWebReach(t *testing.T) {
 	links := map[string]string{
 		`C:\wr\toevil`:   `\\evil\share`,
@@ -72,7 +73,7 @@ func TestCheckWebReach(t *testing.T) {
 	}
 	webShareLogin = func(server string) (string, bool) { return "u", shareKey(server) == "nas" }
 
-	for _, p := range []string{`C:\wr\plain\x`, `C:\wr\new\folder`, `C:\wr\tonas\a`, `C:\wr\local\x`, `C:\wr\vol\x`, `\\nas\share\x`} {
+	for _, p := range []string{`C:\wr\plain\x`, `C:\wr\new\folder`, `C:\wr\local\x`, `C:\wr\vol\x`, `\\nas\share\x`} {
 		if err := checkWebReach(p); err != nil {
 			t.Errorf("%s refused: %v", p, err)
 		}
@@ -85,7 +86,10 @@ func TestCheckWebReach(t *testing.T) {
 		`C:\wr\uncl\x`:         "no network share login is saved for \\\\evil",
 		`C:\wr\loop\x`:         "more than",
 		`C:\wr\toz\x`:          "a network drive",
-		`Z:\x`:                 "a network drive",
+		// A saved share's login is for its own path only: through a link
+		// Windows would reach it as the computer.
+		`C:\wr\tonas\a`: "give the share's own path",
+		`Z:\x`:          "a network drive",
 	} {
 		err := checkWebReach(p)
 		if err == nil || !strings.Contains(err.Error(), why) {
