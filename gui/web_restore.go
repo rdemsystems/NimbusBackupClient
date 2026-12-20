@@ -11,9 +11,14 @@ package main
 // permissions the backup recorded, so a file put in the right folder could
 // run as root or Local System), every undelete (it can put back a file that
 // was deleted on purpose, such as a key or a rule), a roll back, its undo,
-// and deleting what a roll back kept. A new folder (empty) and Stop do not.
-// Each is written to the access log
-// with who, from where, which set or backup, which snapshot and where to.
+// and deleting what a roll back kept, and saving a network share login. A
+// new folder (empty) and Stop do not. Each is written to the access log
+// with who, from where, which set or backup, which snapshot and where to
+// (with the network share and the login's user name, when it is on one).
+//
+// A network share (\\server\share) is used from the page only on a server
+// with a saved network share login (checkWebPath), and always with that
+// login (holdShares): never as the computer's own account.
 
 import (
 	"encoding/json"
@@ -29,12 +34,14 @@ import (
 
 // What the web page's calls start; tests put stand-ins here.
 var (
-	webStartRestore  = (*App).restoreFor
-	webStartUndelete = (*App).undeleteFor
-	webStartRollback = (*App).rollbackFor
-	webUndoRollback  = (*App).undoRollbackFor
-	webDeleteKept    = (*App).deleteRollbackCopiesFor
-	webCancelRestore = (*App).CancelRestoreRun
+	webStartRestore     = (*App).restoreFor
+	webStartUndelete    = (*App).undeleteFor
+	webStartRollback    = (*App).rollbackFor
+	webUndoRollback     = (*App).undoRollbackFor
+	webDeleteKept       = (*App).deleteRollbackCopiesFor
+	webCancelRestore    = (*App).CancelRestoreRun
+	webSetShareLogin    = (*App).SetShareLogin
+	webDeleteShareLogin = (*App).DeleteShareLogin
 	// webOriginalPath is where an in-place restore puts a snapshot's files,
 	// for the access log ("" when the snapshot does not say).
 	webOriginalPath = func(a *App, pbsID, backupID string, unix int64) string {
@@ -47,20 +54,54 @@ var (
 
 // Why the password is asked again, shown in the page's password box.
 const (
-	webWhyInPlace     = "A restore to the original place replaces the files that are there now."
-	webWhyOverwrite   = "This restore replaces files that are already in the destination folder."
-	webWhyRestore     = "A restore writes files with the owners and permissions the backup recorded, in any folder of this computer."
-	webWhyUndelete    = "An undelete puts files back with the owners and permissions the backup recorded, including files that were deleted on purpose."
-	webWhyRollback    = "A roll back replaces files in the Backup Set's folders and can remove files from them."
-	webWhyUndo        = "Undoing a roll back deletes the files it restored and puts back the versions it kept."
-	webWhyDeleteKept  = "Deleting the versions a roll back kept cannot be undone."
-	webLogPathsListed = 20
+	webWhyInPlace          = "A restore to the original place replaces the files that are there now."
+	webWhyOverwrite        = "This restore replaces files that are already in the destination folder."
+	webWhyRestore          = "A restore writes files with the owners and permissions the backup recorded, in any folder of this computer."
+	webWhyUndelete         = "An undelete puts files back with the owners and permissions the backup recorded, including files that were deleted on purpose."
+	webWhyRollback         = "A roll back replaces files in the Backup Set's folders and can remove files from them."
+	webWhyUndo             = "Undoing a roll back deletes the files it restored and puts back the versions it kept."
+	webWhyDeleteKept       = "Deleting the versions a roll back kept cannot be undone."
+	webWhyShareLogin       = "A network share login is used by the service for every restore and backup on that server's shares."
+	webWhyShareLoginDelete = "Backups and restores on that server's shares cannot connect without the login."
+	webLogPathsListed      = 20
 )
 
 // webFileCalls makes the web page's file calls CallerFuncs of d: each needs
 // to know who makes it.
 func webFileCalls(a *App, d *webui.Dispatcher) error {
+	// Network shares from the page: only on a server with a saved login.
+	webShareLogin = a.shareLoginUser
 	calls := map[string]webui.CallerFunc{
+		"ListFolderPlaces": func(c *webui.Caller, args []json.RawMessage) (any, error) {
+			if err := webArgs(args); err != nil {
+				return nil, err
+			}
+			return a.listFolderPlacesFor(webActor(c.Account))
+		},
+		"SetShareLogin": func(c *webui.Caller, args []json.RawMessage) (any, error) {
+			return nil, webShareLoginCall(a, c, args)
+		},
+		"DeleteShareLogin": func(c *webui.Caller, args []json.RawMessage) (any, error) {
+			var server string
+			if err := webArgs(args, &server); err != nil {
+				return nil, err
+			}
+			if err := c.ConfirmFor(webWhyShareLoginDelete); err != nil {
+				return nil, err
+			}
+			if err := webDeleteShareLogin(a, server); err != nil {
+				return nil, err
+			}
+			c.Log(webui.EventShareLogin, "Network share login removed", "server", server)
+			return nil, nil
+		},
+		"CheckShareAccess": func(c *webui.Caller, args []json.RawMessage) (any, error) {
+			var paths []string
+			if err := webArgs(args, &paths); err != nil {
+				return nil, err
+			}
+			return a.checkShareAccessFor(webActor(c.Account), paths)
+		},
 		"ListDirectory": func(c *webui.Caller, args []json.RawMessage) (any, error) {
 			var path string
 			if err := webArgs(args, &path); err != nil {
@@ -153,7 +194,7 @@ func webCreateFolderCall(a *App, c *webui.Caller, args []json.RawMessage) (DirEn
 	if err != nil {
 		return DirEntry{}, err
 	}
-	c.Log(webui.EventFolderCreated, "New folder from the folder browser", "folder", e.Path)
+	c.Log(webui.EventFolderCreated, "New folder from the folder browser", append([]string{"folder", e.Path}, webShareFields(a, e.Path)...)...)
 	writeDebugLog(fmt.Sprintf("Web interface: folder %s made by %s from %s", e.Path, c.Account, c.IP))
 	return e, nil
 }
@@ -212,9 +253,9 @@ func webRestoreCall(a *App, c *webui.Caller, args []json.RawMessage) (string, er
 		mode = RestoreModeAlternateAbs
 	}
 	c.Log(webui.EventRestore, fmt.Sprintf("Restore of %s @ %s", req.BackupID, req.SnapshotID),
-		"server", webServerName(a, req.PBSID), "backup", req.BackupID, "snapshot", req.SnapshotID,
-		"mode", string(mode), "from", from, "to", to, "overwrite", webOverwriteText(req.Choices.Overwrite.Files, req.Choices.Overwrite.Symlinks, req.Choices.Overwrite.Hardlinks),
-		"run", run)
+		append([]string{"server", webServerName(a, req.PBSID), "backup", req.BackupID, "snapshot", req.SnapshotID,
+			"mode", string(mode), "from", from, "to", to, "overwrite", webOverwriteText(req.Choices.Overwrite.Files, req.Choices.Overwrite.Symlinks, req.Choices.Overwrite.Hardlinks),
+			"run", run}, webShareFields(a, req.DestPath)...)...)
 	writeDebugLog(fmt.Sprintf("Web interface: restore of %s @ %s to %s started by %s from %s", req.BackupID, req.SnapshotID, to, c.Account, c.IP))
 	return run, nil
 }
@@ -257,7 +298,7 @@ func webUndeleteCall(a *App, c *webui.Caller, args []json.RawMessage) (string, e
 		to = "where they were: " + strings.Join(webSetDirs(job), ", ")
 	}
 	c.Log(webui.EventUndelete, fmt.Sprintf("Undelete of %d files of Backup Set %s (%s)", len(items), job.Name, job.ID),
-		"backup", setBackupID(job), "snapshot", webSnapshotList(snaps), "from", webPathList(paths), "to", to, "run", run)
+		append([]string{"backup", setBackupID(job), "snapshot", webSnapshotList(snaps), "from", webPathList(paths), "to", to, "run", run}, webShareFields(a, dest)...)...)
 	writeDebugLog(fmt.Sprintf("Web interface: undelete of %d files of %q started by %s from %s", len(items), job.Name, c.Account, c.IP))
 	return run, nil
 }
@@ -357,6 +398,50 @@ func webDeleteKeptCall(a *App, c *webui.Caller, args []json.RawMessage) error {
 	c.Log(webui.EventRollbackDeleted, fmt.Sprintf("Versions kept by the roll back of Backup Set %s (%s) deleted", job.Name, job.ID),
 		"backup", setBackupID(job), "snapshot", m.SnapshotID, "deleted", strings.Join(m.SafetyRoots, ", "), "record", path)
 	writeDebugLog(fmt.Sprintf("Web interface: versions kept by the roll back of %q to %s deleted by %s from %s", job.Name, m.SnapshotID, c.Account, c.IP))
+	return nil
+}
+
+// webShareFields are the access log's fields for a path on a network share:
+// the share and the user name of the login used (never its password).
+func webShareFields(a *App, path string) []string {
+	root, user := a.shareOf(path)
+	if root == "" {
+		return nil
+	}
+	return []string{"share", root, "share_login", user}
+}
+
+// webShareLoginCall saves a network share login from the page (the folder
+// browser offers it for a share whose server has none). The login is tried
+// on testPath, a folder on one of the server's shares, before it is saved;
+// the password typed again is asked first. The share's password never goes
+// back to the page (ListShareLogins has no passwords).
+func webShareLoginCall(a *App, c *webui.Caller, args []json.RawMessage) error {
+	var server, username, password, testPath string
+	if err := webArgs(args, &server, &username, &password, &testPath); err != nil {
+		return err
+	}
+	server = strings.TrimLeft(strings.TrimSpace(server), `\/`)
+	if testPath == "" {
+		return errors.New("give a folder on one of the server's shares to try the login on")
+	}
+	if s, _, ok := splitShare(testPath); !ok || shareKey(s) != shareKey(server) {
+		return fmt.Errorf("%s is not on \\\\%s", testPath, server)
+	}
+	for _, r := range testPath {
+		if r < 0x20 || r == 0x7f {
+			return fmt.Errorf("the path %q holds a control character", testPath)
+		}
+	}
+	if err := c.ConfirmFor(webWhyShareLogin); err != nil {
+		return err
+	}
+	if err := webSetShareLogin(a, server, username, password, testPath); err != nil {
+		return err
+	}
+	c.Log(webui.EventShareLogin, "Network share login saved from the folder browser",
+		"server", server, "share_login", strings.TrimSpace(username), "tried_on", testPath)
+	writeDebugLog(fmt.Sprintf("Web interface: network share login for \\\\%s saved by %s from %s", server, c.Account, c.IP))
 	return nil
 }
 

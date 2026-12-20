@@ -514,6 +514,8 @@ type webJobChange struct {
 	// or a changed set whose commands differ from the stored ones).
 	commands                  bool
 	oldBefore, oldAfter, verb string
+	// oldDirs are the stored set's folders, in lower case.
+	oldDirs map[string]bool
 }
 
 // webJobArg reads a Backup Set from the page. A new set (update false) may
@@ -544,6 +546,10 @@ func webJobArg(a *App, args []json.RawMessage, update bool) (webJobChange, error
 		return ch, fmt.Errorf("the Backup Set %q is not known", job.ID)
 	case update:
 		ch.oldBefore, ch.oldAfter, ch.verb = stored.RunAppBefore, stored.RunAppAfter, "changed"
+		ch.oldDirs = map[string]bool{}
+		for _, d := range stored.BackupDirs {
+			ch.oldDirs[strings.ToLower(d)] = true
+		}
 	case stored != nil:
 		return ch, fmt.Errorf("a Backup Set with the ID %q exists already", job.ID)
 	default:
@@ -560,6 +566,17 @@ func webJobCall(a *App, c *webui.Caller, args []json.RawMessage, update bool) er
 	ch, err := webJobArg(a, args, update)
 	if err != nil {
 		return err
+	}
+	// A folder on a network share that the set did not have: only on a
+	// server with a saved login, as a backup without one would reach that
+	// server as the computer's own account.
+	for _, d := range ch.job.BackupDirs {
+		if ch.oldDirs[strings.ToLower(d)] {
+			continue
+		}
+		if server, _, ok := splitShare(d); ok && a.savedShareLogin(server) == nil {
+			return fmt.Errorf("%s is on a network share, and no network share login is saved for \\\\%s: %w", d, server, errWebShare)
+		}
 	}
 	if ch.commands {
 		if err := c.Confirm(); err != nil {

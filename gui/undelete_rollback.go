@@ -169,6 +169,11 @@ func (a *App) ScanUndelete(jobID string, days int) (*UndeleteScan, error) {
 	if err != nil {
 		return nil, err
 	}
+	release, err := a.holdShares(setWriteDirs(job, "")...)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	cfg, err := a.resolveRestorePBS(job.PBSServerID)
 	if err != nil {
 		return nil, err
@@ -371,8 +376,22 @@ func (a *App) undeleteFor(who actor, jobID string, items []UndeleteItem, dest st
 		Dest:       histDest,
 		Verify:     verify,
 		Runs:       runs,
+		Shares:     setWriteDirs(job, dest),
 	})
 	return run, nil
+}
+
+// setWriteDirs are the folders an undelete or a roll back of job writes to:
+// dest, or with dest "" the set's own folders.
+func setWriteDirs(job ScheduledJob, dest string) []string {
+	if dest != "" {
+		return []string{dest}
+	}
+	var out []string
+	for _, f := range setFoldersOf(job) {
+		out = append(out, f.Dir)
+	}
+	return out
 }
 
 // undeleteRuns builds one restore per snapshot (unixes, newest first).
@@ -551,6 +570,13 @@ func (a *App) planRollbackFor(cfg *Config, job ScheduledJob, snapshotUnix int64,
 // PreviewRollback compares a snapshot with the live folders. Nothing is written.
 func (a *App) PreviewRollback(jobID string, snapshotUnix int64) (*RollbackPreview, error) {
 	setScanCancel.Store(false)
+	if job, err := a.loadSetJob(jobID); err == nil {
+		release, err := a.holdShares(setWriteDirs(job, "")...)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+	}
 	p, err := a.planRollback(jobID, snapshotUnix, func() bool { return setScanCancel.Load() })
 	if err != nil {
 		return nil, err
@@ -683,6 +709,7 @@ func (a *App) rollbackFor(who actor, jobID string, snapshotUnix int64, policy st
 		Snapshot:   snapID,
 		Dest:       "(original location)",
 		Verify:     verify,
+		Shares:     setWriteDirs(job, ""),
 		BeforeSlot: func(ctx context.Context, emit func(float64, string), stage func(string, string)) error {
 			if !backupFirst {
 				return nil
@@ -1016,6 +1043,9 @@ func (a *App) ListRollbacks(jobID string) ([]RollbackRecord, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A share that does not connect just has no records listed, as before.
+	release, _ := a.holdShares(setWriteDirs(job, "")...)
+	defer release()
 	seen := map[string]bool{}
 	var out []RollbackRecord
 	var bases []string
@@ -1115,6 +1145,11 @@ func (a *App) openRollbackRecord(manifestPath, what string) (*rollbackManifest, 
 
 // undoRollbackFor is UndoRollback for who (actor.go).
 func (a *App) undoRollbackFor(who actor, manifestPath string) (string, error) {
+	releaseRecord, err := a.holdShares(manifestPath)
+	if err != nil {
+		return "", err
+	}
+	defer releaseRecord()
 	m, job, err := a.openRollbackRecord(manifestPath, "changed")
 	if err != nil {
 		return "", err
@@ -1122,6 +1157,11 @@ func (a *App) undoRollbackFor(who actor, manifestPath string) (string, error) {
 	if err := who.mayWriteSet(job, ""); err != nil {
 		return "", err
 	}
+	releaseSet, err := a.holdShares(setWriteDirs(job, "")...)
+	if err != nil {
+		return "", err
+	}
+	defer releaseSet()
 	if m.Status == "undone" {
 		return "", fmt.Errorf("this roll back has already been undone")
 	}
@@ -1244,6 +1284,11 @@ func (a *App) DeleteRollbackCopies(manifestPath string) error {
 
 // deleteRollbackCopiesFor is DeleteRollbackCopies for who (actor.go).
 func (a *App) deleteRollbackCopiesFor(who actor, manifestPath string) error {
+	releaseRecord, err := a.holdShares(manifestPath)
+	if err != nil {
+		return err
+	}
+	defer releaseRecord()
 	m, job, err := a.openRollbackRecord(manifestPath, "deleted")
 	if err != nil {
 		return err
@@ -1251,6 +1296,11 @@ func (a *App) deleteRollbackCopiesFor(who actor, manifestPath string) error {
 	if err := who.mayWriteSet(job, ""); err != nil {
 		return err
 	}
+	releaseSet, err := a.holdShares(setWriteDirs(job, "")...)
+	if err != nil {
+		return err
+	}
+	defer releaseSet()
 	for _, r := range m.SafetyRoots {
 		if err := checkManifestPath(filepath.Join(r, "rollback.json")); err != nil {
 			return err
@@ -1286,6 +1336,9 @@ type setRestoreOp struct {
 	Dest       string
 	Verify     bool
 	Runs       []RestoreOptions
+	// Shares are the folders written to; those on a network share are
+	// connected with their server's saved login while the operation runs.
+	Shares []string
 	// BeforeSlot runs before the operation slot is taken (Roll back waits
 	// there for the backup it started, which needs the slot itself). Stop
 	// cancels its ctx.
@@ -1373,6 +1426,14 @@ func (a *App) runSetRestore(op setRestoreOp) string {
 					writeDebugLog(fmt.Sprintf("CRITICAL: %s panic: %v\n%s", op.Kind, r, debug.Stack()))
 				}
 			}()
+			// Folders on a network share: connected with their server's saved
+			// login for the whole operation (share_logins.go).
+			release, serr := a.holdShares(op.Shares...)
+			if serr != nil {
+				err = serr
+				return
+			}
+			defer release()
 			runs := op.Runs
 			if op.Prepare != nil {
 				runs, err = op.Prepare(ctx, emit, stage)
@@ -1432,7 +1493,7 @@ func (a *App) runSetRestore(op setRestoreOp) string {
 				o.OnVerifySummary = func(v int, fails []string) { verified += v; verifyFails = append(verifyFails, fails...) }
 				o.OnExtracted = func(ex []pbscommon.PXARExtractedFile) { extracted = append(extracted, ex...) }
 				if rerr := RestoreSnapshotInline(o); rerr != nil {
-					err = rerr
+					err = shareIOError(o.DestPath, rerr)
 					return
 				}
 			}

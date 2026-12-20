@@ -55,6 +55,44 @@ func listRoots() ([]DirEntry, error) {
 	return roots, nil
 }
 
+// accountSID is the SID of account (a local or a domain account), as text.
+func accountSID(account string) (string, error) {
+	sid, _, _, err := windows.LookupSID("", account)
+	if err != nil {
+		return "", err
+	}
+	return sid.String(), nil
+}
+
+// userNetworkDrives reads HKEY_USERS\<sid>\Network\<letter>\RemotePath: the
+// drives that user mapped. The hive is there only while the user is signed
+// in on the computer; it is never loaded here, so otherwise nothing is
+// found.
+func userNetworkDrives(sid string) (map[string]string, error) {
+	k, err := registry.OpenKey(registry.USERS, sid+`\Network`, registry.ENUMERATE_SUB_KEYS)
+	if err != nil {
+		return nil, err
+	}
+	defer k.Close()
+	names, err := k.ReadSubKeyNames(64)
+	if err != nil && len(names) == 0 {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, letter := range names {
+		sub, err := registry.OpenKey(k, letter, registry.QUERY_VALUE)
+		if err != nil {
+			continue
+		}
+		remote, _, err := sub.GetStringValue("RemotePath")
+		sub.Close()
+		if err == nil && remote != "" {
+			out[letter] = remote
+		}
+	}
+	return out, nil
+}
+
 // appendRegistryMappedDrives reads HKCU\Network\<Letter>\RemotePath for every
 // drive letter not already in seen, appending one root entry per mapping
 // found. Best-effort: any registry error just means fewer fallback entries,

@@ -318,7 +318,20 @@ func (a *App) startRestore(pbsID, backupID, snapshotID, destPath, mode string,
 						writeDebugLog(fmt.Sprintf("CRITICAL: restore panic: %v\n%s", r, debug.Stack()))
 					}
 				}()
+				// A destination on a network share: connected with its
+				// server's saved login for this restore (share_logins.go).
+				if restoreMode != RestoreModeOriginal {
+					release, serr := a.holdShares(destPath)
+					if serr != nil {
+						err = serr
+						return
+					}
+					defer release()
+				}
 				err = RestoreSnapshotInline(opts)
+				if restoreMode != RestoreModeOriginal {
+					err = shareIOError(destPath, err)
+				}
 			}()
 		}
 		success := err == nil

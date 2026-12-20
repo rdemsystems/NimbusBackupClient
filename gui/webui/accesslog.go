@@ -74,6 +74,7 @@ const (
 	EventRollbackUndo    = "rollback-undo"
 	EventRollbackDeleted = "rollback-copies-deleted"
 	EventFolderCreated   = "folder-created"
+	EventShareLogin      = "share-login-saved"
 )
 
 // Log writes one event. detail is free text (no secrets); fields are more

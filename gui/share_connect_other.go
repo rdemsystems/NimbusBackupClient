@@ -23,3 +23,11 @@ func isLoginRefusal(err error) bool {
 }
 
 func resolveMappedDrive(path string) string { return path }
+
+// serverShares: shares are listed on Windows only.
+func serverShares(server string) ([]string, error) {
+	return nil, errors.New("network shares are listed on Windows only; elsewhere open the folder the share is mounted on")
+}
+
+// shareIOReason: there are no \\server\share paths here (shares are mounted).
+func shareIOReason(err error) (string, bool) { return "", false }

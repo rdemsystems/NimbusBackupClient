@@ -70,11 +70,18 @@ func webPathExample() string {
 	return "/srv/restore"
 }
 
-// checkWebPath accepts a full path (on Windows one on a drive) without a ".."
-// part, a NUL or other control character, and on Windows without the \\?\
-// and \\.\ device forms, a network share (\\server\share: the service would
-// sign in to that server as Local System), or a ':' past the drive (an
-// alternate data stream).
+// webShareLogin is the user name of the saved network share login
+// (share_logins.go) for a server, and whether there is one. The service's web
+// calls set it (webFileCalls); while it is nil no network share is accepted
+// from the web page.
+var webShareLogin func(server string) (username string, ok bool)
+
+// checkWebPath accepts a full path (on Windows one on a drive, or on a
+// network share whose server has a saved login) without a ".." part, a NUL
+// or other control character, and on Windows without the \\?\ and \\.\
+// device forms (\\?\UNC\ included) or a ':' past the drive (an alternate
+// data stream). It looks at the text only: nothing is opened, and no server
+// is reached, so a refused share is never connected to.
 func checkWebPath(path string) error {
 	if path == "" {
 		return errors.New("the path is empty")
@@ -84,23 +91,26 @@ func checkWebPath(path string) error {
 			return fmt.Errorf("the path %q holds a control character", path)
 		}
 	}
-	if !filepath.IsAbs(path) {
-		return fmt.Errorf("%q is not a full path: %w", path, errWebPath)
-	}
 	if runtime.GOOS == "windows" {
 		// Windows takes / and \ alike here, mixed too (/\?\, \/.\).
 		back := strings.ReplaceAll(path, "/", `\`)
 		if strings.HasPrefix(back, `\\?\`) || strings.HasPrefix(back, `\\.\`) {
 			return fmt.Errorf("%q is a device path: %w", path, errWebPath)
 		}
-		// A share (\\server\share) would have the service, as Local System,
-		// sign in to that server over the network: not from the web page.
 		if strings.HasPrefix(back, `\\`) {
-			return fmt.Errorf("%q is a network share; a network share cannot be used from the web page, give a folder on a drive of this computer, such as %s", path, webPathExample())
+			if err := checkWebShare(path, back); err != nil {
+				return err
+			}
+		} else {
+			if !filepath.IsAbs(path) {
+				return fmt.Errorf("%q is not a full path: %w", path, errWebPath)
+			}
+			if strings.Contains(path[2:], ":") {
+				return fmt.Errorf("%q holds a ':' after the drive: %w", path, errWebPath)
+			}
 		}
-		if strings.Contains(path[2:], ":") {
-			return fmt.Errorf("%q holds a ':' after the drive: %w", path, errWebPath)
-		}
+	} else if !filepath.IsAbs(path) {
+		return fmt.Errorf("%q is not a full path: %w", path, errWebPath)
 	}
 	for _, part := range strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' }) {
 		if part == ".." {
@@ -109,3 +119,33 @@ func checkWebPath(path string) error {
 	}
 	return nil
 }
+
+// checkWebShare checks a path on a network share (back: path with every / as
+// \): \\server\share\..., with a server that has a saved login. The server is
+// compared as it is written with the saved one, capitals aside: another name
+// or an address for the same computer is another server. The service would
+// otherwise sign in to that server as Local System, so any other share is
+// refused here, before anything reaches the network.
+func checkWebShare(path, back string) error {
+	server, root, ok := splitShare(back)
+	if !ok {
+		return fmt.Errorf("%q is not a full network share path such as \\\\server\\share\\folder: %w", path, errWebPath)
+	}
+	share := root[len(server)+3:]
+	if strings.ContainsAny(server, `:*?"<>| `) || server == "." || strings.ContainsAny(back[2:], `:*?"<>|`) {
+		return fmt.Errorf("%q is not a valid network share path: %w", path, errWebPath)
+	}
+	if strings.EqualFold(share, "IPC$") {
+		return fmt.Errorf("%q is not a folder: %w", path, errWebPath)
+	}
+	if webShareLogin == nil {
+		return fmt.Errorf("%q is on a network share, and no network share login is saved for \\\\%s: %w", path, server, errWebShare)
+	}
+	if _, ok := webShareLogin(server); !ok {
+		return fmt.Errorf("%q is on a network share, and no network share login is saved for \\\\%s: %w", path, server, errWebShare)
+	}
+	return nil
+}
+
+// errWebShare is a share whose server has no saved login.
+var errWebShare = errors.New("a network share can be used from the web page only on a server with a login saved under Preferences, Network Shares, in the app or the text window on this computer")

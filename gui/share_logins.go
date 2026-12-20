@@ -224,6 +224,28 @@ type ShareAccess struct {
 // asks before it saves a Backup Set or starts a backup, and asks for a login
 // where one is needed. Folders not on a share are left out.
 func (a *App) CheckShareAccess(paths []string) ([]ShareAccess, error) {
+	return a.checkShareAccessFor(appActor, paths)
+}
+
+// checkShareAccessFor is CheckShareAccess for who. From the web page a
+// folder on a share whose server has no saved login is reported as needing
+// one, without trying it: the service would reach that server as the
+// computer's own account.
+func (a *App) checkShareAccessFor(who actor, paths []string) ([]ShareAccess, error) {
+	if who.Web {
+		var out []ShareAccess
+		var rest []string
+		for _, p := range paths {
+			if server, _, ok := splitShare(p); ok && a.savedShareLogin(server) == nil {
+				out = append(out, ShareAccess{Path: p, Server: server, NeedLogin: true,
+					Error: fmt.Sprintf("no network share login is saved for \\\\%s: %v", server, errWebShare)})
+				continue
+			}
+			rest = append(rest, p)
+		}
+		more, err := a.checkShareAccessFor(appActor, rest)
+		return append(out, more...), err
+	}
 	// A folder on a mapped drive letter is checked as the share it is on,
 	// as the set will keep it (resolveMappedDrives; only the user's own
 	// program sees the letter).
@@ -313,6 +335,100 @@ func connectShares(logins map[string]*ShareLogin, paths []string) (release func(
 		held = append(held, root)
 	}
 	return release, failed
+}
+
+// savedShareLogin is a copy of the saved login for server (compared as
+// written, capitals aside), or nil: none is saved, or this is not the service,
+// which alone connects with one.
+func (a *App) savedShareLogin(server string) *ShareLogin {
+	if !useShareLogins || a.config == nil {
+		return nil
+	}
+	l := a.config.ShareLogins[shareKey(server)]
+	if l == nil || l.Password == "" || shareKey(l.Server) != shareKey(server) {
+		return nil
+	}
+	c := *l
+	return &c
+}
+
+// shareLoginUser is webShareLogin (actor.go) for a: the user name of the
+// saved login for server.
+func (a *App) shareLoginUser(server string) (string, bool) {
+	if l := a.savedShareLogin(server); l != nil {
+		return l.Username, true
+	}
+	return "", false
+}
+
+// holdShares connects, with its server's saved login, to the share of each
+// path in paths that is on a network share, for one restore, undelete, roll
+// back or folder listing, and returns the function that lets them go again.
+// A share whose server has no saved login is left to the account the program
+// runs as, as for a backup (from the web page no such path gets this far:
+// checkWebPath refuses it). A login that fails ends the operation with the
+// reason; the shares already held are let go.
+func (a *App) holdShares(paths ...string) (release func(), err error) {
+	if !useShareLogins || a.config == nil {
+		return func() {}, nil
+	}
+	var held []string
+	release = func() {
+		for _, root := range held {
+			releaseShare(root)
+		}
+		held = nil
+	}
+	seen := map[string]bool{}
+	for _, p := range paths {
+		server, root, ok := splitShare(p)
+		if !ok || seen[strings.ToLower(root)] {
+			continue
+		}
+		seen[strings.ToLower(root)] = true
+		login := a.savedShareLogin(server)
+		if login == nil {
+			continue
+		}
+		if err := acquireShare(root, login); err != nil {
+			release()
+			return func() {}, fmt.Errorf("cannot connect to %s as %s: %w", root, login.Username, err)
+		}
+		held = append(held, root)
+	}
+	return release, nil
+}
+
+// shareIOError is err with the reason in words (shareIOReason) when path is
+// on a network share and err is one of the usual failures there, so a share
+// that is full or drops in the middle of a restore ends it with a plain
+// reason; anything else is err itself.
+func shareIOError(path string, err error) error {
+	if err == nil {
+		return nil
+	}
+	_, root, ok := splitShare(path)
+	if !ok {
+		return err
+	}
+	reason, ok := shareIOReason(err)
+	if !ok || strings.Contains(err.Error(), reason) {
+		return err
+	}
+	return fmt.Errorf("%s (%s): %w", reason, root, err)
+}
+
+// shareOf is the share root of path and the user name of its server's saved
+// login, for the access log ("" when path is not on a share).
+func (a *App) shareOf(path string) (root, username string) {
+	server, root, ok := splitShare(path)
+	if !ok {
+		return "", ""
+	}
+	if l := a.savedShareLogin(server); l != nil {
+		return root, l.Username
+	}
+	return root, ""
 }
 
 // shareFailure is why the saved login for path's share failed to connect,

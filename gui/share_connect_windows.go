@@ -140,6 +140,95 @@ func describeShareError(err error) error {
 	return err
 }
 
+var (
+	netapi32          = windows.NewLazySystemDLL("netapi32.dll")
+	procNetShareEnum  = netapi32.NewProc("NetShareEnum")
+	stypeDiskTree     = uint32(0)
+	stypeMask         = uint32(0xff)
+	stypeSpecial      = uint32(0x80000000)
+	maxPreferredLen   = uint32(0xFFFFFFFF)
+	shareInfo1Size    = unsafe.Sizeof(shareInfo1{})
+	shareEnumMaxCount = 4096
+)
+
+// shareInfo1 is SHARE_INFO_1.
+type shareInfo1 struct {
+	Netname *uint16
+	Type    uint32
+	Remark  *uint16
+}
+
+// serverShares lists the folder shares of server (NetShareEnum, level 1):
+// not the hidden or special ones (C$, ADMIN$, IPC$) nor printers. The caller
+// connects to the server first, with its saved login.
+func serverShares(server string) ([]string, error) {
+	name, err := windows.UTF16PtrFromString(`\\` + server)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	var resume uint32
+	for {
+		var buf *byte
+		var read, total uint32
+		r, _, _ := procNetShareEnum.Call(uintptr(unsafe.Pointer(name)), 1, uintptr(unsafe.Pointer(&buf)), uintptr(maxPreferredLen),
+			uintptr(unsafe.Pointer(&read)), uintptr(unsafe.Pointer(&total)), uintptr(unsafe.Pointer(&resume)))
+		if r != 0 && syscall.Errno(r) != errorMoreData {
+			if buf != nil {
+				windows.NetApiBufferFree(buf)
+			}
+			return nil, describeShareError(syscall.Errno(r))
+		}
+		if buf != nil {
+			for i := uint32(0); i < read; i++ {
+				si := (*shareInfo1)(unsafe.Pointer(uintptr(unsafe.Pointer(buf)) + uintptr(i)*shareInfo1Size))
+				if si.Type&stypeMask == stypeDiskTree && si.Type&stypeSpecial == 0 {
+					n := windows.UTF16PtrToString(si.Netname)
+					if n != "" && !strings.HasSuffix(n, "$") {
+						out = append(out, n)
+					}
+				}
+			}
+			windows.NetApiBufferFree(buf)
+		}
+		if syscall.Errno(r) != errorMoreData || len(out) > shareEnumMaxCount {
+			break
+		}
+	}
+	return out, nil
+}
+
+// shareIOReason says in words why reading or writing on a share failed, for
+// the usual failures: the share full, the connection lost or the server not
+// reached, the login refused, access denied, a folder not found. It reports
+// false for anything else.
+func shareIOReason(err error) (string, bool) {
+	is := func(errs ...syscall.Errno) bool {
+		for _, e := range errs {
+			if errors.Is(err, e) {
+				return true
+			}
+		}
+		return false
+	}
+	switch {
+	case is(windows.ERROR_DISK_FULL, windows.ERROR_HANDLE_DISK_FULL):
+		return "the network share is full", true
+	case is(windows.ERROR_NETNAME_DELETED, windows.ERROR_UNEXP_NET_ERR, windows.ERROR_NETWORK_UNREACHABLE,
+		windows.ERROR_HOST_UNREACHABLE, windows.ERROR_SEM_TIMEOUT, windows.ERROR_BAD_NETPATH, windows.ERROR_BAD_NET_NAME,
+		windows.ERROR_CONNECTION_ABORTED, windows.ERROR_NETWORK_BUSY, windows.ERROR_REM_NOT_LIST):
+		return "the network share cannot be reached, or the connection to it was lost", true
+	case is(windows.ERROR_LOGON_FAILURE, windows.ERROR_INVALID_PASSWORD, windows.ERROR_ACCOUNT_DISABLED,
+		windows.ERROR_ACCOUNT_EXPIRED, windows.ERROR_PASSWORD_EXPIRED, windows.ERROR_ACCOUNT_RESTRICTION):
+		return "the server refused the saved network share login", true
+	case is(windows.ERROR_ACCESS_DENIED, windows.ERROR_NETWORK_ACCESS_DENIED):
+		return "access is denied to the saved network share login", true
+	case is(windows.ERROR_PATH_NOT_FOUND, windows.ERROR_FILE_NOT_FOUND):
+		return "the folder was not found on the network share", true
+	}
+	return "", false
+}
+
 // resolveMappedDrive turns a path on a drive letter mapped to a share (Z:\x)
 // into the share's own path (\\server\share\x). The background service does
 // not see the drive letters a user maps, so a Backup Set keeps the share's

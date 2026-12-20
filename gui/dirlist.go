@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 )
@@ -17,6 +18,11 @@ type DirEntry struct {
 	Name  string `json:"name"`
 	Path  string `json:"path"`
 	IsDir bool   `json:"is_dir"`
+	// NeedLogin is the server of a place on a network share whose server has
+	// no saved login (the folder browser offers to save one); Note is a remark
+	// on a place, or a place that cannot be used (Path "").
+	NeedLogin string `json:"need_login,omitempty"`
+	Note      string `json:"note,omitempty"`
 }
 
 // ListDirectory lists the immediate children of path for the tree-picker's
@@ -38,6 +44,9 @@ func (a *App) ListDirectory(path string) ([]DirEntry, error) {
 
 // listDirectoryFor is ListDirectory for who (actor.go).
 func (a *App) listDirectoryFor(who actor, path string) ([]DirEntry, error) {
+	if server, ok := shareServerRoot(path); ok {
+		return a.listServerShares(server)
+	}
 	if path != "" {
 		if err := who.mayRead(path); err != nil {
 			return nil, err
@@ -52,10 +61,15 @@ func (a *App) listDirectoryFor(who actor, path string) ([]DirEntry, error) {
 		return roots, nil
 	}
 
+	release, err := a.holdShares(path)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	entries, err := os.ReadDir(path)
 	if err != nil {
 		writeDebugLog(fmt.Sprintf("ListDirectory(%q): %v", path, err))
-		return nil, err
+		return nil, mountAccessError(path, shareIOError(path, err))
 	}
 
 	result := make([]DirEntry, 0, len(entries))
@@ -95,25 +109,124 @@ func (a *App) listDirectoryFor(who actor, path string) ([]DirEntry, error) {
 // (a disk, a network share, a container's volume), "/" and /Volumes/* on
 // macOS. Each is a folder the browser can open.
 func (a *App) ListFolderPlaces() ([]DirEntry, error) {
+	return a.listFolderPlacesFor(appActor)
+}
+
+// listFolderPlacesFor is ListFolderPlaces for who: on Windows, for the
+// account signed in to the web page, also the servers with a saved network
+// share login and that account's own mapped drives (never another user's),
+// each pointing at the share itself; on Linux a note when that account has
+// desktop (gvfs) shares the service cannot use.
+func (a *App) listFolderPlacesFor(who actor) ([]DirEntry, error) {
 	roots, err := listRoots()
 	if err != nil {
 		return nil, err
 	}
+	if who.Web {
+		// The service's own session: its drive letters only, not the mapped
+		// drives of whoever's registry it reads (those come below, for who).
+		roots = withoutMappedDriveRoots(roots)
+	}
 	seen := map[string]bool{}
 	for _, r := range roots {
-		seen[r.Path] = true
+		seen[strings.ToLower(r.Path)] = true
 	}
-	for _, p := range mountPlaces() {
-		if seen[p] {
+	for _, m := range mountPlaces() {
+		p := m.At
+		if seen[strings.ToLower(p)] {
 			continue
 		}
 		if fi, err := os.Stat(p); err != nil || !fi.IsDir() {
 			continue // gone, or a file bound in (a container's /etc/hosts)
 		}
-		seen[p] = true
-		roots = append(roots, DirEntry{Name: p, Path: p, IsDir: true})
+		seen[strings.ToLower(p)] = true
+		e := DirEntry{Name: p, Path: p, IsDir: true}
+		if m.Network {
+			e.Name = fmt.Sprintf("%s (network share: %s)", p, m.Source)
+		}
+		roots = append(roots, e)
+	}
+	if who.Web {
+		for _, e := range a.sharePlaces(who.Account) {
+			if e.Path != "" && seen[strings.ToLower(e.Path)] {
+				continue
+			}
+			seen[strings.ToLower(e.Path)] = true
+			roots = append(roots, e)
+		}
 	}
 	return roots, nil
+}
+
+// sharePlaces are the network share places for account (signed in to the web
+// page): the servers with a saved login (\\server, which lists its shares),
+// account's own mapped drives ("Z: (\\server\share)", the share itself, marked
+// when its server has no saved login), and notes on shares the service
+// cannot use.
+func (a *App) sharePlaces(account string) []DirEntry {
+	var out []DirEntry
+	if useShareLogins && a.config != nil {
+		for _, l := range a.ListShareLogins() {
+			if a.savedShareLogin(l.Server) == nil {
+				continue
+			}
+			out = append(out, DirEntry{Name: fmt.Sprintf(`\\%s (network share login: %s)`, l.Server, l.Username), Path: `\\` + l.Server, IsDir: true})
+		}
+	}
+	for _, d := range accountMappedDrives(account) {
+		server, _, ok := splitShare(d.Remote)
+		if !ok {
+			continue
+		}
+		e := DirEntry{Name: fmt.Sprintf("%s: (%s)", d.Letter, d.Remote), Path: d.Remote, IsDir: true}
+		if a.savedShareLogin(server) == nil {
+			e.NeedLogin = server
+		}
+		out = append(out, e)
+	}
+	return append(out, accountShareNotes(account)...)
+}
+
+// shareServerRoot reports a path that is a server on its own (\\server, no
+// share), on Windows: the folder browser lists its shares.
+func shareServerRoot(path string) (string, bool) {
+	if runtime.GOOS != "windows" {
+		return "", false
+	}
+	p := strings.TrimRight(strings.ReplaceAll(path, "/", `\`), `\`)
+	if !strings.HasPrefix(p, `\\`) || len(p) < 3 {
+		return "", false
+	}
+	server := p[2:]
+	if server == "" || strings.ContainsAny(server, `\:*?"<>| `) || server == "." {
+		return "", false
+	}
+	return server, true
+}
+
+// listServerShares lists the folder shares of server, connected with its
+// saved login; a server without one is refused before anything reaches the
+// network.
+func (a *App) listServerShares(server string) ([]DirEntry, error) {
+	login := a.savedShareLogin(server)
+	if login == nil {
+		return nil, fmt.Errorf("no network share login is saved for \\\\%s: %w", server, errWebShare)
+	}
+	ipc := `\\` + server + `\IPC$`
+	if err := acquireShare(ipc, login); err != nil {
+		return nil, fmt.Errorf("cannot connect to \\\\%s as %s: %w", server, login.Username, err)
+	}
+	defer releaseShare(ipc)
+	names, err := serverShares(server)
+	if err != nil {
+		return nil, fmt.Errorf("cannot list the shares of \\\\%s: %w", server, err)
+	}
+	out := make([]DirEntry, 0, len(names))
+	for _, n := range names {
+		out = append(out, DirEntry{Name: n, Path: `\\` + server + `\` + n, IsDir: true})
+	}
+	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
+	return out, nil
 }
 
 // CreateFolder makes the folder name in parent (the folder browser's "New
@@ -133,9 +246,14 @@ func (a *App) createFolderFor(who actor, parent, name string) (DirEntry, error) 
 	if err := who.mayWrite(parent); err != nil {
 		return DirEntry{}, err
 	}
+	release, err := a.holdShares(parent)
+	if err != nil {
+		return DirEntry{}, err
+	}
+	defer release()
 	fi, err := os.Stat(parent)
 	if err != nil {
-		return DirEntry{}, fmt.Errorf("cannot open %s: %w", parent, err)
+		return DirEntry{}, fmt.Errorf("cannot open %s: %w", parent, shareIOError(parent, err))
 	}
 	if !fi.IsDir() {
 		return DirEntry{}, fmt.Errorf("%s is not a folder", parent)
@@ -145,7 +263,7 @@ func (a *App) createFolderFor(who actor, parent, name string) (DirEntry, error) 
 		if os.IsExist(err) {
 			return DirEntry{}, fmt.Errorf("%s already exists", p)
 		}
-		return DirEntry{}, fmt.Errorf("cannot make the folder %s: %w", p, err)
+		return DirEntry{}, fmt.Errorf("cannot make the folder %s: %w", p, shareIOError(p, err))
 	}
 	writeDebugLog(fmt.Sprintf("CreateFolder: made %s", p))
 	return DirEntry{Name: name, Path: p, IsDir: true}, nil
