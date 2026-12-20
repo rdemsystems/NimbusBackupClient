@@ -514,7 +514,7 @@ type KeyConfig struct {
 
 // LoadKeyConfig reads and parses a key file.
 func LoadKeyConfig(path string) (*KeyConfig, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := ReadKeyFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("unable to read key file %s: %w", path, err)
 	}

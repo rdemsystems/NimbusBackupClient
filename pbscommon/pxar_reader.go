@@ -374,6 +374,12 @@ func (pr *PXARReader) SetLinkInfo(fn func(archivePath string) *LinkMeta) { pr.li
 // are left out with that reason. Call before Extract*.
 func (pr *PXARReader) SetLinkGuard(guard func(dir string) string) { pr.linkGuard = guard }
 
+// SetPlaceGuard makes the extraction ask guard about the place of each file,
+// folder and link before it is made there, after the names on the way have
+// been looked at (placeRefused): "" lets it be made, otherwise it is left
+// out with that reason. Call before Extract*.
+func (pr *PXARReader) SetPlaceGuard(guard func(fullPath string) string) { pr.placeGuard = guard }
+
 // pendingLink is a link a Windows restore makes last.
 type pendingLink struct {
 	e         PXARTreeEntry

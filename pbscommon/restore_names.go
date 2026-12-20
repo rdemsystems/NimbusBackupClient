@@ -40,6 +40,10 @@ type restoreNames struct {
 	// in the place of a folder the restore writes into (throughOtherLink):
 	// "" lets it be followed, otherwise the reason nothing goes through it.
 	linkGuard func(dir string) string
+	// placeGuard, when set, is asked about the place of each file, folder
+	// and link before it is made there (placeRefused): "" lets it be made,
+	// otherwise the reason it is left out.
+	placeGuard func(fullPath string) string
 }
 
 // SetLinkGuard makes the restore ask guard about each symbolic link or
@@ -48,6 +52,12 @@ type restoreNames struct {
 // be followed, otherwise the entries below it are left out with that reason.
 // Call before restoring.
 func (r *RestoreNames) SetLinkGuard(guard func(dir string) string) { r.n.linkGuard = guard }
+
+// SetPlaceGuard makes the restore ask guard about the place of each file,
+// folder and link before it is made there, after the link guard has had its
+// word on the folders on the way: "" lets it be made, otherwise it is left
+// out with that reason. Call before restoring.
+func (r *RestoreNames) SetPlaceGuard(guard func(fullPath string) string) { r.n.placeGuard = guard }
 
 // noteWritten remembers what is in extracted, before the walk starts again from
 // the beginning: it is not "already there" then.

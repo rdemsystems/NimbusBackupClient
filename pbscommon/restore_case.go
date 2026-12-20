@@ -140,9 +140,22 @@ func (pr *restoreNames) clashes(fullPath string) (written uint64, clash bool) {
 }
 
 // placeRefused says why the entry archivePath must not be made at fullPath,
-// whatever is there: "" when it may. folder: the entry is a folder. Called from
-// the walk, never from a worker.
+// whatever is there: "" when it may. folder: the entry is a folder. The names
+// on the way are looked at first (namesRefused), then the place guard
+// (SetPlaceGuard) is asked. Called from the walk, never from a worker.
 func (pr *restoreNames) placeRefused(archivePath, fullPath string, folder bool) string {
+	if why := pr.namesRefused(archivePath, fullPath, folder); why != "" {
+		return why
+	}
+	if pr.placeGuard != nil {
+		return pr.placeGuard(fullPath)
+	}
+	return ""
+}
+
+// namesRefused is placeRefused for the names: a colon or backslash Windows
+// would take as something else, a link in the place of a folder.
+func (pr *restoreNames) namesRefused(archivePath, fullPath string, folder bool) string {
 	if !caseFolds {
 		return ""
 	}
