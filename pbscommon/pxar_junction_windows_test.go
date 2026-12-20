@@ -242,9 +242,6 @@ func TestWindowsLinkForWithoutRecord(t *testing.T) {
 		{"d", LinkKindDir, "d", true},
 		{"a/b.txt", LinkKindFile, `a\b.txt`, true},
 		{`C:\Windows`, LinkKindDir, `C:\Windows`, false},
-		// Not looked at (it is on another computer, or would be reached
-		// through one): a folder link.
-		{`\\wr-no-such-host.invalid\share\f.txt`, LinkKindDir, `\\wr-no-such-host.invalid\share\f.txt`, false},
 	}
 	for _, c := range cases {
 		lm, why := windowsLinkFor(PXARTreeEntry{LinkTarget: c.target}, nil, link, nil)
@@ -272,8 +269,17 @@ func TestWindowsLinkForWithoutRecord(t *testing.T) {
 	if lm, _ := windowsLinkFor(PXARTreeEntry{LinkTarget: "f.txt"}, nil, link, guard); lm == nil || lm.Kind != LinkKindDir || asked != filepath.Join(dir, "f.txt") {
 		t.Errorf("guarded target: %+v, asked %q", lm, asked)
 	}
-	if lm, _ := windowsLinkFor(PXARTreeEntry{LinkTarget: "f.txt"}, nil, link, func(string) string { return "" }); lm == nil || lm.Kind != LinkKindFile {
+	allowAll := func(string) string { return "" }
+	if lm, _ := windowsLinkFor(PXARTreeEntry{LinkTarget: "f.txt"}, nil, link, allowAll); lm == nil || lm.Kind != LinkKindFile {
 		t.Errorf("allowed target: %+v", lm)
+	}
+	// With a guard (the web page), a target on another computer is never
+	// looked at, whatever the guard says: a folder link. (Without one, the
+	// app's restore, it is looked at as before; not tried here, as that
+	// would reach the network.)
+	remote := `\\wr-no-such-host.invalid\share\f.txt`
+	if lm, _ := windowsLinkFor(PXARTreeEntry{LinkTarget: remote}, nil, link, allowAll); lm == nil || lm.Kind != LinkKindDir || lm.Print != remote {
+		t.Errorf("remote target with a guard: %+v", lm)
 	}
 }
 

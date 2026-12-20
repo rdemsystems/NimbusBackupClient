@@ -256,10 +256,12 @@ const (
 // windowsLinkFor works out how to make the link of archive entry e on
 // Windows: from its recorded LinkMeta when there is one, else (a link from
 // a Linux backup, or a Windows one restored without its metadata record)
-// from the target text, a folder link when the target is a folder. A target
-// on another computer (\\server\share, \??\UNC\..., a device path, a network
-// drive) is not looked at, nor one the guard (SetLinkGuard) refuses: that
-// link is a folder link. reason is set when it cannot be made here.
+// from the target text, a folder link when the target is a folder. With a
+// guard (SetLinkGuard, the web page's restores), a target on another
+// computer (\\server\share, \??\UNC\..., a device path, a network drive) is
+// not looked at, nor one the guard refuses: that link is a folder link.
+// Without one (the app) the target is looked at as before. reason is set
+// when it cannot be made here.
 func windowsLinkFor(e PXARTreeEntry, lm *LinkMeta, fullPath string, guard func(string) string) (out *LinkMeta, reason string) {
 	if lm != nil && (lm.Kind == LinkKindFile || lm.Kind == LinkKindDir || lm.Kind == LinkKindJunction) {
 		c := *lm
@@ -287,7 +289,7 @@ func windowsLinkFor(e PXARTreeEntry, lm *LinkMeta, fullPath string, guard func(s
 		resolved = joinDir(fullPath, t)
 	}
 	switch {
-	case linkTargetRemote(resolved), guard != nil && guard(resolved) != "":
+	case guard != nil && (linkTargetRemote(resolved) || guard(resolved) != ""):
 		out.Kind = LinkKindDir
 	default:
 		if fi, err := os.Stat(OSPath(resolved)); err == nil && fi.IsDir() {
