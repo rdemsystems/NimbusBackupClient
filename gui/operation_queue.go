@@ -285,7 +285,7 @@ func admitWaitingLocked() {
 	opWaiting = still
 }
 
-// describeBlockers names what an operation waits for, for "Queued: X —
+// describeBlockers names what an operation waits for, for "Queued: X,
 // waiting for <this> to finish...".
 func describeBlockers(list []*opTicket) string {
 	var names []string
@@ -308,7 +308,7 @@ func describeBlockers(list []*opTicket) string {
 // queuedMessage is the progress line of an operation that has to wait. The
 // window recognises this exact wording (QUEUED_MSG_RE in App.jsx).
 func queuedMessage(name, waitingFor string) string {
-	return fmt.Sprintf("Queued: %s — waiting for %s to finish...", name, waitingFor)
+	return fmt.Sprintf("Queued: %s, waiting for %s to finish...", name, waitingFor)
 }
 
 // currentOperationLabel names whatever is running in this process ("" when

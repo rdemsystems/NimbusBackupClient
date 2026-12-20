@@ -358,9 +358,10 @@ func TestClampRunLimit(t *testing.T) {
 }
 
 func TestQueuedMessageMatchesTheWindow(t *testing.T) {
-	// App.jsx: /^Queued: (.+) — waiting for .+ to finish\.\.\.$/
+	// App.jsx QUEUED_MSG_RE takes this form, and the older one with a dash
+	// in place of the comma (an older service may still send it).
 	msg := queuedMessage("Data", describeBlockers([]*opTicket{{opRequest: opRequest{name: "Music"}}, {opRequest: opRequest{name: "Full Machine"}}}))
-	if msg != "Queued: Data — waiting for Music and Full Machine to finish..." {
+	if msg != "Queued: Data, waiting for Music and Full Machine to finish..." {
 		t.Fatalf("queued message %q", msg)
 	}
 }

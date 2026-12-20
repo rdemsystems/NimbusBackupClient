@@ -34,6 +34,7 @@ import { holdEta, finishAt } from './etaHold'
 import { newImageEta, observe as observeImage, remaining as imageRemaining, resumed as imageResumed } from './imageEta'
 import { runsOfSet, shortRunError } from './runsOfSet'
 import { historyKey, findHistory } from './historyKey'
+import { QUEUED_MSG_RE } from './queuedMsg'
 import defaultIcon from './assets/default-icon.svg'
 import Icon, { IconText } from './components/Icon'
 import SizeToggle from './components/SizeToggle'
@@ -1145,11 +1146,10 @@ function App() {
   // (operation_queue.go: several run at once, up to the "Maximum Concurrent Backups"
   // setting; one waits for a free place, for its own set's earlier run, or
   // for the machine backup or restore already running). Populated by
-  // parsing the backend's "Queued: <name> — waiting for <what> to
+  // parsing the backend's "Queued: <name>, waiting for <what> to
   // finish..." message, and each name is taken off when that run starts or
   // ends.
   const [pendingQueue, setPendingQueue] = useState([])
-  const QUEUED_MSG_RE = /^Queued: (.+) — waiting for .+ to finish\.\.\.$/
   // Every backup running or queued, by run id (each backup event carries
   // its run's runId): { id, name, percent, message, queued, paused, since,
   // startedAt, stopRequested }. The card below shows one of them in full
@@ -1766,7 +1766,11 @@ function App() {
       setRestoreMessage(data.message || '')
       showStatus(`${data.message || ''}`, 'info', true)
       if (data.name) setActiveRestoreName(data.name)
-      setRestoreStats(prev => (prev.startTime ? prev : { ...prev, startTime: Date.now() }))
+      // A run still waiting for its turn (the queued line, replayed when its
+      // start call answers) has not started: its time and rate count from
+      // the first line after the wait.
+      const queued = typeof data.message === 'string' && QUEUED_MSG_RE.test(data.message)
+      if (!queued) setRestoreStats(prev => (prev.startTime ? prev : { ...prev, startTime: Date.now() }))
     }
     const unsubG = EventsOn('restore:stage', (data) => {
       if ((data.stage || '') !== restoreStageStartRef.current.stage) {
