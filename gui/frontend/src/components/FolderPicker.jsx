@@ -156,9 +156,16 @@ export default function FolderPickerHost() {
     }
   }
 
+  // Picking in the list drops a path typed but not opened (one that could
+  // not be opened, say), so Choose takes the list's folder again.
+  const dropTyped = () => {
+    if (typed.trim() !== path) { setTyped(path); setError('') }
+  }
+
   const onListKey = (e) => {
     if (busy) return
     if (items.length === 0 && e.key !== 'Backspace' && e.key !== 'ArrowLeft') return
+    if (['ArrowDown', 'ArrowUp', 'Home', 'End', 'PageDown', 'PageUp', ' '].includes(e.key)) dropTyped()
     if (e.key === 'ArrowDown') { e.preventDefault(); setMark((m) => Math.min(items.length - 1, m + 1)) }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setMark((m) => Math.max(0, m - 1)) }
     else if (e.key === 'Home') { e.preventDefault(); setMark(0) }
@@ -282,7 +289,7 @@ export default function FolderPickerHost() {
               data-row={i}
               role="option"
               aria-selected={i === mark}
-              onClick={() => setMark((m) => (m === i ? -1 : i))}
+              onClick={() => { dropTyped(); setMark(i) }}
               onDoubleClick={() => go(e.path)}
               style={{
                 padding: '6px 10px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '14px',
@@ -299,7 +306,7 @@ export default function FolderPickerHost() {
         </div>
         <div style={{ padding: '6px 18px 0', fontSize: '13px', overflowWrap: 'anywhere' }} aria-live="polite" data-testid="fp-target">
           {typedPending
-            ? tl('fpOpenTypedFirst', 'Press Enter or Open to go to the folder typed before choosing it.')
+            ? tl('fpOpenTypedFirst', 'Open the path typed first (Enter or Open), or pick a folder in the list.')
             : target
               ? <>{tl('fpTarget', 'Folder to use:')} <span style={{ fontFamily: 'var(--mono, monospace)' }}>{target}</span></>
               : null}

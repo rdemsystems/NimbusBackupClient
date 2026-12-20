@@ -198,6 +198,7 @@ const translations = {
     navHelp: "Aide",
     helpTitle: "Manuels d'utilisation",
     manualGui: "L'application",
+    manualWeb: "L'interface web",
     manualCli: "Ligne de commande",
     manualBmr: "Restauration bare-metal",
     manualRestore: "Quelle restauration ?",
@@ -1549,7 +1550,7 @@ const translations = {
     fpMake: "Créer le dossier",
     fpChoose: "Choisir ce dossier",
     fpTarget: "Dossier retenu :",
-    fpOpenTypedFirst: "Appuyez sur Entrée ou Ouvrir pour aller au dossier saisi avant de le choisir.",
+    fpOpenTypedFirst: "Ouvrez d'abord le chemin saisi (Entrée ou Ouvrir), ou choisissez un dossier dans la liste.",
   },
   en: {
     // Header
@@ -1750,6 +1751,7 @@ const translations = {
     navHelp: "Help",
     helpTitle: "User manuals",
     manualGui: "The app",
+    manualWeb: "The web interface",
     manualCli: "Command line",
     manualBmr: "Bare-metal restore",
     manualRestore: "Which restore?",
@@ -3091,7 +3093,7 @@ const translations = {
     fpMake: "Make folder",
     fpChoose: "Choose this folder",
     fpTarget: "Folder to use:",
-    fpOpenTypedFirst: "Press Enter or Open to go to the folder typed before choosing it.",
+    fpOpenTypedFirst: "Open the path typed first (Enter or Open), or pick a folder in the list.",
   },
   it: {
     // Header
@@ -3292,6 +3294,7 @@ const translations = {
     navHelp: "Guida",
     helpTitle: "Manuali utente",
     manualGui: "L'applicazione",
+    manualWeb: "L'interfaccia web",
     manualCli: "Riga di comando",
     manualBmr: "Ripristino bare-metal",
     manualRestore: "Quale ripristino?",
@@ -4655,7 +4658,7 @@ const translations = {
     fpMake: "Crea cartella",
     fpChoose: "Scegli questa cartella",
     fpTarget: "Cartella da usare:",
-    fpOpenTypedFirst: "Premi Invio o Apri per andare alla cartella digitata prima di sceglierla.",
+    fpOpenTypedFirst: "Apri prima il percorso digitato (Invio o Apri), oppure scegli una cartella nell'elenco.",
   },
   de: {
     // Header
@@ -4856,6 +4859,7 @@ const translations = {
     navHelp: "Hilfe",
     helpTitle: "Benutzerhandbücher",
     manualGui: "Die App",
+    manualWeb: "Die Weboberfläche",
     manualCli: "Kommandozeile",
     manualBmr: "Bare-Metal-Wiederherstellung",
     manualRestore: "Welche Wiederherstellung?",
@@ -6207,7 +6211,7 @@ const translations = {
     fpMake: "Ordner anlegen",
     fpChoose: "Diesen Ordner wählen",
     fpTarget: "Zu verwendender Ordner:",
-    fpOpenTypedFirst: "Drücken Sie Eingabe oder Öffnen, um zum eingegebenen Ordner zu wechseln, bevor Sie ihn wählen.",
+    fpOpenTypedFirst: "Öffnen Sie zuerst den eingegebenen Pfad (Eingabe oder Öffnen) oder wählen Sie einen Ordner in der Liste.",
   },
   pl: {
     // Header
@@ -6408,6 +6412,7 @@ const translations = {
     navHelp: "Pomoc",
     helpTitle: "Podręczniki użytkownika",
     manualGui: "Aplikacja",
+    manualWeb: "Interfejs WWW",
     manualCli: "Wiersz poleceń",
     manualBmr: "Przywracanie bare-metal",
     manualRestore: "Które przywracanie?",
@@ -7795,7 +7800,7 @@ const translations = {
     fpMake: "Utwórz folder",
     fpChoose: "Wybierz ten folder",
     fpTarget: "Folder do użycia:",
-    fpOpenTypedFirst: "Naciśnij Enter lub Otwórz, aby przejść do wpisanego folderu przed jego wyborem.",
+    fpOpenTypedFirst: "Najpierw otwórz wpisaną ścieżkę (Enter lub Otwórz) albo wybierz folder z listy.",
   },
   es: {
     // Header
@@ -7997,6 +8002,7 @@ const translations = {
     navHelp: "Ayuda",
     helpTitle: "Manuales de usuario",
     manualGui: "La aplicación",
+    manualWeb: "La interfaz web",
     manualCli: "Línea de comandos",
     manualBmr: "Restauración bare-metal",
     manualRestore: "¿Qué restauración?",
@@ -9349,7 +9355,7 @@ const translations = {
     fpMake: "Crear carpeta",
     fpChoose: "Elegir esta carpeta",
     fpTarget: "Carpeta que se usará:",
-    fpOpenTypedFirst: "Pulse Intro o Abrir para ir a la carpeta escrita antes de elegirla.",
+    fpOpenTypedFirst: "Abra primero la ruta escrita (Intro o Abrir) o elija una carpeta de la lista.",
   },
   bg: {
     // Header
@@ -9547,6 +9553,7 @@ const translations = {
     navHelp: "Помощ",
     helpTitle: "Ръководства за потребителя",
     manualGui: "Приложението",
+    manualWeb: "Уеб интерфейсът",
     manualCli: "Команден ред",
     manualBmr: "Bare-metal възстановяване",
     manualRestore: "Кое възстановяване?",
@@ -10899,7 +10906,7 @@ const translations = {
     fpMake: "Създай папка",
     fpChoose: "Избери тази папка",
     fpTarget: "Папка за използване:",
-    fpOpenTypedFirst: "Натиснете Enter или Отвори, за да отидете до въведената папка, преди да я изберете.",
+    fpOpenTypedFirst: "Първо отворете въведения път (Enter или Отвори) или изберете папка от списъка.",
   },
   cs: {
     // Header
@@ -11097,6 +11104,7 @@ const translations = {
     navHelp: "Nápověda",
     helpTitle: "Uživatelské příručky",
     manualGui: "Aplikace",
+    manualWeb: "Webové rozhraní",
     manualCli: "Příkazový řádek",
     manualBmr: "Bare-metal obnova",
     manualRestore: "Kterou obnovu?",
@@ -12460,7 +12468,7 @@ const translations = {
     fpMake: "Vytvořit složku",
     fpChoose: "Vybrat tuto složku",
     fpTarget: "Použitá složka:",
-    fpOpenTypedFirst: "Stiskněte Enter nebo Otevřít a přejděte do zadané složky, než ji vyberete.",
+    fpOpenTypedFirst: "Nejprve otevřete zadanou cestu (Enter nebo Otevřít), nebo vyberte složku v seznamu.",
   },
   el: {
     // Header
@@ -12658,6 +12666,7 @@ const translations = {
     navHelp: "Βοήθεια",
     helpTitle: "Εγχειρίδια χρήσης",
     manualGui: "Η εφαρμογή",
+    manualWeb: "Η διεπαφή web",
     manualCli: "Γραμμή εντολών",
     manualBmr: "Επαναφορά bare-metal",
     manualRestore: "Ποια επαναφορά;",
@@ -14027,7 +14036,7 @@ const translations = {
     fpMake: "Δημιουργία φακέλου",
     fpChoose: "Επιλογή αυτού του φακέλου",
     fpTarget: "Φάκελος που θα χρησιμοποιηθεί:",
-    fpOpenTypedFirst: "Πατήστε Enter ή Άνοιγμα για να μεταβείτε στον φάκελο που πληκτρολογήσατε πριν τον επιλέξετε.",
+    fpOpenTypedFirst: "Ανοίξτε πρώτα τη διαδρομή που πληκτρολογήσατε (Enter ή Άνοιγμα) ή επιλέξτε έναν φάκελο από τη λίστα.",
   },
   hu: {
     // Header
@@ -14225,6 +14234,7 @@ const translations = {
     navHelp: "Súgó",
     helpTitle: "Felhasználói kézikönyvek",
     manualGui: "Az alkalmazás",
+    manualWeb: "A webes felület",
     manualCli: "Parancssor",
     manualBmr: "Bare-metal visszaállítás",
     manualRestore: "Melyik visszaállítás?",
@@ -15577,7 +15587,7 @@ const translations = {
     fpMake: "Mappa létrehozása",
     fpChoose: "Ezt a mappát választom",
     fpTarget: "Használandó mappa:",
-    fpOpenTypedFirst: "Nyomja meg az Entert vagy a Megnyitást, hogy a beírt mappába lépjen, mielőtt kiválasztja.",
+    fpOpenTypedFirst: "Először nyissa meg a beírt elérési utat (Enter vagy Megnyitás), vagy válasszon mappát a listából.",
   },
   lv: {
     // Header
@@ -15775,6 +15785,7 @@ const translations = {
     navHelp: "Palīdzība",
     helpTitle: "Lietotāja rokasgrāmatas",
     manualGui: "Lietotne",
+    manualWeb: "Tīmekļa saskarne",
     manualCli: "Komandrinda",
     manualBmr: "Bare-metal atjaunošana",
     manualRestore: "Kura atjaunošana?",
@@ -17138,7 +17149,7 @@ const translations = {
     fpMake: "Izveidot mapi",
     fpChoose: "Izvēlēties šo mapi",
     fpTarget: "Izmantojamā mape:",
-    fpOpenTypedFirst: "Nospiediet Enter vai Atvērt, lai pārietu uz ievadīto mapi, pirms to izvēlaties.",
+    fpOpenTypedFirst: "Vispirms atveriet ievadīto ceļu (Enter vai Atvērt) vai izvēlieties mapi sarakstā.",
   },
   lt: {
     // Header
@@ -17336,6 +17347,7 @@ const translations = {
     navHelp: "Pagalba",
     helpTitle: "Naudotojo vadovai",
     manualGui: "Programa",
+    manualWeb: "Žiniatinklio sąsaja",
     manualCli: "Komandinė eilutė",
     manualBmr: "Bare-metal atkūrimas",
     manualRestore: "Kuris atkūrimas?",
@@ -18702,7 +18714,7 @@ const translations = {
     fpMake: "Sukurti aplanką",
     fpChoose: "Pasirinkti šį aplanką",
     fpTarget: "Naudojamas aplankas:",
-    fpOpenTypedFirst: "Paspauskite Enter arba Atidaryti, kad pereitumėte į įvestą aplanką prieš jį pasirinkdami.",
+    fpOpenTypedFirst: "Pirmiausia atidarykite įvestą kelią (Enter arba Atidaryti) arba pasirinkite aplanką sąraše.",
   },
   nl: {
     // Header
@@ -18900,6 +18912,7 @@ const translations = {
     navHelp: "Help",
     helpTitle: "Handleidingen",
     manualGui: "De app",
+    manualWeb: "De webinterface",
     manualCli: "Opdrachtregel",
     manualBmr: "Bare-metal herstel",
     manualRestore: "Welk herstel?",
@@ -20252,7 +20265,7 @@ const translations = {
     fpMake: "Map maken",
     fpChoose: "Deze map kiezen",
     fpTarget: "Te gebruiken map:",
-    fpOpenTypedFirst: "Druk op Enter of Openen om naar de getypte map te gaan voordat u die kiest.",
+    fpOpenTypedFirst: "Open eerst het getypte pad (Enter of Openen), of kies een map in de lijst.",
   },
   pt: {
     // Header
@@ -20450,6 +20463,7 @@ const translations = {
     navHelp: "Ajuda",
     helpTitle: "Manuais do utilizador",
     manualGui: "A aplicação",
+    manualWeb: "A interface web",
     manualCli: "Linha de comandos",
     manualBmr: "Restauração bare-metal",
     manualRestore: "Que restauração?",
@@ -21814,7 +21828,7 @@ const translations = {
     fpMake: "Criar pasta",
     fpChoose: "Escolher esta pasta",
     fpTarget: "Pasta a usar:",
-    fpOpenTypedFirst: "Prima Enter ou Abrir para ir para a pasta escrita antes de a escolher.",
+    fpOpenTypedFirst: "Abra primeiro o caminho escrito (Enter ou Abrir) ou escolha uma pasta na lista.",
   },
   ro: {
     // Header
@@ -22012,6 +22026,7 @@ const translations = {
     navHelp: "Ajutor",
     helpTitle: "Manuale de utilizare",
     manualGui: "Aplicația",
+    manualWeb: "Interfața web",
     manualCli: "Linie de comandă",
     manualBmr: "Restaurare bare-metal",
     manualRestore: "Ce restaurare?",
@@ -23378,7 +23393,7 @@ const translations = {
     fpMake: "Creează dosarul",
     fpChoose: "Alege acest dosar",
     fpTarget: "Dosarul folosit:",
-    fpOpenTypedFirst: "Apăsați Enter sau Deschide pentru a merge la dosarul tastat înainte de a-l alege.",
+    fpOpenTypedFirst: "Deschideți mai întâi calea tastată (Enter sau Deschide) sau alegeți un dosar din listă.",
   },
   sk: {
     // Header
@@ -23576,6 +23591,7 @@ const translations = {
     navHelp: "Pomoc",
     helpTitle: "Používateľské príručky",
     manualGui: "Aplikácia",
+    manualWeb: "Webové rozhranie",
     manualCli: "Príkazový riadok",
     manualBmr: "Bare-metal obnova",
     manualRestore: "Ktorú obnovu?",
@@ -24951,7 +24967,7 @@ const translations = {
     fpMake: "Vytvoriť priečinok",
     fpChoose: "Vybrať tento priečinok",
     fpTarget: "Použitý priečinok:",
-    fpOpenTypedFirst: "Stlačte Enter alebo Otvoriť a prejdite do zadaného priečinka, skôr ako ho vyberiete.",
+    fpOpenTypedFirst: "Najprv otvorte zadanú cestu (Enter alebo Otvoriť), alebo vyberte priečinok v zozname.",
   },
   tr: {
     // Header
@@ -25149,6 +25165,7 @@ const translations = {
     navHelp: "Yardım",
     helpTitle: "Kullanım kılavuzları",
     manualGui: "Uygulama",
+    manualWeb: "Web arayüzü",
     manualCli: "Komut satırı",
     manualBmr: "Bare-metal geri yükleme",
     manualRestore: "Hangi geri yükleme?",
@@ -26501,7 +26518,7 @@ const translations = {
     fpMake: "Klasör oluştur",
     fpChoose: "Bu klasörü seç",
     fpTarget: "Kullanılacak klasör:",
-    fpOpenTypedFirst: "Seçmeden önce yazılan klasöre gitmek için Enter veya Aç düğmesine basın.",
+    fpOpenTypedFirst: "Önce yazılan yolu açın (Enter veya Aç) ya da listeden bir klasör seçin.",
   },
   uk: {
     // Header
@@ -26699,6 +26716,7 @@ const translations = {
     navHelp: "Довідка",
     helpTitle: "Посібники користувача",
     manualGui: "Застосунок",
+    manualWeb: "Вебінтерфейс",
     manualCli: "Командний рядок",
     manualBmr: "Відновлення bare-metal",
     manualRestore: "Яке відновлення?",
@@ -28088,7 +28106,7 @@ const translations = {
     fpMake: "Створити папку",
     fpChoose: "Вибрати цю папку",
     fpTarget: "Папка, що буде використана:",
-    fpOpenTypedFirst: "Натисніть Enter або Відкрити, щоб перейти до введеної папки, перш ніж вибрати її.",
+    fpOpenTypedFirst: "Спершу відкрийте введений шлях (Enter або Відкрити) або виберіть папку в списку.",
   },
   zh: {
     // Header
@@ -28289,6 +28307,7 @@ const translations = {
     navHelp: "帮助",
     helpTitle: "用户手册",
     manualGui: "应用程序",
+    manualWeb: "Web 界面",
     manualCli: "命令行",
     manualBmr: "裸机恢复",
     manualRestore: "哪种恢复？",
@@ -29633,7 +29652,7 @@ const translations = {
     fpMake: "创建文件夹",
     fpChoose: "选择此文件夹",
     fpTarget: "要使用的文件夹：",
-    fpOpenTypedFirst: "请先按 Enter 或“打开”转到输入的文件夹，再选择它。",
+    fpOpenTypedFirst: "请先打开输入的路径（Enter 或“打开”），或在列表中选择一个文件夹。",
   }
 
 }
