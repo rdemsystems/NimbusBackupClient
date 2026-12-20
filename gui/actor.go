@@ -25,14 +25,42 @@ type actor struct {
 	// its sign-in's logon token ("" when not known: other systems, other
 	// sign-ins).
 	SID string
+	// Admin: the account signed in to the web page is an administrator
+	// (webui.Session.Admin). From the web page only an administrator changes
+	// files on this computer (mayChange); others may look.
+	Admin bool
 }
 
 // appActor is the app's own user: the app runs with that user's own rights,
 // so nothing more is checked.
 var appActor = actor{}
 
-// webActor is the account signed in to the web page.
-func webActor(account string) actor { return actor{Account: account, Web: true} }
+// webActor is an administrator signed in to the web page.
+func webActor(account string) actor { return actor{Account: account, Web: true, Admin: true} }
+
+// webNeedsAdmin is the answer to a change of files on this computer asked for
+// from the web page by an account that is not an administrator. The service
+// writes with its own rights, not the account's, so for now only an
+// administrator may (restores with the account's own rights come later).
+type webNeedsAdmin struct{}
+
+func (webNeedsAdmin) Error() string {
+	return "Restoring from the web page needs an administrator sign-in."
+}
+
+// errWebNeedsAdmin is webNeedsAdmin, for errors.Is.
+var errWebNeedsAdmin error = webNeedsAdmin{}
+
+// mayChange checks that who may change files on this computer at all: from
+// the web page only an administrator (a restore of any kind, an undelete, a
+// roll back, its undo, deleting the versions it kept, New folder, a network
+// share login). The app's own user may.
+func (w actor) mayChange() error {
+	if w.Web && !w.Admin {
+		return errWebNeedsAdmin
+	}
+	return nil
+}
 
 // mayWrite checks that who may write at path. Only administrators sign in to
 // the web page for now, and the service may write anywhere an administrator
@@ -44,6 +72,9 @@ func webActor(account string) actor { return actor{Account: account, Web: true} 
 // server without a saved network share login. Nothing is written in the
 // service's own folders (checkServiceFolder), however the path leads there.
 func (w actor) mayWrite(path string) error {
+	if err := w.mayChange(); err != nil {
+		return err
+	}
 	if err := w.mayRead(path); err != nil {
 		return err
 	}
@@ -64,6 +95,9 @@ func (w actor) mayWrite(path string) error {
 func (w actor) mayWriteSet(job ScheduledJob, dest string) error {
 	if dest != "" {
 		return w.mayWrite(dest)
+	}
+	if err := w.mayChange(); err != nil {
+		return err
 	}
 	if err := w.mayReadSet(job); err != nil {
 		return err

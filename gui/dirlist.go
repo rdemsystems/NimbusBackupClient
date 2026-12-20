@@ -260,6 +260,9 @@ func (a *App) CreateFolder(parent, name string) (DirEntry, error) {
 
 // createFolderFor is CreateFolder for who (actor.go).
 func (a *App) createFolderFor(who actor, parent, name string) (DirEntry, error) {
+	if err := who.mayChange(); err != nil {
+		return DirEntry{}, err
+	}
 	if err := checkFolderName(name); err != nil {
 		return DirEntry{}, err
 	}

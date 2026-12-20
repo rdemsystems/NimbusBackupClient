@@ -6,6 +6,7 @@ import { WizardSteps, WizardSummary, WizardNav } from './WizardSteps.jsx'
 import { openSteps, clampStep, undeleteReached, rollbackReached } from './stepRules.mjs'
 import { ListPagerBar, ListPagerFoot, useListShow } from './ListPager.jsx'
 import { newestFirst, pageSize, pageItems, pageOf, unixFromLocal } from './listPaging.mjs'
+import { WEB_NEEDS_ADMIN } from '../webAccess'
 
 // Undelete and Roll back pages (side menu) and the Run as Service section of
 // Preferences > Advanced. Backend: gui/undelete_rollback.go,
@@ -457,8 +458,8 @@ export function UndeletePage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
               <button className="btn btn-secondary" onClick={runScan} disabled={!!scanning}>{tl('undeleteFind', 'Find deleted files')}</button>
             )}
             next={(
-              <button className="btn btn-primary" onClick={start} disabled={done || chosen.length === 0 || restoreLoading || (dest === 'other' && !destPath)}
-                title={done ? tl('wizCompletedHint', 'Done. Change a choice to run it again.') : undefined}>
+              <button className="btn btn-primary" onClick={start} disabled={done || chosen.length === 0 || restoreLoading || (dest === 'other' && !destPath) || !!WEB_NEEDS_ADMIN}
+                title={WEB_NEEDS_ADMIN || (done ? tl('wizCompletedHint', 'Done. Change a choice to run it again.') : undefined)}>
                 {done
                   ? <><Icon name="check" /> {tl('wizCompleted', 'Completed')}</>
                   : tl('undeleteStart', 'Undelete {n} files ({size})').replace('{n}', chosen.length.toLocaleString()).replace('{size}', formatBytesDual(chosenSize))}
@@ -700,9 +701,9 @@ export function RollbackPage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
                     </div>
                   </div>
                   {r.status !== 'undone' && (
-                    <button className="btn btn-secondary" onClick={() => undo(r)} disabled={!!busyRecord || restoreLoading}>{tl('rollbackUndo', 'Undo')}</button>
+                    <button className="btn btn-secondary" onClick={() => undo(r)} disabled={!!busyRecord || restoreLoading || !!WEB_NEEDS_ADMIN} title={WEB_NEEDS_ADMIN || undefined}>{tl('rollbackUndo', 'Undo')}</button>
                   )}
-                  <button className="btn btn-secondary" onClick={() => del(r)} disabled={!!busyRecord || restoreLoading}>{tl('rollbackDeleteKept', 'Delete kept versions')}</button>
+                  <button className="btn btn-secondary" onClick={() => del(r)} disabled={!!busyRecord || restoreLoading || !!WEB_NEEDS_ADMIN} title={WEB_NEEDS_ADMIN || undefined}>{tl('rollbackDeleteKept', 'Delete kept versions')}</button>
                 </div>
               ))}
             </div>
@@ -863,7 +864,8 @@ export function RollbackPage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
       <WizardNav
         back={{ label: tl('wizBack', 'Back'), onClick: () => setStep(3) }}
         next={(
-          <button className="btn btn-primary" onClick={start} disabled={restoreLoading || nothingToDo || (policy === 'exact' && preview.newCount > 0 && !exactOk)}>
+          <button className="btn btn-primary" onClick={start} disabled={restoreLoading || nothingToDo || (policy === 'exact' && preview.newCount > 0 && !exactOk) || !!WEB_NEEDS_ADMIN}
+            title={WEB_NEEDS_ADMIN || undefined}>
             {nothingToDo ? tl('rollbackNothing', 'Nothing to roll back') : tl('rollbackStart', 'Roll back to {when}').replace('{when}', fmtDate(preview.snapshotUnix))}
           </button>
         )}

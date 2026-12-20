@@ -337,6 +337,9 @@ func (a *App) StartUndelete(jobID string, items []UndeleteItem, dest string, ver
 // undeleteFor is StartUndelete for who (actor.go): the folders it writes to
 // are dest, or the set's own folders.
 func (a *App) undeleteFor(who actor, jobID string, items []UndeleteItem, dest string, verify bool) (string, error) {
+	if err := who.mayChange(); err != nil {
+		return "", err
+	}
 	job, err := a.loadSetJob(jobID)
 	if err != nil {
 		return "", err
@@ -690,6 +693,9 @@ func (a *App) StartRollback(jobID string, snapshotUnix int64, policy string, bac
 
 // rollbackFor is StartRollback for who (actor.go).
 func (a *App) rollbackFor(who actor, jobID string, snapshotUnix int64, policy string, backupFirst bool, confirmRemove int, verify bool) (string, error) {
+	if err := who.mayChange(); err != nil {
+		return "", err
+	}
 	switch policy {
 	case rollbackReplace, rollbackMissing, rollbackExact:
 	default:
@@ -1285,6 +1291,9 @@ func (a *App) openRollbackRecord(manifestPath, what string) (*rollbackManifest, 
 
 // undoRollbackFor is UndoRollback for who (actor.go).
 func (a *App) undoRollbackFor(who actor, manifestPath string) (string, error) {
+	if err := who.mayChange(); err != nil {
+		return "", err
+	}
 	releaseRecord, err := a.holdShares(manifestPath)
 	if err != nil {
 		return "", err
@@ -1458,6 +1467,9 @@ func (a *App) DeleteRollbackCopies(manifestPath string) error {
 
 // deleteRollbackCopiesFor is DeleteRollbackCopies for who (actor.go).
 func (a *App) deleteRollbackCopiesFor(who actor, manifestPath string) error {
+	if err := who.mayChange(); err != nil {
+		return err
+	}
 	releaseRecord, err := a.holdShares(manifestPath)
 	if err != nil {
 		return err

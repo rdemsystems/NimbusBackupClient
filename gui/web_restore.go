@@ -69,6 +69,21 @@ const (
 	webLogPathsListed      = 20
 )
 
+// webActorOf is the account of a web call, an administrator or not (nil:
+// nobody, not one).
+func webActorOf(c *webui.Caller) actor {
+	if c == nil {
+		return actor{Web: true}
+	}
+	return actor{Account: c.Account, Web: true, SID: c.SID, Admin: c.Admin}
+}
+
+// webAdminOnly refuses a change of files on this computer (or of a network
+// share login) to a caller that is not an administrator, before the password
+// is asked again or anything is looked at (actor.mayChange; the operations
+// themselves check it again).
+func webAdminOnly(c *webui.Caller) error { return webActorOf(c).mayChange() }
+
 // webFileCalls makes the web page's file calls CallerFuncs of d: each needs
 // to know who makes it.
 func webFileCalls(a *App, d *webui.Dispatcher) error {
@@ -79,9 +94,8 @@ func webFileCalls(a *App, d *webui.Dispatcher) error {
 			if err := webArgs(args); err != nil {
 				return nil, err
 			}
-			who := webActor(c.Account)
-			who.SID = c.SID // the mapped drives of this account only
-			return a.listFolderPlacesFor(who)
+			// The mapped drives of this account only (its SID).
+			return a.listFolderPlacesFor(webActorOf(c))
 		},
 		"SetShareLogin": func(c *webui.Caller, args []json.RawMessage) (any, error) {
 			return nil, webShareLoginCall(a, c, args)
@@ -89,6 +103,9 @@ func webFileCalls(a *App, d *webui.Dispatcher) error {
 		"DeleteShareLogin": func(c *webui.Caller, args []json.RawMessage) (any, error) {
 			var server string
 			if err := webArgs(args, &server); err != nil {
+				return nil, err
+			}
+			if err := webAdminOnly(c); err != nil {
 				return nil, err
 			}
 			if err := c.ConfirmFor(webWhyShareLoginDelete); err != nil {
@@ -105,14 +122,14 @@ func webFileCalls(a *App, d *webui.Dispatcher) error {
 			if err := webArgs(args, &paths); err != nil {
 				return nil, err
 			}
-			return a.checkShareAccessFor(webActor(c.Account), paths)
+			return a.checkShareAccessFor(webActorOf(c), paths)
 		},
 		"ListDirectory": func(c *webui.Caller, args []json.RawMessage) (any, error) {
 			var path string
 			if err := webArgs(args, &path); err != nil {
 				return nil, err
 			}
-			return a.listDirectoryFor(webActor(c.Account), path)
+			return a.listDirectoryFor(webActorOf(c), path)
 		},
 		"CreateFolder": func(c *webui.Caller, args []json.RawMessage) (any, error) {
 			return webCreateFolderCall(a, c, args)
@@ -155,7 +172,7 @@ func webFileCalls(a *App, d *webui.Dispatcher) error {
 			if err := webArgs(args, &jobID, &days); err != nil {
 				return nil, err
 			}
-			return a.scanUndeleteFor(webActor(c.Account), jobID, days)
+			return a.scanUndeleteFor(webActorOf(c), jobID, days)
 		},
 		"PreviewRollback": func(c *webui.Caller, args []json.RawMessage) (any, error) {
 			var jobID string
@@ -163,14 +180,14 @@ func webFileCalls(a *App, d *webui.Dispatcher) error {
 			if err := webArgs(args, &jobID, &snapshotUnix); err != nil {
 				return nil, err
 			}
-			return a.previewRollbackFor(webActor(c.Account), jobID, snapshotUnix)
+			return a.previewRollbackFor(webActorOf(c), jobID, snapshotUnix)
 		},
 		"ListRollbacks": func(c *webui.Caller, args []json.RawMessage) (any, error) {
 			var jobID string
 			if err := webArgs(args, &jobID); err != nil {
 				return nil, err
 			}
-			return a.listRollbacksFor(webActor(c.Account), jobID)
+			return a.listRollbacksFor(webActorOf(c), jobID)
 		},
 	}
 	names := make([]string, 0, len(calls))
@@ -220,7 +237,10 @@ func webCreateFolderCall(a *App, c *webui.Caller, args []json.RawMessage) (DirEn
 	if err := webArgs(args, &parent, &name); err != nil {
 		return DirEntry{}, err
 	}
-	e, err := a.createFolderFor(webActor(c.Account), parent, name)
+	if err := webAdminOnly(c); err != nil {
+		return DirEntry{}, err
+	}
+	e, err := a.createFolderFor(webActorOf(c), parent, name)
 	if err != nil {
 		return DirEntry{}, err
 	}
@@ -233,6 +253,9 @@ func webCreateFolderCall(a *App, c *webui.Caller, args []json.RawMessage) (DirEn
 func webRestoreCall(a *App, c *webui.Caller, args []json.RawMessage) (string, error) {
 	var req RestoreRequest
 	if err := webArgs(args, &req); err != nil {
+		return "", err
+	}
+	if err := webAdminOnly(c); err != nil {
 		return "", err
 	}
 	mode := RestoreMode(req.Mode)
@@ -273,7 +296,7 @@ func webRestoreCall(a *App, c *webui.Caller, args []json.RawMessage) (string, er
 			return "", err
 		}
 	}
-	run, err := webStartRestore(a, webActor(c.Account), req)
+	run, err := webStartRestore(a, webActorOf(c), req)
 	if err != nil {
 		return "", err
 	}
@@ -309,6 +332,9 @@ func webUndeleteCall(a *App, c *webui.Caller, args []json.RawMessage) (string, e
 	if err := webArgs(args, &jobID, &items, &dest, &verify); err != nil {
 		return "", err
 	}
+	if err := webAdminOnly(c); err != nil {
+		return "", err
+	}
 	if dest != "" {
 		if err := checkWebPath(dest); err != nil {
 			return "", fmt.Errorf("destination: %w", err)
@@ -324,7 +350,7 @@ func webUndeleteCall(a *App, c *webui.Caller, args []json.RawMessage) (string, e
 	if err := c.ConfirmFor(webWhyUndelete); err != nil {
 		return "", err
 	}
-	run, err := webStartUndelete(a, webActor(c.Account), jobID, items, dest, verify)
+	run, err := webStartUndelete(a, webActorOf(c), jobID, items, dest, verify)
 	if err != nil {
 		return "", err
 	}
@@ -353,6 +379,9 @@ func webRollbackCall(a *App, c *webui.Caller, args []json.RawMessage) (string, e
 	if err := webArgs(args, &jobID, &snapshotUnix, &policy, &backupFirst, &confirmRemove, &verify); err != nil {
 		return "", err
 	}
+	if err := webAdminOnly(c); err != nil {
+		return "", err
+	}
 	switch policy {
 	case rollbackReplace, rollbackMissing, rollbackExact:
 	default:
@@ -365,7 +394,7 @@ func webRollbackCall(a *App, c *webui.Caller, args []json.RawMessage) (string, e
 	if err := c.ConfirmFor(webWhyRollback); err != nil {
 		return "", err
 	}
-	run, err := webStartRollback(a, webActor(c.Account), jobID, snapshotUnix, policy, backupFirst, confirmRemove, verify)
+	run, err := webStartRollback(a, webActorOf(c), jobID, snapshotUnix, policy, backupFirst, confirmRemove, verify)
 	if err != nil {
 		return "", err
 	}
@@ -413,6 +442,9 @@ func webRollbackRecord(a *App, args []json.RawMessage, what string) (string, *ro
 
 // webUndoCall is UndoRollback from the page.
 func webUndoCall(a *App, c *webui.Caller, args []json.RawMessage) (string, error) {
+	if err := webAdminOnly(c); err != nil {
+		return "", err
+	}
 	path, m, job, err := webRollbackRecord(a, args, "changed")
 	if err != nil {
 		return "", err
@@ -420,7 +452,7 @@ func webUndoCall(a *App, c *webui.Caller, args []json.RawMessage) (string, error
 	if err := c.ConfirmFor(webWhyUndo); err != nil {
 		return "", err
 	}
-	msg, err := webUndoRollback(a, webActor(c.Account), path)
+	msg, err := webUndoRollback(a, webActorOf(c), path)
 	if err != nil {
 		return "", err
 	}
@@ -433,6 +465,9 @@ func webUndoCall(a *App, c *webui.Caller, args []json.RawMessage) (string, error
 
 // webDeleteKeptCall is DeleteRollbackCopies from the page.
 func webDeleteKeptCall(a *App, c *webui.Caller, args []json.RawMessage) error {
+	if err := webAdminOnly(c); err != nil {
+		return err
+	}
 	path, m, job, err := webRollbackRecord(a, args, "deleted")
 	if err != nil {
 		return err
@@ -440,7 +475,7 @@ func webDeleteKeptCall(a *App, c *webui.Caller, args []json.RawMessage) error {
 	if err := c.ConfirmFor(webWhyDeleteKept); err != nil {
 		return err
 	}
-	if err := webDeleteKept(a, webActor(c.Account), path); err != nil {
+	if err := webDeleteKept(a, webActorOf(c), path); err != nil {
 		return err
 	}
 	c.Log(webui.EventRollbackDeleted, fmt.Sprintf("Versions kept by the roll back of Backup Set %s (%s) deleted", job.Name, job.ID),
@@ -508,6 +543,9 @@ func webShareFields(a *App, path string) []string {
 func webShareLoginCall(a *App, c *webui.Caller, args []json.RawMessage) error {
 	var server, username, password, testPath string
 	if err := webArgs(args, &server, &username, &password, &testPath); err != nil {
+		return err
+	}
+	if err := webAdminOnly(c); err != nil {
 		return err
 	}
 	server = strings.TrimLeft(strings.TrimSpace(server), `\/`)

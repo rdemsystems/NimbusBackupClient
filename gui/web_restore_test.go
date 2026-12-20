@@ -477,8 +477,12 @@ func TestWebFolderAndStopCalls(t *testing.T) {
 		t.Fatalf("restore: %v, %v", res, err)
 	}
 	req.Mode = "original"
-	if _, err := d.CallAs(nil, "RestoreSnapshotWith", args(t, req)); !isConfirm(err, webWhyInPlace) {
+	// Nobody signed in is no administrator: refused before the password.
+	if _, err := d.CallAs(nil, "RestoreSnapshotWith", args(t, req)); !errors.Is(err, errWebNeedsAdmin) {
 		t.Errorf("in place with nobody: %v", err)
+	}
+	if _, err := d.CallAs(r.none, "RestoreSnapshotWith", args(t, req)); !isConfirm(err, webWhyInPlace) {
+		t.Errorf("in place without the password: %v", err)
 	}
 }
 

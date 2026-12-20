@@ -8,7 +8,10 @@
   const cfg = JSON.parse(atob(meta.content))
   const allowed = new Set(cfg.methods || [])
   const csrf = cfg.csrf
-  window.__SALVANZA_WEB__ = { account: cfg.account, ip: cfg.ip, since: cfg.since }
+  // admin: the account may change files on this computer from the page; the
+  // app greys out those buttons otherwise (webAccess.js), and the service
+  // refuses them in any case.
+  window.__SALVANZA_WEB__ = { account: cfg.account, admin: cfg.admin === true, ip: cfg.ip, since: cfg.since }
 
   const post = (path, body, extra) => fetch(path, {
     method: 'POST',

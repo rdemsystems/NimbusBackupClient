@@ -16,7 +16,12 @@ type Session struct {
 	Account string
 	// SID is the account's Windows SID from its logon token ("" for other
 	// sign-ins).
-	SID       string
+	SID string
+	// Admin: the account signed in is an administrator of this computer (the
+	// system's sign-in) or the web password's own account. Only such an
+	// account may change files on this computer from the page (restore,
+	// undelete, roll back, New folder): Caller.Admin.
+	Admin     bool
 	IP        string
 	UserAgent string
 	Started   time.Time
@@ -156,11 +161,12 @@ func (s *sessions) Current() *Session {
 // that session and starts nothing unless force is set; with force it ends
 // that session (returned as replaced) and starts the new one.
 func (s *sessions) Begin(ownID, account, ip, ua string, force bool) (started, conflict, replaced *Session) {
-	return s.BeginSID(ownID, account, "", ip, ua, force)
+	return s.BeginSID(ownID, account, "", true, ip, ua, force)
 }
 
-// BeginSID is Begin for an account with a Windows SID (Session.SID).
-func (s *sessions) BeginSID(ownID, account, sid, ip, ua string, force bool) (started, conflict, replaced *Session) {
+// BeginSID is Begin for an account with a Windows SID (Session.SID), an
+// administrator or not (Session.Admin).
+func (s *sessions) BeginSID(ownID, account, sid string, admin bool, ip, ua string, force bool) (started, conflict, replaced *Session) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.expireLocked()
@@ -181,7 +187,7 @@ func (s *sessions) BeginSID(ownID, account, sid, ip, ua string, force bool) (sta
 			replaced = &c
 		}
 	}
-	s.cur = &Session{ID: randomToken(), CSRF: randomToken(), Account: account, SID: sid, IP: ip, UserAgent: ua, Started: now, LastActive: now}
+	s.cur = &Session{ID: randomToken(), CSRF: randomToken(), Account: account, SID: sid, Admin: admin, IP: ip, UserAgent: ua, Started: now, LastActive: now}
 	c := *s.cur
 	return &c, nil, replaced
 }

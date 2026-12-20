@@ -13,6 +13,9 @@ func (a *App) RestoreSnapshotWith(req RestoreRequest) (string, error) {
 // restoreFor is RestoreSnapshotWith for who: the app's own user, or the
 // account signed in to the web page (actor.go).
 func (a *App) restoreFor(who actor, req RestoreRequest) (string, error) {
+	if err := who.mayChange(); err != nil {
+		return "", err
+	}
 	if req.Mode != string(RestoreModeOriginal) && req.DestPath != "" {
 		if err := who.mayWrite(req.DestPath); err != nil {
 			return "", err

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from '../i18n/i18nContext'
 import Icon from './Icon'
+import { WEB_NEEDS_ADMIN } from '../webAccess'
 
 // The web page's folder browser: what the app's system folder dialog is in
 // the window, for the computer the service runs on. Mount <FolderPickerHost />
@@ -410,7 +411,7 @@ export default function FolderPickerHost() {
               />
             </div>
             <div style={{ display: 'flex', gap: '8px' }}>
-              <button type="submit" className="btn" style={{ margin: 0 }} disabled={busy || !login.user.trim() || !login.pass || !app().SetShareLogin}>
+              <button type="submit" className="btn" style={{ margin: 0 }} disabled={busy || !login.user.trim() || !login.pass || !app().SetShareLogin || !!WEB_NEEDS_ADMIN} title={WEB_NEEDS_ADMIN || undefined}>
                 {tl('fpLoginSave', 'Save the login and open the share')}
               </button>
               <button type="button" className="btn btn-secondary" style={{ margin: 0 }} onClick={() => setLogin(null)}>
@@ -448,7 +449,8 @@ export default function FolderPickerHost() {
             className="btn btn-secondary"
             style={{ margin: 0 }}
             onClick={() => { setNaming(true); setError('') }}
-            disabled={busy || path === '' || naming || !app().CreateFolder}
+            disabled={busy || path === '' || naming || !app().CreateFolder || !!WEB_NEEDS_ADMIN}
+            title={WEB_NEEDS_ADMIN || undefined}
           >
             {tl('fpNewFolder', 'New folder')}
           </button>

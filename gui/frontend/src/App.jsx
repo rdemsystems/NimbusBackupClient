@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useRef, useCallback, Fragment } from 'react'
 import { TabList, Tab } from '@fluentui/react-components'
 import { useTranslation } from './i18n/i18nContext'
+import { WEB_NEEDS_ADMIN } from './webAccess'
 import LanguageSwitcher from './components/LanguageSwitcher'
 import MachineBackupConfig from './components/MachineBackupConfig'
 import DirectoryTree from './components/DirectoryTree'
@@ -7884,8 +7885,8 @@ function App() {
                     <button
                       className="btn btn-primary"
                       onClick={handleRestoreSnapshot}
-                      disabled={restoreLoading || restoreDone || (isInPlace && crossHost && !restoreAllowCrossHost)}
-                      title={restoreDone ? tl('wizCompletedHint', 'Done. Change a choice to run it again.') : undefined}
+                      disabled={restoreLoading || restoreDone || (isInPlace && crossHost && !restoreAllowCrossHost) || !!WEB_NEEDS_ADMIN}
+                      title={WEB_NEEDS_ADMIN || (restoreDone ? tl('wizCompletedHint', 'Done. Change a choice to run it again.') : undefined)}
                     >
                       {restoreLoading ? <><Icon name="clock" /> {t('restoring')}</> : restoreDone ? <><Icon name="check" /> {tl('wizCompleted', 'Completed')}</> : <><Icon name="play" /> {t('restore')}</>}
                     </button>

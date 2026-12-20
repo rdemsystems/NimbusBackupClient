@@ -149,6 +149,17 @@ func webServerCalls(a *App, d *webui.Dispatcher) error {
 		if !ok {
 			return fmt.Errorf("web interface: no call for %s", name)
 		}
+		if name != "EncryptionPaperKey" {
+			// A change of the settings or of a key file: an administrator's
+			// only (actor.mayChange), before the password is asked again.
+			inner := f
+			f = func(c *webui.Caller, args []json.RawMessage) (any, error) {
+				if err := webAdminOnly(c); err != nil {
+					return nil, err
+				}
+				return inner(c, args)
+			}
+		}
 		if err := d.SetCallerFunc(name, f); err != nil {
 			return err
 		}

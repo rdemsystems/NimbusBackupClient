@@ -38,6 +38,9 @@ type Caller struct {
 	// SID is the account's Windows SID, from the logon token of its sign-in
 	// ("" for other sign-ins).
 	SID string
+	// Admin: the session is an administrator's (Session.Admin). What changes
+	// files on this computer from the page is refused otherwise.
+	Admin bool
 	// confirm checks the password sent with this call (once) and returns it.
 	confirm   func() (string, error)
 	confirmed bool
@@ -49,9 +52,10 @@ type Caller struct {
 
 // NewCaller is a Caller whose password check is confirm (nil: never
 // confirmed; it returns the password it accepted), logging to log; for
-// tests of a CallerFunc.
+// tests of a CallerFunc. It is an administrator's (set Admin to false for
+// another account).
 func NewCaller(account, ip string, confirm func() (string, error), log *AccessLog) *Caller {
-	return &Caller{Account: account, IP: ip, confirm: confirm, log: log}
+	return &Caller{Account: account, IP: ip, Admin: true, confirm: confirm, log: log}
 }
 
 // Confirm checks the password the page sent with this call, with the same
