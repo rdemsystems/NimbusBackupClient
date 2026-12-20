@@ -78,6 +78,14 @@ func (w actor) mayWriteSet(job ScheduledJob, dest string) error {
 	return nil
 }
 
+// mayReadSet checks that who may look at the folders of job (an undelete
+// scan, a roll back preview, the list of its roll backs): the same rule as
+// writing to them, as walking a folder on a share without a saved login
+// would reach that server as the computer itself.
+func (w actor) mayReadSet(job ScheduledJob) error {
+	return w.mayWriteSet(job, "")
+}
+
 // looksRemote reports a Windows path that is not on a drive letter: a
 // network share, or a device or NT path that could lead to one (\\?\UNC\,
 // \??\UNC\, \\.\UNC\). Elsewhere nothing is (shares are mounted folders).

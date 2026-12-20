@@ -147,6 +147,31 @@ func webFileCalls(a *App, d *webui.Dispatcher) error {
 		"DeleteRollbackCopies": func(c *webui.Caller, args []json.RawMessage) (any, error) {
 			return nil, webDeleteKeptCall(a, c, args)
 		},
+		// Looking at a set's folders: refused for a set with a folder the
+		// page may not reach (actor.mayReadSet), before any is walked.
+		"ScanUndelete": func(c *webui.Caller, args []json.RawMessage) (any, error) {
+			var jobID string
+			var days int
+			if err := webArgs(args, &jobID, &days); err != nil {
+				return nil, err
+			}
+			return a.scanUndeleteFor(webActor(c.Account), jobID, days)
+		},
+		"PreviewRollback": func(c *webui.Caller, args []json.RawMessage) (any, error) {
+			var jobID string
+			var snapshotUnix int64
+			if err := webArgs(args, &jobID, &snapshotUnix); err != nil {
+				return nil, err
+			}
+			return a.previewRollbackFor(webActor(c.Account), jobID, snapshotUnix)
+		},
+		"ListRollbacks": func(c *webui.Caller, args []json.RawMessage) (any, error) {
+			var jobID string
+			if err := webArgs(args, &jobID); err != nil {
+				return nil, err
+			}
+			return a.listRollbacksFor(webActor(c.Account), jobID)
+		},
 	}
 	names := make([]string, 0, len(calls))
 	for n := range calls {
@@ -374,7 +399,7 @@ func webRollbackRecord(a *App, args []json.RawMessage, what string) (string, *ro
 	if err != nil {
 		return "", nil, ScheduledJob{}, err
 	}
-	recs, err := a.ListRollbacks(job.ID)
+	recs, err := a.listRollbacksFor(webActor(""), job.ID)
 	if err != nil {
 		return "", nil, ScheduledJob{}, err
 	}

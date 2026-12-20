@@ -163,10 +163,20 @@ type UndeleteScan struct {
 // snapshot of the last days days (and always the newest). Each file comes
 // from the NEWEST snapshot that still has it.
 func (a *App) ScanUndelete(jobID string, days int) (*UndeleteScan, error) {
+	return a.scanUndeleteFor(appActor, jobID, days)
+}
+
+// scanUndeleteFor is ScanUndelete for who: from the web page, a set with a
+// folder the page may not reach (actor.mayReadSet) is refused before any of
+// its folders is looked at.
+func (a *App) scanUndeleteFor(who actor, jobID string, days int) (*UndeleteScan, error) {
 	setScanCancel.Store(false)
 	cancel := func() bool { return setScanCancel.Load() }
 	job, err := a.loadSetJob(jobID)
 	if err != nil {
+		return nil, err
+	}
+	if err := who.mayReadSet(job); err != nil {
 		return nil, err
 	}
 	release, err := a.holdShares(setWriteDirs(job, "")...)
@@ -570,8 +580,18 @@ func (a *App) planRollbackFor(cfg *Config, job ScheduledJob, snapshotUnix int64,
 
 // PreviewRollback compares a snapshot with the live folders. Nothing is written.
 func (a *App) PreviewRollback(jobID string, snapshotUnix int64) (*RollbackPreview, error) {
+	return a.previewRollbackFor(appActor, jobID, snapshotUnix)
+}
+
+// previewRollbackFor is PreviewRollback for who: from the web page, a set
+// with a folder the page may not reach (actor.mayReadSet) is refused before
+// any of its folders is looked at.
+func (a *App) previewRollbackFor(who actor, jobID string, snapshotUnix int64) (*RollbackPreview, error) {
 	setScanCancel.Store(false)
 	if job, err := a.loadSetJob(jobID); err == nil {
+		if err := who.mayReadSet(job); err != nil {
+			return nil, err
+		}
 		release, err := a.holdShares(setWriteDirs(job, "")...)
 		if err != nil {
 			return nil, err
@@ -949,7 +969,7 @@ func (a *App) applyRollbackMoves(ctx context.Context, p *rollbackPlan, policy st
 		var restore []string
 		for _, ms := range c.Missing {
 			restore = append(restore, ms.Path)
-			m.CreatedDirs = append(m.CreatedDirs, missingParents(w.f.Dir, ms.Path)...)
+			m.CreatedDirs = append(m.CreatedDirs, missingParents(w.f.Dir, ms.Path, guard == nil)...)
 		}
 		if policy != rollbackMissing {
 			for _, ch := range c.Changed {
@@ -1013,10 +1033,13 @@ func (a *App) applyRollbackMoves(ctx context.Context, p *rollbackPlan, policy st
 
 // missingParents returns the folders above rel (inside dir) that do not
 // exist yet, so an undo can remove the ones the restore created, deepest
-// first. They are looked at from the top down, each without following a
-// link (Lstat), and none below a link: a link to another computer is never
-// looked through (the restore itself asks its link guard about it).
-func missingParents(dir, rel string) []string {
+// first. They are looked at from the top down. With throughLinks (the app)
+// a link or junction on the way is followed, as the restore follows it, so
+// an undo also removes the folders made below a junction to another local
+// folder. Without (the web page, whose restore has a link guard), a link
+// is not looked through, and nothing below it is listed: a link to another
+// computer is never reached (the restore itself asks its guard about it).
+func missingParents(dir, rel string, throughLinks bool) []string {
 	stop := filepath.Clean(dir)
 	parent := filepath.Dir(filepath.Join(stop, filepath.FromSlash(rel)))
 	if len(parent) <= len(stop) || !strings.HasPrefix(parent, stop) {
@@ -1031,10 +1054,13 @@ func missingParents(dir, rel string) []string {
 		cur = filepath.Join(cur, name)
 		if !missing {
 			fi, err := os.Lstat(pbscommon.OSPath(cur))
-			if err == nil {
-				if pbscommon.IsLinkEntry(cur, fi) {
+			if err == nil && pbscommon.IsLinkEntry(cur, fi) {
+				if !throughLinks {
 					return nil
 				}
+				_, err = os.Stat(pbscommon.OSPath(cur))
+			}
+			if err == nil {
 				continue
 			}
 			missing = true
@@ -1083,8 +1109,18 @@ type RollbackRecord struct {
 // ListRollbacks lists the set's earlier roll backs that can still be undone
 // or cleaned up, newest first.
 func (a *App) ListRollbacks(jobID string) ([]RollbackRecord, error) {
+	return a.listRollbacksFor(appActor, jobID)
+}
+
+// listRollbacksFor is ListRollbacks for who: from the web page, a set with a
+// folder the page may not reach (actor.mayReadSet) is refused before any of
+// its folders is looked at.
+func (a *App) listRollbacksFor(who actor, jobID string) ([]RollbackRecord, error) {
 	job, err := a.loadSetJob(jobID)
 	if err != nil {
+		return nil, err
+	}
+	if err := who.mayReadSet(job); err != nil {
 		return nil, err
 	}
 	// A share that does not connect just has no records listed, as before.
