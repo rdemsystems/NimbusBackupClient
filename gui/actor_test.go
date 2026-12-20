@@ -15,9 +15,11 @@ func TestActorWebPath(t *testing.T) {
 	good := []string{"/srv/restore", "/srv/a b/c", "/"}
 	bad := []string{"", "restore", "./restore", "/srv/../etc", "/srv/x/..", "/srv/a\x00b", "/srv/a\nb", "..", `/srv/a\..\b`}
 	if runtime.GOOS == "windows" {
-		good = []string{`D:\Restore`, `C:\`, `\\nas\share\Restore`, `D:/Restore`}
+		good = []string{`D:\Restore`, `C:\`, `D:/Restore`}
 		bad = append(bad, `D:Restore`, `\Restore`, `\\?\C:\x`, `\\.\PhysicalDrive0`, `/\?\C:\x`, `\/.\PhysicalDrive0`, `//?/C:/x`,
-			`C:\x:stream`, `C:\a\..\Windows`, "/srv/restore")
+			`C:\x:stream`, `C:\a\..\Windows`, "/srv/restore",
+			// Network shares: the service would sign in to that server.
+			`\\nas\share\Restore`, `\\nas\share`, `//nas/share/Restore`, `\/nas\share`, `\\192.168.0.5\c$`)
 	}
 	for _, p := range good {
 		if err := checkWebPath(p); err != nil {

@@ -65,14 +65,15 @@ var errWebPath = errors.New("give a full path, such as " + webPathExample())
 
 func webPathExample() string {
 	if runtime.GOOS == "windows" {
-		return `D:\Restore or \\server\share\Restore`
+		return `D:\Restore`
 	}
 	return "/srv/restore"
 }
 
-// checkWebPath accepts a full path (on Windows a drive or a \\server\share
-// path) without a ".." part, a NUL or other control character, and on
-// Windows without the \\?\ and \\.\ device forms or a ':' past the drive (an
+// checkWebPath accepts a full path (on Windows one on a drive) without a ".."
+// part, a NUL or other control character, and on Windows without the \\?\
+// and \\.\ device forms, a network share (\\server\share: the service would
+// sign in to that server as Local System), or a ':' past the drive (an
 // alternate data stream).
 func checkWebPath(path string) error {
 	if path == "" {
@@ -91,6 +92,11 @@ func checkWebPath(path string) error {
 		back := strings.ReplaceAll(path, "/", `\`)
 		if strings.HasPrefix(back, `\\?\`) || strings.HasPrefix(back, `\\.\`) {
 			return fmt.Errorf("%q is a device path: %w", path, errWebPath)
+		}
+		// A share (\\server\share) would have the service, as Local System,
+		// sign in to that server over the network: not from the web page.
+		if strings.HasPrefix(back, `\\`) {
+			return fmt.Errorf("%q is a network share; a network share cannot be used from the web page, give a folder on a drive of this computer, such as %s", path, webPathExample())
 		}
 		if strings.Contains(path[2:], ":") {
 			return fmt.Errorf("%q holds a ':' after the drive: %w", path, errWebPath)
