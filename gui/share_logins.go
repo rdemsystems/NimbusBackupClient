@@ -116,15 +116,6 @@ func (a *App) swapConfig(load func() *Config) *Config {
 	return c
 }
 
-// configNow is a.config as it is now, read under shareLoginsMu, which
-// swapConfig puts a new one in place under: for a reader that may run while
-// the settings are read again (the web page's calls).
-func (a *App) configNow() *Config {
-	shareLoginsMu.Lock()
-	defer shareLoginsMu.Unlock()
-	return a.config
-}
-
 // shareLogins is the saved logins map in use (never to be changed).
 func (a *App) shareLogins() map[string]*ShareLogin {
 	shareLoginsMu.Lock()

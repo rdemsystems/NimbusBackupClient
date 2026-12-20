@@ -60,12 +60,9 @@ func (webNeedsAdmin) Is(target error) bool {
 	return ok
 }
 
-// errWebNeedsAdmin is webNeedsAdmin, for errors.Is; errWebAdminSignIn is its
-// general wording.
-var (
-	errWebNeedsAdmin  error = webNeedsAdmin{}
-	errWebAdminSignIn error = webNeedsAdmin{general: true}
-)
+// errWebNeedsAdmin is webNeedsAdmin, for errors.Is (errWebAdminSignIn, in
+// web_restore.go, is its general wording).
+var errWebNeedsAdmin error = webNeedsAdmin{}
 
 // mayChange checks that who may change files on this computer at all: from
 // the web page only an administrator (a restore of any kind, an undelete, a
@@ -225,12 +222,6 @@ func webPathExample() string {
 var webShareLogin func(server string) (username string, ok bool)
 
 var webShareLoginMu sync.RWMutex
-
-func setWebShareLogin(f func(server string) (string, bool)) {
-	webShareLoginMu.Lock()
-	defer webShareLoginMu.Unlock()
-	webShareLogin = f
-}
 
 func webShareLoginNow() func(server string) (string, bool) {
 	webShareLoginMu.RLock()

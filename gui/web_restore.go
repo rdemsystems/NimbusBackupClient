@@ -84,6 +84,25 @@ func webActorOf(c *webui.Caller) actor {
 // themselves check it again).
 func webAdminOnly(c *webui.Caller) error { return webActorOf(c).mayChange() }
 
+// errWebAdminSignIn is errWebNeedsAdmin in general words.
+var errWebAdminSignIn error = webNeedsAdmin{general: true}
+
+// setWebShareLogin sets webShareLogin (actor.go) under its lock.
+func setWebShareLogin(f func(server string) (string, bool)) {
+	webShareLoginMu.Lock()
+	defer webShareLoginMu.Unlock()
+	webShareLogin = f
+}
+
+// configNow is a.config as it is now, read under shareLoginsMu, which
+// swapConfig puts a new one in place under: for the web page's calls, which
+// may run while the settings are read again.
+func (a *App) configNow() *Config {
+	shareLoginsMu.Lock()
+	defer shareLoginsMu.Unlock()
+	return a.config
+}
+
 // webAdminGeneral is webAdminOnly for a change that is not a restore (a
 // setting, a Backup Set, a server, a key, a share login, a stop): the same
 // refusal in general words.
