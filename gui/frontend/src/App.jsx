@@ -1122,6 +1122,8 @@ function App() {
   // first run it hears of, as one started from another browser).
   const restoreCardRunRef = useRef('')
   const restoreEarlyEndsRef = useRef({}) // ends heard while RUN_PENDING, by run
+  const restoreEarlyProgressRef = useRef({}) // the latest progress heard while RUN_PENDING, by run
+  const restoreProgressRef = useRef(() => {}) // shows a restore:progress on the card
   const restoreStopWantedRef = useRef(false) // Stop pressed while RUN_PENDING
   const restoreCompleteRef = useRef(null)
   // When the current restore stage began, for estimating the steps after the
@@ -1734,11 +1736,24 @@ function App() {
       if (queuedMatch) {
         const name = queuedMatch[1]
         setPendingQueue(q => q.includes(name) ? q : [...q, name])
+        // This page's own run, queued before its start call answered: its
+        // card (with Stop) shows the wait once the answer comes.
+        if (data.run && restoreCardRunRef.current === RUN_PENDING) restoreEarlyProgressRef.current[data.run] = data
         return
       }
       // Its turn has come: off the waiting list.
       if (data.name) setPendingQueue(q => q.filter(n => n !== data.name))
       // The card shows one run (restoreCardRunRef): not another's progress.
+      const cardRun = restoreCardRunRef.current
+      if (data.run && cardRun === RUN_PENDING) {
+        // Perhaps this page's run, before its start call answered: the
+        // latest of each run is kept and shown once the answer says which.
+        restoreEarlyProgressRef.current[data.run] = data
+        return
+      }
+      restoreProgressRef.current(data)
+    })
+    restoreProgressRef.current = (data) => {
       const cardRun = restoreCardRunRef.current
       if (data.run && cardRun && data.run !== cardRun) return
       if (data.run && !cardRun) restoreCardRunRef.current = data.run
@@ -1752,7 +1767,7 @@ function App() {
       showStatus(`${data.message || ''}`, 'info', true)
       if (data.name) setActiveRestoreName(data.name)
       setRestoreStats(prev => (prev.startTime ? prev : { ...prev, startTime: Date.now() }))
-    })
+    }
     const unsubG = EventsOn('restore:stage', (data) => {
       if ((data.stage || '') !== restoreStageStartRef.current.stage) {
         restoreStageStartRef.current = { stage: data.stage || '', t: Date.now() }
@@ -3707,6 +3722,7 @@ function App() {
   const beginCardRun = () => {
     restoreCardRunRef.current = RUN_PENDING
     restoreEarlyEndsRef.current = {}
+    restoreEarlyProgressRef.current = {}
     restoreStopWantedRef.current = false
   }
   // The start call answered with the run's id.
@@ -3715,7 +3731,10 @@ function App() {
     const id = typeof run === 'string' ? run : ''
     restoreCardRunRef.current = id
     const early = id ? restoreEarlyEndsRef.current[id] : null
+    const earlyProgress = id ? restoreEarlyProgressRef.current[id] : null
     restoreEarlyEndsRef.current = {}
+    restoreEarlyProgressRef.current = {}
+    if (earlyProgress && !early) restoreProgressRef.current(earlyProgress)
     if (early) {
       restoreStopWantedRef.current = false
       restoreCompleteRef.current(early)
@@ -3730,6 +3749,7 @@ function App() {
   const dropCardRun = () => {
     if (restoreCardRunRef.current === RUN_PENDING) restoreCardRunRef.current = ''
     restoreEarlyEndsRef.current = {}
+    restoreEarlyProgressRef.current = {}
     restoreStopWantedRef.current = false
   }
 
