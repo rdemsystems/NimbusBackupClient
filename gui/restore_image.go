@@ -585,6 +585,11 @@ func restoreImageSnapshot(opts RestoreOptions, mode RestoreMode, progress func(f
 	// may overwrite. Looked at before any is created: creating one creates
 	// the missing folders above it.
 	for i := range dirs {
+		// With a link guard the folder's place is asked about first: Lstat
+		// goes through the folders above it.
+		if opts.LinkGuard != nil && names.Folder(dirs[i].entry.Path, dirs[i].dest) != "" {
+			continue
+		}
 		if _, err := os.Lstat(pbscommon.OSPath(dirs[i].dest)); err == nil && !opts.Overwrite {
 			dirs[i].keep = true
 		}

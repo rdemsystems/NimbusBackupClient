@@ -143,8 +143,12 @@ func (pr *restoreNames) clashes(fullPath string) (written uint64, clash bool) {
 // whatever is there: "" when it may. folder: the entry is a folder. Called from
 // the walk, never from a worker.
 func (pr *restoreNames) placeRefused(archivePath, fullPath string, folder bool) string {
-	if !caseFolds || archivePath == "" {
+	if !caseFolds {
 		return ""
+	}
+	if archivePath == "" {
+		// The archive's own place: a link there is the guard's to allow.
+		return pr.rootThroughLink(fullPath, true)
 	}
 	names := strings.Split(archivePath, "/")
 	if runtime.GOOS == "windows" && strings.ContainsAny(archivePath, `:\`) {
@@ -198,7 +202,7 @@ func LinkInPlaceOf(folder string) string {
 // are looked at from the top down, so nothing below a refused link is.
 func (pr *restoreNames) throughOtherLink(names []string, dir string) string {
 	if len(names) == 0 || filepath.Base(dir) != names[len(names)-1] {
-		return ""
+		return pr.rootThroughLink(dir, len(names) == 0)
 	}
 	if why, ok := pr.foldersSeen[dir]; ok {
 		return why
@@ -221,6 +225,36 @@ func (pr *restoreNames) throughOtherLink(names []string, dir string) string {
 					why = fmt.Sprintf("a link is in the place of the folder %s, and %s", name, g)
 				}
 			}
+		}
+	}
+	if pr.foldersSeen == nil || len(pr.foldersSeen) >= caseDirsKept {
+		pr.foldersSeen = make(map[string]string)
+	}
+	pr.foldersSeen[dir] = why
+	return why
+}
+
+// rootThroughLink is the link guard's word on the folder above the archive's
+// own names: the archive's place (such as <destination>\<folder name>, which
+// the restore makes) when atRoot, else a folder whose name the restore
+// changed. A link at the archive's place is asked about as one below it is;
+// the other is given to the guard whole, as the folders above it were not
+// looked at name by name. Without a guard: "".
+func (pr *restoreNames) rootThroughLink(dir string, atRoot bool) string {
+	if pr.linkGuard == nil || dir == "" {
+		return ""
+	}
+	if why, ok := pr.foldersSeen[dir]; ok {
+		return why
+	}
+	why := ""
+	if !atRoot {
+		if g := pr.linkGuard(dir); g != "" {
+			why = fmt.Sprintf("%s: %s", dir, g)
+		}
+	} else if fi, err := os.Lstat(OSPath(dir)); err == nil && isLinkEntry(dir, fi) {
+		if g := pr.linkGuard(dir); g != "" {
+			why = fmt.Sprintf("a link is in the place of the folder %s, and %s", filepath.Base(dir), g)
 		}
 	}
 	if pr.foldersSeen == nil || len(pr.foldersSeen) >= caseDirsKept {

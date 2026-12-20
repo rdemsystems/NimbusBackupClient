@@ -245,7 +245,6 @@ func TestWindowsLinkForWithoutRecord(t *testing.T) {
 		// Not looked at (it is on another computer, or would be reached
 		// through one): a folder link.
 		{`\\wr-no-such-host.invalid\share\f.txt`, LinkKindDir, `\\wr-no-such-host.invalid\share\f.txt`, false},
-		{`//wr-no-such-host.invalid/share/f.txt`, LinkKindDir, `\\wr-no-such-host.invalid\share\f.txt`, false},
 	}
 	for _, c := range cases {
 		lm, why := windowsLinkFor(PXARTreeEntry{LinkTarget: c.target}, nil, link, nil)
@@ -257,8 +256,12 @@ func TestWindowsLinkForWithoutRecord(t *testing.T) {
 			t.Errorf("%s: %+v", c.target, lm)
 		}
 	}
-	if lm, why := windowsLinkFor(PXARTreeEntry{LinkTarget: "/etc/hostname"}, nil, link, nil); lm != nil || why == "" {
-		t.Errorf("absolute Unix target made: %+v", lm)
+	// Targets starting with a slash are another system's absolute paths:
+	// not made, so not looked at (a share written with slashes included).
+	for _, target := range []string{"/etc/hostname", `//wr-no-such-host.invalid/share/f.txt`} {
+		if lm, why := windowsLinkFor(PXARTreeEntry{LinkTarget: target}, nil, link, nil); lm != nil || why == "" {
+			t.Errorf("%s: absolute Unix target made: %+v", target, lm)
+		}
 	}
 	// A file the guard refuses to have looked at is not looked at.
 	if err := os.WriteFile(filepath.Join(dir, "f.txt"), nil, 0o644); err != nil {

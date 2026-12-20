@@ -65,6 +65,53 @@ func TestLinkGuardBelowDestination(t *testing.T) {
 	}
 }
 
+// A link at the archive's own place (such as <destination>\<folder name>,
+// below the destination that was checked) is asked about as one below it:
+// refused, nothing is looked at or written through it.
+func TestLinkGuardAtArchivePlace(t *testing.T) {
+	if !caseFolds {
+		t.Skip("the guard is asked where names that differ in case can be one (Windows, macOS)")
+	}
+	archive := caseArchive(t, []caseEntry{{name: "above/folder/inside"}, {name: "top"}})
+	for _, includes := range [][]string{nil, {"above/folder/inside"}} {
+		for i := 0; i < 4; i++ {
+			parallel, kinds := i%2 == 1, OverwriteAll()
+			if i >= 2 {
+				kinds = OverwriteKinds{}
+			}
+			base, outside := t.TempDir(), t.TempDir()
+			place := filepath.Join(base, "wrap")
+			if err := os.Symlink(outside, place); err != nil {
+				t.Skipf("no symbolic links here: %v", err)
+			}
+			var asked []string
+			pr := NewPXARReader(archive)
+			pr.SetLinkGuard(func(dir string) string { asked = append(asked, dir); return "the guard refuses it" })
+			files, err := extractSome(t, pr, includes, place, parallel, kinds)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(asked) != 1 || asked[0] != place {
+				t.Errorf("includes %v case %d: asked about %q", includes, i, asked)
+			}
+			if written := dirNames(t, outside); written != "" {
+				t.Errorf("includes %v case %d: %q written through the link", includes, i, written)
+			}
+			skipped := 0
+			for _, f := range files {
+				if f.Skipped && f.Ext != nil && strings.Contains(f.Ext.SkipReason, "the guard refuses it") {
+					skipped++
+				} else if !f.Skipped {
+					t.Errorf("includes %v case %d: %s restored", includes, i, f.Path)
+				}
+			}
+			if skipped == 0 {
+				t.Errorf("includes %v case %d: nothing left out by the guard", includes, i)
+			}
+		}
+	}
+}
+
 // A restore from a disk image (RestoreNames) asks the guard too.
 func TestLinkGuardRestoreNames(t *testing.T) {
 	if !caseFolds {
