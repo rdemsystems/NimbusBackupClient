@@ -166,6 +166,23 @@ func (pr *restoreNames) placeAgain(fullPath string) string {
 	return pr.placeGuard(fullPath)
 }
 
+// LinkTargetRefused says why the symbolic link or junction at linkPath,
+// leading to target, is not made: the place guard (SetPlaceGuard; may be
+// nil) refuses the place it leads to, as it would refuse a file put there.
+// So no link a restore makes leads a later write, or the passes after the
+// extraction, into a place the guard keeps out (the service's own folders
+// from the web page). A relative target is taken from the link's folder. ""
+// when there is no guard or it lets the link be made.
+func LinkTargetRefused(guard func(fullPath string) string, linkPath, target string) string {
+	if guard == nil || target == "" {
+		return ""
+	}
+	if why := guard(linkTargetPath(linkPath, target)); why != "" {
+		return fmt.Sprintf("the link to %s is not made, as it leads to a place that is not written to: %s", target, why)
+	}
+	return ""
+}
+
 // namesRefused is placeRefused for the names: a colon or backslash Windows
 // would take as something else, a link in the place of a folder.
 func (pr *restoreNames) namesRefused(archivePath, fullPath string, folder bool) string {

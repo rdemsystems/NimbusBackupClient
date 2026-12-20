@@ -122,6 +122,9 @@ type FileMetaList struct {
 	n     int
 	// syno: a file was kept in or closed out of Synology ACL mode (synoPass).
 	syno bool
+	// guard is the place guard of the restore (WithPlaceGuard): each item is
+	// asked about right before its details are put back.
+	guard func(fullPath string) string
 
 	at recordPlace // of the item each is at
 }
@@ -173,6 +176,9 @@ func (l *FileMetaList) AddFiles(meta *BackupFileMeta, files RestoredFiles) error
 	})
 	if err != nil || p.n == 0 {
 		return err
+	}
+	if l.guard == nil {
+		l.guard = placeGuardOf(files)
 	}
 	l.parts = append(l.parts, p)
 	l.n += p.n
@@ -258,6 +264,8 @@ func (l *FileMetaList) place() recordPlace { return l.at }
 
 func (l *FileMetaList) synoWork() bool { return l.syno }
 
+func (l *FileMetaList) placeGuard() func(string) string { return l.guard }
+
 // item makes the item of the restored file f, ok false when the details
 // record nothing for it.
 func (p *fileMetaPart) item(f *PXARExtractedFile) (FileMetaItem, bool, error) {
@@ -291,11 +299,16 @@ type fileMetaItems interface {
 	// synoWork reports whether an item was kept in or closed out of Synology
 	// ACL mode by the extraction (synoPass).
 	synoWork() bool
+	// placeGuard is the restore's place guard (WithPlaceGuard), nil when
+	// none.
+	placeGuard() func(string) string
 }
 
 type itemSlice []FileMetaItem
 
 func (s itemSlice) Len() int { return len(s) }
+
+func (s itemSlice) placeGuard() func(string) string { return nil }
 
 func (s itemSlice) place() recordPlace { return recordPlace{} }
 
@@ -401,6 +414,27 @@ type FileMetaApplyResult struct {
 	// SynoOtherCPU: onto one on a processor whose calls are not known (ARM).
 	SynoApplied, SynoFailed, SynoElsewhere int
 	SynoUnsupported, SynoOtherCPU          int
+
+	// Refused counts the times the restore's place guard (WithPlaceGuard)
+	// refused a file or folder right before its details were put back: it
+	// is in a place the restore may not change (a folder swapped for a link
+	// meanwhile). Its details are left out; each pass asks again.
+	Refused int
+}
+
+// refused asks the place guard of items about it right before its details
+// are put back; true when it refuses, counted and logged.
+func (r *FileMetaApplyResult) refused(items fileMetaItems, it FileMetaItem, logf func(string, ...any)) bool {
+	why := guardAsk(items.placeGuard(), it.Path)
+	if why == "" {
+		return false
+	}
+	r.Refused++
+	r.note(it.Path, errors.New(why))
+	if r.Refused <= fileMetaLogLimit {
+		logf("Details not put back on %s: %s", it.Path, why)
+	}
+	return true
 }
 
 // applyNotes are the counts one apply keeps for its once-only lines.
@@ -506,11 +540,16 @@ func applyFileMeta(items fileMetaItems, opt FileMetaApplyOptions) (FileMetaApply
 	var macLines, otherLines []string
 	systems := map[string]bool{}
 	names := newShortNames(&res, cancelled)
+	names.setGuard(items.placeGuard())
 	stopped := false
 	err := items.each(func(n int, it FileMetaItem) bool {
 		if cancelled() {
 			stopped = true
 			return false
+		}
+		if res.refused(items, it, logf) {
+			progress(0, n)
+			return true
 		}
 		if countMac {
 			if d := MacOnlyDetails(it.Entry); d != "" {
@@ -631,6 +670,10 @@ func applyFileMeta(items fileMetaItems, opt FileMetaApplyOptions) (FileMetaApply
 				return false
 			}
 			opt.notes.attrsKnown, opt.notes.securitySet = false, false
+			if res.refused(items, it, logf) {
+				progress(1, n)
+				return true
+			}
 			// Synology archive bits and ACL first (Linux): DSM refuses the ACL
 			// before them, and the other attributes keep the ACL mode.
 			var synoErr error

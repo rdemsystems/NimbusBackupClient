@@ -5,6 +5,7 @@ package pbscommon
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 )
 
 // storesWindowsLinks is false off Windows: a Unix backup keeps symbolic
@@ -20,6 +21,15 @@ func isLinkEntry(_ string, fi os.FileInfo) bool {
 // linkTargetRemote: a link's target is never looked at off Windows to decide
 // its kind (link_windows.go).
 func linkTargetRemote(string) bool { return false }
+
+// linkTargetPath is where a symbolic link at link leading to target points:
+// target itself when absolute, else beside the link.
+func linkTargetPath(link, target string) string {
+	if filepath.IsAbs(target) {
+		return filepath.Clean(target)
+	}
+	return filepath.Join(filepath.Dir(link), target)
+}
 
 // writeWindowsLink is only reached on Windows (storesWindowsLinks).
 func (a *PXARArchive) writeWindowsLink(path, _ string, _ os.FileInfo) (CatalogFile, error) {

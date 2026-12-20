@@ -30,7 +30,12 @@ func ApplyDirTimesOf(extracted RestoredFiles) (applied, failed int, err error) {
 	if err != nil {
 		return 0, 0, err
 	}
+	guard := placeGuardOf(extracted)
 	for _, d := range dirs {
+		if guardAsk(guard, d.Path) != "" {
+			failed++
+			continue
+		}
 		t := time.Unix(d.ModTime, int64(d.ModNanos))
 		if err := os.Chtimes(OSPath(d.Path), t, t); err != nil {
 			failed++
@@ -144,7 +149,12 @@ func ApplyFolderTimesLastOf(files RestoredFiles, meta *BackupFileMeta, opt FileM
 	if err != nil {
 		return 0, 0, err
 	}
+	guard := placeGuardOf(files)
 	for _, j := range jobs {
+		if guardAsk(guard, j.path) != "" {
+			failed++
+			continue
+		}
 		if err := setFolderTimes(OSPath(j.path), j.mod, j.created, j.accessed); err != nil {
 			failed++
 		} else {
@@ -199,7 +209,14 @@ func FinishDirsOf(extracted RestoredFiles, owner bool) ([]string, error) {
 		return nil, err
 	}
 	var notes []string
+	guard := placeGuardOf(extracted)
 	for _, d := range dirs {
+		// Asked right before: the folder may have been swapped for a link
+		// since it was made (WithPlaceGuard).
+		if why := guardAsk(guard, d.Path); why != "" {
+			notes = append(notes, d.Path+": its details, mode and owner are not set: "+why)
+			continue
+		}
 		p := OSPath(d.Path)
 		for _, n := range applyEntryXattrs(p, d.Meta, d.MetaOpts) {
 			notes = append(notes, d.Path+": "+n)
@@ -256,6 +273,7 @@ func ApplyEntryFlagsOf(extracted RestoredFiles) ([]string, error) {
 	// immutable on Windows) is one note for the whole restore, not one per
 	// file.
 	var lacking, lackingFlags uint64
+	guard := placeGuardOf(extracted)
 	apply := func(path string, recorded uint64, done bool) {
 		if left := recorded &^ supported; left != 0 {
 			lacking++
@@ -263,6 +281,10 @@ func ApplyEntryFlagsOf(extracted RestoredFiles) ([]string, error) {
 		}
 		flags := recorded & supported
 		if flags == 0 || done {
+			return
+		}
+		if why := guardAsk(guard, path); why != "" {
+			notes = append(notes, fmt.Sprintf("%s: file attributes (%s) not set: %s", path, FlagNames(flags), why))
 			return
 		}
 		if err := applyFlagsOS(OSPath(path), flags); err != nil {
@@ -336,7 +358,11 @@ func RelockDirs(extracted []PXARExtractedFile) {
 // RelockDirsOf is RelockDirs for any list.
 func RelockDirsOf(extracted RestoredFiles) error {
 	dirs, err := deepestFirst(extracted, func(f *PXARExtractedFile) bool { return f.Unlocked })
+	guard := placeGuardOf(extracted)
 	for _, d := range dirs {
+		if guardAsk(guard, d.Path) != "" {
+			continue
+		}
 		relockDir(OSPath(d.Path), d.PrevMode)
 	}
 	return err

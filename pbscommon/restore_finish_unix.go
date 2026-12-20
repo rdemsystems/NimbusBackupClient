@@ -21,8 +21,12 @@ func DefaultModes(files []PXARExtractedFile) {
 func DefaultModesOf(files RestoredFiles) error {
 	mask := syscall.Umask(0)
 	syscall.Umask(mask)
+	guard := placeGuardOf(files)
 	return files.Each(func(_ int, f *PXARExtractedFile) bool {
 		if f.Skipped || f.TimesOnly || f.ArchivePath == "" || f.Mode&os.ModeSymlink != 0 || f.KeepACLMode || f.SynoClosed {
+			return true
+		}
+		if guardAsk(guard, f.Path) != "" {
 			return true
 		}
 		mode := os.FileMode(0o666)

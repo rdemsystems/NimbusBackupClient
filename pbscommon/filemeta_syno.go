@@ -592,6 +592,9 @@ func synoPass(items fileMetaItems, opt FileMetaApplyOptions, res *FileMetaApplyR
 		if !it.File.KeepACLMode && !it.File.SynoClosed {
 			return true
 		}
+		if res.refused(items, it, logf) {
+			return true
+		}
 		if err := applySynoOS(it, opt, opt.notes); err != nil {
 			res.fail(it.Path, err)
 			if res.Failed <= fileMetaLogLimit {

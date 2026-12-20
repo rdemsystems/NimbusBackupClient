@@ -234,7 +234,7 @@ func (pr *PXARReader) settleFlagUnlocks(res *ExtractedList, err error) {
 		return
 	}
 	if err != nil || res == nil {
-		relockFolders(m)
+		relockFolders(m, pr.placeGuard)
 		return
 	}
 	if res.relocks == nil {
@@ -246,8 +246,9 @@ func (pr *PXARReader) settleFlagUnlocks(res *ExtractedList, err error) {
 }
 
 // relockFolders sets the cleared flags of each folder back (relockOS), if it
-// is still a folder, and returns one line for each that got them back.
-func relockFolders(m map[string]uint64) []string {
+// is still a folder and the place guard (may be nil, WithPlaceGuard) lets
+// it be changed, and returns one line for each that got them back.
+func relockFolders(m map[string]uint64, guard func(string) string) []string {
 	if relockOS == nil || len(m) == 0 {
 		return nil
 	}
@@ -258,7 +259,7 @@ func relockFolders(m map[string]uint64) []string {
 	sort.Strings(paths)
 	var lines []string
 	for _, p := range paths {
-		if fi, err := os.Lstat(p); err != nil || !fi.IsDir() {
+		if fi, err := os.Lstat(p); err != nil || !fi.IsDir() || guardAsk(guard, p) != "" {
 			continue
 		}
 		if what := relockOS(p, m[p]); what != "" {
@@ -275,7 +276,7 @@ func (l *ExtractedList) relockFolders() []string {
 	}
 	m := l.relocks
 	l.relocks = nil
-	return relockFolders(m)
+	return relockFolders(m, l.guard)
 }
 
 // RelockFolderFlags is the last step of a restore on a system with

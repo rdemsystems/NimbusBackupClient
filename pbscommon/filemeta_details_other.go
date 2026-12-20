@@ -14,5 +14,7 @@ func newShortNames(res *FileMetaApplyResult, cancelled func() bool) *shortNames 
 
 func (s *shortNames) finish() bool { return true }
 
+func (s *shortNames) setGuard(func(string) string) {}
+
 func applyDetails(it FileMetaItem, opt FileMetaApplyOptions, res *FileMetaApplyResult, names *shortNames) {
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"unicode/utf16"
@@ -317,6 +318,26 @@ func linkTargetRemote(t string) bool {
 	return err != nil || windows.GetDriveType(p) == windows.DRIVE_REMOTE
 }
 
+// linkTargetPath is where a link at link leading to target points, as a
+// plain path: an NT one (\??\C:\x, \??\UNC\server\share) in its usual form,
+// a rooted one (\Data) on the link's own drive, a relative one beside the
+// link. The names are kept as they are (a dot or a space at the end too).
+func linkTargetPath(link, target string) string {
+	t := plainNTPath(strings.ReplaceAll(target, "/", `\`))
+	switch {
+	case strings.HasPrefix(t, `\\?\`):
+		return t
+	case windowsAbsolute(t):
+		return t
+	case strings.HasPrefix(t, `\`):
+		return filepath.VolumeName(strings.TrimPrefix(link, `\\?\`)) + t
+	case len(t) >= 2 && t[1] == ':':
+		// D:x: relative to a folder only Windows knows; taken from the top.
+		return t[:2] + `\` + t[2:]
+	}
+	return joinDir(link, t)
+}
+
 // joinDir resolves a relative link target against the folder holding link.
 func joinDir(link, rel string) string {
 	dir := link
@@ -351,6 +372,15 @@ func (pr *PXARReader) createWindowsLink(e PXARTreeEntry, fullPath string, overwr
 	lm, why := windowsLinkFor(e, recorded, fullPath, pr.linkGuard)
 	if lm == nil {
 		return skip(why, true)
+	}
+	// Where it leads, as Windows will take it: the substitute name for an
+	// absolute link or junction, the target text beside it for a relative one.
+	target := LinkTargetText(lm)
+	if !lm.Relative && lm.Sub != "" {
+		target = lm.Sub
+	}
+	if why := LinkTargetRefused(pr.placeGuard, fullPath, target); why != "" {
+		return skip(why, false)
 	}
 	osp := OSPath(fullPath)
 	if why := pr.shortNameInWay(e.Path, fullPath); why != "" {

@@ -110,6 +110,76 @@ type ExtractedList struct {
 	relocks map[string]uint64
 	// flags says which files have the attributes the archive records already.
 	flags flagMarks
+	// guard is the place guard of the extraction that wrote the list
+	// (SetPlaceGuard), asked again by the passes after it (placeGuardOf).
+	guard func(fullPath string) string
+}
+
+// WithPlaceGuard gives files the place guard of the restore that wrote them
+// (PXARReader.SetPlaceGuard, RestoreNames.SetPlaceGuard): the passes after
+// the extraction (folder modes and times, recorded details, attributes) ask
+// it about each file and folder right before they change it, and leave out
+// one it refuses, with the reason in their notes or log. A folder swapped for
+// a link to another place while the restore ran is so not changed through
+// it. A list the reader made has its guard already. nil guard: files as they
+// are.
+func WithPlaceGuard(files RestoredFiles, guard func(fullPath string) string) RestoredFiles {
+	if guard == nil || files == nil {
+		return files
+	}
+	switch l := files.(type) {
+	case *ExtractedList:
+		if l != nil {
+			l.guard = guard
+		}
+		return l
+	case RestoredSet:
+		out := make(RestoredSet, len(l))
+		for i, f := range l {
+			out[i] = WithPlaceGuard(f, guard)
+		}
+		return out
+	}
+	return guardedFiles{files, guard}
+}
+
+// guardedFiles is a list of files with the place guard of its restore
+// (WithPlaceGuard), for a list that has no place of its own for it.
+type guardedFiles struct {
+	RestoredFiles
+	guard func(fullPath string) string
+}
+
+// placeGuardOf is the place guard of files (WithPlaceGuard), nil when it has
+// none.
+func placeGuardOf(files RestoredFiles) func(fullPath string) string {
+	switch l := files.(type) {
+	case *ExtractedList:
+		if l != nil {
+			return l.guard
+		}
+	case guardedFiles:
+		return l.guard
+	case RestoredSet:
+		for _, f := range l {
+			if g := placeGuardOf(f); g != nil {
+				return g
+			}
+		}
+	}
+	return nil
+}
+
+// PlaceGuardOf is placeGuardOf, for the passes of the app's own restore.
+func PlaceGuardOf(files RestoredFiles) func(fullPath string) string { return placeGuardOf(files) }
+
+// guardAsk asks guard (placeGuardOf) about fullPath: "" when there is no
+// guard or it lets the file or folder be changed.
+func guardAsk(guard func(string) string, fullPath string) string {
+	if guard == nil {
+		return ""
+	}
+	return guard(fullPath)
 }
 
 // NewExtractedList returns an empty list.

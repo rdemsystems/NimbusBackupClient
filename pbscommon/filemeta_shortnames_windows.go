@@ -123,7 +123,13 @@ type shortNames struct {
 	vols map[string]error // what volumeShortNames said, by volume
 	stop error            // why no more names are set
 	fail int              // failures in a row
+	// guard is the restore's place guard (WithPlaceGuard), asked right
+	// before a name is set: the pass may set it after leaving the folder.
+	guard func(string) string
 }
+
+// setGuard gives the names the restore's place guard (may be nil).
+func (s *shortNames) setGuard(g func(string) string) { s.guard = g }
 
 // shortNameDir is a folder with names to put right.
 type shortNameDir struct {
@@ -277,6 +283,9 @@ func (s *shortNames) settle(d *shortNameDir) {
 func (s *shortNames) put(d *shortNameDir, it shortNameItem) error {
 	if s.stop != nil {
 		return s.stop
+	}
+	if why := guardAsk(s.guard, it.path); why != "" {
+		return errors.New(why)
 	}
 	h, err := openForShortName(it.path)
 	if err != nil {

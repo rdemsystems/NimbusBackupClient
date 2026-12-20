@@ -442,6 +442,9 @@ func (pr *PXARReader) extractSymlink(e PXARTreeEntry, fullPath string, overwrite
 		}
 		e.LinkTarget = t
 	}
+	if why := LinkTargetRefused(pr.placeGuard, fullPath, e.LinkTarget); why != "" {
+		return skip(why, false)
+	}
 	if err := pr.writableDir(filepath.Dir(fullPath)); err != nil {
 		return skip(fmt.Sprintf("mkdir parent: %v", err), false)
 	}
@@ -1829,6 +1832,8 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 	sel := pr.selectionOf(includes)
 	defer pr.readAheadFor(includes)()
 	extracted := NewExtractedList()
+	// The guard goes with the list, for the passes after (WithPlaceGuard).
+	extracted.guard = pr.placeGuard
 	var links []pendingHardlink // hard links, made once every file is written
 
 	extractEntry := func(e PXARTreeEntry, payload *io.SectionReader) error {
@@ -2169,6 +2174,16 @@ func (pr *PXARReader) makeHardlinks(links []pendingHardlink, extracted *Extracte
 			fail(fmt.Sprintf("mkdir parent: %v", err), false)
 			continue
 		}
+		// Asked again right before, for both names: a folder on the way to
+		// either may have been swapped for a link since they were written.
+		if why := pr.placeAgain(l.fullPath); why != "" {
+			fail(why, false)
+			continue
+		}
+		if why := pr.placeAgain(t.Path); why != "" {
+			fail("hard link not made: "+why, false)
+			continue
+		}
 		mk := func() error { return os.Link(OSPath(t.Path), osp) }
 		if replace {
 			link := mk
@@ -2355,6 +2370,8 @@ func (pr *PXARReader) extractWithRewriterParallel(rewriter PathRewriter, include
 
 	var mu sync.Mutex
 	extracted := NewExtractedList()
+	// The guard goes with the list, for the passes after (WithPlaceGuard).
+	extracted.guard = pr.placeGuard
 	appendResult := func(r PXARExtractedFile) {
 		mu.Lock()
 		extracted.Append(r)
