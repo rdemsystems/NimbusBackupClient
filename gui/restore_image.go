@@ -525,6 +525,9 @@ func restoreImageSnapshot(opts RestoreOptions, mode RestoreMode, progress func(f
 	if g, ok := names.(interface{ SetLinkGuard(func(string) string) }); ok && opts.LinkGuard != nil {
 		g.SetLinkGuard(opts.LinkGuard)
 	}
+	if g, ok := names.(interface{ SetPlaceGuard(func(string) string) }); ok && opts.PlaceGuard != nil {
+		g.SetPlaceGuard(opts.PlaceGuard)
+	}
 	var links, linkPicks []job // links made, and links to make
 	for n, p := range picks {
 		if cancelled() {

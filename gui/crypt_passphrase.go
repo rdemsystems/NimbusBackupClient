@@ -123,7 +123,7 @@ func checkKeyUsableByService(keyFile, storedPassphrase string) error {
 	if keyFile == "" || storedPassphrase != "" {
 		return nil
 	}
-	keyCfg, err := pbscommon.LoadKeyConfig(keyFile)
+	keyCfg, err := loadServiceKeyConfig(keyFile)
 	if err != nil || keyCfg.KDF == nil {
 		// Unreadable keys are reported by the service itself with the real reason.
 		return nil
@@ -133,7 +133,7 @@ func checkKeyUsableByService(keyFile, storedPassphrase string) error {
 
 // verifyKeyPassphrase reports whether passphrase unlocks the key file at path.
 func verifyKeyPassphrase(path, passphrase string) error {
-	keyCfg, err := pbscommon.LoadKeyConfig(path)
+	keyCfg, err := loadServiceKeyConfig(path)
 	if err != nil {
 		return err
 	}

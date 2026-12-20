@@ -52,11 +52,11 @@ func readKeyForExport(path string) (string, *pbscommon.KeyConfig, error) {
 	if info := inspectKeyFile(path); !info.Usable || !info.Exists {
 		return "", nil, fmt.Errorf("not a usable key file: %s", info.Reason)
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := readServiceKeyFile(path)
 	if err != nil {
 		return "", nil, fmt.Errorf("reading %s: %w", path, err)
 	}
-	keyCfg, err := pbscommon.LoadKeyConfig(path)
+	keyCfg, err := loadServiceKeyConfig(path)
 	if err != nil {
 		return "", nil, fmt.Errorf("reading %s: %w", path, err)
 	}
@@ -161,7 +161,7 @@ func encryptionKeyFileData(path string) ([]byte, error) {
 	if _, _, err := readKeyForExport(path); err != nil {
 		return nil, err
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := readServiceKeyFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("reading %s: %w", path, err)
 	}

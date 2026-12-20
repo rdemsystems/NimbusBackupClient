@@ -240,6 +240,9 @@ func (a *App) startRestore(who actor, pbsID, backupID, snapshotID, destPath, mod
 	// From the web page, a link or junction met below the checked folders is
 	// followed only where a path typed there may lead (actor.linkGuard).
 	opts.LinkGuard = who.linkGuard()
+	// From the web page nothing is made in the service's own folders
+	// (actor.placeGuard).
+	opts.PlaceGuard = who.placeGuard()
 	// In place: each folder the snapshot's metadata names is checked, from
 	// the web page, as a folder typed there would be (checkWebPath: a network
 	// share only on a server with a saved login), and a share is connected

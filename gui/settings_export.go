@@ -81,8 +81,9 @@ func (a *App) buildSettingsExport(includeSecrets bool) ([]byte, error) {
 
 	cfgCopy := *a.config
 	if a.config.PBSServers != nil {
-		cfgCopy.PBSServers = make(map[string]*PBSServer, len(a.config.PBSServers))
-		for id, srv := range a.config.PBSServers {
+		servers := a.config.serversSnapshot()
+		cfgCopy.PBSServers = make(map[string]*PBSServer, len(servers))
+		for id, srv := range servers {
 			srvCopy := *srv
 			if !includeSecrets {
 				srvCopy.Secret = ""
@@ -241,6 +242,8 @@ func (a *App) mergeSettingsBundle(bundle SettingsBundle, forDeployment bool) (se
 	if a.config == nil {
 		a.config = LoadConfig()
 	}
+	// The map changes under pbsServersMu: another request may read it.
+	pbsServersMu.Lock()
 	if a.config.PBSServers == nil {
 		a.config.PBSServers = make(map[string]*PBSServer)
 	}
@@ -262,6 +265,7 @@ func (a *App) mergeSettingsBundle(bundle SettingsBundle, forDeployment bool) (se
 		a.config.PBSServers[id] = &srvCopy
 		serversImported++
 	}
+	pbsServersMu.Unlock()
 	if bundle.Config.DefaultPBSID != "" && (!forDeployment || a.config.DefaultPBSID == "") {
 		a.config.DefaultPBSID = bundle.Config.DefaultPBSID
 	}

@@ -63,13 +63,14 @@ func (a *App) debugInfoText(withSettings bool) string {
 	line("  e-mail account: server %s, user %s, password %s, from %s", set(c.SMTPHost), set(c.SMTPUsername), set(c.SMTPPassword), set(c.EmailFrom))
 	line("  network share logins: %d", len(c.ShareLogins))
 	line("  default server: %q", c.DefaultPBSID)
-	ids := make([]string, 0, len(c.PBSServers))
-	for id := range c.PBSServers {
+	servers := c.serversSnapshot()
+	ids := make([]string, 0, len(servers))
+	for id := range servers {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
 	for _, id := range ids {
-		s := c.PBSServers[id]
+		s := servers[id]
 		auth := "API token"
 		if s.AuthID == "" && s.Username != "" {
 			auth = "user name and password"

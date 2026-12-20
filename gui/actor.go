@@ -41,15 +41,16 @@ func webActor(account string) actor { return actor{Account: account, Web: true} 
 // and no ".." climbs out of the folder that was chosen. On Windows the path
 // is also followed through the links and junctions on its way
 // (checkWebReach), so a link on this computer cannot lead the service to a
-// server without a saved network share login.
+// server without a saved network share login. Nothing is written in the
+// service's own folders (checkServiceFolder), however the path leads there.
 func (w actor) mayWrite(path string) error {
+	if err := w.mayRead(path); err != nil {
+		return err
+	}
 	if !w.Web {
 		return nil
 	}
-	if err := checkWebPath(path); err != nil {
-		return err
-	}
-	return checkWebReach(path)
+	return checkServiceFolder(path)
 }
 
 // mayWriteSet checks that who may write where an undelete or a roll back of
@@ -57,11 +58,32 @@ func (w actor) mayWrite(path string) error {
 // come from the settings, not from the page; from the web page a folder of
 // the set on a network share is still held to the share rule (checkWebPath:
 // a saved login for its server), as the service would otherwise reach that
-// server as the computer itself. Its other folders are taken as they are.
+// server as the computer itself. Its other folders are taken as they are,
+// but for one in the service's own folders (checkServiceFolder): a set of
+// the service's own settings is undeleted or rolled back in the app.
 func (w actor) mayWriteSet(job ScheduledJob, dest string) error {
 	if dest != "" {
 		return w.mayWrite(dest)
 	}
+	if err := w.mayReadSet(job); err != nil {
+		return err
+	}
+	if !w.Web {
+		return nil
+	}
+	for _, d := range setWriteDirs(job, "") {
+		if err := checkServiceFolder(d); err != nil {
+			return fmt.Errorf("folder %s of Backup Set %q: %w", d, job.Name, err)
+		}
+	}
+	return nil
+}
+
+// mayReadSet checks that who may look at the folders of job (an undelete
+// scan, a roll back preview, the list of its roll backs): the share rule of
+// writing to them, as walking a folder on a share without a saved login
+// would reach that server as the computer itself.
+func (w actor) mayReadSet(job ScheduledJob) error {
 	if !w.Web {
 		return nil
 	}
@@ -76,14 +98,6 @@ func (w actor) mayWriteSet(job ScheduledJob, dest string) error {
 		}
 	}
 	return nil
-}
-
-// mayReadSet checks that who may look at the folders of job (an undelete
-// scan, a roll back preview, the list of its roll backs): the same rule as
-// writing to them, as walking a folder on a share without a saved login
-// would reach that server as the computer itself.
-func (w actor) mayReadSet(job ScheduledJob) error {
-	return w.mayWriteSet(job, "")
 }
 
 // looksRemote reports a Windows path that is not on a drive letter: a
@@ -110,9 +124,30 @@ func (w actor) linkGuard() func(dir string) string {
 	return webLinkGuard
 }
 
-// mayRead is mayWrite for reading (a folder listed in the folder browser).
+// placeGuard is what a restore, an undelete or a roll back for who asks about
+// the place of each file, folder and link before it is made, moved or
+// removed (RestoreOptions.PlaceGuard): for the web page, nothing in the
+// service's own folders (newServiceFolderGuard). nil for the app. A new one
+// for each operation: it keeps what it has looked up.
+func (w actor) placeGuard() func(fullPath string) string {
+	if !w.Web {
+		return nil
+	}
+	return newServiceFolderGuard()
+}
+
+// mayRead checks that who may look at path (a folder listed in the folder
+// browser): from the web page a plain full path (checkWebPath) that leads
+// to no server without a saved login (checkWebReach). mayWrite holds a
+// write to that and more.
 func (w actor) mayRead(path string) error {
-	return w.mayWrite(path)
+	if !w.Web {
+		return nil
+	}
+	if err := checkWebPath(path); err != nil {
+		return err
+	}
+	return checkWebReach(path)
 }
 
 // errWebPath is a path from the web page that is not a plain full path.

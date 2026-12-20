@@ -181,8 +181,12 @@ func webNewServerArg(a *App, args []json.RawMessage) (*PBSServer, error) {
 // file a server form from the page names to the service's own folder, as the
 // key calls are (serviceKeyArg): checking a server's settings opens them as
 // the service, and one on a network share would reach that server as the
-// computer itself. A file the settings already use (for any server) is
-// taken as it is: it was chosen on this computer. Nothing is opened here.
+// computer itself. The path is followed through its links (checkWebReach,
+// which reaches no other computer) and must still lead into that folder
+// (resolvedPath): a link or junction there to somewhere else is refused. A
+// file the settings already use (for any server) is taken as it is: it was
+// chosen on this computer. No file is opened here; the service refuses a key
+// file that is a link when it reads one (serviceKeyFileCheck).
 func webCheckKeyFiles(a *App, files ...string) error {
 	dir, err := getConfigDir()
 	if err != nil {
@@ -193,8 +197,15 @@ func webCheckKeyFiles(a *App, files ...string) error {
 		if f == "" || webKeyFileInUse(a, f) {
 			continue
 		}
+		notIn := fmt.Errorf("from the web page a key file is only taken from the service's own folder %s: %s is not in it", dir, quotePath(f))
 		if checkWebPath(f) != nil || !pathWithin(f, dir) {
-			return fmt.Errorf("from the web page a key file is only taken from the service's own folder %s: %s is not in it", dir, quotePath(f))
+			return notIn
+		}
+		if err := checkWebReach(f); err != nil {
+			return fmt.Errorf("%w: %w", notIn, err)
+		}
+		if !keyFileStaysIn(f, dir) {
+			return fmt.Errorf("%w: it leads elsewhere through a symbolic link or junction", notIn)
 		}
 	}
 	return nil
@@ -207,7 +218,8 @@ func webKeyFileInUse(a *App, f string) bool {
 		return false
 	}
 	used := []string{a.config.EncryptionKeyFile, a.config.MasterPubkeyFile}
-	for _, s := range a.config.PBSServers {
+	// A copy: another request may add or remove a server meanwhile.
+	for _, s := range a.config.serversSnapshot() {
 		if s != nil {
 			used = append(used, s.EncryptionKeyFile, s.MasterPubkeyFile)
 		}

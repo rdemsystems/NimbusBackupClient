@@ -269,6 +269,11 @@ func (a *App) createFolderFor(who actor, parent, name string) (DirEntry, error) 
 	if err := who.mayWrite(parent); err != nil {
 		return DirEntry{}, err
 	}
+	// The new folder itself too: in a folder the service's own one is in, its
+	// name may be that of the service's folder (checkServiceFolder).
+	if err := who.mayWrite(filepath.Join(parent, name)); err != nil {
+		return DirEntry{}, err
+	}
 	release, err := a.holdShares(parent)
 	if err != nil {
 		return DirEntry{}, err

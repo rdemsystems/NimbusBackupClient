@@ -388,6 +388,7 @@ func (a *App) undeleteFor(who actor, jobID string, items []UndeleteItem, dest st
 		Runs:       runs,
 		Shares:     setWriteDirs(job, dest),
 		LinkGuard:  who.linkGuard(),
+		PlaceGuard: who.placeGuard(),
 	})
 	return run, nil
 }
@@ -485,11 +486,10 @@ type rollbackPlan struct {
 	preview  *RollbackPreview
 }
 
-func (a *App) planRollback(jobID string, snapshotUnix int64, cancel func() bool) (*rollbackPlan, error) {
-	job, err := a.loadSetJob(jobID)
-	if err != nil {
-		return nil, err
-	}
+// planRollbackJob compares the snapshot with the folders of the set job as it
+// was loaded and checked (actor.mayReadSet, mayWriteSet): its folders are not
+// read again from the settings, which another request may have changed since.
+func (a *App) planRollbackJob(job ScheduledJob, snapshotUnix int64, cancel func() bool) (*rollbackPlan, error) {
 	cfg, err := a.resolveRestorePBS(job.PBSServerID)
 	if err != nil {
 		return nil, err
@@ -585,20 +585,23 @@ func (a *App) PreviewRollback(jobID string, snapshotUnix int64) (*RollbackPrevie
 
 // previewRollbackFor is PreviewRollback for who: from the web page, a set
 // with a folder the page may not reach (actor.mayReadSet) is refused before
-// any of its folders is looked at.
+// any of its folders is looked at. The set is loaded once, and the one
+// checked is the one compared (planRollbackJob).
 func (a *App) previewRollbackFor(who actor, jobID string, snapshotUnix int64) (*RollbackPreview, error) {
 	setScanCancel.Store(false)
-	if job, err := a.loadSetJob(jobID); err == nil {
-		if err := who.mayReadSet(job); err != nil {
-			return nil, err
-		}
-		release, err := a.holdShares(setWriteDirs(job, "")...)
-		if err != nil {
-			return nil, err
-		}
-		defer release()
+	job, err := a.loadSetJob(jobID)
+	if err != nil {
+		return nil, err
 	}
-	p, err := a.planRollback(jobID, snapshotUnix, func() bool { return setScanCancel.Load() })
+	if err := who.mayReadSet(job); err != nil {
+		return nil, err
+	}
+	release, err := a.holdShares(setWriteDirs(job, "")...)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	p, err := a.planRollbackJob(job, snapshotUnix, func() bool { return setScanCancel.Load() })
 	if err != nil {
 		return nil, err
 	}
@@ -732,6 +735,7 @@ func (a *App) rollbackFor(who actor, jobID string, snapshotUnix int64, policy st
 		Verify:     verify,
 		Shares:     setWriteDirs(job, ""),
 		LinkGuard:  who.linkGuard(),
+		PlaceGuard: who.placeGuard(),
 		BeforeSlot: func(ctx context.Context, emit func(float64, string), stage func(string, string)) error {
 			if !backupFirst {
 				return nil
@@ -749,7 +753,8 @@ func (a *App) rollbackFor(who actor, jobID string, snapshotUnix int64, policy st
 			cancel := func() bool { return ctx.Err() != nil }
 			stage("comparing", "")
 			emit(0.02, "Comparing the snapshot with the folders...")
-			plan, err := a.planRollback(job.ID, snapshotUnix, cancel)
+			// The set as checked above (mayWriteSet), not read again.
+			plan, err := a.planRollbackJob(job, snapshotUnix, cancel)
 			if err != nil {
 				return nil, err
 			}
@@ -762,7 +767,7 @@ func (a *App) rollbackFor(who actor, jobID string, snapshotUnix int64, policy st
 				}
 			}
 			stage("safety", "")
-			m, mpath, runs, err := a.applyRollbackMoves(ctx, plan, policy, verify, emit, who.linkGuard())
+			m, mpath, runs, err := a.applyRollbackMoves(ctx, plan, policy, verify, emit, who.linkGuard(), who.placeGuard())
 			manifest, manifestPath = m, mpath
 			return runs, err
 		},
@@ -841,8 +846,10 @@ func (a *App) waitForSetRun(ctx context.Context, job ScheduledJob, since time.Ti
 // exact roll back empties, and returns the restores still to run. guard, when
 // set (the web page), is asked about the folder of each file before it is
 // moved or removed (RestoreOptions.LinkGuard): a file in a folder reached
-// through a link it refuses is left where it is.
-func (a *App) applyRollbackMoves(ctx context.Context, p *rollbackPlan, policy string, verify bool, emit func(float64, string), guard func(string) string) (*rollbackManifest, string, []RestoreOptions, error) {
+// through a link it refuses is left where it is. place, when set (the web
+// page), is asked about each file and folder itself before it is moved or
+// removed (RestoreOptions.PlaceGuard), and the restores get it.
+func (a *App) applyRollbackMoves(ctx context.Context, p *rollbackPlan, policy string, verify bool, emit func(float64, string), guard, place func(string) string) (*rollbackManifest, string, []RestoreOptions, error) {
 	stamp := time.Now().Format("20060102-150405")
 	m := &rollbackManifest{
 		JobID: p.job.ID, SetName: p.job.Name, SnapshotID: p.snap.ID, Policy: policy,
@@ -862,16 +869,36 @@ func (a *App) applyRollbackMoves(ctx context.Context, p *rollbackPlan, policy st
 		}
 		// The safety folder first, locked down, then the set's folders in it
 		// (they inherit its permissions).
+		// A link at any of its folders is refused, before and after they are
+		// made: MkdirAll and the lock down would follow it (safetyFolderLink).
 		safetyTop := rollbackSafetyRoot(f.Dir)
+		setSafety := filepath.Join(safetyTop, safetyName(p.job.Name))
+		root := filepath.Join(setSafety, stamp)
+		linked := func() error {
+			for _, d := range []string{safetyTop, setSafety, root} {
+				if why := safetyFolderLink(d); why != "" {
+					return fmt.Errorf("%s. Nothing was changed", why)
+				}
+			}
+			return nil
+		}
+		if err := linked(); err != nil {
+			return nil, "", nil, err
+		}
 		if err := os.MkdirAll(safetyTop, 0o700); err != nil {
 			return nil, "", nil, fmt.Errorf("cannot create the safety folder %s: %w. Nothing was changed", safetyTop, err)
+		}
+		if err := linked(); err != nil {
+			return nil, "", nil, err
 		}
 		if err := secureSafetyFolder(safetyTop); err != nil {
 			return nil, "", nil, fmt.Errorf("%w. Nothing was changed", err)
 		}
-		root := filepath.Join(safetyTop, safetyName(p.job.Name), stamp)
 		if err := os.MkdirAll(root, 0o700); err != nil {
 			return nil, "", nil, fmt.Errorf("cannot create the safety folder %s: %w. Nothing was changed", root, err)
+		}
+		if err := linked(); err != nil {
+			return nil, "", nil, err
 		}
 		if manifestPath == "" {
 			manifestPath = filepath.Join(root, "rollback.json")
@@ -950,6 +977,12 @@ func (a *App) applyRollbackMoves(ctx context.Context, p *rollbackPlan, policy st
 			m.MoveFailed = append(m.MoveFailed, fmt.Sprintf("%s: %s", from, why))
 			return false
 		}
+		if place != nil {
+			if why := place(from); why != "" {
+				m.MoveFailed = append(m.MoveFailed, fmt.Sprintf("%s: %s", from, why))
+				return false
+			}
+		}
 		// OSPath: a name Windows takes for a device (com1, nul.txt) is only
 		// reached in its \\?\ form.
 		if err := os.MkdirAll(pbscommon.OSPath(filepath.Dir(to)), 0o700); err == nil {
@@ -993,7 +1026,7 @@ func (a *App) applyRollbackMoves(ctx context.Context, p *rollbackPlan, policy st
 			sort.Slice(dirs, func(i, j int) bool { return len(dirs[i].Path) > len(dirs[j].Path) })
 			for _, d := range dirs {
 				full := filepath.Join(w.f.Dir, filepath.FromSlash(d.Path))
-				if refused(filepath.Dir(full)) != "" {
+				if refused(filepath.Dir(full)) != "" || place != nil && place(full) != "" {
 					continue
 				}
 				if os.Remove(pbscommon.OSPath(full)) == nil {
@@ -1028,6 +1061,7 @@ func (a *App) applyRollbackMoves(ctx context.Context, p *rollbackPlan, policy st
 	o.RestoreACLs = true
 	o.VerifyAfterRestore = verify
 	o.ParallelExtraction = a.config != nil && a.config.ParallelRestore
+	o.PlaceGuard = place
 	return m, manifestPath, []RestoreOptions{o}, nil
 }
 
@@ -1140,12 +1174,34 @@ func (a *App) listRollbacksFor(who actor, jobID string) ([]RollbackRecord, error
 			continue
 		}
 		seen[base] = true
+		// Nothing is read through a link at the safety folder or in it
+		// (safetyFolderLink); from the web page the way to it is also held to
+		// the share rule (checkWebReach), so a link above it cannot lead the
+		// service to another computer.
+		if who.Web {
+			if err := checkWebReach(base); err != nil {
+				writeDebugLog(fmt.Sprintf("Roll back records in %s not listed: %v", base, err))
+				continue
+			}
+		}
+		if why := safetyFolderLink(filepath.Dir(base)); why != "" {
+			writeDebugLog("Roll back records not listed: " + why)
+			continue
+		}
+		if why := safetyFolderLink(base); why != "" {
+			writeDebugLog("Roll back records not listed: " + why)
+			continue
+		}
 		items, err := os.ReadDir(base)
 		if err != nil {
 			continue
 		}
 		for _, it := range items {
 			mp := filepath.Join(base, it.Name(), "rollback.json")
+			if why := safetyChainLink(mp); why != "" {
+				writeDebugLog("Roll back record not listed: " + why)
+				continue
+			}
 			m, err := readRollbackManifest(mp)
 			if err != nil || m.JobID != job.ID {
 				continue
@@ -1209,6 +1265,10 @@ func (a *App) openRollbackRecord(manifestPath, what string) (*rollbackManifest, 
 	if err := checkManifestPath(manifestPath); err != nil {
 		return nil, ScheduledJob{}, err
 	}
+	// Nothing is read or done through a link in its place (safetyFolderLink).
+	if why := safetyChainLink(manifestPath); why != "" {
+		return nil, ScheduledJob{}, fmt.Errorf("%s; nothing was %s", why, what)
+	}
 	m, err := readRollbackManifest(manifestPath)
 	if err != nil {
 		return nil, ScheduledJob{}, err
@@ -1257,18 +1317,25 @@ func (a *App) undoRollbackFor(who actor, manifestPath string) (string, error) {
 	var problems []string
 	// From the web page, nothing is removed or put back through a link that
 	// leads where a path typed there may not (actor.linkGuard).
-	guard, guarded := who.linkGuard(), map[string]string{}
+	// Nor in the service's own folders (actor.placeGuard).
+	guard, guarded, place := who.linkGuard(), map[string]string{}, who.placeGuard()
+	// The link guard first: the place guard looks at where the folder leads.
 	refused := func(p string) string {
-		if guard == nil {
-			return ""
+		if guard != nil {
+			dir := filepath.Dir(p)
+			why, ok := guarded[dir]
+			if !ok {
+				why = guard(dir)
+				guarded[dir] = why
+			}
+			if why != "" {
+				return why
+			}
 		}
-		dir := filepath.Dir(p)
-		why, ok := guarded[dir]
-		if !ok {
-			why = guard(dir)
-			guarded[dir] = why
+		if place != nil {
+			return place(p)
 		}
-		return why
+		return ""
 	}
 	deleted := 0
 	for _, p := range m.Restored {
@@ -1448,6 +1515,8 @@ type setRestoreOp struct {
 	Shares []string
 	// LinkGuard is given to each restore (RestoreOptions.LinkGuard).
 	LinkGuard func(dir string) string
+	// PlaceGuard is given to each restore (RestoreOptions.PlaceGuard).
+	PlaceGuard func(fullPath string) string
 	// BeforeSlot runs before the operation slot is taken (Roll back waits
 	// there for the backup it started, which needs the slot itself). Stop
 	// cancels its ctx.
@@ -1569,6 +1638,7 @@ func (a *App) runSetRestore(op setRestoreOp) string {
 				}
 				o.Ctx = ctx
 				o.LinkGuard = op.LinkGuard
+				o.PlaceGuard = op.PlaceGuard
 				o.OnProgress = func(p float64, msg string) {
 					if detail != "" {
 						msg = detail + ": " + msg

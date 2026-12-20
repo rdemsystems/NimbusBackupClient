@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -40,6 +41,34 @@ func rollbackSafetyRoots(dir string) []string {
 		return []string{cur}
 	}
 	return []string{cur, legacy}
+}
+
+// safetyFolderLink says why a roll back's safety folder p is not used: it is
+// a symbolic link or a junction ("" when it is not, or is not there). The
+// program never makes one there: whoever could put one there (in a user's
+// own profile, at a volume's root) would choose where a roll back keeps, and
+// locks down, the set's files, and where Undo takes them from. Nothing is
+// followed: p is looked at with Lstat.
+func safetyFolderLink(p string) string {
+	fi, err := os.Lstat(pbscommon.OSPath(p))
+	if err != nil || !pbscommon.IsLinkEntry(p, fi) {
+		return ""
+	}
+	return fmt.Sprintf("%s is a symbolic link or junction, and a roll back keeps or takes back nothing through one", p)
+}
+
+// safetyChainLink is safetyFolderLink for each folder of a roll back record's
+// place, from the safety root down: <root>\.pbs-rollback, its set folder,
+// the roll back's own folder, and the record itself.
+func safetyChainLink(manifestPath string) string {
+	stamp := filepath.Dir(manifestPath)
+	set := filepath.Dir(stamp)
+	for _, p := range []string{filepath.Dir(set), set, stamp, manifestPath} {
+		if why := safetyFolderLink(p); why != "" {
+			return why
+		}
+	}
+	return ""
 }
 
 // samePath compares two cleaned paths, ignoring case on Windows.

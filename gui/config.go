@@ -19,6 +19,28 @@ import (
 // interleaving. It also guards each Config's disk field (configDiskState).
 var configSaveMu sync.Mutex
 
+// pbsServersMu guards the PBSServers map of the settings in use: a server
+// added, changed or removed (from the app, the text window or the web page)
+// writes it while another request may be reading it, and Go stops the
+// whole program on a map read and written at once. Writers hold it only
+// around the map change, never across Save or another call that reads it.
+var pbsServersMu sync.RWMutex
+
+// serversSnapshot is a copy of c's PBSServers map, read under pbsServersMu:
+// for a walk of the servers that another request could change meanwhile.
+func (c *Config) serversSnapshot() map[string]*PBSServer {
+	if c == nil {
+		return nil
+	}
+	pbsServersMu.RLock()
+	defer pbsServersMu.RUnlock()
+	out := make(map[string]*PBSServer, len(c.PBSServers))
+	for id, s := range c.PBSServers {
+		out[id] = s
+	}
+	return out
+}
+
 // configDiskState is what config.json held when a Config last read it or
 // wrote it, so changedOnDisk can tell whether another program has written the
 // file since (#158).
@@ -247,8 +269,9 @@ func (c *Config) sanitized() *Config {
 	cp.Ticket = "" // runtime credential, never to the frontend
 	cp.CSRFToken = ""
 	if c.PBSServers != nil {
-		cp.PBSServers = make(map[string]*PBSServer, len(c.PBSServers))
-		for k, v := range c.PBSServers {
+		servers := c.serversSnapshot()
+		cp.PBSServers = make(map[string]*PBSServer, len(servers))
+		for k, v := range servers {
 			cp.PBSServers[k] = v.sanitized()
 		}
 	}
@@ -546,14 +569,19 @@ func (c *Config) Save() error {
 	// Runs that finish together save from their own goroutines.
 	configSaveMu.Lock()
 	defer configSaveMu.Unlock()
-	// The secrets as they are now, for the web interface's access log.
+	// The secrets as they are now, for the web interface's access log. It
+	// walks the servers, as sealedCopy does (pbsServersMu).
+	pbsServersMu.RLock()
 	publishConfigSecrets(c)
+	pbsServersMu.RUnlock()
 	configPath, err := getConfigPath()
 	if err != nil {
 		return err
 	}
 
+	pbsServersMu.RLock()
 	sealed, err := c.sealedCopy()
+	pbsServersMu.RUnlock()
 	if err != nil {
 		return err
 	}
@@ -667,10 +695,14 @@ func (c *Config) validateEncryptionKeyFile() error {
 	if err := security.ValidatePath(c.EncryptionKeyFile); err != nil {
 		return fmt.Errorf("invalid encryption key path: %w", err)
 	}
+	// Before Stat: in the service a link there is refused, never followed.
+	if err := serviceKeyFileCheck(c.EncryptionKeyFile); err != nil {
+		return err
+	}
 	if _, err := os.Stat(c.EncryptionKeyFile); err != nil {
 		return fmt.Errorf("cannot read the encryption key file (%s): %w", c.EncryptionKeyFile, err)
 	}
-	keyCfg, err := pbscommon.LoadKeyConfig(c.EncryptionKeyFile)
+	keyCfg, err := loadServiceKeyConfig(c.EncryptionKeyFile)
 	if err != nil {
 		return fmt.Errorf("reading the encryption key file %s: %w", c.EncryptionKeyFile, err)
 	}
@@ -719,6 +751,8 @@ func (c *Config) EffectivePBS() *Config {
 
 // GetPBSServer returns a PBS server by ID, or the default if ID is empty
 func (c *Config) GetPBSServer(id string) (*PBSServer, error) {
+	pbsServersMu.RLock()
+	defer pbsServersMu.RUnlock()
 	// If no ID specified, use default
 	if id == "" {
 		id = c.DefaultPBSID
@@ -762,12 +796,14 @@ func (c *Config) AddPBSServer(pbs *PBSServer) error {
 		pbs.Secret = ""
 	}
 
+	pbsServersMu.Lock()
 	if c.PBSServers == nil {
 		c.PBSServers = make(map[string]*PBSServer)
 	}
 
 	// Check if ID already exists
 	if _, exists := c.PBSServers[pbs.ID]; exists {
+		pbsServersMu.Unlock()
 		return fmt.Errorf("PBS server with ID '%s' already exists", pbs.ID)
 	}
 
@@ -779,6 +815,7 @@ func (c *Config) AddPBSServer(pbs *PBSServer) error {
 	if len(c.PBSServers) == 1 {
 		c.DefaultPBSID = pbs.ID
 	}
+	pbsServersMu.Unlock()
 
 	c.followDefaultCompressEncrypted()
 	return c.Save()
@@ -790,8 +827,10 @@ func (c *Config) UpdatePBSServer(pbs *PBSServer) error {
 		return err
 	}
 
+	pbsServersMu.Lock()
 	existing, exists := c.PBSServers[pbs.ID]
 	if !exists {
+		pbsServersMu.Unlock()
 		return fmt.Errorf("PBS server '%s' not found", pbs.ID)
 	}
 
@@ -805,6 +844,7 @@ func (c *Config) UpdatePBSServer(pbs *PBSServer) error {
 		// Only for the same user: the stored password is the old user's.
 		if pbs.Password == "" {
 			if existing.Password == "" || existing.Username != pbs.Username {
+				pbsServersMu.Unlock()
 				return fmt.Errorf("password required for username/password login")
 			}
 			pbs.Password = existing.Password
@@ -814,13 +854,16 @@ func (c *Config) UpdatePBSServer(pbs *PBSServer) error {
 
 	settleCompressEncrypted(existing, pbs)
 	c.PBSServers[pbs.ID] = pbs
+	pbsServersMu.Unlock()
 	c.followDefaultCompressEncrypted()
 	return c.Save()
 }
 
 // DeletePBSServer removes a PBS server from the configuration
 func (c *Config) DeletePBSServer(id string) error {
+	pbsServersMu.Lock()
 	if _, exists := c.PBSServers[id]; !exists {
+		pbsServersMu.Unlock()
 		return fmt.Errorf("PBS server '%s' not found", id)
 	}
 
@@ -838,12 +881,15 @@ func (c *Config) DeletePBSServer(id string) error {
 			c.DefaultPBSID = ""
 		}
 	}
+	pbsServersMu.Unlock()
 
 	return c.Save()
 }
 
 // ListPBSServers returns all configured PBS servers
 func (c *Config) ListPBSServers() []*PBSServer {
+	pbsServersMu.RLock()
+	defer pbsServersMu.RUnlock()
 	servers := make([]*PBSServer, 0, len(c.PBSServers))
 	for _, pbs := range c.PBSServers {
 		servers = append(servers, pbs)
@@ -853,7 +899,10 @@ func (c *Config) ListPBSServers() []*PBSServer {
 
 // SetDefaultPBS sets the default PBS server ID
 func (c *Config) SetDefaultPBS(id string) error {
-	if _, exists := c.PBSServers[id]; !exists {
+	pbsServersMu.RLock()
+	_, exists := c.PBSServers[id]
+	pbsServersMu.RUnlock()
+	if !exists {
 		return fmt.Errorf("PBS server '%s' not found", id)
 	}
 
@@ -902,7 +951,7 @@ func (c *Config) unlockCrypt(interactive bool) error {
 	if c.keyFileData != nil {
 		keyCfg, err = parseKeyConfig(c.keyFileData)
 	} else {
-		keyCfg, err = pbscommon.LoadKeyConfig(c.EncryptionKeyFile)
+		keyCfg, err = loadServiceKeyConfig(c.EncryptionKeyFile)
 	}
 	if err != nil {
 		return fmt.Errorf("reading encryption key file %s: %w", c.EncryptionKeyFile, err)

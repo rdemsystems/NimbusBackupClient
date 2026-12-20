@@ -66,7 +66,7 @@ func (a *App) PBSAccessForAPI(req api.PBSAccessRequest) (*api.PBSAccess, error) 
 		return nil, fmt.Errorf("the PBS server has no token or password stored")
 	}
 	if req.WithKey && cfg.EncryptionKeyFile != "" {
-		data, err := os.ReadFile(cfg.EncryptionKeyFile) // #nosec G304 -- the key path the settings name
+		data, err := readServiceKeyFile(cfg.EncryptionKeyFile) // the key path the settings name; a link refused
 		if err != nil {
 			return nil, fmt.Errorf("reading the encryption key %s: %w", cfg.EncryptionKeyFile, err)
 		}
@@ -104,7 +104,7 @@ func publicServers(cfg *Config) []api.PublicServer {
 	if cfg == nil {
 		return list
 	}
-	for id, s := range cfg.PBSServers {
+	for id, s := range cfg.serversSnapshot() {
 		if s == nil {
 			continue
 		}
@@ -689,7 +689,10 @@ var apiCalls = map[string]func(a *App, args []json.RawMessage) (interface{}, err
 }
 
 // serviceKeyArg is a key call's path argument, refused unless it is inside
-// this service's settings folder.
+// this service's settings folder, also when followed through its links and
+// junctions (checkWebReach, which reaches no other computer, then
+// keyFileStaysIn). A key file that is itself a link is refused when it is
+// read (serviceKeyFileCheck).
 func serviceKeyArg(args []json.RawMessage) (string, error) {
 	var p string
 	if err := arg(args, 0, &p); err != nil {
@@ -702,6 +705,12 @@ func serviceKeyArg(args []json.RawMessage) (string, error) {
 	}
 	if p == "" || !pathWithin(p, dir) {
 		return "", fmt.Errorf("the service only handles keys in its own folder %s", dir)
+	}
+	if err := checkWebReach(p); err != nil {
+		return "", fmt.Errorf("the service only handles keys in its own folder %s: %w", dir, err)
+	}
+	if !keyFileStaysIn(p, dir) {
+		return "", fmt.Errorf("the service only handles keys in its own folder %s: %s leads elsewhere through a symbolic link or junction", dir, quotePath(p))
 	}
 	return p, nil
 }

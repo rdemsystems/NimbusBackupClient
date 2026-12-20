@@ -54,7 +54,8 @@ func inspectMasterPublicKey(path string) MasterPublicKeyInfo {
 		info.Usable = true // none: backups store no key copy
 		return info
 	}
-	data, err := os.ReadFile(path) // #nosec G304 -- the master public key file the user set
+	// In the service a link in its place is refused, never followed.
+	data, err := readServiceKeyFile(path)
 	if err != nil {
 		info.Reason = fmt.Sprintf("cannot read the file: %v", err)
 		return info
@@ -157,7 +158,10 @@ func (a *App) storeMasterPublicKey(data []byte) (string, error) {
 		return "", fmt.Errorf("creating the folder %s: %w", dir, err)
 	}
 	path := filepath.Join(dir, name)
-	if have, err := os.ReadFile(path); err == nil { // #nosec G304 G703 -- name is "master-public-" and hex digits, in the keys folder
+	if err := serviceKeyFileCheck(path); err != nil {
+		return "", err
+	}
+	if have, err := readServiceKeyFile(path); err == nil {
 		if bytes.Equal(bytes.TrimSpace(have), bytes.TrimSpace(data)) {
 			return path, nil
 		}
@@ -191,7 +195,7 @@ func (a *App) ImportMasterPublicKey(path string) (MasterPublicKeyInfo, error) {
 	if err := security.ValidatePath(path); err != nil {
 		return MasterPublicKeyInfo{}, fmt.Errorf("invalid path: %w", err)
 	}
-	data, err := os.ReadFile(path) // #nosec G304 -- the file the user picked
+	data, err := readServiceKeyFile(path)
 	if err != nil {
 		return MasterPublicKeyInfo{}, fmt.Errorf("reading %s: %w", path, err)
 	}
@@ -453,8 +457,8 @@ func (a *App) replaceStoredPassphrase(path, passphrase string) int {
 		a.config.EncryptionKeyPassphrase = passphrase
 		n++
 	}
-	for _, s := range a.config.PBSServers {
-		if s.EncryptionKeyFile != "" && keyCacheID(s.EncryptionKeyFile) == id && s.EncryptionKeyPassphrase != "" {
+	for _, s := range a.config.serversSnapshot() {
+		if s != nil && s.EncryptionKeyFile != "" && keyCacheID(s.EncryptionKeyFile) == id && s.EncryptionKeyPassphrase != "" {
 			s.EncryptionKeyPassphrase = passphrase
 			n++
 		}

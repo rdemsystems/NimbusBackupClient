@@ -45,6 +45,11 @@ func inspectKeyFile(path string) EncryptionKeyInfo {
 		return info
 	}
 
+	// Before Stat: in the service a link there is refused, never followed.
+	if err := serviceKeyFileCheck(path); err != nil {
+		info.Reason = err.Error()
+		return info
+	}
 	st, err := os.Stat(path)
 	if err != nil {
 		info.Reason = fmt.Sprintf("file not found or not readable: %v", err)
@@ -59,7 +64,7 @@ func inspectKeyFile(path string) EncryptionKeyInfo {
 		info.OpenToOthers = open
 	}
 
-	keyCfg, err := pbscommon.LoadKeyConfig(path)
+	keyCfg, err := loadServiceKeyConfig(path)
 	if err != nil {
 		info.Reason = fmt.Sprintf("cannot read the key file: %v", err)
 		return info
@@ -158,6 +163,10 @@ func (a *App) GenerateEncryptionKeyFile(path string) (EncryptionKeyInfo, error) 
 	}
 	if err := security.ValidatePath(path); err != nil {
 		return EncryptionKeyInfo{}, fmt.Errorf("invalid key file path: %w", err)
+	}
+	// Before Stat: in the service a link there is refused, never followed.
+	if err := serviceKeyFileCheck(path); err != nil {
+		return EncryptionKeyInfo{}, err
 	}
 
 	if _, err := os.Stat(path); err == nil {

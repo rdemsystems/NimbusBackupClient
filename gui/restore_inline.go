@@ -182,6 +182,12 @@ type RestoreOptions struct {
 	// link that leads to another computer (actor.linkGuard).
 	LinkGuard func(dir string) string
 
+	// PlaceGuard, when set, is asked about the place of each file, folder
+	// and link before it is made there: "" lets it be made, otherwise it is
+	// left out with that reason (pbscommon.PXARReader.SetPlaceGuard). The web
+	// page's restores refuse the service's own folders (actor.placeGuard).
+	PlaceGuard func(fullPath string) string
+
 	// KeepExisting stops Mode original from forcing Overwrite: a file that
 	// exists at its target path is left alone and reported as skipped.
 	KeepExisting bool
@@ -1849,6 +1855,9 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 			reader.SetHashFiles(opts.VerifyAfterRestore)
 			if opts.LinkGuard != nil {
 				reader.SetLinkGuard(opts.LinkGuard)
+			}
+			if opts.PlaceGuard != nil {
+				reader.SetPlaceGuard(opts.PlaceGuard)
 			}
 			reader.SetRestoreOwnership(opts.restoreOwners())
 			if opts.OwnerMap != nil && opts.restoreOwners() {

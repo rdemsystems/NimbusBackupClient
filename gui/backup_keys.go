@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"os"
 
 	"pbscommon"
 )
@@ -22,13 +21,14 @@ func (c *Config) applyKeyOptions() error {
 	var pemData []byte
 	if c.MasterPubkeyFile != "" {
 		var err error
-		if pemData, err = os.ReadFile(c.MasterPubkeyFile); err != nil { // #nosec G304 -- the server's master public key file
+		// In the service a link in its place is refused, never followed.
+		if pemData, err = readServiceKeyFile(c.MasterPubkeyFile); err != nil {
 			return fmt.Errorf("reading the master public key %s: %w", c.MasterPubkeyFile, err)
 		}
 	}
 	created := ""
 	if c.EncryptionKeyFile != "" {
-		if kc, err := pbscommon.LoadKeyConfig(c.EncryptionKeyFile); err == nil {
+		if kc, err := loadServiceKeyConfig(c.EncryptionKeyFile); err == nil {
 			created = kc.Created
 		}
 	}
