@@ -242,7 +242,7 @@ func (a *App) createFolderFor(who actor, parent, name string) (DirEntry, error) 
 		return DirEntry{}, err
 	}
 	if !filepath.IsAbs(parent) {
-		return DirEntry{}, fmt.Errorf("%q is not a full path", parent)
+		return DirEntry{}, fmt.Errorf("%s is not a full path", quotePath(parent))
 	}
 	if err := who.mayWrite(parent); err != nil {
 		return DirEntry{}, err

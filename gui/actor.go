@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // actor is who an operation that writes files (a restore, an undelete, a
@@ -132,23 +134,23 @@ func checkWebPath(path string) error {
 		switch {
 		case len(back) >= 3 && isASCIILetter(back[0]) && back[1] == ':' && back[2] == '\\':
 			if strings.Contains(back[2:], ":") {
-				return fmt.Errorf("%q holds a ':' after the drive: %w", path, errWebPath)
+				return fmt.Errorf("%s holds a ':' after the drive: %w", quotePath(path), errWebPath)
 			}
 		case strings.HasPrefix(back, `\\?`) || strings.HasPrefix(back, `\\.\`) || back == `\\.` || strings.HasPrefix(back, `\?`):
-			return fmt.Errorf("%q is a device path: %w", path, errWebPath)
+			return fmt.Errorf("%s is a device path: %w", quotePath(path), errWebPath)
 		case strings.HasPrefix(back, `\\`):
 			if err := checkWebShare(path, back); err != nil {
 				return err
 			}
 		default:
-			return fmt.Errorf("%q is not a full path: %w", path, errWebPath)
+			return fmt.Errorf("%s is not a full path: %w", quotePath(path), errWebPath)
 		}
 	} else if !filepath.IsAbs(path) {
-		return fmt.Errorf("%q is not a full path: %w", path, errWebPath)
+		return fmt.Errorf("%s is not a full path: %w", quotePath(path), errWebPath)
 	}
 	for _, part := range strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' }) {
 		if part == ".." {
-			return fmt.Errorf("%q holds a \"..\": %w", path, errWebPath)
+			return fmt.Errorf("%s holds a \"..\": %w", quotePath(path), errWebPath)
 		}
 	}
 	return nil
@@ -163,25 +165,35 @@ func checkWebPath(path string) error {
 func checkWebShare(path, back string) error {
 	server, root, ok := splitShare(back)
 	if !ok {
-		return fmt.Errorf("%q is not a full network share path such as \\\\server\\share\\folder: %w", path, errWebPath)
+		return fmt.Errorf("%s is not a full network share path such as \\\\server\\share\\folder: %w", quotePath(path), errWebPath)
 	}
 	share := root[len(server)+3:]
 	if !validShareServer(server) || strings.ContainsAny(back[2:], `:*?"<>|`) {
-		return fmt.Errorf("%q is not a valid network share path: %w", path, errWebPath)
+		return fmt.Errorf("%s is not a valid network share path: %w", quotePath(path), errWebPath)
 	}
 	if strings.EqualFold(share, "IPC$") {
-		return fmt.Errorf("%q is not a folder: %w", path, errWebPath)
+		return fmt.Errorf("%s is not a folder: %w", quotePath(path), errWebPath)
 	}
 	if webShareLogin == nil {
-		return fmt.Errorf("%q is on a network share, and no network share login is saved for \\\\%s: %w", path, server, errWebShare)
+		return fmt.Errorf("%s is on a network share, and no network share login is saved for \\\\%s: %w", quotePath(path), server, errWebShare)
 	}
 	if _, ok := webShareLogin(server); !ok {
-		return fmt.Errorf("%q is on a network share, and no network share login is saved for \\\\%s: %w", path, server, errWebShare)
+		return fmt.Errorf("%s is on a network share, and no network share login is saved for \\\\%s: %w", quotePath(path), server, errWebShare)
 	}
 	return nil
 }
 
 func isASCIILetter(b byte) bool { return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') }
+
+// quotePath is path in double quotes for a message, as it was typed (%q
+// would double every backslash of a Windows path); a path with a control
+// character or that is not valid UTF-8 is quoted as Go quotes it.
+func quotePath(path string) string {
+	if !utf8.ValidString(path) || strings.IndexFunc(path, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
+		return strconv.Quote(path)
+	}
+	return `"` + path + `"`
+}
 
 // errWebShare is a share whose server has no saved login.
 var errWebShare = errors.New("a network share can be used from the web page only on a server with a login saved under Preferences, Network Shares, in the app or the text window on this computer")

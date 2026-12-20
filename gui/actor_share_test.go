@@ -7,6 +7,22 @@ import (
 	"testing"
 )
 
+// A path in a message reads as it was typed (no doubled backslashes); only
+// one with a control character or invalid UTF-8 is quoted Go's way.
+func TestQuotePath(t *testing.T) {
+	for in, want := range map[string]string{
+		`\\nas\share\x`: `"\\nas\share\x"`,
+		`C:\Restore`:    `"C:\Restore"`,
+		"/srv/a b":      `"/srv/a b"`,
+		"C:\\a\nb":      `"C:\\a\nb"`,
+		"\xff":          `"\xff"`,
+	} {
+		if got := quotePath(in); got != want {
+			t.Errorf("quotePath(%q) = %s, want %s", in, got, want)
+		}
+	}
+}
+
 // A network share from the web page: only on a server with a saved login,
 // the server compared as written (capitals aside), decided from the text
 // alone, before anything reaches the network.

@@ -63,7 +63,7 @@ func checkWebReach(path string) error {
 			}
 			target, err := reachReadlink(at)
 			if err != nil {
-				return fmt.Errorf("%q passes through %s, a link whose target cannot be read: %w", path, at, errWebPath)
+				return fmt.Errorf("%s passes through %s, a link whose target cannot be read: %w", quotePath(path), at, errWebPath)
 			}
 			if !filepath.IsAbs(target) && !strings.HasPrefix(target, `\\`) {
 				target = filepath.Join(filepath.Dir(at), target)
@@ -76,7 +76,7 @@ func checkWebReach(path string) error {
 		}
 		cur = next
 	}
-	return fmt.Errorf("%q passes through more than %d links: %w", path, maxReachHops, errWebPath)
+	return fmt.Errorf("%s passes through more than %d links: %w", quotePath(path), maxReachHops, errWebPath)
 }
 
 // checkReachStart checks where a walk is: a network share (only with a
@@ -98,18 +98,18 @@ func checkReachStart(path, cur string) error {
 			case saved && direct:
 				return nil
 			case direct:
-				return fmt.Errorf("%q is on a network share, and no network share login is saved for \\\\%s: %w", path, server, errWebShare)
+				return fmt.Errorf("%s is on a network share, and no network share login is saved for \\\\%s: %w", quotePath(path), server, errWebShare)
 			case saved:
 				// The share's login is used for a share's own path only:
 				// through a link, Windows would reach it as the computer.
-				return fmt.Errorf("%q leads through a link to %s: %w", path, cur, errWebLink)
+				return fmt.Errorf("%s leads through a link to %s: %w", quotePath(path), cur, errWebLink)
 			}
-			return fmt.Errorf("%q leads through a link to %s, and no network share login is saved for \\\\%s: %w", path, cur, server, errWebShare)
+			return fmt.Errorf("%s leads through a link to %s, and no network share login is saved for \\\\%s: %w", quotePath(path), cur, server, errWebShare)
 		}
-		return fmt.Errorf("%q leads through a link to %s, which is not a folder on this computer: %w", path, cur, errWebPath)
+		return fmt.Errorf("%s leads through a link to %s, which is not a folder on this computer: %w", quotePath(path), cur, errWebPath)
 	}
 	if len(back) >= 2 && back[1] == ':' && reachDriveType(back[:2]) == windows.DRIVE_REMOTE {
-		return fmt.Errorf("%q leads to %s, a network drive: use the share's own path (\\\\server\\share) with a saved network share login: %w", path, back[:2], errWebShare)
+		return fmt.Errorf("%s leads to %s, a network drive: use the share's own path (\\\\server\\share) with a saved network share login: %w", quotePath(path), back[:2], errWebShare)
 	}
 	return nil
 }
