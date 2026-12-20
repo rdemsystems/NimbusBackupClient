@@ -50,7 +50,9 @@ var webCallNames = []string{
 	"GetRegionalLocale", "GetTheme", "SaveTheme", "GetUISize", "SaveUISize", "GetManual", "GetNetworkInfo",
 	"GetBatteryInfo", "GetPowerActionsInfo", "GetAfterBackupPending", "CancelAfterBackup", "GetWakeTimerInfo",
 	"EnableWakeTimers", "GetLogsFolder", "GetServiceLogsStatus", "SnapshotSupport", "GetServerTriggerStatus",
-	// Settings and servers
+	// Settings and servers (a server added, changed, removed, made the
+	// default or its certificate pinned, and the key calls that make or show
+	// a key: CallerFuncs with the password again, web_servers.go)
 	"ListPBSServers", "GetPBSServer", "GetDefaultPBSID", "AddPBSServer", "UpdatePBSServer", "DeletePBSServer",
 	"SetDefaultPBSServer", "GetServerFingerprint", "PinPBSServerFingerprint", "TestConnection", "TestConnectionNote",
 	"TestPBSConnection", "TestPBSConnectionNote", "SetChunkTimeout", "SetCompressionLevel", "SetLogRetention",
@@ -512,6 +514,11 @@ func (w *webService) dispatcher() (*webui.Dispatcher, error) {
 		}
 	}
 	if err := webFileCalls(a, d); err != nil {
+		return nil, err
+	}
+	// Backup servers and encryption keys: the password again, and logged
+	// (web_servers.go).
+	if err := webServerCalls(a, d); err != nil {
 		return nil, err
 	}
 	d.Log = writeDebugLog

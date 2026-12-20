@@ -75,6 +75,12 @@ const (
 	EventRollbackDeleted = "rollback-copies-deleted"
 	EventFolderCreated   = "folder-created"
 	EventShareLogin      = "share-login-saved"
+	// A Proxmox Backup Server added, changed, removed, made the default or
+	// given a pinned certificate, and an encryption key made, locked down or
+	// shown as a paper key from the page: with the server's name, address
+	// and user, or the key's file, never a password, token or key.
+	EventServerChanged = "pbs-server-changed"
+	EventKeyChanged    = "encryption-key"
 )
 
 // Log writes one event. detail is free text (no secrets); fields are more
