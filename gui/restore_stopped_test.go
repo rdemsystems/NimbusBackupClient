@@ -36,9 +36,10 @@ func TestStoppedByUser(t *testing.T) {
 		}
 	}
 
-	// Stop (CancelRestore) cancels the context newRestoreContext registered.
-	ctx, _ := newRestoreContext()
-	defer doneRestoreContext()
+	// Stop (CancelRestore) cancels the context of the run that has its turn.
+	run, ctx := newRestoreRun()
+	run.start()
+	defer run.done()
 	if err := (&App{}).CancelRestore(); err != nil {
 		t.Fatal(err)
 	}

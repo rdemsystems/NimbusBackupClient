@@ -315,35 +315,35 @@ type UndeleteItem struct {
 // StartUndelete restores the given files, each from its own snapshot. dest ""
 // puts them back where they were (never replacing a file that has come back
 // since); otherwise they go under dest, in a folder per set folder.
-func (a *App) StartUndelete(jobID string, items []UndeleteItem, dest string, verify bool) error {
+func (a *App) StartUndelete(jobID string, items []UndeleteItem, dest string, verify bool) (string, error) {
 	return a.undeleteFor(appActor, jobID, items, dest, verify)
 }
 
 // undeleteFor is StartUndelete for who (actor.go): the folders it writes to
 // are dest, or the set's own folders.
-func (a *App) undeleteFor(who actor, jobID string, items []UndeleteItem, dest string, verify bool) error {
+func (a *App) undeleteFor(who actor, jobID string, items []UndeleteItem, dest string, verify bool) (string, error) {
 	job, err := a.loadSetJob(jobID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if len(items) == 0 {
-		return fmt.Errorf("no files selected")
+		return "", fmt.Errorf("no files selected")
 	}
 	if err := who.mayWriteSet(job, dest); err != nil {
-		return err
+		return "", err
 	}
 	cfg, err := a.resolveRestorePBS(job.PBSServerID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	roots := archiveRootsFor(job)
 	bySnap := map[int64]map[string][]string{}
 	for _, it := range items {
 		if it.Path == "" || strings.Contains(it.Path, "..") {
-			return fmt.Errorf("invalid path %q", it.Path)
+			return "", fmt.Errorf("invalid path %q", it.Path)
 		}
 		if _, ok := roots[archiveBaseOf(it.Archive)]; !ok {
-			return fmt.Errorf("%s is not one of this set's folders", it.Archive)
+			return "", fmt.Errorf("%s is not one of this set's folders", it.Archive)
 		}
 		if bySnap[it.SnapshotUnix] == nil {
 			bySnap[it.SnapshotUnix] = map[string][]string{}
@@ -361,7 +361,7 @@ func (a *App) undeleteFor(who actor, jobID string, items []UndeleteItem, dest st
 	if dest == "" {
 		histDest = "(original location)"
 	}
-	a.runSetRestore(setRestoreOp{
+	run := a.runSetRestore(setRestoreOp{
 		Label:      fmt.Sprintf("Undelete: %s (%d files)", job.Name, len(items)),
 		NameKey:    "reportNameUndelete",
 		NameParams: msgParams{"set": job.Name, "files": len(items)},
@@ -372,7 +372,7 @@ func (a *App) undeleteFor(who actor, jobID string, items []UndeleteItem, dest st
 		Verify:     verify,
 		Runs:       runs,
 	})
-	return nil
+	return run, nil
 }
 
 // undeleteRuns builds one restore per snapshot (unixes, newest first).
@@ -634,38 +634,38 @@ func safetyName(setName string) string {
 // For exact, confirmRemove must equal the number of files to be removed (the
 // number the user confirmed in the preview); if the folders changed since,
 // nothing is done.
-func (a *App) StartRollback(jobID string, snapshotUnix int64, policy string, backupFirst bool, confirmRemove int, verify bool) error {
+func (a *App) StartRollback(jobID string, snapshotUnix int64, policy string, backupFirst bool, confirmRemove int, verify bool) (string, error) {
 	return a.rollbackFor(appActor, jobID, snapshotUnix, policy, backupFirst, confirmRemove, verify)
 }
 
 // rollbackFor is StartRollback for who (actor.go).
-func (a *App) rollbackFor(who actor, jobID string, snapshotUnix int64, policy string, backupFirst bool, confirmRemove int, verify bool) error {
+func (a *App) rollbackFor(who actor, jobID string, snapshotUnix int64, policy string, backupFirst bool, confirmRemove int, verify bool) (string, error) {
 	switch policy {
 	case rollbackReplace, rollbackMissing, rollbackExact:
 	default:
-		return fmt.Errorf("unknown roll back policy %q", policy)
+		return "", fmt.Errorf("unknown roll back policy %q", policy)
 	}
 	job, err := a.loadSetJob(jobID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if err := who.mayWriteSet(job, ""); err != nil {
-		return err
+		return "", err
 	}
 	runningJobsMutex.Lock()
 	busy := runningJobs[job.ID]
 	runningJobsMutex.Unlock()
 	if busy {
-		return fmt.Errorf("Backup Set %q is running a backup; roll back when it has finished", job.Name) //nolint:staticcheck // ST1005: starts with the feature name
+		return "", fmt.Errorf("Backup Set %q is running a backup; roll back when it has finished", job.Name) //nolint:staticcheck // ST1005: starts with the feature name
 	}
 	if _, loaded := rollbackHolds.LoadOrStore(job.ID, true); loaded {
-		return fmt.Errorf("a roll back of %q is already running", job.Name)
+		return "", fmt.Errorf("a roll back of %q is already running", job.Name)
 	}
 	if backupFirst {
 		// The backup is started before the hold, or the hold would stop it.
 		rollbackHolds.Delete(job.ID)
 		if err := a.RunScheduledJobNow(job.ID); err != nil {
-			return fmt.Errorf("could not start the backup before the roll back: %w", err)
+			return "", fmt.Errorf("could not start the backup before the roll back: %w", err)
 		}
 	}
 	started := time.Now()
@@ -674,7 +674,7 @@ func (a *App) rollbackFor(who actor, jobID string, snapshotUnix int64, policy st
 
 	var manifest *rollbackManifest
 	var manifestPath string
-	a.runSetRestore(setRestoreOp{
+	run := a.runSetRestore(setRestoreOp{
 		Label:      label,
 		NameKey:    "reportNameRollback",
 		NameParams: msgParams{"set": job.Name, "at": time.Unix(snapshotUnix, 0).Format("2006-01-02 15:04")},
@@ -753,7 +753,7 @@ func (a *App) rollbackFor(who actor, jobID string, snapshotUnix int64, policy st
 			return summary + ". Previous versions kept in " + filepath.Dir(manifestPath)
 		},
 	})
-	return nil
+	return run, nil
 }
 
 // waitForSetRun waits for the run of job started at or after since to finish,
@@ -1299,7 +1299,11 @@ type setRestoreOp struct {
 
 // runSetRestore runs an Undelete or Roll back as one restore on the restore
 // card: same events, Stop, Reports entry and notification as RestoreSnapshot.
-func (a *App) runSetRestore(op setRestoreOp) {
+// It returns the run's id (restore_runs.go).
+func (a *App) runSetRestore(op setRestoreOp) string {
+	// Registered before it waits for anything, so Stop on its card reaches it
+	// while it waits for its backup or its turn, and never another run.
+	run, ctx := newRestoreRun()
 	emit := func(percent float64, message string) {
 		markRestoreProgress()
 		if a.cliProgress != nil {
@@ -1309,7 +1313,7 @@ func (a *App) runSetRestore(op setRestoreOp) {
 			return
 		}
 		a.emitEvent("restore:progress", map[string]interface{}{
-			"percent": percent, "message": message, "name": op.Label,
+			"percent": percent, "message": message, "name": op.Label, "run": run.id,
 		})
 	}
 	stage := func(name, detail string) {
@@ -1320,6 +1324,7 @@ func (a *App) runSetRestore(op setRestoreOp) {
 	}
 	a.UpdateTrayTooltip(op.Label)
 	go func() {
+		defer run.done()
 		start := time.Now()
 		var extracted []pbscommon.PXARExtractedFile
 		var files int
@@ -1329,31 +1334,35 @@ func (a *App) runSetRestore(op setRestoreOp) {
 		var err error
 		stoppedBefore := false // Stop while the backup before a roll back ran
 		if op.BeforeSlot != nil {
-			pctx, pcancel := context.WithCancel(context.Background())
+			// CancelRestore without a run id reaches it here too, as before.
+			pctx, pcancel := context.WithCancel(ctx)
 			setPendingSetOpCancel(pcancel)
 			err = op.BeforeSlot(pctx, emit, stage)
 			setPendingSetOpCancel(nil)
 			stoppedBefore = stoppedByUser(pctx, err)
 			pcancel()
 		}
-		var release func()
+		var h *opHandle
 		if err == nil {
 			// Undelete and Roll back put files back into folders other sets
-			// may be reading: they run alone (operation_queue.go).
-			release = acquireOperationSlot(opRequest{name: op.Label, kind: opExclusive}, func(waitingFor string) {
+			// may be reading: they run alone (operation_queue.go). Stop while
+			// it waits ends the wait.
+			h, err = acquireOperation(ctx, opRequest{name: op.Label, kind: opExclusive}, func(waitingFor string) {
 				emit(0.01, queuedMessage(op.Label, waitingFor))
 			})
-		} else {
-			release = func() {}
 		}
 		defer func() {
-			release()
+			h.Release()
 			a.refreshRunningTooltip()
 		}()
-		markRestoreStarted()
-		defer markRestoreDone()
-		ctx, _ := newRestoreContext()
-		defer doneRestoreContext()
+		// Only a run that has its turn counts as running: one that ended
+		// before (its backup failed, or Stop while it waited) touches neither
+		// the stall watch nor another run.
+		if h != nil {
+			run.start()
+			markRestoreStarted()
+			defer markRestoreDone()
+		}
 		func() {
 			if err != nil {
 				return
@@ -1482,6 +1491,7 @@ func (a *App) runSetRestore(op setRestoreOp) {
 				"verified":      verified,
 				"verify_failed": len(verifyFails),
 				"kind":          op.Kind,
+				"run":           run.id,
 			})
 		}
 		if a.cliDone != nil {
@@ -1497,4 +1507,5 @@ func (a *App) runSetRestore(op setRestoreOp) {
 		}
 		a.RefreshIdleTooltip()
 	}()
+	return run.id
 }

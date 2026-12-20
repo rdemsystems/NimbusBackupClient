@@ -5,6 +5,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -58,17 +59,17 @@ func newWebRig(t *testing.T) *webRig {
 	}, log)
 	r.none = webui.NewCaller("mick", "10.0.0.7", nil, log)
 	saved := []any{webStartRestore, webStartUndelete, webStartRollback, webUndoRollback, webDeleteKept, webCancelRestore, webOriginalPath}
-	webStartRestore = func(_ *App, who actor, req RestoreRequest) error {
+	webStartRestore = func(_ *App, who actor, req RestoreRequest) (string, error) {
 		r.lastWho = who
-		return r.start("restore " + req.Mode + " " + req.DestPath)
+		return r.startRun("restore " + req.Mode + " " + req.DestPath)
 	}
-	webStartUndelete = func(_ *App, who actor, jobID string, items []UndeleteItem, dest string, _ bool) error {
+	webStartUndelete = func(_ *App, who actor, jobID string, items []UndeleteItem, dest string, _ bool) (string, error) {
 		r.lastWho = who
-		return r.start("undelete " + jobID + " " + dest)
+		return r.startRun("undelete " + jobID + " " + dest)
 	}
-	webStartRollback = func(_ *App, who actor, jobID string, _ int64, policy string, _ bool, _ int, _ bool) error {
+	webStartRollback = func(_ *App, who actor, jobID string, _ int64, policy string, _ bool, _ int, _ bool) (string, error) {
 		r.lastWho = who
-		return r.start("rollback " + jobID + " " + policy)
+		return r.startRun("rollback " + jobID + " " + policy)
 	}
 	webUndoRollback = func(_ *App, who actor, path string) (string, error) {
 		r.lastWho = who
@@ -78,19 +79,28 @@ func newWebRig(t *testing.T) *webRig {
 		r.lastWho = who
 		return r.start("delete " + path)
 	}
-	webCancelRestore = func(*App) error { return r.start("stop") }
+	webCancelRestore = func(_ *App, run string) error { return r.start("stop " + run) }
 	webOriginalPath = func(*App, string, string, int64) string { return "/srv/demo" }
 	t.Cleanup(func() {
 		rollbackSafetyRoot = oldRoot
-		webStartRestore = saved[0].(func(*App, actor, RestoreRequest) error)
-		webStartUndelete = saved[1].(func(*App, actor, string, []UndeleteItem, string, bool) error)
-		webStartRollback = saved[2].(func(*App, actor, string, int64, string, bool, int, bool) error)
+		webStartRestore = saved[0].(func(*App, actor, RestoreRequest) (string, error))
+		webStartUndelete = saved[1].(func(*App, actor, string, []UndeleteItem, string, bool) (string, error))
+		webStartRollback = saved[2].(func(*App, actor, string, int64, string, bool, int, bool) (string, error))
 		webUndoRollback = saved[3].(func(*App, actor, string) (string, error))
 		webDeleteKept = saved[4].(func(*App, actor, string) error)
-		webCancelRestore = saved[5].(func(*App) error)
+		webCancelRestore = saved[5].(func(*App, string) error)
 		webOriginalPath = saved[6].(func(*App, string, string, int64) string)
 	})
 	return r
+}
+
+// startRun is start for a call that starts a run: its id is "run-" and
+// the number of runs started.
+func (r *webRig) startRun(what string) (string, error) {
+	if err := r.start(what); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("run-%d", len(r.started)), nil
 }
 
 func (r *webRig) start(what string) error {
@@ -145,17 +155,17 @@ func TestWebRestoreCall(t *testing.T) {
 
 	// To another folder, replacing nothing: still the password (the service
 	// writes with its own rights), with why.
-	if err := webRestoreCall(r.a, r.none, args(t, req)); !isConfirm(err, webWhyRestore) {
+	if _, err := webRestoreCall(r.a, r.none, args(t, req)); !isConfirm(err, webWhyRestore) {
 		t.Fatalf("to another folder without the password: %v", err)
 	}
-	if err := webRestoreCall(r.a, r.wrong, args(t, req)); !isConfirm(err, webWhyRestore) {
+	if _, err := webRestoreCall(r.a, r.wrong, args(t, req)); !isConfirm(err, webWhyRestore) {
 		t.Fatalf("to another folder with a wrong password: %v", err)
 	}
 	if len(r.started) != 0 || len(r.logged(webui.EventRestore)) != 0 {
 		t.Fatalf("started without the password: %v", r.started)
 	}
-	if err := webRestoreCall(r.a, r.right, args(t, req)); err != nil {
-		t.Fatalf("to another folder: %v", err)
+	if run, err := webRestoreCall(r.a, r.right, args(t, req)); err != nil || run != "run-1" {
+		t.Fatalf("to another folder: run %q, %v", run, err)
 	}
 	if len(r.started) != 1 || r.lastWho != webActor("mick") {
 		t.Fatalf("started %v as %+v, checks %d", r.started, r.lastWho, r.checks)
@@ -165,7 +175,8 @@ func TestWebRestoreCall(t *testing.T) {
 		t.Fatalf("log %q", r.lines)
 	}
 	for _, want := range []string{`account="mick"`, `ip="10.0.0.7"`, `backup="webrestore-docs"`, `snapshot="2026-12-19T22:00:00Z"`,
-		`from="data/a.txt, data/sub"`, `to="` + strings.ReplaceAll(dest, `\`, `\\`) + `"`, `overwrite="nothing"`, `mode="alternate_abs"`, `server="the default server"`} {
+		`from="data/a.txt, data/sub"`, `to="` + strings.ReplaceAll(dest, `\`, `\\`) + `"`, `overwrite="nothing"`, `mode="alternate_abs"`, `server="the default server"`,
+		`run="run-1"`} {
 		if !strings.Contains(l[0], want) {
 			t.Errorf("restore line lacks %s: %s", want, l[0])
 		}
@@ -174,16 +185,16 @@ func TestWebRestoreCall(t *testing.T) {
 	// Overwrite chosen: the password, with why.
 	over := req
 	over.Choices.Overwrite.Files = true
-	if err := webRestoreCall(r.a, r.none, args(t, over)); !isConfirm(err, webWhyOverwrite) {
+	if _, err := webRestoreCall(r.a, r.none, args(t, over)); !isConfirm(err, webWhyOverwrite) {
 		t.Fatalf("overwrite without the password: %v", err)
 	}
-	if err := webRestoreCall(r.a, r.wrong, args(t, over)); !isConfirm(err, webWhyOverwrite) {
+	if _, err := webRestoreCall(r.a, r.wrong, args(t, over)); !isConfirm(err, webWhyOverwrite) {
 		t.Fatalf("overwrite with a wrong password: %v", err)
 	}
 	if len(r.started) != 1 || len(r.logged(webui.EventRestore)) != 1 {
 		t.Fatalf("started without the password: %v", r.started)
 	}
-	if err := webRestoreCall(r.a, r.right, args(t, over)); err != nil {
+	if _, err := webRestoreCall(r.a, r.right, args(t, over)); err != nil {
 		t.Fatal(err)
 	}
 	if l := r.logged(webui.EventRestore); len(l) != 2 || !strings.Contains(l[1], `overwrite="files"`) {
@@ -193,10 +204,10 @@ func TestWebRestoreCall(t *testing.T) {
 	// In place: the password, and the log names the original place.
 	inPlace := req
 	inPlace.Mode, inPlace.DestPath = "original", ""
-	if err := webRestoreCall(r.a, r.none, args(t, inPlace)); !isConfirm(err, webWhyInPlace) {
+	if _, err := webRestoreCall(r.a, r.none, args(t, inPlace)); !isConfirm(err, webWhyInPlace) {
 		t.Fatalf("in place without the password: %v", err)
 	}
-	if err := webRestoreCall(r.a, r.right, args(t, inPlace)); err != nil {
+	if _, err := webRestoreCall(r.a, r.right, args(t, inPlace)); err != nil {
 		t.Fatal(err)
 	}
 	if l := r.logged(webui.EventRestore); len(l) != 3 || !strings.Contains(l[2], `to="the original place: /srv/demo"`) || !strings.Contains(l[2], `mode="original"`) {
@@ -214,11 +225,11 @@ func TestWebRestoreCall(t *testing.T) {
 		"no snapshot": {BackupID: "b", DestPath: dest, Mode: "alternate_abs"},
 	} {
 		bad.Choices.Overwrite.Files = true
-		if err := webRestoreCall(r.a, r.right, args(t, bad)); err == nil || isConfirm(err, webWhyOverwrite) {
+		if _, err := webRestoreCall(r.a, r.right, args(t, bad)); err == nil || isConfirm(err, webWhyOverwrite) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if err := webRestoreCall(r.a, r.right, args(t, req, "extra")); err == nil {
+	if _, err := webRestoreCall(r.a, r.right, args(t, req, "extra")); err == nil {
 		t.Error("two arguments accepted")
 	}
 	if len(r.started) != n || r.checks != c {
@@ -227,13 +238,13 @@ func TestWebRestoreCall(t *testing.T) {
 
 	// A start that fails is not logged.
 	r.failNext = errors.New("no such snapshot")
-	if err := webRestoreCall(r.a, r.right, args(t, req)); err == nil || len(r.logged(webui.EventRestore)) != 3 {
+	if _, err := webRestoreCall(r.a, r.right, args(t, req)); err == nil || len(r.logged(webui.EventRestore)) != 3 {
 		t.Errorf("failed start: %v, %d lines", err, len(r.logged(webui.EventRestore)))
 	}
 }
 
-// Undelete from the page: no password to where the files were (it never
-// replaces a file), the password to another folder; logged with the set,
+// Undelete from the page: always the password (also to where the files
+// were: a file deleted on purpose could be put back); logged with the set,
 // the snapshots, the files and where to.
 func TestWebUndeleteCall(t *testing.T) {
 	r := newWebRig(t)
@@ -241,7 +252,16 @@ func TestWebUndeleteCall(t *testing.T) {
 		{Archive: "data.pxar.didx", Path: "a.txt", SnapshotUnix: 1766181600},
 		{Archive: "data.pxar.didx", Path: "sub/b.txt", SnapshotUnix: 1766095200},
 	}
-	if err := webUndeleteCall(r.a, r.none, args(t, "docs", items, "", true)); err != nil {
+	if _, err := webUndeleteCall(r.a, r.none, args(t, "docs", items, "", true)); !isConfirm(err, webWhyUndelete) {
+		t.Fatalf("undelete to where they were without the password: %v", err)
+	}
+	if _, err := webUndeleteCall(r.a, r.wrong, args(t, "docs", items, "", true)); !isConfirm(err, webWhyUndelete) {
+		t.Fatalf("undelete to where they were with a wrong password: %v", err)
+	}
+	if len(r.started) != 0 || len(r.logged(webui.EventUndelete)) != 0 {
+		t.Fatalf("undeleted without the password: %v", r.started)
+	}
+	if _, err := webUndeleteCall(r.a, r.right, args(t, "docs", items, "", true)); err != nil {
 		t.Fatal(err)
 	}
 	if len(r.started) != 1 || r.started[0] != "undelete docs " || r.lastWho != webActor("mick") {
@@ -257,33 +277,30 @@ func TestWebUndeleteCall(t *testing.T) {
 			t.Errorf("undelete line lacks %s: %s", want, l[0])
 		}
 	}
-	if r.checks != 0 {
-		t.Fatalf("undelete to where they were checked the password %d times", r.checks)
-	}
 	dest := filepath.Join(r.dir, "Recovered")
-	if err := webUndeleteCall(r.a, r.none, args(t, "docs", items, dest, false)); !isConfirm(err, webWhyUndeleteTo) {
-		t.Fatalf("undelete to a folder without the password: %v", err)
+	if _, err := webUndeleteCall(r.a, r.none, args(t, "docs", items, dest, false)); !isConfirm(err, webWhyUndelete) || len(r.started) != 1 {
+		t.Fatalf("undelete to a folder without the password: %v, started %v", err, r.started)
 	}
-	if err := webUndeleteCall(r.a, r.wrong, args(t, "docs", items, dest, false)); !isConfirm(err, webWhyUndeleteTo) || len(r.started) != 1 {
-		t.Fatalf("undelete to a folder with a wrong password: %v, started %v", err, r.started)
-	}
-	if err := webUndeleteCall(r.a, r.right, args(t, "docs", items, dest, false)); err != nil {
+	if _, err := webUndeleteCall(r.a, r.right, args(t, "docs", items, dest, false)); err != nil {
 		t.Fatal(err)
 	}
 	if l := r.logged(webui.EventUndelete); len(l) != 2 || !strings.Contains(l[1], `to="`+strings.ReplaceAll(dest, `\`, `\\`)+`"`) {
 		t.Fatalf("undelete to a folder: %q", l)
 	}
+	c := r.checks
 	for _, bad := range [][]json.RawMessage{
 		args(t, "docs", items, "Recovered", false),
 		args(t, "nope", items, "", false),
 		args(t, "docs", items, ""),
 	} {
-		if err := webUndeleteCall(r.a, r.none, bad); err == nil {
-			t.Errorf("accepted %s", bad)
+		// With a wrong password: a call that got as far as asking says so.
+		if _, err := webUndeleteCall(r.a, r.wrong, bad); err == nil || isConfirm(err, webWhyUndelete) {
+			t.Errorf("accepted %s: %v", bad, err)
 		}
 	}
-	if len(r.started) != 2 || r.checks != 2 {
-		t.Errorf("started %v, checks %d", r.started, r.checks)
+	// Refused before the password is asked.
+	if len(r.started) != 2 || r.checks != c {
+		t.Errorf("started %v, checks %d (want %d)", r.started, r.checks, c)
 	}
 }
 
@@ -292,7 +309,8 @@ func TestWebUndeleteCall(t *testing.T) {
 func TestWebRollbackCall(t *testing.T) {
 	r := newWebRig(t)
 	call := func(c *webui.Caller, job, policy string) error {
-		return webRollbackCall(r.a, c, args(t, job, int64(1766181600), policy, true, 0, true))
+		_, err := webRollbackCall(r.a, c, args(t, job, int64(1766181600), policy, true, 0, true))
+		return err
 	}
 	if err := call(r.none, "docs", "replace"); !isConfirm(err, webWhyRollback) {
 		t.Fatalf("no password: %v", err)
@@ -429,10 +447,17 @@ func TestWebFolderAndStopCalls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.CallAs(r.none, "CancelRestore", args(t)); err != nil || len(r.started) != 1 || r.started[0] != "stop" {
+	// Stop without a run (the one running), and Stop of one run (its card's).
+	if _, err := d.CallAs(r.none, "CancelRestore", args(t)); err != nil || len(r.started) != 1 || r.started[0] != "stop " {
 		t.Fatalf("stop: %v %v", err, r.started)
 	}
-	if l := r.logged(webui.EventRestoreStop); len(l) != 1 {
+	if _, err := d.CallAs(r.none, "CancelRestoreRun", args(t, "abc-7")); err != nil || len(r.started) != 2 || r.started[1] != "stop abc-7" {
+		t.Fatalf("stop of a run: %v %v", err, r.started)
+	}
+	if _, err := d.CallAs(r.none, "CancelRestoreRun", args(t)); err == nil || len(r.started) != 2 {
+		t.Fatalf("stop of a run without its id: %v %v", err, r.started)
+	}
+	if l := r.logged(webui.EventRestoreStop); len(l) != 2 || !strings.Contains(l[1], `run="abc-7"`) {
 		t.Fatalf("stop log %q", r.lines)
 	}
 	if _, err := d.CallAs(r.none, "ListDirectory", args(t, "relative")); err == nil {
@@ -446,8 +471,8 @@ func TestWebFolderAndStopCalls(t *testing.T) {
 	if _, err := d.CallAs(r.none, "RestoreSnapshotWith", args(t, req)); !isConfirm(err, webWhyRestore) {
 		t.Fatalf("to another folder without the password: %v", err)
 	}
-	if _, err := d.CallAs(r.right, "RestoreSnapshotWith", args(t, req)); err != nil {
-		t.Fatal(err)
+	if res, err := d.CallAs(r.right, "RestoreSnapshotWith", args(t, req)); err != nil || res != "run-3" {
+		t.Fatalf("restore: %v, %v", res, err)
 	}
 	req.Mode = "original"
 	if _, err := d.CallAs(nil, "RestoreSnapshotWith", args(t, req)); !isConfirm(err, webWhyInPlace) {
@@ -463,14 +488,16 @@ func TestWebRestoreCallNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, n := range []string{"RestoreSnapshotWith", "CancelRestore", "StartUndelete", "StartRollback", "UndoRollback",
+	for _, n := range []string{"RestoreSnapshotWith", "CancelRestore", "CancelRestoreRun", "StartUndelete", "StartRollback", "UndoRollback",
 		"DeleteRollbackCopies", "ListFolderPlaces", "CreateFolder", "ListSnapshots", "OpenSnapshotTree", "ListSnapshotChildren",
 		"SnapshotSelectionBytes", "GetSnapshotMeta", "CheckRestoreACLs", "SelectSnapshotByPatterns", "SearchFiles", "CancelSearch"} {
 		if !d.Allowed(n) {
 			t.Errorf("%s is missing from the web page's list", n)
 		}
 	}
-	for _, n := range []string{"RestoreSnapshot", "OpenRestoreDestDialog", "ListSnapshotContents"} {
+	// SetRestoreOwnerMap: one value for the whole service; the page sends
+	// the owner fields inside its RestoreRequest.
+	for _, n := range []string{"RestoreSnapshot", "OpenRestoreDestDialog", "ListSnapshotContents", "SetRestoreOwnerMap"} {
 		if d.Allowed(n) {
 			t.Errorf("%s is on the web page's list", n)
 		}

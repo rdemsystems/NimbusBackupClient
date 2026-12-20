@@ -211,47 +211,7 @@ func restoreStatsEvent(s *RestoreProgressStats) map[string]interface{} {
 	}
 }
 
-var (
-	currentRestoreCancelMutex sync.Mutex
-	currentRestoreCancel      context.CancelFunc
-)
-
-// CancelRestore requests a graceful stop of the currently running restore.
-// Mirrors CancelBackup exactly. Exported to the GUI.
-func (a *App) CancelRestore() error {
-	if cancelPendingSetOp() {
-		writeDebugLog("CancelRestore: cancelled a roll back waiting for its backup")
-	}
-	currentRestoreCancelMutex.Lock()
-	defer currentRestoreCancelMutex.Unlock()
-	if currentRestoreCancel != nil {
-		currentRestoreCancel()
-		writeDebugLog("CancelRestore: cancellation requested for running restore")
-		return nil
-	}
-	writeDebugLog("CancelRestore: no restore running (or already cancelled)")
-	return nil
-}
-
-// newRestoreContext returns a fresh cancellable context and registers its
-// cancel function as the current in-flight restore. Mirrors newBackupContext.
-func newRestoreContext() (context.Context, context.CancelFunc) {
-	currentRestoreCancelMutex.Lock()
-	defer currentRestoreCancelMutex.Unlock()
-	if currentRestoreCancel != nil {
-		currentRestoreCancel() // cancel any previous run before replacing
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	currentRestoreCancel = cancel
-	return ctx, cancel
-}
-
-// doneRestoreContext clears the shared cancellation token when a run finishes.
-func doneRestoreContext() {
-	currentRestoreCancelMutex.Lock()
-	defer currentRestoreCancelMutex.Unlock()
-	currentRestoreCancel = nil
-}
+// CancelRestore and CancelRestoreRun: restore_runs.go.
 
 // SnapshotInfo contains information about a backup snapshot.
 type SnapshotInfo struct {
@@ -1410,12 +1370,12 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 	// button) — mirrors RunBackupInline's identical setup. Also bounds every
 	// individual chunk fetch (see GetChunkData's doc comment for why that
 	// matters on its own, independent of whether anyone clicks cancel).
-	// A caller that passes its own Ctx (Undelete, Roll back: several restores
-	// and other steps as one operation) has registered it for Stop already;
-	// registering another here would cancel theirs.
+	// A caller that passes its own Ctx (the restore card's restore, Undelete,
+	// Roll back) has registered its run for Stop already (restore_runs.go).
 	if opts.Ctx == nil {
-		restoreCtx, _ := newRestoreContext()
-		defer doneRestoreContext()
+		run, restoreCtx := newRestoreRun()
+		run.start()
+		defer run.done()
 		opts.Ctx = restoreCtx
 	}
 

@@ -25,6 +25,19 @@ type RestoreRequest struct {
 	Verify         bool     `json:"verify"`
 	// Choices: what is put back and what may replace what is there.
 	Choices pbscommon.RestoreChoices `json:"choices"`
+	// Owners: the restore screen's owner fields (restore_owner.go), sent
+	// with the request so they belong to this restore alone. Nil: those set
+	// with SetRestoreOwnerMap, for the app's older way; never on the web.
+	Owners *RestoreOwners `json:"owners,omitempty"`
+}
+
+// RestoreOwners is the owner fields of the restore screen: owner ("user",
+// "user:group" or ":group") and uid and gid maps ("FROM:TO", several
+// separated by commas). All empty restores the recorded owners.
+type RestoreOwners struct {
+	Owner   string `json:"owner"`
+	MapUIDs string `json:"map_uids"`
+	MapGIDs string `json:"map_gids"`
 }
 
 // restoreChoicesInto puts choices on opts and sets the older switches to

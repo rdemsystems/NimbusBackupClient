@@ -142,27 +142,30 @@ func (a *App) GetSnapshotMeta(pbsID, backupID string, snapshotUnix int64) (*Back
 // completion via "restore:complete".
 func (a *App) RestoreSnapshot(pbsID, backupID, snapshotID, destPath, mode string,
 	includePaths []string, allowCrossHost, restoreACLs, restoreADS, restoreTimestamps, overwrite, verifyAfterRestore bool) error {
-	return a.startRestore(pbsID, backupID, snapshotID, destPath, mode, includePaths, allowCrossHost,
-		restoreACLs, restoreADS, restoreTimestamps, overwrite, verifyAfterRestore, nil)
+	_, err := a.startRestore(pbsID, backupID, snapshotID, destPath, mode, includePaths, allowCrossHost,
+		restoreACLs, restoreADS, restoreTimestamps, overwrite, verifyAfterRestore, nil, restoreOwnerSource{})
+	return err
 }
 
 // startRestore is RestoreSnapshot, and RestoreSnapshotWith (restore_choices.go)
-// with the finer options in choices (nil: the switches as they are).
+// with the finer options in choices (nil: the switches as they are) and the
+// owner map from owners (restore_owner.go). It returns the run's id, for
+// CancelRestoreRun (restore_runs.go).
 func (a *App) startRestore(pbsID, backupID, snapshotID, destPath, mode string,
 	includePaths []string, allowCrossHost, restoreACLs, restoreADS, restoreTimestamps, overwrite, verifyAfterRestore bool,
-	choices *pbscommon.RestoreChoices) error {
+	choices *pbscommon.RestoreChoices, owners restoreOwnerSource) (string, error) {
 	writeDebugLog(fmt.Sprintf("RestoreSnapshot(pbs=%s, backupID=%s, snap=%s, mode=%s, dest=%s, includes=%d, crossHost=%v, acl=%v, ads=%v, ts=%v, overwrite=%v, verify=%v)",
 		pbsID, backupID, snapshotID, mode, destPath, len(includePaths), allowCrossHost, restoreACLs, restoreADS, restoreTimestamps, overwrite, verifyAfterRestore))
 
 	cfg, err := a.resolveRestorePBS(pbsID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if backupID == "" {
-		return fmt.Errorf("backup ID required")
+		return "", fmt.Errorf("backup ID required")
 	}
 	if snapshotID == "" {
-		return fmt.Errorf("snapshot ID required")
+		return "", fmt.Errorf("snapshot ID required")
 	}
 
 	restoreMode := RestoreMode(mode)
@@ -174,22 +177,26 @@ func (a *App) startRestore(pbsID, backupID, snapshotID, destPath, mode string,
 	// derives the target from the backup metadata sidecar.
 	if restoreMode != RestoreModeOriginal {
 		if destPath == "" {
-			return fmt.Errorf("destination path required")
+			return "", fmt.Errorf("destination path required")
 		}
 		if err := security.ValidatePath(destPath); err != nil {
-			return fmt.Errorf("invalid destination path: %w", err)
+			return "", fmt.Errorf("invalid destination path: %w", err)
 		}
 	}
 
 	timestamp, err := time.Parse("2006-01-02T15:04:05Z", snapshotID)
 	if err != nil {
-		return fmt.Errorf("invalid snapshot ID: %v", err)
+		return "", fmt.Errorf("invalid snapshot ID: %v", err)
 	}
 
 	// Reused both for the progress card's own title (so it's clear WHICH
 	// restore is running when this card is the only one on screen) and for
 	// the queued-behind-this-one message another operation would show.
 	restoreLabel := fmt.Sprintf("Restore of %s @ %s", backupID, snapshotID)
+
+	// The run Stop cancels, registered now, before it waits for its turn, so
+	// Stop on its card reaches it while it waits too (restore_runs.go).
+	run, runCtx := newRestoreRun()
 
 	emit := func(percent float64, message string) {
 		markRestoreProgress()
@@ -200,6 +207,7 @@ func (a *App) startRestore(pbsID, backupID, snapshotID, destPath, mode string,
 			"percent": percent,
 			"message": message,
 			"name":    restoreLabel,
+			"run":     run.id,
 		})
 	}
 
@@ -226,7 +234,7 @@ func (a *App) startRestore(pbsID, backupID, snapshotID, destPath, mode string,
 		OnProgress:         emit,
 		ParallelExtraction: a.config.ParallelRestore,
 		VerifyAfterRestore: verifyAfterRestore,
-		OwnerMap:           takeRestoreOwnerMap(), // restore_owner.go
+		OwnerMap:           owners.ownerMap(), // restore_owner.go
 	}
 	restoreChoicesInto(&opts, choices)
 	var fileEmitMu sync.Mutex
@@ -280,41 +288,39 @@ func (a *App) startRestore(pbsID, backupID, snapshotID, destPath, mode string,
 		verifiedFiles, verifyFailures = verified, failures
 	}
 
+	opts.Ctx = runCtx
 	go func() {
+		defer run.done()
+		restoreStart := time.Now()
 		// One restore at a time, and never beside a backup of the same group.
-		release := acquireOperationSlot(opRequest{name: restoreLabel, kind: opRestore,
+		// Stop while it waits ends the wait: the restore is then stopped.
+		h, err := acquireOperation(runCtx, opRequest{name: restoreLabel, kind: opRestore,
 			group: opGroupKey(cfg.BaseURL, cfg.Datastore, cfg.Namespace, "host", backupID)}, func(waitingFor string) {
 			emit(0.01, queuedMessage(restoreLabel, waitingFor))
 		})
 		defer func() {
-			release()
+			h.Release()
 			a.refreshRunningTooltip()
 		}()
-		a.UpdateTrayTooltip(fmt.Sprintf("Restoring: %s", restoreLabel))
-
-		markRestoreStarted()
-		defer markRestoreDone()
-		restoreStart := time.Now()
-		// The context Stop cancels, registered here (once this restore has
-		// its turn) so its end can tell a stop from a failure.
-		if opts.Ctx == nil {
-			stopCtx, _ := newRestoreContext()
-			defer doneRestoreContext()
-			opts.Ctx = stopCtx
-		}
-		// A restore can fail in surprising ways (corrupt archive, disk full).
-		// Recover so a panic surfaces as an error in the UI instead of taking
-		// the whole GUI process down.
-		var err error
-		func() {
-			defer func() {
-				if r := recover(); r != nil {
-					err = fmt.Errorf("restore panic: %v", r)
-					writeDebugLog(fmt.Sprintf("CRITICAL: restore panic: %v\n%s", r, debug.Stack()))
-				}
+		if err == nil {
+			run.start()
+			a.UpdateTrayTooltip(fmt.Sprintf("Restoring: %s", restoreLabel))
+			markRestoreStarted()
+			defer markRestoreDone()
+			restoreStart = time.Now()
+			// A restore can fail in surprising ways (corrupt archive, disk
+			// full). Recover so a panic surfaces as an error in the UI
+			// instead of taking the whole GUI process down.
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						err = fmt.Errorf("restore panic: %v", r)
+						writeDebugLog(fmt.Sprintf("CRITICAL: restore panic: %v\n%s", r, debug.Stack()))
+					}
+				}()
+				err = RestoreSnapshotInline(opts)
 			}()
-			err = RestoreSnapshotInline(opts)
-		}()
+		}
 		success := err == nil
 		stopped := stoppedByUser(opts.Ctx, err)
 		msg := "Restore completed"
@@ -393,6 +399,7 @@ func (a *App) startRestore(pbsID, backupID, snapshotID, destPath, mode string,
 				"verify_ran":     verifyAfterRestore,
 				"verified":       verifiedFiles,
 				"verify_failed":  len(verifyFailures),
+				"run":            run.id,
 			})
 		}
 
@@ -409,7 +416,7 @@ func (a *App) startRestore(pbsID, backupID, snapshotID, destPath, mode string,
 		}
 		a.RefreshIdleTooltip()
 	}()
-	return nil
+	return run.id, nil
 }
 
 // SearchFiles scans every backup-id matching hostPrefix over the given period

@@ -10,9 +10,11 @@ import (
 
 // Owner mapping for the app's restore (GAP-1 of the restore matrix): restore
 // as a chosen owner, or with some recorded uids and gids changed. The restore
-// screen sends its fields with SetRestoreOwnerMap just before it calls
-// RestoreSnapshot, which takes them for that one restore. Not in the official
-// client.
+// screen sends its fields inside the RestoreRequest (Owners), so they belong
+// to that one restore. The older way, SetRestoreOwnerMap just before the
+// restore, is kept for the app; the web page never uses it, as one value for
+// the whole service could be taken by another person's restore. Not in the
+// official client.
 
 var pendingOwnerMap struct {
 	sync.Mutex
@@ -23,20 +25,27 @@ var pendingOwnerMap struct {
 // only a restore run as root on Unix puts owners back.
 func (a *App) RestoreOwnerMapAvailable() bool { return restoreOwnershipEnabled() }
 
-// SetRestoreOwnerMap checks the restore screen's owner fields and keeps them
-// for the next restore: owner ("user", "user:group" or ":group"), and uid
-// and gid maps ("FROM:TO", several separated by commas). All empty restores
-// the recorded owners.
-func (a *App) SetRestoreOwnerMap(owner, mapUIDs, mapGIDs string) error {
+// parseRestoreOwners checks the owner fields; nil when all are empty.
+func parseRestoreOwners(o RestoreOwners) (*pbscommon.OwnerMap, error) {
 	list := func(s string) []string {
 		if s = strings.TrimSpace(s); s != "" {
 			return []string{s}
 		}
 		return nil
 	}
-	m, err := pbscommon.ParseOwnerMap(owner, list(mapUIDs), list(mapGIDs))
+	m, err := pbscommon.ParseOwnerMap(o.Owner, list(o.MapUIDs), list(o.MapGIDs))
 	if err != nil {
-		return fmt.Errorf("owners: %w", err)
+		return nil, fmt.Errorf("owners: %w", err)
+	}
+	return m, nil
+}
+
+// SetRestoreOwnerMap checks the restore screen's owner fields and keeps them
+// for the next restore that does not carry its own (RestoreRequest.Owners).
+func (a *App) SetRestoreOwnerMap(owner, mapUIDs, mapGIDs string) error {
+	m, err := parseRestoreOwners(RestoreOwners{Owner: owner, MapUIDs: mapUIDs, MapGIDs: mapGIDs})
+	if err != nil {
+		return err
 	}
 	pendingOwnerMap.Lock()
 	pendingOwnerMap.m = m
@@ -52,4 +61,19 @@ func takeRestoreOwnerMap() *pbscommon.OwnerMap {
 	m := pendingOwnerMap.m
 	pendingOwnerMap.m = nil
 	return m
+}
+
+// restoreOwnerSource is where a restore's owner map comes from: its own
+// (own true, map possibly nil for "as recorded") or the pending one.
+type restoreOwnerSource struct {
+	own bool
+	m   *pbscommon.OwnerMap
+}
+
+// ownerMap is the map the restore uses.
+func (s restoreOwnerSource) ownerMap() *pbscommon.OwnerMap {
+	if s.own {
+		return s.m
+	}
+	return takeRestoreOwnerMap()
 }

@@ -176,7 +176,7 @@ func setCLI(cmd string, args []string) int {
 			fmt.Println("Nothing to restore (only probable moves).")
 			return 0
 		}
-		if err := a.StartUndelete(job.ID, items, *to, !*noVerify); err != nil {
+		if _, err := a.StartUndelete(job.ID, items, *to, !*noVerify); err != nil {
 			fmt.Fprintln(os.Stderr, "Undelete:", err)
 			return 1
 		}
@@ -250,7 +250,7 @@ func setCLI(cmd string, args []string) int {
 				return 1
 			}
 		}
-		if err := a.StartRollback(job.ID, pick.Unix, *policy, *backupFirst, pv.NewCount, !*noVerify); err != nil {
+		if _, err := a.StartRollback(job.ID, pick.Unix, *policy, *backupFirst, pv.NewCount, !*noVerify); err != nil {
 			fmt.Fprintln(os.Stderr, "Roll back:", err)
 			return 1
 		}

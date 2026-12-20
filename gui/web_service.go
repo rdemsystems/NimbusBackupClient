@@ -56,7 +56,9 @@ var webCallNames = []string{
 	"TestPBSConnection", "TestPBSConnectionNote", "SetChunkTimeout", "SetCompressionLevel", "SetLogRetention",
 	"SetMaxConcurrentRuns", "SetParallelBackupRead", "SetParallelRestore", "SetSpeedLimits", "SetUploadThreads",
 	"SetSMTPSettings", "SendTestEmail", "SetRequireAdminForJobs", "GetJobPolicy", "ListShareLogins",
-	"SetShareLogin", "DeleteShareLogin", "CheckShareAccess", "SetRestoreOwnerMap", "RestoreOwnerMapAvailable",
+	// No SetRestoreOwnerMap: the page sends the owner fields inside its
+	// RestoreRequest (restore_owner.go).
+	"SetShareLogin", "DeleteShareLogin", "CheckShareAccess", "RestoreOwnerMapAvailable",
 	"EncryptionKeyPathExample",
 	// Debug logging for a problem report: only administrators sign in, as
 	// they may turn it on with salvanza-cli debug too.
@@ -79,7 +81,7 @@ var webCallNames = []string{
 	// Restore, Undelete and Roll back, and the folder browser's places and
 	// New folder: CallerFuncs (web_restore.go), each for the account signed
 	// in, logged, and with the password again where files can be replaced
-	"RestoreSnapshotWith", "CancelRestore", "StartUndelete", "StartRollback", "UndoRollback", "DeleteRollbackCopies",
+	"RestoreSnapshotWith", "CancelRestore", "CancelRestoreRun", "StartUndelete", "StartRollback", "UndoRollback", "DeleteRollbackCopies",
 	"ListFolderPlaces", "CreateFolder",
 	// The web interface's own setting, to see (never to change)
 	"GetWebInterface",

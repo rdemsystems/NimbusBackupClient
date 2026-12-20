@@ -9,10 +9,10 @@ package main
 // or deletes them, needs the password typed again (webui.Caller.ConfirmFor):
 // every restore (the service writes with its own rights, with the owners and
 // permissions the backup recorded, so a file put in the right folder could
-// run as root or Local System), an undelete to another folder, a roll back,
-// its undo, and deleting what a roll back kept. An undelete to where the
-// files were (it never replaces a file) and a new folder (empty) do not, as
-// with the set's own commands in stage 1. Each is written to the access log
+// run as root or Local System), every undelete (it can put back a file that
+// was deleted on purpose, such as a key or a rule), a roll back, its undo,
+// and deleting what a roll back kept. A new folder (empty) and Stop do not.
+// Each is written to the access log
 // with who, from where, which set or backup, which snapshot and where to.
 
 import (
@@ -34,7 +34,7 @@ var (
 	webStartRollback = (*App).rollbackFor
 	webUndoRollback  = (*App).undoRollbackFor
 	webDeleteKept    = (*App).deleteRollbackCopiesFor
-	webCancelRestore = (*App).CancelRestore
+	webCancelRestore = (*App).CancelRestoreRun
 	// webOriginalPath is where an in-place restore puts a snapshot's files,
 	// for the access log ("" when the snapshot does not say).
 	webOriginalPath = func(a *App, pbsID, backupID string, unix int64) string {
@@ -50,7 +50,7 @@ const (
 	webWhyInPlace     = "A restore to the original place replaces the files that are there now."
 	webWhyOverwrite   = "This restore replaces files that are already in the destination folder."
 	webWhyRestore     = "A restore writes files with the owners and permissions the backup recorded, in any folder of this computer."
-	webWhyUndeleteTo  = "An undelete to another folder writes files with the owners and permissions the backup recorded, in any folder of this computer."
+	webWhyUndelete    = "An undelete puts files back with the owners and permissions the backup recorded, including files that were deleted on purpose."
 	webWhyRollback    = "A roll back replaces files in the Backup Set's folders and can remove files from them."
 	webWhyUndo        = "Undoing a roll back deletes the files it restored and puts back the versions it kept."
 	webWhyDeleteKept  = "Deleting the versions a roll back kept cannot be undone."
@@ -71,24 +71,29 @@ func webFileCalls(a *App, d *webui.Dispatcher) error {
 		"CreateFolder": func(c *webui.Caller, args []json.RawMessage) (any, error) {
 			return webCreateFolderCall(a, c, args)
 		},
+		// Each start returns the run's id; Stop on its card passes it to
+		// CancelRestoreRun (restore_runs.go).
 		"RestoreSnapshotWith": func(c *webui.Caller, args []json.RawMessage) (any, error) {
-			return nil, webRestoreCall(a, c, args)
+			return webRestoreCall(a, c, args)
 		},
 		"CancelRestore": func(c *webui.Caller, args []json.RawMessage) (any, error) {
 			if err := webArgs(args); err != nil {
 				return nil, err
 			}
-			if err := webCancelRestore(a); err != nil {
+			return nil, webStopCall(a, c, "")
+		},
+		"CancelRestoreRun": func(c *webui.Caller, args []json.RawMessage) (any, error) {
+			var run string
+			if err := webArgs(args, &run); err != nil {
 				return nil, err
 			}
-			c.Log(webui.EventRestoreStop, "Stop of the running restore, undelete or roll back")
-			return nil, nil
+			return nil, webStopCall(a, c, run)
 		},
 		"StartUndelete": func(c *webui.Caller, args []json.RawMessage) (any, error) {
-			return nil, webUndeleteCall(a, c, args)
+			return webUndeleteCall(a, c, args)
 		},
 		"StartRollback": func(c *webui.Caller, args []json.RawMessage) (any, error) {
-			return nil, webRollbackCall(a, c, args)
+			return webRollbackCall(a, c, args)
 		},
 		"UndoRollback": func(c *webui.Caller, args []json.RawMessage) (any, error) {
 			return webUndoCall(a, c, args)
@@ -124,6 +129,20 @@ func webArgs(args []json.RawMessage, ptrs ...any) error {
 	return nil
 }
 
+// webStopCall is Stop on the page's restore card: the run with id, or ""
+// for the one running (CancelRestore).
+func webStopCall(a *App, c *webui.Caller, run string) error {
+	if err := webCancelRestore(a, run); err != nil {
+		return err
+	}
+	if run == "" {
+		c.Log(webui.EventRestoreStop, "Stop of the running restore, undelete or roll back")
+	} else {
+		c.Log(webui.EventRestoreStop, "Stop of a restore, undelete or roll back", "run", run)
+	}
+	return nil
+}
+
 // webCreateFolderCall makes a folder for the folder browser's "New folder".
 func webCreateFolderCall(a *App, c *webui.Caller, args []json.RawMessage) (DirEntry, error) {
 	var parent, name string
@@ -140,40 +159,41 @@ func webCreateFolderCall(a *App, c *webui.Caller, args []json.RawMessage) (DirEn
 }
 
 // webRestoreCall is RestoreSnapshotWith from the page.
-func webRestoreCall(a *App, c *webui.Caller, args []json.RawMessage) error {
+func webRestoreCall(a *App, c *webui.Caller, args []json.RawMessage) (string, error) {
 	var req RestoreRequest
 	if err := webArgs(args, &req); err != nil {
-		return err
+		return "", err
 	}
 	mode := RestoreMode(req.Mode)
 	switch mode {
 	case "", RestoreModeAlternateAbs, RestoreModeAlternateFlat:
 		if err := checkWebPath(req.DestPath); err != nil {
-			return fmt.Errorf("destination: %w", err)
+			return "", fmt.Errorf("destination: %w", err)
 		}
 	case RestoreModeOriginal:
 	default:
-		return fmt.Errorf("unknown restore mode %q", req.Mode)
+		return "", fmt.Errorf("unknown restore mode %q", req.Mode)
 	}
 	if req.BackupID == "" || req.SnapshotID == "" {
-		return errors.New("choose a backup and a snapshot first")
+		return "", errors.New("choose a backup and a snapshot first")
 	}
 	switch {
 	case mode == RestoreModeOriginal:
 		if err := c.ConfirmFor(webWhyInPlace); err != nil {
-			return err
+			return "", err
 		}
 	case req.Choices.Overwrite.Any():
 		if err := c.ConfirmFor(webWhyOverwrite); err != nil {
-			return err
+			return "", err
 		}
 	default:
 		if err := c.ConfirmFor(webWhyRestore); err != nil {
-			return err
+			return "", err
 		}
 	}
-	if err := webStartRestore(a, webActor(c.Account), req); err != nil {
-		return err
+	run, err := webStartRestore(a, webActor(c.Account), req)
+	if err != nil {
+		return "", err
 	}
 	to := req.DestPath
 	if mode == RestoreModeOriginal {
@@ -193,35 +213,38 @@ func webRestoreCall(a *App, c *webui.Caller, args []json.RawMessage) error {
 	}
 	c.Log(webui.EventRestore, fmt.Sprintf("Restore of %s @ %s", req.BackupID, req.SnapshotID),
 		"server", webServerName(a, req.PBSID), "backup", req.BackupID, "snapshot", req.SnapshotID,
-		"mode", string(mode), "from", from, "to", to, "overwrite", webOverwriteText(req.Choices.Overwrite.Files, req.Choices.Overwrite.Symlinks, req.Choices.Overwrite.Hardlinks))
+		"mode", string(mode), "from", from, "to", to, "overwrite", webOverwriteText(req.Choices.Overwrite.Files, req.Choices.Overwrite.Symlinks, req.Choices.Overwrite.Hardlinks),
+		"run", run)
 	writeDebugLog(fmt.Sprintf("Web interface: restore of %s @ %s to %s started by %s from %s", req.BackupID, req.SnapshotID, to, c.Account, c.IP))
-	return nil
+	return run, nil
 }
 
 // webUndeleteCall is StartUndelete from the page.
-func webUndeleteCall(a *App, c *webui.Caller, args []json.RawMessage) error {
+func webUndeleteCall(a *App, c *webui.Caller, args []json.RawMessage) (string, error) {
 	var jobID, dest string
 	var items []UndeleteItem
 	var verify bool
 	if err := webArgs(args, &jobID, &items, &dest, &verify); err != nil {
-		return err
+		return "", err
 	}
 	if dest != "" {
 		if err := checkWebPath(dest); err != nil {
-			return fmt.Errorf("destination: %w", err)
+			return "", fmt.Errorf("destination: %w", err)
 		}
 	}
 	job, err := a.loadSetJob(jobID)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if dest != "" {
-		if err := c.ConfirmFor(webWhyUndeleteTo); err != nil {
-			return err
-		}
+	// Every undelete, also to where the files were: the page names the files
+	// and snapshots, so a file deleted on purpose (a key, a rule) could be
+	// put back with the service's rights.
+	if err := c.ConfirmFor(webWhyUndelete); err != nil {
+		return "", err
 	}
-	if err := webStartUndelete(a, webActor(c.Account), jobID, items, dest, verify); err != nil {
-		return err
+	run, err := webStartUndelete(a, webActor(c.Account), jobID, items, dest, verify)
+	if err != nil {
+		return "", err
 	}
 	snaps := map[int64]bool{}
 	paths := make([]string, 0, len(items))
@@ -234,41 +257,42 @@ func webUndeleteCall(a *App, c *webui.Caller, args []json.RawMessage) error {
 		to = "where they were: " + strings.Join(webSetDirs(job), ", ")
 	}
 	c.Log(webui.EventUndelete, fmt.Sprintf("Undelete of %d files of Backup Set %s (%s)", len(items), job.Name, job.ID),
-		"backup", setBackupID(job), "snapshot", webSnapshotList(snaps), "from", webPathList(paths), "to", to)
+		"backup", setBackupID(job), "snapshot", webSnapshotList(snaps), "from", webPathList(paths), "to", to, "run", run)
 	writeDebugLog(fmt.Sprintf("Web interface: undelete of %d files of %q started by %s from %s", len(items), job.Name, c.Account, c.IP))
-	return nil
+	return run, nil
 }
 
 // webRollbackCall is StartRollback from the page.
-func webRollbackCall(a *App, c *webui.Caller, args []json.RawMessage) error {
+func webRollbackCall(a *App, c *webui.Caller, args []json.RawMessage) (string, error) {
 	var jobID, policy string
 	var snapshotUnix int64
 	var backupFirst, verify bool
 	var confirmRemove int
 	if err := webArgs(args, &jobID, &snapshotUnix, &policy, &backupFirst, &confirmRemove, &verify); err != nil {
-		return err
+		return "", err
 	}
 	switch policy {
 	case rollbackReplace, rollbackMissing, rollbackExact:
 	default:
-		return fmt.Errorf("unknown roll back policy %q", policy)
+		return "", fmt.Errorf("unknown roll back policy %q", policy)
 	}
 	job, err := a.loadSetJob(jobID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if err := c.ConfirmFor(webWhyRollback); err != nil {
-		return err
+		return "", err
 	}
-	if err := webStartRollback(a, webActor(c.Account), jobID, snapshotUnix, policy, backupFirst, confirmRemove, verify); err != nil {
-		return err
+	run, err := webStartRollback(a, webActor(c.Account), jobID, snapshotUnix, policy, backupFirst, confirmRemove, verify)
+	if err != nil {
+		return "", err
 	}
 	snap := time.Unix(snapshotUnix, 0).UTC().Format("2006-01-02T15:04:05Z")
 	c.Log(webui.EventRollback, fmt.Sprintf("Roll back of Backup Set %s (%s)", job.Name, job.ID),
 		"backup", setBackupID(job), "snapshot", snap, "policy", policy, "backup_first", strconv.FormatBool(backupFirst),
-		"to", strings.Join(webSetDirs(job), ", "))
+		"to", strings.Join(webSetDirs(job), ", "), "run", run)
 	writeDebugLog(fmt.Sprintf("Web interface: roll back of %q to %s started by %s from %s", job.Name, snap, c.Account, c.IP))
-	return nil
+	return run, nil
 }
 
 // webRollbackRecord opens the roll back record the page names, and makes
