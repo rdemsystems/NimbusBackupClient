@@ -857,6 +857,11 @@ func (c *Config) UpdatePBSServer(pbs *PBSServer) error {
 				pbsServersMu.Unlock()
 				return fmt.Errorf("password required for username/password login")
 			}
+			// Only for the same address and pinned certificate.
+			if !storedSecretMayFollow(existing, pbs) {
+				pbsServersMu.Unlock()
+				return errStoredSecretElsewhere
+			}
 			pbs.Password = existing.Password
 		}
 		pbs.Secret = ""

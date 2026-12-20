@@ -1,9 +1,48 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"security"
+	"strings"
 )
+
+// errStoredSecretElsewhere: a server change left the secret or password empty
+// (keep the stored one) while it changed the server's address or pinned
+// certificate, so the stored one would go to a server it was not given for.
+var errStoredSecretElsewhere = errors.New("the stored API token secret or password is kept only for the same server address and certificate: enter it again")
+
+// storedSecretMayFollow reports whether the secret or password stored for
+// old may be used with changed: the same host and port, and the same pinned
+// certificate (fingerprints compared without case or colons).
+func storedSecretMayFollow(old, changed *PBSServer) bool {
+	return serverEndpoint(old.BaseURL) == serverEndpoint(changed.BaseURL) &&
+		fingerprintKey(old.CertFingerprint) == fingerprintKey(changed.CertFingerprint)
+}
+
+// serverEndpoint is a server address's host and port, in lower case (the
+// port 8007 when none is given); the address as typed when it is not a URL.
+func serverEndpoint(base string) string {
+	s := strings.TrimSpace(base)
+	if !strings.Contains(s, "://") {
+		s = "https://" + s
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Hostname() == "" {
+		return strings.ToLower(strings.TrimSpace(base))
+	}
+	port := u.Port()
+	if port == "" {
+		port = "8007"
+	}
+	return strings.ToLower(net.JoinHostPort(u.Hostname(), port))
+}
+
+func fingerprintKey(fp string) string {
+	return strings.ToLower(strings.NewReplacer(":", "", " ", "").Replace(strings.TrimSpace(fp)))
+}
 
 // resolvePBS picks which configured PBS server to use — for a restore, or a
 // backup too. When pbsID is empty the default PBS server is used. Falls back

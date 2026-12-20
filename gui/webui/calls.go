@@ -113,6 +113,9 @@ type Dispatcher struct {
 	names   []string
 	// Log, if set, is told of a call that panicked.
 	Log func(string)
+	// Gate, if set, is asked before every call (its CallerFunc, stand-in or
+	// method): an error refuses the call.
+	Gate func(c *Caller, name string) error
 }
 
 // NewDispatcher allows names on target. A name must have a stand-in in
@@ -173,6 +176,11 @@ func (d *Dispatcher) Call(name string, args []json.RawMessage) (out any, err err
 func (d *Dispatcher) CallAs(c *Caller, name string, args []json.RawMessage) (out any, err error) {
 	if !d.Allowed(name) {
 		return nil, ErrNotAllowed
+	}
+	if d.Gate != nil {
+		if err := d.Gate(c, name); err != nil {
+			return nil, err
+		}
 	}
 	defer func() {
 		if r := recover(); r != nil {

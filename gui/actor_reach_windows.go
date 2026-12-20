@@ -142,8 +142,8 @@ func checkReachStart(path, cur string) error {
 	if strings.HasPrefix(back, `\\`) {
 		if server, _, ok := splitShare(back); ok {
 			saved := false
-			if webShareLogin != nil {
-				_, saved = webShareLogin(server)
+			if login := webShareLoginNow(); login != nil {
+				_, saved = login(server)
 				saved = saved && validShareServer(server)
 			}
 			direct := cur == filepath.Clean(path)

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -1385,6 +1386,45 @@ func equalHostnames(a, b string) bool {
 	return norm(a) == norm(b)
 }
 
+// RestoreWarnings is what RestoreSnapshotInline returns when every file was
+// restored but the details of some entries were not put back because the
+// place guard refused them right before (a folder swapped for a link
+// meanwhile): a restore completed with warnings, not a failure.
+type RestoreWarnings struct {
+	DetailsRefused int
+}
+
+func (w *RestoreWarnings) Error() string { return w.Message("Restore") }
+
+// Message is the outcome for what (Restore, Undelete, Roll back).
+func (w *RestoreWarnings) Message(what string) string {
+	return completedWithWarnings(what, []string{w.Detail()})
+}
+
+// Detail says what was left out.
+func (w *RestoreWarnings) Detail() string {
+	n := "entries"
+	if w.DetailsRefused == 1 {
+		n = "entry"
+	}
+	return fmt.Sprintf("details were not put back on %d %s", w.DetailsRefused, n)
+}
+
+// completedWithWarnings is the outcome of a run that completed with the
+// warnings given: shown in amber, not green.
+func completedWithWarnings(what string, warns []string) string {
+	return fmt.Sprintf("%s completed with warnings: %s. See the log.", what, strings.Join(warns, "; "))
+}
+
+// restoreWarningsOf is err as RestoreWarnings (nil when it is not one).
+func restoreWarningsOf(err error) *RestoreWarnings {
+	var w *RestoreWarnings
+	if errors.As(err, &w) {
+		return w
+	}
+	return nil
+}
+
 // RestoreSnapshotInline restores a snapshot from PBS.
 // SECURITY: Only restores from the configured PBS server/datastore/namespace.
 // Snapshots from other servers will fail with HTTP 404.
@@ -2029,6 +2069,9 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 		}
 	}
 
+	// detailsRefused counts the entries the place guard refused in the details
+	// passes: the restore then completes with warnings (RestoreWarnings).
+	detailsRefused := 0
 	// Best-effort per file: an apply failure is logged, never fails the
 	// restore, since the file's content is already safely on disk.
 	if len(aclJobs) > 0 {
@@ -2065,10 +2108,11 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 				done := float64(pass*total+n+1) / float64(passes*total)
 				progress(0.95+0.05*done, fmt.Sprintf("%s: %d of %d files", label, n+1, total))
 			}
-			_, aerr := pbscommon.ApplyFileMetaList(&items, applyOpts)
+			res, aerr := pbscommon.ApplyFileMetaList(&items, applyOpts)
 			if aerr != nil {
 				return aerr
 			}
+			detailsRefused += res.Refused
 		}
 	}
 	if len(synoJobs) > 0 {
@@ -2081,9 +2125,11 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 		synoOpts := opts.fileMetaApplyOptions(false)
 		synoOpts.Ctx = opts.Ctx
 		synoOpts.Log = writeBackupLog
-		if _, err := pbscommon.ApplySynoList(&items, synoOpts); err != nil {
+		res, err := pbscommon.ApplySynoList(&items, synoOpts)
+		if err != nil {
 			return err
 		}
+		detailsRefused += res.Refused
 	}
 
 	// File attributes such as immutable and append-only last: nothing can
@@ -2140,6 +2186,9 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 	}
 	if len(verifyFailures) > 0 {
 		return fmt.Errorf("restore finished but %d restored file(s) failed verification against the snapshot (see logs)", len(verifyFailures))
+	}
+	if detailsRefused > 0 {
+		return &RestoreWarnings{DetailsRefused: detailsRefused}
 	}
 	return nil
 }

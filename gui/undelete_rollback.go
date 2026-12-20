@@ -26,10 +26,68 @@ import (
 
 // ---- scan progress and cancel ---------------------------------------------
 
-var setScanCancel atomic.Bool
+// setScans are the running Undelete scans and Roll back previews, each with
+// its own stop flag and its owner (scanOwner): a stop reaches its owner's
+// scans only, never another person's.
+var setScans = struct {
+	sync.Mutex
+	m map[*atomic.Bool]string
+}{m: map[*atomic.Bool]string{}}
 
-// CancelSetScan stops a running Undelete scan or Roll back preview.
-func (a *App) CancelSetScan() { setScanCancel.Store(true) }
+// webScanSlots limits the scans and previews from the web page running at
+// once: each walks a set's folders.
+var webScanSlots = make(chan struct{}, 2)
+
+// errWebScansBusy: the web page's scans are all taken.
+var errWebScansBusy = errors.New("two scans or previews from the web page are running already: try again when one has finished")
+
+// scanOwner is whose a scan is: the app's, or a web account's.
+func scanOwner(who actor) string {
+	if who.Web {
+		return "web:" + who.Account
+	}
+	return "app"
+}
+
+// startSetScan registers a scan of who: cancelled reports its own stop,
+// done ends it. From the web page it takes one of webScanSlots, or is
+// refused with errWebScansBusy.
+func startSetScan(who actor) (cancelled func() bool, done func(), err error) {
+	if who.Web {
+		select {
+		case webScanSlots <- struct{}{}:
+		default:
+			return nil, nil, errWebScansBusy
+		}
+	}
+	flag := new(atomic.Bool)
+	setScans.Lock()
+	setScans.m[flag] = scanOwner(who)
+	setScans.Unlock()
+	return flag.Load, func() {
+		setScans.Lock()
+		delete(setScans.m, flag)
+		setScans.Unlock()
+		if who.Web {
+			<-webScanSlots
+		}
+	}, nil
+}
+
+// cancelSetScans stops the running scans of who.
+func cancelSetScans(who actor) {
+	owner := scanOwner(who)
+	setScans.Lock()
+	defer setScans.Unlock()
+	for f, o := range setScans.m {
+		if o == owner {
+			f.Store(true)
+		}
+	}
+}
+
+// CancelSetScan stops the app's running Undelete scan or Roll back preview.
+func (a *App) CancelSetScan() { cancelSetScans(appActor) }
 
 // In the service they go to the web page (emitEvent).
 func (a *App) scanProgress(phase, detail string, done, total int) {
@@ -170,8 +228,11 @@ func (a *App) ScanUndelete(jobID string, days int) (*UndeleteScan, error) {
 // folder the page may not reach (actor.mayReadSet) is refused before any of
 // its folders is looked at.
 func (a *App) scanUndeleteFor(who actor, jobID string, days int) (*UndeleteScan, error) {
-	setScanCancel.Store(false)
-	cancel := func() bool { return setScanCancel.Load() }
+	cancel, done, err := startSetScan(who)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
 	job, err := a.loadSetJob(jobID)
 	if err != nil {
 		return nil, err
@@ -591,7 +652,11 @@ func (a *App) PreviewRollback(jobID string, snapshotUnix int64) (*RollbackPrevie
 // any of its folders is looked at. The set is loaded once, and the one
 // checked is the one compared (planRollbackJob).
 func (a *App) previewRollbackFor(who actor, jobID string, snapshotUnix int64) (*RollbackPreview, error) {
-	setScanCancel.Store(false)
+	cancel, done, err := startSetScan(who)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
 	job, err := a.loadSetJob(jobID)
 	if err != nil {
 		return nil, err
@@ -604,7 +669,7 @@ func (a *App) previewRollbackFor(who actor, jobID string, snapshotUnix int64) (*
 		return nil, err
 	}
 	defer release()
-	p, err := a.planRollbackJob(job, snapshotUnix, func() bool { return setScanCancel.Load() })
+	p, err := a.planRollbackJob(job, snapshotUnix, cancel)
 	if err != nil {
 		return nil, err
 	}
@@ -811,6 +876,14 @@ func (a *App) rollbackFor(who actor, jobID string, snapshotUnix int64, policy st
 				summary += fmt.Sprintf("; %d files could not be set aside and were left as they are (first: %s)", len(manifest.MoveFailed), manifest.MoveFailed[0])
 			}
 			return summary + ". Previous versions kept in " + filepath.Dir(manifestPath)
+		},
+		// Files that could not be set aside were left as they are: the roll
+		// back is not all done.
+		Warnings: func() string {
+			if manifest == nil || len(manifest.MoveFailed) == 0 {
+				return ""
+			}
+			return fmt.Sprintf("%d files could not be set aside and were left as they are", len(manifest.MoveFailed))
 		},
 	})
 	return run, nil
@@ -1410,8 +1483,11 @@ func (a *App) undoRollbackFor(who actor, manifestPath string) (string, error) {
 	msg := fmt.Sprintf("Undo roll back of %s: %d files put back, %d restored files removed", m.SetName, back, deleted)
 	level := "info"
 	if len(problems) > 0 {
-		msg += fmt.Sprintf(", %d problem(s), see the debug log", len(problems))
-		level = "error"
+		// Done, but not all of it: "completed with warnings" (amber on the
+		// page, which looks for those words), never a plain success.
+		msg = completedWithWarnings("Undo roll back", []string{fmt.Sprintf("%d files put back, %d restored files removed, %d %s left (see the debug log)",
+			back, deleted, len(problems), map[bool]string{true: "problem", false: "problems"}[len(problems) == 1])})
+		level = "warning"
 		for _, p := range problems {
 			writeDebugLog("Undo roll back: " + p)
 		}
@@ -1538,6 +1614,9 @@ type setRestoreOp struct {
 	Prepare func(ctx context.Context, emit func(float64, string), stage func(string, string)) ([]RestoreOptions, error)
 	// Finish runs after the restores; its text is added to the result.
 	Finish func(success bool, extracted []pbscommon.PXARExtractedFile, err error) string
+	// Warnings, if set, is asked after Finish of a run that succeeded: what
+	// it left undone ("" for nothing), so the run completes with warnings.
+	Warnings func() string
 }
 
 // runSetRestore runs an Undelete or Roll back as one restore on the restore
@@ -1575,6 +1654,7 @@ func (a *App) runSetRestore(op setRestoreOp) string {
 		var verified int
 		var verifyFails []string
 		var err error
+		detailsRefused := 0    // entries whose details the place guard refused
 		stoppedBefore := false // Stop while the backup before a roll back ran
 		if op.BeforeSlot != nil {
 			// CancelRestore without a run id reaches it here too, as before.
@@ -1685,6 +1765,12 @@ func (a *App) runSetRestore(op setRestoreOp) string {
 				o.OnVerifySummary = func(v int, fails []string) { verified += v; verifyFails = append(verifyFails, fails...) }
 				o.OnExtracted = func(ex []pbscommon.PXARExtractedFile) { extracted = append(extracted, ex...) }
 				if rerr := RestoreSnapshotInline(o); rerr != nil {
+					// Completed, with details left out: the next snapshot
+					// goes on, and the run ends with warnings.
+					if w := restoreWarningsOf(rerr); w != nil {
+						detailsRefused += w.DetailsRefused
+						continue
+					}
 					err = shareIOError(o.DestPath, rerr)
 					return
 				}
@@ -1700,6 +1786,24 @@ func (a *App) runSetRestore(op setRestoreOp) string {
 		if op.Kind == "rollback" && extra != "" {
 			msg = what + " completed. " + extra
 		}
+		// Completed, but not all of it: amber, with the count.
+		var warns []string
+		if success {
+			if detailsRefused > 0 {
+				warns = append(warns, (&RestoreWarnings{DetailsRefused: detailsRefused}).Detail())
+			}
+			if op.Warnings != nil {
+				if w := op.Warnings(); w != "" {
+					warns = append(warns, w)
+				}
+			}
+		}
+		if len(warns) > 0 {
+			msg = completedWithWarnings(what, warns)
+			if op.Kind == "rollback" && extra != "" {
+				msg += " " + extra
+			}
+		}
 		stopped := stoppedBefore || stoppedByUser(ctx, err)
 		switch {
 		case stopped:
@@ -1712,6 +1816,9 @@ func (a *App) runSetRestore(op setRestoreOp) string {
 			}
 		}
 		level, status := stoppedRunOutcome(success, stopped)
+		if success && len(warns) > 0 {
+			level, status = "warning", "warning"
+		}
 		LogMessage("Restore", level, msg, "", "", nil)
 		if herr := a.appendJobHistory(JobHistory{
 			ID:                  fmt.Sprintf("%s-%d", op.Kind, start.UnixNano()),
@@ -1738,6 +1845,7 @@ func (a *App) runSetRestore(op setRestoreOp) string {
 		if a.ctx != nil {
 			a.emitEvent("restore:complete", map[string]interface{}{
 				"success":       success,
+				"warnings":      success && len(warns) > 0,
 				"stopped":       stopped,
 				"message":       msg,
 				"verify_ran":    op.Verify,
@@ -1751,7 +1859,9 @@ func (a *App) runSetRestore(op setRestoreOp) string {
 			a.cliDone <- setOpResult{success: success, message: msg}
 			return
 		}
-		if success {
+		if success && len(warns) > 0 {
+			a.ShowToastNotification(what+" completed with warnings", msg, false)
+		} else if success {
 			a.ShowToastNotification(what+" complete", op.Label, false)
 		} else if stopped {
 			a.ShowToastNotification(what+" stopped", msg, false)

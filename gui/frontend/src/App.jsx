@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useRef, useCallback, Fragment } from 'react'
 import { TabList, Tab } from '@fluentui/react-components'
 import { useTranslation } from './i18n/i18nContext'
-import { WEB_NEEDS_ADMIN } from './webAccess'
+import { WEB_NEEDS_ADMIN, WEB_ADMIN_SIGN_IN } from './webAccess'
 import LanguageSwitcher from './components/LanguageSwitcher'
 import MachineBackupConfig from './components/MachineBackupConfig'
 import DirectoryTree from './components/DirectoryTree'
@@ -1853,9 +1853,11 @@ function App() {
       if (data.success && data.verify_ran) {
         localizedMsg += ' (' + t('restoreVerifiedSuffix', { n: (data.verified || 0).toLocaleString(language) }) + ')'
       }
-      // Stopped with Stop: neither a success nor an error.
-      const type = data.success ? 'success' : data.stopped ? 'warning' : 'error'
-      const shown = data.success ? `✅ ${localizedMsg}` : data.stopped ? localizedMsg : `❌ ${localizedMsg}`
+      // Stopped with Stop: neither a success nor an error. Completed with
+      // warnings (details left out, files not set aside): amber, not green.
+      const warned = data.success && data.warnings
+      const type = warned ? 'warning' : data.success ? 'success' : data.stopped ? 'warning' : 'error'
+      const shown = warned ? `⚠️ ${localizedMsg}` : data.success ? `✅ ${localizedMsg}` : data.stopped ? localizedMsg : `❌ ${localizedMsg}`
       showStatus(shown, type)
       setLastRestoreResult({ kind: data.kind || 'restore', type, message: shown })
       if (GetJobHistory) GetJobHistory().then(h => setJobHistory(h || []))
@@ -4895,7 +4897,7 @@ function App() {
                           </div>
                           <div style={{display: 'flex', gap: '8px', alignItems: 'center'}}>
                             {renderComputerServersPicker()}
-                            <button className="btn btn-primary" onClick={handleShowAddServer} style={{padding: '6px 14px', fontSize: '12.5px'}}>
+                            <button className="btn btn-primary" onClick={handleShowAddServer} disabled={!!WEB_ADMIN_SIGN_IN} title={WEB_ADMIN_SIGN_IN || undefined} style={{padding: '6px 14px', fontSize: '12.5px'}}>
                               + {t('addServer')}
                             </button>
                           </div>
@@ -4942,7 +4944,7 @@ function App() {
                                 <button className="btn btn-secondary" onClick={() => handleEditServer(server)} style={{padding: '6px 12px', fontSize: '12.5px'}}>
                                   {t('editServer')}
                                 </button>
-                                <button onClick={() => handleDeletePBSServer(server.id)} style={{padding: '6px 12px', fontSize: '12.5px', backgroundColor: 'var(--bg-ffffff, #fff)', color: 'var(--fg-c0392b, #c0392b)', border: '1px solid var(--bd-f0b4ac, #f0b4ac)', borderRadius: '4px', cursor: 'pointer'}}>
+                                <button onClick={() => handleDeletePBSServer(server.id)} disabled={!!WEB_ADMIN_SIGN_IN} title={WEB_ADMIN_SIGN_IN || undefined} style={{padding: '6px 12px', fontSize: '12.5px', backgroundColor: 'var(--bg-ffffff, #fff)', color: 'var(--fg-c0392b, #c0392b)', border: '1px solid var(--bd-f0b4ac, #f0b4ac)', borderRadius: '4px', cursor: 'pointer'}}>
                                   {t('deleteServer')}
                                 </button>
                               </div>
@@ -5004,6 +5006,7 @@ function App() {
 
                       <button
                         className="btn"
+                        disabled={!!WEB_ADMIN_SIGN_IN} title={WEB_ADMIN_SIGN_IN || undefined}
                         onClick={async () => {
                           if (!SetSMTPSettings) return
                           try {
@@ -6155,8 +6158,8 @@ function App() {
                               connected; the list stays readable. */}
                           <button
                             className="btn"
-                            disabled={runningJobId === job.id || serviceBlocked}
-                            title={serviceBlockedTip}
+                            disabled={runningJobId === job.id || serviceBlocked || !!WEB_ADMIN_SIGN_IN}
+                            title={WEB_ADMIN_SIGN_IN || serviceBlockedTip}
                             onClick={() => runSetNow(job, '')}
                           >
                             {runningJobId === job.id ? '…' : t('runNow')}
@@ -6278,6 +6281,7 @@ function App() {
                                 <button
                                   role="menuitem"
                                   className="set-more-item"
+                                  disabled={!!WEB_ADMIN_SIGN_IN} title={WEB_ADMIN_SIGN_IN || undefined}
                                   onClick={async () => {
                                     const enable = job.enabled === false
                                     try {
@@ -6295,6 +6299,7 @@ function App() {
                                 <button
                                   role="menuitem"
                                   className="set-more-item"
+                                  disabled={!!WEB_ADMIN_SIGN_IN} title={WEB_ADMIN_SIGN_IN || undefined}
                                   onClick={async () => {
                                     if (!(await askConfirm({
                                       title: tl('dlgDeleteJobTitle', 'Delete this Backup Set?'),

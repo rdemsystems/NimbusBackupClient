@@ -108,7 +108,8 @@ export default function FolderPickerHost() {
       if (dir === '') {
         list = app().ListFolderPlaces ? await app().ListFolderPlaces() : await app().ListDirectory('')
       } else {
-        list = (await app().ListDirectory(dir)).filter((e) => e.is_dir)
+        // Folders, and the notes (a long folder shown in part).
+        list = (await app().ListDirectory(dir)).filter((e) => e.is_dir || (!e.path && e.note))
       }
       if (gen !== loadGen.current) return
       setPath(dir)

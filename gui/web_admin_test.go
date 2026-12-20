@@ -38,15 +38,16 @@ func TestWebWritesNeedAdmin(t *testing.T) {
 		"undo":        func() error { _, err := webUndoCall(r.a, user, args(t, record)); return err },
 		"delete kept": func() error { return webDeleteKeptCall(r.a, user, args(t, record)) },
 		"new folder":  func() error { _, err := webCreateFolderCall(r.a, user, args(t, r.dir, "x")); return err },
-		"share login": func() error {
-			return webShareLoginCall(r.a, user, args(t, "nas", "backup", "fake-share-pw", `\\nas\share\x`))
-		},
 	}
 	for name, call := range calls {
 		err := call()
 		if !errors.Is(err, errWebNeedsAdmin) || err.Error() != "Restoring from the web page needs an administrator sign-in." {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+	// A share login is no restore: the general wording.
+	if err := webShareLoginCall(r.a, user, args(t, "nas", "backup", "fake-share-pw", `\\nas\share\x`)); !errors.Is(err, errWebNeedsAdmin) || err.Error() != "This needs an administrator sign-in." {
+		t.Errorf("share login: %v", err)
 	}
 	if r.checks != 0 || len(r.started) != 0 || len(r.lines) != 0 {
 		t.Fatalf("password asked %d times, started %v, logged %q", r.checks, r.started, r.lines)
@@ -94,8 +95,51 @@ func TestWebWritesNeedAdmin(t *testing.T) {
 	}
 }
 
-// The server and key changes are an administrator's too; the paper key (it
-// changes nothing) is not held to it here.
+// Every call on the web allow list that is not one of webReadCalls is
+// refused to an account that is not an administrator, through the page's
+// dispatcher, before its arguments are read: a write call added without
+// the gate fails here. The read calls are let through by the gate.
+func TestEveryWebWriteCallNeedsAdmin(t *testing.T) {
+	r := newWebRig(t)
+	w := &webService{app: r.a, runs: nil}
+	d, err := w.dispatcher()
+	if err != nil {
+		t.Fatal(err)
+	}
+	checks := 0
+	user := webui.NewCaller("alice", "10.0.0.8", func() (string, error) { checks++; return "fake-typed", nil }, webui.NewAccessLog(func(string) {}))
+	user.Admin = false
+	writes := 0
+	for _, name := range d.Names() {
+		if webReadCalls[name] {
+			if err := webCallGate(user, name); err != nil {
+				t.Errorf("read call %s refused: %v", name, err)
+			}
+			continue
+		}
+		writes++
+		// No arguments at all: the gate answers before they are looked at.
+		_, err := d.CallAs(user, name, nil)
+		want := "This needs an administrator sign-in."
+		if webRestoreCalls[name] {
+			want = "Restoring from the web page needs an administrator sign-in."
+		}
+		if !errors.Is(err, errWebNeedsAdmin) || err.Error() != want {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for n := range webReadCalls {
+		if !d.Allowed(n) {
+			t.Errorf("read call %s is not on the allow list", n)
+		}
+	}
+	if writes < 40 || checks != 0 || len(r.started) != 0 {
+		t.Fatalf("write calls %d, password asked %d times, started %v", writes, checks, r.started)
+	}
+}
+
+// The server and key changes are an administrator's too, in the general
+// wording.
 func TestWebServerChangesNeedAdmin(t *testing.T) {
 	a := &App{config: &Config{}}
 	d, err := webui.NewDispatcher(a, webServerKeyCalls, nil)
@@ -108,7 +152,7 @@ func TestWebServerChangesNeedAdmin(t *testing.T) {
 	checks := 0
 	user := webui.NewCaller("alice", "10.0.0.8", func() (string, error) { checks++; return "fake-typed", nil }, webui.NewAccessLog(func(string) {}))
 	user.Admin = false
-	for _, name := range []string{"AddPBSServer", "UpdatePBSServer", "DeletePBSServer", "SetDefaultPBSServer", "PinPBSServerFingerprint", "GenerateEncryptionKeyFile", "RestrictEncryptionKeyFileAccess"} {
+	for _, name := range []string{"AddPBSServer", "UpdatePBSServer", "DeletePBSServer", "SetDefaultPBSServer", "PinPBSServerFingerprint", "GenerateEncryptionKeyFile", "RestrictEncryptionKeyFileAccess", "EncryptionPaperKey"} {
 		var in []json.RawMessage
 		switch name {
 		case "AddPBSServer", "UpdatePBSServer":
@@ -118,7 +162,7 @@ func TestWebServerChangesNeedAdmin(t *testing.T) {
 		default:
 			in = args(t, "x")
 		}
-		if _, err := d.CallAs(user, name, in); !errors.Is(err, errWebNeedsAdmin) {
+		if _, err := d.CallAs(user, name, in); !errors.Is(err, errWebNeedsAdmin) || err.Error() != "This needs an administrator sign-in." {
 			t.Errorf("%s: %v", name, err)
 		}
 	}

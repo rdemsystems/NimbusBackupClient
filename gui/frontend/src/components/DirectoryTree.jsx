@@ -36,7 +36,9 @@ export default function DirectoryTree({ roots, excludes, onChange }) {
     setChildrenByPath((prev) => ({ ...prev, [key]: 'loading' }))
     try {
       const entries = await ListDirectoryFn(path)
-      setChildrenByPath((prev) => ({ ...prev, [key]: entries || [] }))
+      // A row without a path is a note (a long folder shown in part to the
+      // web page), not something to tick.
+      setChildrenByPath((prev) => ({ ...prev, [key]: (entries || []).filter((e) => e.path) }))
     } catch (err) {
       console.error('ListDirectory failed for', path, err)
       setChildrenByPath((prev) => ({ ...prev, [key]: 'error' }))

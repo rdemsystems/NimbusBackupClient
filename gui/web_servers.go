@@ -149,16 +149,14 @@ func webServerCalls(a *App, d *webui.Dispatcher) error {
 		if !ok {
 			return fmt.Errorf("web interface: no call for %s", name)
 		}
-		if name != "EncryptionPaperKey" {
-			// A change of the settings or of a key file: an administrator's
-			// only (actor.mayChange), before the password is asked again.
-			inner := f
-			f = func(c *webui.Caller, args []json.RawMessage) (any, error) {
-				if err := webAdminOnly(c); err != nil {
-					return nil, err
-				}
-				return inner(c, args)
+		// A change of the settings or of a key file, or a key shown: an
+		// administrator's only, before the password is asked again.
+		inner := f
+		f = func(c *webui.Caller, args []json.RawMessage) (any, error) {
+			if err := webAdminGeneral(c); err != nil {
+				return nil, err
 			}
+			return inner(c, args)
 		}
 		if err := d.SetCallerFunc(name, f); err != nil {
 			return err
@@ -227,12 +225,16 @@ func webCheckKeyFiles(a *App, files ...string) error {
 // webKeyFileInUse reports whether the settings use f already, as a server's
 // encryption key or master public key.
 func webKeyFileInUse(a *App, f string) bool {
-	if a == nil || a.config == nil {
+	if a == nil {
 		return false
 	}
-	used := []string{a.config.EncryptionKeyFile, a.config.MasterPubkeyFile}
+	cfg := a.configNow()
+	if cfg == nil {
+		return false
+	}
+	used := []string{cfg.EncryptionKeyFile, cfg.MasterPubkeyFile}
 	// A copy: another request may add or remove a server meanwhile.
-	for _, s := range a.config.serversSnapshot() {
+	for _, s := range cfg.serversSnapshot() {
 		if s != nil {
 			used = append(used, s.EncryptionKeyFile, s.MasterPubkeyFile)
 		}
@@ -266,8 +268,8 @@ func webServerFields(pbs *PBSServer) []string {
 // webStoredServerFields are webServerFields of the stored server id (only
 // its id when it is not known).
 func webStoredServerFields(a *App, id string) []string {
-	if a.config != nil {
-		if pbs, err := a.config.GetPBSServer(id); err == nil && pbs != nil {
+	if cfg := a.configNow(); cfg != nil {
+		if pbs, err := cfg.GetPBSServer(id); err == nil && pbs != nil {
 			return webServerFields(pbs)
 		}
 	}

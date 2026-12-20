@@ -352,12 +352,21 @@ func (a *App) startRestore(who actor, pbsID, backupID, snapshotID, destPath, mod
 				}
 			}()
 		}
+		// Completed, with details left out: amber, not green.
+		warn := restoreWarningsOf(err)
+		if warn != nil {
+			err = nil
+		}
 		success := err == nil
 		stopped := stoppedByUser(opts.Ctx, err)
 		msg := "Restore completed"
 		msgKey := MsgRestoreCompleted
 		var msgP msgParams
 		switch {
+		case warn != nil:
+			writeDebugLog("Restore: " + warn.Message("Restore"))
+			msgKey = ""
+			msg = warn.Message("Restore")
 		case stopped:
 			writeDebugLog(fmt.Sprintf("Restore stopped by the user: %v", err))
 			msgKey = MsgRestoreStopped
@@ -369,6 +378,9 @@ func (a *App) startRestore(who actor, pbsID, backupID, snapshotID, destPath, mod
 			msg = fmt.Sprintf("Restore failed: %s", err.Error())
 		}
 		restoreLevel, histStatus := stoppedRunOutcome(success, stopped)
+		if warn != nil {
+			restoreLevel, histStatus = "warning", "warning"
+		}
 		LogMessage("Restore", restoreLevel, msg, "", msgKey, msgP)
 		if verifyAfterRestore {
 			if len(verifyFailures) > 0 {
@@ -423,6 +435,7 @@ func (a *App) startRestore(who actor, pbsID, backupID, snapshotID, destPath, mod
 		if a.ctx != nil {
 			a.emitEvent("restore:complete", map[string]interface{}{
 				"success":        success,
+				"warnings":       warn != nil,
 				"stopped":        stopped,
 				"message":        msg,
 				"message_key":    msgKey,
@@ -434,7 +447,9 @@ func (a *App) startRestore(who actor, pbsID, backupID, snapshotID, destPath, mod
 			})
 		}
 
-		if success {
+		if warn != nil {
+			a.ShowToastNotification("Restore Completed With Warnings", fmt.Sprintf("%s: %s", restoreLabel, msg), false)
+		} else if success {
 			toastBody := restoreLabel
 			if verifyAfterRestore {
 				toastBody = fmt.Sprintf("%s (%d files verified)", restoreLabel, verifiedFiles)

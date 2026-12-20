@@ -239,7 +239,7 @@ func TestWebPasswordStartRefusedOutsideContainer(t *testing.T) {
 func TestWebStoredSecretsStayWithTheirServer(t *testing.T) {
 	deployTestDir(t)
 	a := &App{config: &Config{BaseURL: "https://pbs.example:8007", AuthID: "backup@pbs!t", Secret: "s3cret",
-		SMTPHost: "mail.example", SMTPUsername: "u", SMTPPassword: "mailpw"}}
+		SMTPHost: "mail.example", SMTPPort: "587", SMTPUsername: "u", SMTPPassword: "mailpw"}}
 	if err := a.config.AddPBSServer(&PBSServer{ID: "p1", Name: "P1", BaseURL: "https://pbs.example:8007", AuthID: "backup@pbs!t",
 		Secret: "s3cret", Datastore: "ds"}); err != nil {
 		t.Fatal(err)
@@ -268,18 +268,41 @@ func TestWebStoredSecretsStayWithTheirServer(t *testing.T) {
 	if _, err := webServerArg(a, raw(PBSServer{ID: "p1", Name: "Renamed", BaseURL: "https://pbs.example:8007", AuthID: "backup@pbs!t"})); err != nil {
 		t.Errorf("rename refused: %v", err)
 	}
-	smtp := func(host, user, pw string) []json.RawMessage {
+	// The pinned certificate changed, or the port: the stored secret stays
+	// behind too, both for a token and for a password.
+	if _, err := webServerArg(a, raw(PBSServer{ID: "p1", BaseURL: "https://pbs.example:8007", AuthID: "backup@pbs!t", CertFingerprint: "AA:BB"})); !errors.Is(err, errStoredSecretElsewhere) {
+		t.Errorf("fingerprint changed with the stored secret: %v", err)
+	}
+	if _, err := webServerArg(a, raw(PBSServer{ID: "p1", BaseURL: "https://pbs.example:9999", AuthID: "backup@pbs!t"})); !errors.Is(err, errStoredSecretElsewhere) {
+		t.Errorf("port changed with the stored secret: %v", err)
+	}
+	// A typed secret may go anywhere.
+	if _, err := webServerArg(a, raw(PBSServer{ID: "p1", BaseURL: "https://other.example:8007", AuthID: "backup@pbs!t", Secret: "typed", CertFingerprint: "AA:BB"})); err != nil {
+		t.Errorf("typed secret refused: %v", err)
+	}
+	smtp := func(host, port, user, pw string, insecure bool) []json.RawMessage {
 		var out []json.RawMessage
-		for _, v := range []any{host, "587", user, pw, false, "from@example"} {
+		for _, v := range []any{host, port, user, pw, insecure, "from@example"} {
 			b, _ := json.Marshal(v)
 			out = append(out, b)
 		}
 		return out
 	}
-	if err := webSMTPCall(a, smtp("evil.example", "u", "")); err == nil || a.config.SMTPHost != "mail.example" {
+	for name, in := range map[string][]json.RawMessage{
+		"host":     smtp("evil.example", "587", "u", "", false),
+		"port":     smtp("mail.example", "2525", "u", "", false),
+		"user":     smtp("mail.example", "587", "other", "", false),
+		"insecure": smtp("mail.example", "587", "u", "", true),
+	} {
+		if err := webSMTPCall(a, in); err == nil || a.config.SMTPHost != "mail.example" || a.config.SMTPInsecure {
+			t.Errorf("%s changed with the stored mail password: %v", name, err)
+		}
+	}
+	smtp4 := func(host, user, pw string) []json.RawMessage { return smtp(host, "587", user, pw, false) }
+	if err := webSMTPCall(a, smtp4("evil.example", "u", "")); err == nil || a.config.SMTPHost != "mail.example" {
 		t.Errorf("mail server moved with its stored password: %v", err)
 	}
-	if err := webSMTPCall(a, smtp("mail.example", "u", "")); err != nil || a.config.SMTPPassword != "mailpw" {
+	if err := webSMTPCall(a, smtp4("mail.example", "u", "")); err != nil || a.config.SMTPPassword != "mailpw" {
 		t.Errorf("same mail server: %v", err)
 	}
 }

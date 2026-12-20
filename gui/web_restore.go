@@ -84,11 +84,21 @@ func webActorOf(c *webui.Caller) actor {
 // themselves check it again).
 func webAdminOnly(c *webui.Caller) error { return webActorOf(c).mayChange() }
 
+// webAdminGeneral is webAdminOnly for a change that is not a restore (a
+// setting, a Backup Set, a server, a key, a share login, a stop): the same
+// refusal in general words.
+func webAdminGeneral(c *webui.Caller) error {
+	if webActorOf(c).mayChange() != nil {
+		return errWebAdminSignIn
+	}
+	return nil
+}
+
 // webFileCalls makes the web page's file calls CallerFuncs of d: each needs
 // to know who makes it.
 func webFileCalls(a *App, d *webui.Dispatcher) error {
 	// Network shares from the page: only on a server with a saved login.
-	webShareLogin = a.shareLoginUser
+	setWebShareLogin(a.shareLoginUser)
 	calls := map[string]webui.CallerFunc{
 		"ListFolderPlaces": func(c *webui.Caller, args []json.RawMessage) (any, error) {
 			if err := webArgs(args); err != nil {
@@ -105,7 +115,7 @@ func webFileCalls(a *App, d *webui.Dispatcher) error {
 			if err := webArgs(args, &server); err != nil {
 				return nil, err
 			}
-			if err := webAdminOnly(c); err != nil {
+			if err := webAdminGeneral(c); err != nil {
 				return nil, err
 			}
 			if err := c.ConfirmFor(webWhyShareLoginDelete); err != nil {
@@ -143,12 +153,24 @@ func webFileCalls(a *App, d *webui.Dispatcher) error {
 			if err := webArgs(args); err != nil {
 				return nil, err
 			}
-			return nil, webStopCall(a, c, "")
+			if err := webAdminGeneral(c); err != nil {
+				return nil, err
+			}
+			// Without a run id the stop would reach whichever run is going,
+			// perhaps another person's: the page stops its own run by its id
+			// (CancelRestoreRun), which every start from the page returns.
+			return nil, errWebStopNeedsRun
 		},
 		"CancelRestoreRun": func(c *webui.Caller, args []json.RawMessage) (any, error) {
 			var run string
 			if err := webArgs(args, &run); err != nil {
 				return nil, err
+			}
+			if err := webAdminGeneral(c); err != nil {
+				return nil, err
+			}
+			if run == "" {
+				return nil, errWebStopNeedsRun
 			}
 			return nil, webStopCall(a, c, run)
 		},
@@ -173,6 +195,14 @@ func webFileCalls(a *App, d *webui.Dispatcher) error {
 				return nil, err
 			}
 			return a.scanUndeleteFor(webActorOf(c), jobID, days)
+		},
+		// Stops this account's own scans and previews only.
+		"CancelSetScan": func(c *webui.Caller, args []json.RawMessage) (any, error) {
+			if err := webArgs(args); err != nil {
+				return nil, err
+			}
+			cancelSetScans(webActorOf(c))
+			return nil, nil
 		},
 		"PreviewRollback": func(c *webui.Caller, args []json.RawMessage) (any, error) {
 			var jobID string
@@ -217,17 +247,15 @@ func webArgs(args []json.RawMessage, ptrs ...any) error {
 	return nil
 }
 
-// webStopCall is Stop on the page's restore card: the run with id, or ""
-// for the one running (CancelRestore).
+// errWebStopNeedsRun: a stop from the page names its run.
+var errWebStopNeedsRun = errors.New("the run to stop is not known to this page: reload the page and press Stop on the run's card")
+
+// webStopCall is Stop on the page's restore card: the run with id.
 func webStopCall(a *App, c *webui.Caller, run string) error {
 	if err := webCancelRestore(a, run); err != nil {
 		return err
 	}
-	if run == "" {
-		c.Log(webui.EventRestoreStop, "Stop of the running restore, undelete or roll back")
-	} else {
-		c.Log(webui.EventRestoreStop, "Stop of a restore, undelete or roll back", "run", run)
-	}
+	c.Log(webui.EventRestoreStop, "Stop of a restore, undelete or roll back", "run", run)
 	return nil
 }
 
@@ -545,7 +573,7 @@ func webShareLoginCall(a *App, c *webui.Caller, args []json.RawMessage) error {
 	if err := webArgs(args, &server, &username, &password, &testPath); err != nil {
 		return err
 	}
-	if err := webAdminOnly(c); err != nil {
+	if err := webAdminGeneral(c); err != nil {
 		return err
 	}
 	server = strings.TrimLeft(strings.TrimSpace(server), `\/`)
@@ -575,8 +603,8 @@ func webShareLoginCall(a *App, c *webui.Caller, args []json.RawMessage) error {
 // webServerName names the PBS server for the access log: its name and ID,
 // or the ID alone ("" is the default server).
 func webServerName(a *App, pbsID string) string {
-	if a.config != nil {
-		if s, err := a.config.GetPBSServer(pbsID); err == nil && s != nil {
+	if cfg := a.configNow(); cfg != nil {
+		if s, err := cfg.GetPBSServer(pbsID); err == nil && s != nil {
 			return s.Name + " (" + s.ID + ")"
 		}
 	}

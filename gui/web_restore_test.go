@@ -449,17 +449,21 @@ func TestWebFolderAndStopCalls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Stop without a run (the one running), and Stop of one run (its card's).
-	if _, err := d.CallAs(r.none, "CancelRestore", args(t)); err != nil || len(r.started) != 1 || r.started[0] != "stop " {
+	// Stop without a run would reach whichever run is going (perhaps another
+	// person's): refused. Stop of one run (its card's) stops that one.
+	if _, err := d.CallAs(r.none, "CancelRestore", args(t)); !errors.Is(err, errWebStopNeedsRun) || len(r.started) != 0 {
 		t.Fatalf("stop: %v %v", err, r.started)
 	}
-	if _, err := d.CallAs(r.none, "CancelRestoreRun", args(t, "abc-7")); err != nil || len(r.started) != 2 || r.started[1] != "stop abc-7" {
+	if _, err := d.CallAs(r.none, "CancelRestoreRun", args(t, "")); !errors.Is(err, errWebStopNeedsRun) || len(r.started) != 0 {
+		t.Fatalf("stop of an empty run: %v %v", err, r.started)
+	}
+	if _, err := d.CallAs(r.none, "CancelRestoreRun", args(t, "abc-7")); err != nil || len(r.started) != 1 || r.started[0] != "stop abc-7" {
 		t.Fatalf("stop of a run: %v %v", err, r.started)
 	}
-	if _, err := d.CallAs(r.none, "CancelRestoreRun", args(t)); err == nil || len(r.started) != 2 {
+	if _, err := d.CallAs(r.none, "CancelRestoreRun", args(t)); err == nil || len(r.started) != 1 {
 		t.Fatalf("stop of a run without its id: %v %v", err, r.started)
 	}
-	if l := r.logged(webui.EventRestoreStop); len(l) != 2 || !strings.Contains(l[1], `run="abc-7"`) {
+	if l := r.logged(webui.EventRestoreStop); len(l) != 1 || !strings.Contains(l[0], `run="abc-7"`) {
 		t.Fatalf("stop log %q", r.lines)
 	}
 	if _, err := d.CallAs(r.none, "ListDirectory", args(t, "relative")); err == nil {
@@ -473,7 +477,7 @@ func TestWebFolderAndStopCalls(t *testing.T) {
 	if _, err := d.CallAs(r.none, "RestoreSnapshotWith", args(t, req)); !isConfirm(err, webWhyRestore) {
 		t.Fatalf("to another folder without the password: %v", err)
 	}
-	if res, err := d.CallAs(r.right, "RestoreSnapshotWith", args(t, req)); err != nil || res != "run-3" {
+	if res, err := d.CallAs(r.right, "RestoreSnapshotWith", args(t, req)); err != nil || res != "run-2" {
 		t.Fatalf("restore: %v, %v", res, err)
 	}
 	req.Mode = "original"

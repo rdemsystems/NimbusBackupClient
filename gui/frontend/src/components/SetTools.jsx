@@ -634,7 +634,12 @@ export function RollbackPage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
       confirmLabel: tl('rollbackUndo', 'Undo'),
     }))) return
     setBusyRecord(r.path)
-    try { ui.showStatus('✅ ' + await ui.UndoRollback(r.path), 'success') } catch (e) { ui.showStatus('❌ ' + e, 'error') }
+    try {
+      // An undo that left problems says "completed with warnings": amber.
+      const m = String(await ui.UndoRollback(r.path))
+      if (m.includes('completed with warnings')) ui.showStatus('⚠️ ' + m, 'warning')
+      else ui.showStatus('✅ ' + m, 'success')
+    } catch (e) { ui.showStatus('❌ ' + e, 'error') }
     setBusyRecord('')
     loadRecords(jobId)
   }

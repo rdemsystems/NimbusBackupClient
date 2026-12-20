@@ -75,7 +75,14 @@ func (a *App) listDirectoryFor(who actor, path string) ([]DirEntry, error) {
 		return nil, mountAccessError(path, shareIOError(path, err))
 	}
 
-	result := make([]DirEntry, 0, len(entries))
+	// To the web page at most webListCap entries (the first by name, as
+	// ReadDir sorts them), and a last row that says so: no link beyond is
+	// looked through.
+	total := len(entries)
+	if who.Web && total > webListCap {
+		entries = entries[:webListCap]
+	}
+	result := make([]DirEntry, 0, len(entries)+1)
 	for _, e := range entries {
 		name := e.Name()
 		info, err := e.Info()
@@ -123,8 +130,24 @@ func (a *App) listDirectoryFor(who actor, path string) ([]DirEntry, error) {
 		}
 		return strings.ToLower(result[i].Name) < strings.ToLower(result[j].Name)
 	})
+	if total > len(entries) {
+		n := fmt.Sprintf("Showing the first %s of %s entries", groupThousands(webListCap), groupThousands(total))
+		result = append(result, DirEntry{Name: n, Note: n + ": type the path of a folder further down to open it"})
+	}
 
 	return result, nil
+}
+
+// webListCap is the most entries of one folder listed to the web page.
+var webListCap = 20000
+
+// groupThousands writes n with a comma every three digits.
+func groupThousands(n int) string {
+	s := fmt.Sprint(n)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
 }
 
 // ListFolderPlaces is where the folder browser starts: the drives on Windows

@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -42,14 +43,29 @@ func webActor(account string) actor { return actor{Account: account, Web: true, 
 // from the web page by an account that is not an administrator. The service
 // writes with its own rights, not the account's, so for now only an
 // administrator may (restores with the account's own rights come later).
-type webNeedsAdmin struct{}
+// general is the answer to any other change from the page (settings, Backup
+// Sets, servers, keys, stopping a run): the same refusal, in general words.
+type webNeedsAdmin struct{ general bool }
 
-func (webNeedsAdmin) Error() string {
+func (e webNeedsAdmin) Error() string {
+	if e.general {
+		return "This needs an administrator sign-in."
+	}
 	return "Restoring from the web page needs an administrator sign-in."
 }
 
-// errWebNeedsAdmin is webNeedsAdmin, for errors.Is.
-var errWebNeedsAdmin error = webNeedsAdmin{}
+// Is makes both wordings errWebNeedsAdmin for errors.Is.
+func (webNeedsAdmin) Is(target error) bool {
+	_, ok := target.(webNeedsAdmin)
+	return ok
+}
+
+// errWebNeedsAdmin is webNeedsAdmin, for errors.Is; errWebAdminSignIn is its
+// general wording.
+var (
+	errWebNeedsAdmin  error = webNeedsAdmin{}
+	errWebAdminSignIn error = webNeedsAdmin{general: true}
+)
 
 // mayChange checks that who may change files on this computer at all: from
 // the web page only an administrator (a restore of any kind, an undelete, a
@@ -203,8 +219,24 @@ func webPathExample() string {
 // webShareLogin is the user name of the saved network share login
 // (share_logins.go) for a server, and whether there is one. The service's web
 // calls set it (webFileCalls); while it is nil no network share is accepted
-// from the web page.
+// from the web page. Set with setWebShareLogin and read with
+// webShareLoginNow, under webShareLoginMu: the web interface may be started
+// again while a restore checks a path (tests set it directly).
 var webShareLogin func(server string) (username string, ok bool)
+
+var webShareLoginMu sync.RWMutex
+
+func setWebShareLogin(f func(server string) (string, bool)) {
+	webShareLoginMu.Lock()
+	defer webShareLoginMu.Unlock()
+	webShareLogin = f
+}
+
+func webShareLoginNow() func(server string) (string, bool) {
+	webShareLoginMu.RLock()
+	defer webShareLoginMu.RUnlock()
+	return webShareLogin
+}
 
 // checkWebPath accepts a full path (on Windows one on a drive, or on a
 // network share whose server has a saved login) without a ".." part, a NUL
@@ -277,10 +309,11 @@ func checkWebShare(path, back string) error {
 	if strings.EqualFold(share, "IPC$") {
 		return fmt.Errorf("%s is not a folder: %w", quotePath(path), errWebPath)
 	}
-	if webShareLogin == nil {
+	login := webShareLoginNow()
+	if login == nil {
 		return fmt.Errorf("%s is on a network share, and no network share login is saved for \\\\%s: %w", quotePath(path), server, errWebShare)
 	}
-	if _, ok := webShareLogin(server); !ok {
+	if _, ok := login(server); !ok {
 		return fmt.Errorf("%s is on a network share, and no network share login is saved for \\\\%s: %w", quotePath(path), server, errWebShare)
 	}
 	return nil

@@ -89,6 +89,56 @@ var webCallNames = []string{
 	"GetWebInterface",
 }
 
+// webReadCalls are the calls of webCallNames that change nothing: any
+// account signed in may make them. Every other call is an administrator's
+// only (webCallGate); a call added to webCallNames is so too until it is
+// put here.
+var webReadCalls = map[string]bool{}
+
+func init() {
+	for _, n := range []string{
+		"GetSystemInfo", "IsServiceConnected", "GetConfigWithHostname", "GetVersion", "GetHostname", "GetBrand",
+		"GetRegionalLocale", "GetTheme", "GetUISize", "GetManual", "GetNetworkInfo", "GetBatteryInfo",
+		"GetPowerActionsInfo", "GetAfterBackupPending", "GetWakeTimerInfo", "GetLogsFolder", "GetServiceLogsStatus",
+		"SnapshotSupport", "GetServerTriggerStatus",
+		"ListPBSServers", "GetPBSServer", "GetDefaultPBSID", "GetServerFingerprint", "TestConnection",
+		"TestConnectionNote", "TestPBSConnection", "TestPBSConnectionNote", "GetJobPolicy", "ListShareLogins",
+		"CheckShareAccess", "RestoreOwnerMapAvailable", "EncryptionKeyPathExample", "GetDebugLogging",
+		"InspectEncryptionKeyFile", "InspectMasterPublicKey",
+		"GetScheduledJobs", "GetJobHistory", "GetLastBackupDirs", "DryRunBackupSet", "CreateBackupSplitPlan",
+		"ListDirectory", "ListPhysicalDisks", "GetBackupRuns", "GetBackupPauseState", "GetMessageLog",
+		"ListLogFiles", "ReadLog", "FindRunLog",
+		"ListSetSnapshots", "ListRollbacks", "PreviewRollback", "ScanUndelete", "ListSnapshots", "OpenSnapshotTree",
+		"ListSnapshotChildren", "SnapshotSelectionBytes", "GetSnapshotMeta", "CheckRestoreACLs",
+		"SelectSnapshotByPatterns", "SearchFiles", "CancelSearch",
+		"AdminOverview", "AdminStatus", "AdminRights", "AdminListGroups", "AdminListSnapshots", "AdminSnapshotFiles",
+		"AdminGetNotes", "AdminListTasks", "AdminTaskLog", "AdminViewBlob",
+		"ListFolderPlaces", "GetWebInterface",
+	} {
+		webReadCalls[n] = true
+	}
+}
+
+// webRestoreCalls change files on this computer: each refuses a caller that
+// is not an administrator itself (webAdminOnly), in the restore wording.
+var webRestoreCalls = map[string]bool{
+	"RestoreSnapshotWith": true, "StartUndelete": true, "StartRollback": true, "UndoRollback": true,
+	"DeleteRollbackCopies": true, "CreateFolder": true,
+}
+
+// webCallGate refuses every call but webReadCalls to a caller that is not an
+// administrator, before its arguments are read: "This needs an
+// administrator sign-in.", or the restore wording for webRestoreCalls.
+func webCallGate(c *webui.Caller, name string) error {
+	if webReadCalls[name] {
+		return nil
+	}
+	if webRestoreCalls[name] {
+		return webAdminOnly(c)
+	}
+	return webAdminGeneral(c)
+}
+
 // webKeyCalls go through the service API's versions, which refuse a path
 // outside the service's settings folder: the page cannot write a key over
 // a file of the system.
@@ -522,6 +572,7 @@ func (w *webService) dispatcher() (*webui.Dispatcher, error) {
 		return nil, err
 	}
 	d.Log = writeDebugLog
+	d.Gate = webCallGate
 	return d, nil
 }
 
@@ -681,7 +732,8 @@ func webTestConfigArg(a *App, args []json.RawMessage) (*Config, error) {
 	if err := json.Unmarshal(args[0], &cfg); err != nil {
 		return nil, fmt.Errorf("argument 1: %w", err)
 	}
-	if cfg.Secret == "" && (a.config == nil || !sameServerURL(cfg.BaseURL, a.config.BaseURL) || cfg.AuthID != a.config.AuthID) {
+	cur := a.configNow()
+	if cfg.Secret == "" && (cur == nil || !sameServerURL(cfg.BaseURL, cur.BaseURL) || cfg.AuthID != cur.AuthID) {
 		return nil, errors.New("give the secret or password: the stored one is only used for the same server address and account")
 	}
 	// The test checks the key files too (Config.Validate), as the service.
@@ -701,13 +753,21 @@ func webServerArg(a *App, args []json.RawMessage) (*PBSServer, error) {
 	if err := json.Unmarshal(args[0], &pbs); err != nil {
 		return nil, fmt.Errorf("argument 1: %w", err)
 	}
-	if pbs.Secret == "" && pbs.Password == "" {
-		existing, err := a.config.GetPBSServer(pbs.ID)
+	// The secret that will be used comes from storage when the one of the
+	// kind the server uses (token or password) is empty: then the address,
+	// the pinned certificate and the account must be unchanged
+	// (App.UpdatePBSServer and Config.UpdatePBSServer hold the same rule).
+	fromStore := (pbs.AuthID != "" && pbs.Secret == "") || (pbs.AuthID == "" && pbs.Password == "")
+	if fromStore {
+		existing, err := a.configNow().GetPBSServer(pbs.ID)
 		if err != nil || existing == nil {
 			return nil, fmt.Errorf("server %q is not known", pbs.ID)
 		}
-		if !sameServerURL(existing.BaseURL, pbs.BaseURL) || existing.AuthID != pbs.AuthID || existing.Username != pbs.Username {
-			return nil, errors.New("give the secret or password: the stored one is only kept for the same server address and account")
+		if existing.AuthID != pbs.AuthID || existing.Username != pbs.Username {
+			return nil, errors.New("give the secret or password: the stored one is only kept for the same account")
+		}
+		if !storedSecretMayFollow(existing, &pbs) {
+			return nil, errStoredSecretElsewhere
 		}
 	}
 	if err := webCheckKeyFiles(a, pbs.EncryptionKeyFile, pbs.MasterPubkeyFile); err != nil {
@@ -729,9 +789,13 @@ func webSMTPCall(a *App, args []json.RawMessage) error {
 			return fmt.Errorf("argument %d: %w", i+1, err)
 		}
 	}
-	if password == "" && a.config != nil && a.config.SMTPPassword != "" &&
-		(!strings.EqualFold(strings.TrimSpace(host), strings.TrimSpace(a.config.SMTPHost)) || user != a.config.SMTPUsername) {
-		return errors.New("give the mail password: the stored one is only kept for the same mail server and user")
+	// The stored password only for the same server, port, user and security
+	// setting: a changed port or a connection without TLS checks could send
+	// it to another listener or in the clear.
+	if cur := a.configNow(); password == "" && cur != nil && cur.SMTPPassword != "" &&
+		(!strings.EqualFold(strings.TrimSpace(host), strings.TrimSpace(cur.SMTPHost)) || strings.TrimSpace(port) != strings.TrimSpace(cur.SMTPPort) ||
+			user != cur.SMTPUsername || insecure != cur.SMTPInsecure) {
+		return errors.New("give the mail password: the stored one is only kept for the same mail server, port, user and security setting")
 	}
 	return a.SetSMTPSettings(host, port, user, password, insecure, from)
 }
