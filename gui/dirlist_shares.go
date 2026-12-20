@@ -19,29 +19,27 @@ type mappedDrive struct {
 	Remote string // \\server\share
 }
 
-// How an account's mapped drives are found (Windows; tests stand in): its
-// SID, then its own registry hive's Network key (HKEY_USERS\<SID>\Network,
-// only while the hive is loaded, that is while the account is signed in on
-// the computer; it is never loaded for this).
+// How an account's mapped drives are read (Windows; tests stand in): from
+// its own registry hive's Network key (HKEY_USERS\<SID>\Network, only while
+// the hive is loaded, that is while the account is signed in on the
+// computer; it is never loaded for this). The SID is the one of the web
+// sign-in's logon token, never found from a name, which with a directory
+// sign-in could be another person's.
 var (
-	lookupAccountSID   = accountSID
 	readNetworkDrives  = userNetworkDrives
 	maxMappedDriveRead = 26
 )
 
-// accountMappedDrives is account's own mapped drives, by letter. Nothing when
-// the account cannot be found, its hive is not loaded, or on other systems.
-func accountMappedDrives(account string) []mappedDrive {
-	return mappedDrivesFor(account, lookupAccountSID, readNetworkDrives)
+// accountMappedDrives is the mapped drives of the account with sid, by
+// letter. Nothing without a SID, when its hive is not loaded, or on other
+// systems.
+func accountMappedDrives(sid string) []mappedDrive {
+	return mappedDrivesFor(sid, readNetworkDrives)
 }
 
-// mappedDrivesFor is accountMappedDrives with its two look-ups given.
-func mappedDrivesFor(account string, lookup func(string) (string, error), read func(string) (map[string]string, error)) []mappedDrive {
-	if account == "" {
-		return nil
-	}
-	sid, err := lookup(account)
-	if err != nil || !validUserSID(sid) {
+// mappedDrivesFor is accountMappedDrives with its look-up given.
+func mappedDrivesFor(sid string, read func(string) (map[string]string, error)) []mappedDrive {
+	if !validUserSID(sid) {
 		return nil
 	}
 	drives, err := read(sid)

@@ -490,6 +490,19 @@ func (w *webService) dispatcher() (*webui.Dispatcher, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A dry run and a split plan walk folders the page gives: each is held
+	// to the web page's path rule, and a share is read with its server's
+	// saved login (web_restore.go).
+	if err := d.SetCallerFunc("DryRunBackupSet", func(c *webui.Caller, args []json.RawMessage) (any, error) {
+		return webDryRunCall(a, args)
+	}); err != nil {
+		return nil, err
+	}
+	if err := d.SetCallerFunc("CreateBackupSplitPlan", func(c *webui.Caller, args []json.RawMessage) (any, error) {
+		return webSplitPlanCall(a, args)
+	}); err != nil {
+		return nil, err
+	}
 	for name, update := range map[string]bool{"SaveScheduledJob": false, "UpdateScheduledJob": true} {
 		update := update
 		if err := d.SetCallerFunc(name, func(c *webui.Caller, args []json.RawMessage) (any, error) {
@@ -567,15 +580,17 @@ func webJobCall(a *App, c *webui.Caller, args []json.RawMessage, update bool) er
 	if err != nil {
 		return err
 	}
-	// A folder on a network share that the set did not have: only on a
-	// server with a saved login, as a backup without one would reach that
-	// server as the computer's own account.
+	// A folder on a network share (or in a device or NT form that could lead
+	// to one) that the set did not have: held to the web page's rule
+	// (checkWebPath: a share only on a server with a saved login, no \\?\,
+	// \\.\ or \??\ forms), as a backup would otherwise reach that server as
+	// the computer's own account.
 	for _, d := range ch.job.BackupDirs {
-		if ch.oldDirs[strings.ToLower(d)] {
+		if ch.oldDirs[strings.ToLower(d)] || !looksRemote(d) {
 			continue
 		}
-		if server, _, ok := splitShare(d); ok && a.savedShareLogin(server) == nil {
-			return fmt.Errorf("%s is on a network share, and no network share login is saved for \\\\%s: %w", d, server, errWebShare)
+		if err := checkWebPath(d); err != nil {
+			return fmt.Errorf("folder to back up: %w", err)
 		}
 	}
 	if ch.commands {

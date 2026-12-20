@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"sort"
@@ -51,8 +52,65 @@ type ShareLogin struct {
 }
 
 // shareKey is the map key of a server's login: servers are named without
-// regard to case.
-func shareKey(server string) string { return strings.ToLower(strings.TrimSpace(server)) }
+// regard to case, in ASCII only (Unicode case folding would make the Kelvin
+// sign match k; validShareServer refuses such names).
+func shareKey(server string) string { return lowerASCII(strings.TrimSpace(server)) }
+
+func lowerASCII(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+	return string(b)
+}
+
+// validShareServer reports whether server is a plain server name: ASCII
+// letters, digits, '-', '_' and '.', as a host name, a NetBIOS name or an
+// IPv4 address is written. Anything else (other characters, an IPv6 literal
+// or a name in another script) is not taken for a share login.
+func validShareServer(server string) bool {
+	if server == "" || server == "." || server == ".." || len(server) > 253 {
+		return false
+	}
+	for i := 0; i < len(server); i++ {
+		c := server[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.') {
+			return false
+		}
+	}
+	return true
+}
+
+// shareLoginsMu guards the ShareLogins field of the App's settings. The map
+// itself is never changed once in use: a change makes a new map and puts it
+// in place under the lock (copy on write), so a reader holding the map it got
+// can read it while the logins change.
+var shareLoginsMu sync.Mutex
+
+// shareLogins is the saved logins map in use (never to be changed).
+func (a *App) shareLogins() map[string]*ShareLogin {
+	shareLoginsMu.Lock()
+	defer shareLoginsMu.Unlock()
+	if a.config == nil {
+		return nil
+	}
+	return a.config.ShareLogins
+}
+
+// changeShareLogins puts a changed copy of the saved logins in place: change
+// gets the copy (never nil) and changes it.
+func (a *App) changeShareLogins(change func(m map[string]*ShareLogin)) {
+	shareLoginsMu.Lock()
+	defer shareLoginsMu.Unlock()
+	m := copyShareLogins(a.config.ShareLogins)
+	if m == nil {
+		m = map[string]*ShareLogin{}
+	}
+	change(m)
+	a.config.ShareLogins = m
+}
 
 // splitShare parses a UNC path into its server and its share root
 // (\\server\share). It reports false for anything else, the long form
@@ -136,7 +194,7 @@ func (a *App) ListShareLogins() []ShareLogin {
 	if a.config == nil {
 		return list
 	}
-	for _, l := range sanitizedShareLogins(a.config.ShareLogins) {
+	for _, l := range sanitizedShareLogins(a.shareLogins()) {
 		list = append(list, *l)
 	}
 	sort.Slice(list, func(i, j int) bool { return shareKey(list[i].Server) < shareKey(list[j].Server) })
@@ -159,13 +217,16 @@ func (a *App) SetShareLogin(server, username, password, testPath string) error {
 	if server == "" || strings.ContainsAny(server, `\/`) {
 		return fmt.Errorf("give the server's name, as in \\\\server\\share")
 	}
+	if !validShareServer(server) {
+		return fmt.Errorf("%q is not a server name this program takes: use letters A to Z, digits, '-', '_' and '.'", server)
+	}
 	username = strings.TrimSpace(username)
 	if username == "" {
 		return fmt.Errorf("a user name is needed for %s", server)
 	}
 	key := shareKey(server)
 	if password == "" {
-		if old := a.config.ShareLogins[key]; old != nil {
+		if old := a.shareLogins()[key]; old != nil {
 			password = old.Password
 		}
 	}
@@ -181,10 +242,7 @@ func (a *App) SetShareLogin(server, username, password, testPath string) error {
 			return err
 		}
 	}
-	if a.config.ShareLogins == nil {
-		a.config.ShareLogins = map[string]*ShareLogin{}
-	}
-	a.config.ShareLogins[key] = login
+	a.changeShareLogins(func(m map[string]*ShareLogin) { m[key] = login })
 	if err := a.config.Save(); err != nil {
 		return fmt.Errorf("failed to save the login for %s: %w", server, err)
 	}
@@ -198,10 +256,10 @@ func (a *App) DeleteShareLogin(server string) error {
 		return a.serviceCall("DeleteShareLogin", server)
 	}
 	key := shareKey(strings.TrimLeft(server, `\/`))
-	if a.config.ShareLogins[key] == nil {
+	if a.shareLogins()[key] == nil {
 		return fmt.Errorf("no login is saved for %s", server)
 	}
-	delete(a.config.ShareLogins, key)
+	a.changeShareLogins(func(m map[string]*ShareLogin) { delete(m, key) })
 	if err := a.config.Save(); err != nil {
 		return fmt.Errorf("failed to remove the login for %s: %w", server, err)
 	}
@@ -268,8 +326,8 @@ func (a *App) checkShareAccessFor(who actor, paths []string) ([]ShareAccess, err
 		}
 		r := ShareAccess{Path: p, Server: server}
 		var login *ShareLogin
-		if a.config != nil && useShareLogins {
-			login = a.config.ShareLogins[shareKey(server)]
+		if useShareLogins {
+			login = a.shareLogins()[shareKey(server)]
 		}
 		r.HasLogin = login != nil
 		var err error
@@ -291,14 +349,40 @@ func (a *App) checkShareAccessFor(who actor, paths []string) ([]ShareAccess, err
 	return out, nil
 }
 
-// shareUse counts the runs using each share connection, so one run ending
-// does not cut off another reading the same share; shareUsedAs is the login
-// each one was made with.
+// shareConn is one share connection in use: how many runs use it, so one
+// run ending does not cut off another reading the same share, and the login
+// it was made with. The network calls (connect, let go) are made outside
+// shareUseMu, so a slow or switched off server holds up only those waiting
+// for that share, never the others: ready is closed once the connection is
+// made or has failed (err), closing while it is being let go.
+type shareConn struct {
+	users   int
+	as      ShareLogin
+	ready   chan struct{}
+	err     error
+	closing chan struct{}
+}
+
 var (
-	shareUseMu  sync.Mutex
-	shareUse    = map[string]int{}        // share root, lower case
-	shareUsedAs = map[string]ShareLogin{} // share root, lower case
+	shareUseMu sync.Mutex
+	shareConns = map[string]*shareConn{} // share root, lower case
+	// shareConflict and shareDropServer stand in for Windows in tests:
+	// whether a connect failed because this session is connected to the
+	// server under another user name, and dropping the session's
+	// connections to the server.
+	shareConflict   = isShareCredentialConflict
+	shareDropServer = disconnectServer
 )
+
+// shareUsers is how many runs use the share root (tests).
+func shareUsers(root string) int {
+	shareUseMu.Lock()
+	defer shareUseMu.Unlock()
+	if c := shareConns[strings.ToLower(root)]; c != nil && c.closing == nil {
+		return c.users
+	}
+	return 0
+}
 
 // connectShares connects to the share of each path in paths that has a
 // saved login, for a backup, and returns the function that lets them go
@@ -328,7 +412,7 @@ func connectShares(logins map[string]*ShareLogin, paths []string) (release func(
 		if login == nil {
 			continue
 		}
-		if err := acquireShare(root, login); err != nil {
+		if err := acquireShare(context.Background(), root, login, false); err != nil {
 			failed[strings.ToLower(root)] = fmt.Errorf("connecting to %s as %s: %w", root, login.Username, err)
 			continue
 		}
@@ -341,10 +425,10 @@ func connectShares(logins map[string]*ShareLogin, paths []string) (release func(
 // written, capitals aside), or nil: none is saved, or this is not the service,
 // which alone connects with one.
 func (a *App) savedShareLogin(server string) *ShareLogin {
-	if !useShareLogins || a.config == nil {
+	if !useShareLogins || !validShareServer(server) {
 		return nil
 	}
-	l := a.config.ShareLogins[shareKey(server)]
+	l := a.shareLogins()[shareKey(server)]
 	if l == nil || l.Password == "" || shareKey(l.Server) != shareKey(server) {
 		return nil
 	}
@@ -369,6 +453,13 @@ func (a *App) shareLoginUser(server string) (string, bool) {
 // checkWebPath refuses it). A login that fails ends the operation with the
 // reason; the shares already held are let go.
 func (a *App) holdShares(paths ...string) (release func(), err error) {
+	return a.holdSharesCtx(context.Background(), paths...)
+}
+
+// holdSharesCtx is holdShares that stops waiting for a server when ctx ends
+// (Stop on the run's card): the connection still being made is let go when
+// it is done.
+func (a *App) holdSharesCtx(ctx context.Context, paths ...string) (release func(), err error) {
 	if !useShareLogins || a.config == nil {
 		return func() {}, nil
 	}
@@ -390,13 +481,63 @@ func (a *App) holdShares(paths ...string) (release func(), err error) {
 		if login == nil {
 			continue
 		}
-		if err := acquireShare(root, login); err != nil {
+		if err := acquireShare(ctx, root, login, false); err != nil {
 			release()
 			return func() {}, fmt.Errorf("cannot connect to %s as %s: %w", root, login.Username, err)
 		}
 		held = append(held, root)
 	}
 	return release, nil
+}
+
+// restoreTargets are the folders an in-place restore writes to, from the
+// snapshot's metadata (RestoreOptions.TargetRoot): each is checked once for
+// who, and a share among them is held for the restore with its saved login.
+type restoreTargets struct {
+	mu       sync.Mutex
+	roots    []string
+	releases []func()
+}
+
+func (t *restoreTargets) add(a *App, who actor, ctx context.Context, root string) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, r := range t.roots {
+		if strings.EqualFold(r, root) {
+			return nil
+		}
+	}
+	if err := who.mayWrite(root); err != nil {
+		return fmt.Errorf("in-place restore not possible from the web page: the snapshot's original folder %w", err)
+	}
+	release, err := a.holdSharesCtx(ctx, root)
+	if err != nil {
+		return err
+	}
+	t.roots = append(t.roots, root)
+	t.releases = append(t.releases, release)
+	return nil
+}
+
+func (t *restoreTargets) release() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, r := range t.releases {
+		r()
+	}
+	t.releases = nil
+}
+
+// ioError is shareIOError for the first target on a share.
+func (t *restoreTargets) ioError(err error) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, r := range t.roots {
+		if _, _, ok := splitShare(r); ok {
+			return shareIOError(r, err)
+		}
+	}
+	return err
 }
 
 // shareIOError is err with the reason in words (shareIOReason) when path is
@@ -440,33 +581,118 @@ func shareFailure(failed map[string]error, path string) error {
 	return nil
 }
 
-func acquireShare(root string, login *ShareLogin) error {
+// acquireShare connects to root with login, or counts one more user of the
+// connection already made (exact: only if it was made with the same login).
+// Only those waiting for root wait while a server is slow; when ctx ends the
+// wait stops with ctx's error, and the connection, once made, is let go.
+func acquireShare(ctx context.Context, root string, login *ShareLogin, exact bool) error {
 	key := strings.ToLower(root)
-	shareUseMu.Lock()
-	defer shareUseMu.Unlock()
-	if shareUse[key] == 0 {
-		if err := shareConnect(root, login.Username, login.Password); err != nil {
-			return err
+	for {
+		shareUseMu.Lock()
+		c := shareConns[key]
+		if c != nil && c.closing != nil {
+			closing := c.closing
+			shareUseMu.Unlock()
+			select {
+			case <-closing:
+				continue
+			case <-ctx.Done():
+				return ctx.Err()
+			}
 		}
-		shareUsedAs[key] = *login
+		if c == nil {
+			c = &shareConn{users: 1, as: *login, ready: make(chan struct{})}
+			shareConns[key] = c
+			shareUseMu.Unlock()
+			go connectShareConn(key, root, c)
+		} else {
+			if exact && (c.as.Username != login.Username || c.as.Password != login.Password) {
+				shareUseMu.Unlock()
+				return fmt.Errorf("a backup or restore is using %s with the saved login; try the new one when it has finished", root)
+			}
+			c.users++
+			shareUseMu.Unlock()
+		}
+		select {
+		case <-c.ready:
+			if c.err != nil {
+				return c.err
+			}
+			return nil
+		case <-ctx.Done():
+			go func() {
+				<-c.ready
+				if c.err == nil {
+					releaseShare(root)
+				}
+			}()
+			return ctx.Err()
+		}
 	}
-	shareUse[key]++
-	return nil
 }
 
+// connectShareConn makes the connection c stands for, outside shareUseMu.
+// If this session is connected to the server under another user name,
+// those connections are dropped and it tries again, but only when no share
+// of that server is in use here (the server's IPC$ of a share listing
+// included): otherwise that is the reason it fails.
+func connectShareConn(key, root string, c *shareConn) {
+	err := shareConnect(root, c.as.Username, c.as.Password)
+	if err != nil && shareConflict(err) {
+		if server, _, ok := splitShare(root); ok && !serverInUse(server, key) {
+			shareDropServer(root)
+			err = shareConnect(root, c.as.Username, c.as.Password)
+		} else if ok {
+			err = fmt.Errorf("another share of \\\\%s is in use under another user name; Windows takes one user name per server: %w", server, err)
+		}
+	}
+	shareUseMu.Lock()
+	c.err = err
+	if err != nil && shareConns[key] == c {
+		delete(shareConns, key)
+	}
+	close(c.ready)
+	shareUseMu.Unlock()
+}
+
+// serverInUse reports whether a share of server other than the one keyed
+// skip is connected or being connected here.
+func serverInUse(server, skip string) bool {
+	shareUseMu.Lock()
+	defer shareUseMu.Unlock()
+	prefix := `\\` + strings.ToLower(server) + `\`
+	for k, c := range shareConns {
+		if k != skip && strings.HasPrefix(k, prefix) && c.closing == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// releaseShare counts one user less of root's connection, and lets it go,
+// outside shareUseMu, when it was the last.
 func releaseShare(root string) {
 	key := strings.ToLower(root)
 	shareUseMu.Lock()
-	defer shareUseMu.Unlock()
-	if shareUse[key] == 0 {
+	c := shareConns[key]
+	if c == nil || c.closing != nil || c.users == 0 {
+		shareUseMu.Unlock()
 		return
 	}
-	shareUse[key]--
-	if shareUse[key] == 0 {
-		delete(shareUse, key)
-		delete(shareUsedAs, key)
-		shareDisconnect(root)
+	c.users--
+	if c.users > 0 {
+		shareUseMu.Unlock()
+		return
 	}
+	c.closing = make(chan struct{})
+	shareUseMu.Unlock()
+	shareDisconnect(root)
+	shareUseMu.Lock()
+	if shareConns[key] == c {
+		delete(shareConns, key)
+	}
+	close(c.closing)
+	shareUseMu.Unlock()
 }
 
 // tryShareLogin connects to the share of path with login, checks the folder
@@ -482,18 +708,9 @@ func tryShareLogin(login *ShareLogin, path string) error {
 	if !useShareLogins {
 		return shareOpenable(path)
 	}
-	key := strings.ToLower(root)
-	shareUseMu.Lock()
-	defer shareUseMu.Unlock()
-	if shareUse[key] > 0 {
-		if used := shareUsedAs[key]; used.Username != login.Username || used.Password != login.Password {
-			return fmt.Errorf("a backup is reading %s with the saved login; try the new one when it has finished", root)
-		}
-		return shareOpenable(path)
-	}
-	if err := shareConnect(root, login.Username, login.Password); err != nil {
+	if err := acquireShare(context.Background(), root, login, true); err != nil {
 		return err
 	}
-	defer shareDisconnect(root)
+	defer releaseShare(root)
 	return shareOpenable(path)
 }

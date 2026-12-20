@@ -14,11 +14,7 @@ func listRoots() ([]DirEntry, error) {
 	return []DirEntry{{Name: "/", Path: "/", IsDir: true}}, nil
 }
 
-// accountSID and userNetworkDrives: mapped drives are Windows only.
-func accountSID(account string) (string, error) {
-	return "", errors.New("mapped drives are on Windows only")
-}
-
+// userNetworkDrives: mapped drives are Windows only.
 func userNetworkDrives(sid string) (map[string]string, error) {
 	return nil, errors.New("mapped drives are on Windows only")
 }

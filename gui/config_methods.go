@@ -46,7 +46,7 @@ func (a *App) SaveConfig(config *Config) error {
 		}
 		// Network share logins change only through SetShareLogin and
 		// DeleteShareLogin: the window's copy has no passwords.
-		config.ShareLogins = a.config.ShareLogins
+		config.ShareLogins = a.shareLogins()
 		// The web interface changes only through SetWebInterface (never from
 		// the settings form, nor from the web page, which calls this too).
 		config.WebInterface = a.config.WebInterface

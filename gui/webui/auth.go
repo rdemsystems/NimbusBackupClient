@@ -31,12 +31,29 @@ type RemoteChecker interface {
 	CheckFrom(account, password, ip string) (string, error)
 }
 
+// SIDChecker is an Authenticator that also gives the Windows SID of the
+// account it signed in, read from the logon token Windows made for that
+// password (the computer's own sign-in on Windows only).
+type SIDChecker interface {
+	CheckSID(account, password string) (name, sid string, err error)
+}
+
 // checkFrom checks a sign-in from ip with a, telling it ip when it asks.
 func checkFrom(a Authenticator, account, password, ip string) (string, error) {
 	if rc, ok := a.(RemoteChecker); ok {
 		return rc.CheckFrom(account, password, ip)
 	}
 	return a.Check(account, password)
+}
+
+// checkIdentity is checkFrom with the account's Windows SID ("" when a is
+// not a SIDChecker: other systems, a directory sign-in, the web password).
+func checkIdentity(a Authenticator, account, password, ip string) (name, sid string, err error) {
+	if sc, ok := a.(SIDChecker); ok {
+		return sc.CheckSID(account, password)
+	}
+	name, err = checkFrom(a, account, password, ip)
+	return name, "", err
 }
 
 var (

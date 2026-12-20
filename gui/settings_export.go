@@ -280,24 +280,26 @@ func (a *App) mergeSettingsBundle(bundle SettingsBundle, forDeployment bool) (se
 	// Network share logins by server, as the PBS servers: a file without
 	// the password keeps the one stored here; a login with neither is left
 	// out (it could not connect).
-	for _, l := range bundle.Config.ShareLogins {
-		if l == nil || strings.TrimSpace(l.Server) == "" || l.Username == "" {
-			continue
-		}
-		key := shareKey(l.Server)
-		in := ShareLogin{Server: strings.TrimSpace(l.Server), Username: l.Username, Password: l.Password}
-		if in.Password == "" {
-			if old := a.config.ShareLogins[key]; old != nil {
-				in.Password = old.Password
+	// (A changed copy is put in place: share_logins.go, shareLoginsMu.)
+	if len(bundle.Config.ShareLogins) > 0 {
+		a.changeShareLogins(func(m map[string]*ShareLogin) {
+			for _, l := range bundle.Config.ShareLogins {
+				if l == nil || strings.TrimSpace(l.Server) == "" || l.Username == "" || !validShareServer(strings.TrimSpace(l.Server)) {
+					continue
+				}
+				key := shareKey(l.Server)
+				in := ShareLogin{Server: strings.TrimSpace(l.Server), Username: l.Username, Password: l.Password}
+				if in.Password == "" {
+					if old := m[key]; old != nil {
+						in.Password = old.Password
+					}
+				}
+				if in.Password == "" {
+					continue
+				}
+				m[key] = &in
 			}
-		}
-		if in.Password == "" {
-			continue
-		}
-		if a.config.ShareLogins == nil {
-			a.config.ShareLogins = map[string]*ShareLogin{}
-		}
-		a.config.ShareLogins[key] = &in
+		})
 	}
 
 	if err := a.config.Save(); err != nil {

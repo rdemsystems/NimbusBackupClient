@@ -23,7 +23,7 @@ func (a *App) restoreFor(who actor, req RestoreRequest) (string, error) {
 		return "", err
 	}
 	c := req.Choices
-	return a.startRestore(req.PBSID, req.BackupID, req.SnapshotID, req.DestPath, req.Mode, req.IncludePaths,
+	return a.startRestore(who, req.PBSID, req.BackupID, req.SnapshotID, req.DestPath, req.Mode, req.IncludePaths,
 		req.AllowCrossHost, false, false, false, false, req.Verify, &c, owners)
 }
 

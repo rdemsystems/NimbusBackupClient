@@ -80,7 +80,9 @@ func newWebRig(t *testing.T) *webRig {
 		return r.start("delete " + path)
 	}
 	webCancelRestore = func(_ *App, run string) error { return r.start("stop " + run) }
-	webOriginalPath = func(*App, string, string, int64) string { return "/srv/demo" }
+	// A full path on this system (on Windows "/srv/demo" is not one).
+	demo := filepath.Join(r.dir, "demo")
+	webOriginalPath = func(*App, string, string, int64) string { return demo }
 	t.Cleanup(func() {
 		rollbackSafetyRoot = oldRoot
 		webStartRestore = saved[0].(func(*App, actor, RestoreRequest) (string, error))
@@ -210,7 +212,7 @@ func TestWebRestoreCall(t *testing.T) {
 	if _, err := webRestoreCall(r.a, r.right, args(t, inPlace)); err != nil {
 		t.Fatal(err)
 	}
-	if l := r.logged(webui.EventRestore); len(l) != 3 || !strings.Contains(l[2], `to="the original place: /srv/demo"`) || !strings.Contains(l[2], `mode="original"`) {
+	if l := r.logged(webui.EventRestore); len(l) != 3 || !strings.Contains(l[2], `to="the original place: `) || !strings.Contains(l[2], `demo"`) || !strings.Contains(l[2], `mode="original"`) {
 		t.Fatalf("in place log %q", l)
 	}
 

@@ -166,6 +166,13 @@ type RestoreOptions struct {
 	// are skipped.
 	ArchiveRoots map[string]string
 
+	// TargetRoot, when set, is called with each folder a Mode original
+	// restore takes from the snapshot's metadata (OriginalPath, one per
+	// folder of a multi-folder snapshot), before anything is written there;
+	// an error ends the restore. The web page's restores check the folder
+	// and connect to it there when it is on a network share (restore_app.go).
+	TargetRoot func(root string) error
+
 	// KeepExisting stops Mode original from forcing Overwrite: a file that
 	// exists at its target path is left alone and reported as skipped.
 	KeepExisting bool
@@ -1160,6 +1167,11 @@ func buildPathRewriter(opts RestoreOptions, meta *BackupMeta) (pbscommon.PathRew
 		}
 		// Materialize the original root once, with native separators.
 		root := filepath.Clean(meta.OriginalPath)
+		if opts.TargetRoot != nil {
+			if err := opts.TargetRoot(root); err != nil {
+				return nil, err
+			}
+		}
 		return func(archivePath string) string {
 			if archivePath == "" {
 				return root
@@ -1613,6 +1625,18 @@ func RestoreSnapshotInline(opts RestoreOptions) error {
 	planned = kept
 	if len(planned) == 0 && len(refusedFolders) > 0 {
 		return fmt.Errorf("nothing was restored: %s", strings.Join(refusedFolders, "; "))
+	}
+	// In place, each folder of a multi-folder snapshot goes back to its own
+	// original path: all of them are checked (and given to TargetRoot) before
+	// the first is written, so one refused does not leave the others half done.
+	if mode == RestoreModeOriginal && opts.ArchiveRoots == nil && len(archiveNames) > 1 {
+		for _, pa := range planned {
+			if m := metaByArchive[pa.name]; m != nil && m.OriginalPath != "" {
+				if _, err := buildPathRewriter(opts, m); err != nil {
+					return err
+				}
+			}
+		}
 	}
 
 	// The details recorded beside the archives: NTFS permissions and

@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -42,6 +43,8 @@ var (
 	webCancelRestore    = (*App).CancelRestoreRun
 	webSetShareLogin    = (*App).SetShareLogin
 	webDeleteShareLogin = (*App).DeleteShareLogin
+	webDryRun           = (*App).DryRunBackupSet
+	webSplitPlan        = (*App).CreateBackupSplitPlan
 	// webOriginalPath is where an in-place restore puts a snapshot's files,
 	// for the access log ("" when the snapshot does not say).
 	webOriginalPath = func(a *App, pbsID, backupID string, unix int64) string {
@@ -76,7 +79,9 @@ func webFileCalls(a *App, d *webui.Dispatcher) error {
 			if err := webArgs(args); err != nil {
 				return nil, err
 			}
-			return a.listFolderPlacesFor(webActor(c.Account))
+			who := webActor(c.Account)
+			who.SID = c.SID // the mapped drives of this account only
+			return a.listFolderPlacesFor(who)
 		},
 		"SetShareLogin": func(c *webui.Caller, args []json.RawMessage) (any, error) {
 			return nil, webShareLoginCall(a, c, args)
@@ -212,6 +217,17 @@ func webRestoreCall(a *App, c *webui.Caller, args []json.RawMessage) (string, er
 			return "", fmt.Errorf("destination: %w", err)
 		}
 	case RestoreModeOriginal:
+		// The folder the snapshot was made from is held to the same rule as
+		// one typed on the page; checked here too so the page hears it at
+		// once (the restore checks every folder again before it writes:
+		// RestoreOptions.TargetRoot).
+		if t, err := time.Parse("2006-01-02T15:04:05Z", req.SnapshotID); err == nil {
+			if p := webOriginalPath(a, req.PBSID, req.BackupID, t.Unix()); p != "" {
+				if err := checkWebPath(filepath.Clean(p)); err != nil {
+					return "", fmt.Errorf("in-place restore not possible from the web page: the snapshot's original folder %w", err)
+				}
+			}
+		}
 	default:
 		return "", fmt.Errorf("unknown restore mode %q", req.Mode)
 	}
@@ -344,9 +360,16 @@ func webRollbackRecord(a *App, args []json.RawMessage, what string) (string, *ro
 	if err := webArgs(args, &path); err != nil {
 		return "", nil, ScheduledJob{}, err
 	}
-	if err := checkWebPath(path); err != nil {
+	if err := webActor("").mayRead(path); err != nil {
 		return "", nil, ScheduledJob{}, err
 	}
+	// A record on a share is read with its server's saved login, never as
+	// the computer itself.
+	release, err := a.holdShares(path)
+	if err != nil {
+		return "", nil, ScheduledJob{}, err
+	}
+	defer release()
 	m, job, err := a.openRollbackRecord(path, what)
 	if err != nil {
 		return "", nil, ScheduledJob{}, err
@@ -399,6 +422,47 @@ func webDeleteKeptCall(a *App, c *webui.Caller, args []json.RawMessage) error {
 		"backup", setBackupID(job), "snapshot", m.SnapshotID, "deleted", strings.Join(m.SafetyRoots, ", "), "record", path)
 	writeDebugLog(fmt.Sprintf("Web interface: versions kept by the roll back of %q to %s deleted by %s from %s", job.Name, m.SnapshotID, c.Account, c.IP))
 	return nil
+}
+
+// webWalkFolders checks each folder a dry run or split plan from the page
+// would walk (checkWebPath), and connects to those on a share with their
+// server's saved login for the walk.
+func webWalkFolders(a *App, dirs []string) (release func(), err error) {
+	for _, d := range dirs {
+		if err := webActor("").mayRead(d); err != nil {
+			return nil, fmt.Errorf("folder %w", err)
+		}
+	}
+	return a.holdShares(dirs...)
+}
+
+// webDryRunCall is DryRunBackupSet from the page.
+func webDryRunCall(a *App, args []json.RawMessage) ([]DryRunFolder, error) {
+	var job ScheduledJob
+	if err := webArgs(args, &job); err != nil {
+		return nil, err
+	}
+	release, err := webWalkFolders(a, job.BackupDirs)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return webDryRun(a, job)
+}
+
+// webSplitPlanCall is CreateBackupSplitPlan from the page.
+func webSplitPlanCall(a *App, args []json.RawMessage) ([]map[string]interface{}, error) {
+	var dirs, excludes []string
+	var backupID string
+	if err := webArgs(args, &dirs, &backupID, &excludes); err != nil {
+		return nil, err
+	}
+	release, err := webWalkFolders(a, dirs)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return webSplitPlan(a, dirs, backupID, excludes)
 }
 
 // webShareFields are the access log's fields for a path on a network share:

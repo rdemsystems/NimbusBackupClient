@@ -19,6 +19,10 @@ type actor struct {
 	Account string
 	// Web: the operation was asked for from the web page.
 	Web bool
+	// SID is the Windows SID of the account signed in to the web page, from
+	// its sign-in's logon token ("" when not known: other systems, other
+	// sign-ins).
+	SID string
 }
 
 // appActor is the app's own user: the app runs with that user's own rights,
@@ -32,32 +36,60 @@ func webActor(account string) actor { return actor{Account: account, Web: true} 
 // the web page for now, and the service may write anywhere an administrator
 // could, so a web request is only held to a full path of the plain form
 // (checkWebPath): nothing is taken relative to the service's own folder,
-// and no ".." climbs out of the folder that was chosen.
+// and no ".." climbs out of the folder that was chosen. On Windows the path
+// is also followed through the links and junctions on its way
+// (checkWebReach), so a link on this computer cannot lead the service to a
+// server without a saved network share login.
 func (w actor) mayWrite(path string) error {
 	if !w.Web {
 		return nil
 	}
-	return checkWebPath(path)
+	if err := checkWebPath(path); err != nil {
+		return err
+	}
+	return checkWebReach(path)
 }
 
 // mayWriteSet checks that who may write where an undelete or a roll back of
 // job writes: dest, or with dest "" the set's own folders. The set's folders
-// come from the settings, not from the page, so for now (administrators
-// only) only dest is checked.
+// come from the settings, not from the page; from the web page a folder of
+// the set on a network share is still held to the share rule (checkWebPath:
+// a saved login for its server), as the service would otherwise reach that
+// server as the computer itself. Its other folders are taken as they are.
 func (w actor) mayWriteSet(job ScheduledJob, dest string) error {
 	if dest != "" {
 		return w.mayWrite(dest)
 	}
-	_ = job // a later stage checks the account's rights on each of setFoldersOf(job)
+	if !w.Web {
+		return nil
+	}
+	for _, d := range setWriteDirs(job, "") {
+		if looksRemote(d) {
+			if err := checkWebPath(d); err != nil {
+				return fmt.Errorf("folder %s of Backup Set %q: %w", d, job.Name, err)
+			}
+		}
+		if err := checkWebReach(d); err != nil {
+			return fmt.Errorf("folder %s of Backup Set %q: %w", d, job.Name, err)
+		}
+	}
 	return nil
+}
+
+// looksRemote reports a Windows path that is not on a drive letter: a
+// network share, or a device or NT path that could lead to one (\\?\UNC\,
+// \??\UNC\, \\.\UNC\). Elsewhere nothing is (shares are mounted folders).
+func looksRemote(path string) bool {
+	if runtime.GOOS != "windows" {
+		return false
+	}
+	back := strings.ReplaceAll(path, "/", `\`)
+	return strings.HasPrefix(back, `\\`) || strings.HasPrefix(back, `\?`)
 }
 
 // mayRead is mayWrite for reading (a folder listed in the folder browser).
 func (w actor) mayRead(path string) error {
-	if !w.Web {
-		return nil
-	}
-	return checkWebPath(path)
+	return w.mayWrite(path)
 }
 
 // errWebPath is a path from the web page that is not a plain full path.
@@ -92,22 +124,24 @@ func checkWebPath(path string) error {
 		}
 	}
 	if runtime.GOOS == "windows" {
-		// Windows takes / and \ alike here, mixed too (/\?\, \/.\).
+		// Only two forms are taken: a drive path (X:\...) and a network
+		// share (\\server\share\...). Windows takes / and \ alike here,
+		// mixed too (/\?\, \/.\), and hands other forms (\??\, \\?\, \\.\,
+		// \Device\...) to the system as they are, so they are refused.
 		back := strings.ReplaceAll(path, "/", `\`)
-		if strings.HasPrefix(back, `\\?\`) || strings.HasPrefix(back, `\\.\`) {
+		switch {
+		case len(back) >= 3 && isASCIILetter(back[0]) && back[1] == ':' && back[2] == '\\':
+			if strings.Contains(back[2:], ":") {
+				return fmt.Errorf("%q holds a ':' after the drive: %w", path, errWebPath)
+			}
+		case strings.HasPrefix(back, `\\?`) || strings.HasPrefix(back, `\\.\`) || back == `\\.` || strings.HasPrefix(back, `\?`):
 			return fmt.Errorf("%q is a device path: %w", path, errWebPath)
-		}
-		if strings.HasPrefix(back, `\\`) {
+		case strings.HasPrefix(back, `\\`):
 			if err := checkWebShare(path, back); err != nil {
 				return err
 			}
-		} else {
-			if !filepath.IsAbs(path) {
-				return fmt.Errorf("%q is not a full path: %w", path, errWebPath)
-			}
-			if strings.Contains(path[2:], ":") {
-				return fmt.Errorf("%q holds a ':' after the drive: %w", path, errWebPath)
-			}
+		default:
+			return fmt.Errorf("%q is not a full path: %w", path, errWebPath)
 		}
 	} else if !filepath.IsAbs(path) {
 		return fmt.Errorf("%q is not a full path: %w", path, errWebPath)
@@ -132,7 +166,7 @@ func checkWebShare(path, back string) error {
 		return fmt.Errorf("%q is not a full network share path such as \\\\server\\share\\folder: %w", path, errWebPath)
 	}
 	share := root[len(server)+3:]
-	if strings.ContainsAny(server, `:*?"<>| `) || server == "." || strings.ContainsAny(back[2:], `:*?"<>|`) {
+	if !validShareServer(server) || strings.ContainsAny(back[2:], `:*?"<>|`) {
 		return fmt.Errorf("%q is not a valid network share path: %w", path, errWebPath)
 	}
 	if strings.EqualFold(share, "IPC$") {
@@ -146,6 +180,8 @@ func checkWebShare(path, back string) error {
 	}
 	return nil
 }
+
+func isASCIILetter(b byte) bool { return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') }
 
 // errWebShare is a share whose server has no saved login.
 var errWebShare = errors.New("a network share can be used from the web page only on a server with a login saved under Preferences, Network Shares, in the app or the text window on this computer")

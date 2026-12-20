@@ -3,10 +3,13 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func shareTestApp() *App {
@@ -135,19 +138,10 @@ func TestShareIOErrorLeavesOthers(t *testing.T) {
 	}
 }
 
-// An account's mapped drives: found through its own SID, only drive letters
-// pointing at a share, sorted; nothing when the account or its hive is not
-// found, or the SID is anything but a SID.
+// An account's mapped drives: read by the SID of its sign-in, only drive
+// letters pointing at a share, sorted; nothing without a SID, when its hive
+// is not loaded, or for anything but a SID.
 func TestMappedDrivesFor(t *testing.T) {
-	lookup := func(account string) (string, error) {
-		switch account {
-		case `CORP\alice`:
-			return "S-1-5-21-1-2-3-1001", nil
-		case "mallory":
-			return `S-1-5-21-1\..\S-1-5-18`, nil
-		}
-		return "", errors.New("no such account")
-	}
 	var readFor []string
 	read := func(sid string) (map[string]string, error) {
 		readFor = append(readFor, sid)
@@ -158,19 +152,22 @@ func TestMappedDrivesFor(t *testing.T) {
 			"Z": `\\nas\share\`, "y": `\\other\data`, "X": `C:\local`, "AB": `\\nas\x`, "W": `\\?\UNC\nas\s`, "V": "",
 		}, nil
 	}
-	got := mappedDrivesFor(`CORP\alice`, lookup, read)
+	got := mappedDrivesFor("S-1-5-21-1-2-3-1001", read)
 	want := []mappedDrive{{"Y", `\\other\data`}, {"Z", `\\nas\share`}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
-	if got := mappedDrivesFor("bob", lookup, read); got != nil {
-		t.Errorf("unknown account: %+v", got)
+	if got := mappedDrivesFor("S-1-5-21-1-2-3-1002", read); got != nil {
+		t.Errorf("hive not loaded: %+v", got)
 	}
-	if got := mappedDrivesFor("mallory", lookup, read); got != nil || len(readFor) != 1 {
-		t.Errorf("a SID with a path in it was read: %+v, %q", got, readFor)
+	n := len(readFor)
+	for _, bad := range []string{`S-1-5-21-1\..\S-1-5-18`, "", "alice", `CORP\alice`} {
+		if got := mappedDrivesFor(bad, read); got != nil {
+			t.Errorf("%q: %+v", bad, got)
+		}
 	}
-	if got := mappedDrivesFor("", lookup, read); got != nil {
-		t.Errorf("no account: %+v", got)
+	if len(readFor) != n {
+		t.Errorf("read for something not a SID: %q", readFor[n:])
 	}
 	for sid, ok := range map[string]bool{"S-1-5-21-1-2-3-1001": true, "S-1-5-18": true, "S-1-5-21-1\\x": false, "s-1-5": false, "": false, "S-1-": true} {
 		if validUserSID(sid) != ok {
@@ -194,14 +191,29 @@ func TestWithoutMappedDriveRoots(t *testing.T) {
 // save one.
 func TestSharePlaces(t *testing.T) {
 	useFakeShares(t, "right")
-	oldL, oldR := lookupAccountSID, readNetworkDrives
-	t.Cleanup(func() { lookupAccountSID, readNetworkDrives = oldL, oldR })
-	lookupAccountSID = func(string) (string, error) { return "S-1-5-21-9", nil }
-	readNetworkDrives = func(string) (map[string]string, error) {
+	oldR := readNetworkDrives
+	t.Cleanup(func() { readNetworkDrives = oldR })
+	var readFor []string
+	readNetworkDrives = func(sid string) (map[string]string, error) {
+		readFor = append(readFor, sid)
 		return map[string]string{"Z": `\\nas\share`, "Y": `\\other\data`}, nil
 	}
 	a := shareTestApp()
-	got := a.sharePlaces("alice")
+	// A sign-in without a SID (a directory sign-in): no mapped drives.
+	for _, e := range a.sharePlaces(webActor("alice")) {
+		if strings.HasSuffix(e.Name, ")") && strings.Contains(e.Name, ": (") {
+			t.Errorf("a mapped drive without a SID: %+v", e)
+		}
+	}
+	if len(readFor) != 0 {
+		t.Errorf("read without a SID: %q", readFor)
+	}
+	who := webActor("alice")
+	who.SID = "S-1-5-21-9"
+	got := a.sharePlaces(who)
+	if !reflect.DeepEqual(readFor, []string{"S-1-5-21-9"}) {
+		t.Errorf("read for %q", readFor)
+	}
 	var names, need []string
 	for _, e := range got {
 		names = append(names, e.Name+" -> "+e.Path)
@@ -217,4 +229,159 @@ func TestSharePlaces(t *testing.T) {
 	if !reflect.DeepEqual(need[:4], []string{"", "", "other", ""}) {
 		t.Errorf("need login %q", need)
 	}
+}
+
+// The saved logins change (copy on write) while others read them: no
+// concurrent map access (run with -race).
+func TestShareLoginsConcurrent(t *testing.T) {
+	strictHome(t)
+	useFakeShares(t, "right")
+	a := shareTestApp()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 200; i++ {
+			_ = a.SetShareLogin("nas", "backup", "right", "")
+			_ = a.DeleteShareLogin("old")
+			_ = a.SetShareLogin("old", "u", "right", "")
+		}
+	}()
+	for i := 0; i < 2000; i++ {
+		_ = a.savedShareLogin("nas")
+		_ = a.ListShareLogins()
+		_, _ = a.shareLoginUser("old")
+	}
+	<-done
+}
+
+// Server names: ASCII only, compared without Unicode folding.
+func TestShareServerASCII(t *testing.T) {
+	useFakeShares(t, "right")
+	a := shareTestApp()
+	for _, s := range []string{"nas", "NAS", "nas-1.lan", "192.168.0.5", "file_srv"} {
+		if !validShareServer(s) {
+			t.Errorf("%q refused", s)
+		}
+	}
+	for _, s := range []string{"", ".", "..", "n\u212as", "nas server", "nas:445", "[fe80::1]", "na\u00dfs", "n/as"} {
+		if validShareServer(s) {
+			t.Errorf("%q accepted", s)
+		}
+	}
+	// KELVIN SIGN folds to k with Unicode rules; never here.
+	a.config.ShareLogins["kas"] = &ShareLogin{Server: "kas", Username: "u", Password: "p"}
+	if a.savedShareLogin("\u212aas") != nil || shareKey("\u212aAS") == "kas" {
+		t.Error("a Kelvin sign matched k")
+	}
+	if err := a.SetShareLogin("n\u00e4s", "u", "p", ""); err == nil {
+		t.Error("a non-ASCII server name was saved")
+	}
+}
+
+// A slow server holds up only those waiting for its share: another share
+// connects and lets go meanwhile, and a wait ends with its context (Stop);
+// the connection made after is let go.
+func TestShareConnectSlowServer(t *testing.T) {
+	f := useFakeShares(t, "right")
+	slow := make(chan struct{})
+	var mu sync.Mutex
+	connect := shareConnect
+	shareConnect = func(root, user, pass string) error {
+		if strings.Contains(root, "slow") {
+			<-slow
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		return connect(root, user, pass)
+	}
+	disconnect := shareDisconnect
+	shareDisconnect = func(root string) {
+		mu.Lock()
+		defer mu.Unlock()
+		disconnect(root)
+	}
+	login := &ShareLogin{Server: "x", Username: "u", Password: "right"}
+	ctx, cancel := context.WithCancel(context.Background())
+	waited := make(chan error, 1)
+	go func() { waited <- acquireShare(ctx, `\\slow\s`, login, false) }()
+	time.Sleep(20 * time.Millisecond)
+	fast := make(chan error, 1)
+	go func() {
+		err := acquireShare(context.Background(), `\\fast\s`, login, false)
+		if err == nil {
+			releaseShare(`\\fast\s`)
+		}
+		fast <- err
+	}()
+	select {
+	case err := <-fast:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("a share of another server waited for the slow one")
+	}
+	cancel()
+	select {
+	case err := <-waited:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("the wait ended with %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Stop did not end the wait")
+	}
+	close(slow)
+	deadline := time.Now().Add(2 * time.Second)
+	for shareUsers(`\\slow\s`) != 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if shareUsers(`\\slow\s`) != 0 || f.connected[`\\slow\s`] {
+		t.Errorf("the connection made after Stop was kept: users %d", shareUsers(`\\slow\s`))
+	}
+}
+
+// A connection refused because the session is connected to the server under
+// another user name drops the server's connections only when no share of that
+// server is in use here (a share listing's IPC$ included).
+func TestShareConflictKeepsServerInUse(t *testing.T) {
+	useFakeShares(t, "right")
+	oldConflict, oldDrop := shareConflict, shareDropServer
+	t.Cleanup(func() { shareConflict, shareDropServer = oldConflict, oldDrop })
+	conflictErr := errors.New("conflict")
+	shareConflict = func(err error) bool { return errors.Is(err, conflictErr) }
+	var dropped []string
+	shareDropServer = func(root string) { dropped = append(dropped, root) }
+	connect := shareConnect
+	conflictOnce := true
+	shareConnect = func(root, user, pass string) error {
+		if strings.HasSuffix(root, `\s2`) && conflictOnce {
+			return conflictErr
+		}
+		return connect(root, user, pass)
+	}
+	login := &ShareLogin{Server: "nas", Username: "u", Password: "right"}
+	if err := acquireShare(context.Background(), `\\nas\IPC$`, login, false); err != nil {
+		t.Fatal(err)
+	}
+	err := acquireShare(context.Background(), `\\nas\s2`, login, false)
+	if err == nil || !strings.Contains(err.Error(), "in use under another user name") || len(dropped) != 0 {
+		t.Errorf("with IPC$ in use: %v, dropped %q", err, dropped)
+	}
+	releaseShare(`\\nas\IPC$`)
+	conflictOnce = true
+	connect2 := shareConnect
+	shareConnect = func(root, user, pass string) error {
+		err := connect2(root, user, pass)
+		conflictOnce = false
+		return err
+	}
+	if err := acquireShare(context.Background(), `\\nas\s2`, login, false); err != nil {
+		t.Errorf("nothing in use: %v", err)
+	}
+	if len(dropped) != 1 {
+		t.Errorf("dropped %q", dropped)
+	}
+	releaseShare(`\\nas\s2`)
 }

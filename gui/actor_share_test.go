@@ -58,6 +58,27 @@ func TestWebShareSavedLoginOnly(t *testing.T) {
 		{`\\nas \share`, "not a valid network share path"},
 		{`\\nas\share\a*b`, "not a valid network share path"},
 		{"\\\\nas\\share\\a\x00b", "control character"},
+		// NT and device forms Windows hands on as they are (second review):
+		{`\??\UNC\nas\share\x`, "device path"},
+		{`\??\UNC\evil\share\x`, "device path"},
+		{`/??/UNC/nas/share/x`, "device path"},
+		{`\??\C:\x`, "device path"},
+		{`\??\GLOBALROOT\Device\Mup\nas\share`, "device path"},
+		{`\\?\GLOBALROOT\Device\Mup\nas\share`, "device path"},
+		{`\\?\C:\x`, "device path"},
+		{`\\.\C:\x`, "device path"},
+		{`\\.\PhysicalDrive0`, "device path"},
+		{`\\.`, "device path"},
+		{`\\??\UNC\nas\share`, "device path"},
+		{`\Device\Mup\nas\share\x`, "not a full path"},
+		{`\Windows\x`, "not a full path"},
+		{`C:x`, "not a full path"},
+		{`C:`, "not a full path"},
+		{`1:\x`, "not a full path"},
+		{`C:\x:stream`, "':' after the drive"},
+		// Server names: ASCII only (no Unicode case folding), no IPv6 literal.
+		{"\\\\\u212aas\\share\\x", "not a valid network share path"},
+		{`\\[fe80::1]\share`, "not a valid network share path"},
 	}
 	for _, c := range bad {
 		err := checkWebPath(c.path)

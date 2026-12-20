@@ -18,6 +18,10 @@ func connectShare(root, username, password string) error {
 
 func disconnectShare(root string) {}
 
+func disconnectServer(root string) {}
+
+func isShareCredentialConflict(err error) bool { return false }
+
 func isLoginRefusal(err error) bool {
 	return errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.EACCES)
 }

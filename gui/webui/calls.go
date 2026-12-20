@@ -35,6 +35,9 @@ const confirmNeeded = "Type your password again to make this change."
 // Caller is the signed in person making one call.
 type Caller struct {
 	Account, IP, UserAgent string
+	// SID is the account's Windows SID, from the logon token of its sign-in
+	// ("" for other sign-ins).
+	SID string
 	// confirm checks the password sent with this call (once) and returns it.
 	confirm   func() (string, error)
 	confirmed bool

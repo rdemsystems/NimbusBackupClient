@@ -38,23 +38,31 @@ func (windowsAccounts) Mode() string { return "system" }
 // "log on locally" right is needed) and looks for Administrators in the
 // token, also when UAC has filtered it to deny-only, and in its linked token.
 func (w windowsAccounts) Check(account, password string) (string, error) {
+	name, _, err := w.CheckSID(account, password)
+	return name, err
+}
+
+// CheckSID is Check that also gives the SID of the account Windows signed in
+// (the logon token's user), so what is read for the account later (its
+// mapped drives) is that account's and no other's with a similar name.
+func (w windowsAccounts) CheckSID(account, password string) (string, string, error) {
 	user, domain := splitWindowsAccount(account)
 	if user == "" || password == "" {
-		return "", ErrBadPassword
+		return "", "", ErrBadPassword
 	}
 	u16, err := windows.UTF16PtrFromString(user)
 	if err != nil {
-		return "", ErrBadPassword
+		return "", "", ErrBadPassword
 	}
 	var d16 *uint16
 	if domain != "" {
 		if d16, err = windows.UTF16PtrFromString(domain); err != nil {
-			return "", ErrBadPassword
+			return "", "", ErrBadPassword
 		}
 	}
 	pw, err := windows.UTF16FromString(password)
 	if err != nil {
-		return "", ErrBadPassword
+		return "", "", ErrBadPassword
 	}
 	var tok windows.Token
 	r, _, callErr := procLogonUserW.Call(uintptr(unsafe.Pointer(u16)), uintptr(unsafe.Pointer(d16)),
@@ -65,22 +73,23 @@ func (w windowsAccounts) Check(account, password string) (string, error) {
 	if r == 0 {
 		// Wrong password, unknown, disabled or locked account, expired
 		// password: all the same to the page; the access log has the reason.
-		return "", refuse(ErrBadPassword, windowsLogonDetail(errnoOf(callErr)))
+		return "", "", refuse(ErrBadPassword, windowsLogonDetail(errnoOf(callErr)))
 	}
 	defer func() { _ = tok.Close() }()
+	sid := ""
+	if tu, err := tok.GetTokenUser(); err == nil && tu.User.Sid != nil {
+		sid = tu.User.Sid.String()
+	}
 	if domain != "." {
 		// A domain account, typed as CORP\alice or alice@corp.example:
 		// named as Windows names it, so the access log and the session
 		// show one name whatever form was typed.
 		account = tokenUserName(tok, account)
 	}
-	if tokenIsAdmin(tok) {
-		return account, nil
+	if tokenIsAdmin(tok) || w.extraAdmin(tok) {
+		return account, sid, nil
 	}
-	if w.extraAdmin(tok) {
-		return account, nil
-	}
-	return "", ErrNotAdmin
+	return "", "", ErrNotAdmin
 }
 
 // extraAdmin: the token holds one of the policy's groups. A group given

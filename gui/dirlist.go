@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -147,7 +148,7 @@ func (a *App) listFolderPlacesFor(who actor) ([]DirEntry, error) {
 		roots = append(roots, e)
 	}
 	if who.Web {
-		for _, e := range a.sharePlaces(who.Account) {
+		for _, e := range a.sharePlaces(who) {
 			if e.Path != "" && seen[strings.ToLower(e.Path)] {
 				continue
 			}
@@ -163,7 +164,7 @@ func (a *App) listFolderPlacesFor(who actor) ([]DirEntry, error) {
 // account's own mapped drives ("Z: (\\server\share)", the share itself, marked
 // when its server has no saved login), and notes on shares the service
 // cannot use.
-func (a *App) sharePlaces(account string) []DirEntry {
+func (a *App) sharePlaces(who actor) []DirEntry {
 	var out []DirEntry
 	if useShareLogins && a.config != nil {
 		for _, l := range a.ListShareLogins() {
@@ -173,7 +174,7 @@ func (a *App) sharePlaces(account string) []DirEntry {
 			out = append(out, DirEntry{Name: fmt.Sprintf(`\\%s (network share login: %s)`, l.Server, l.Username), Path: `\\` + l.Server, IsDir: true})
 		}
 	}
-	for _, d := range accountMappedDrives(account) {
+	for _, d := range accountMappedDrives(who.SID) {
 		server, _, ok := splitShare(d.Remote)
 		if !ok {
 			continue
@@ -184,7 +185,7 @@ func (a *App) sharePlaces(account string) []DirEntry {
 		}
 		out = append(out, e)
 	}
-	return append(out, accountShareNotes(account)...)
+	return append(out, accountShareNotes(who.Account)...)
 }
 
 // shareServerRoot reports a path that is a server on its own (\\server, no
@@ -213,7 +214,7 @@ func (a *App) listServerShares(server string) ([]DirEntry, error) {
 		return nil, fmt.Errorf("no network share login is saved for \\\\%s: %w", server, errWebShare)
 	}
 	ipc := `\\` + server + `\IPC$`
-	if err := acquireShare(ipc, login); err != nil {
+	if err := acquireShare(context.Background(), ipc, login, false); err != nil {
 		return nil, fmt.Errorf("cannot connect to \\\\%s as %s: %w", server, login.Username, err)
 	}
 	defer releaseShare(ipc)

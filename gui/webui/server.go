@@ -547,7 +547,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	// The slots go back even if the check panics (net/http recovers it).
 	defer tk.end(checkCancelled)
 	start := time.Now()
-	account, err := checkFrom(s.o.Auth, req.Account, req.Password, ip)
+	account, sid, err := checkIdentity(s.o.Auth, req.Account, req.Password, ip)
 	if err != nil {
 		var un *UnavailableError
 		if errors.As(err, &un) {
@@ -596,7 +596,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	// The password was right: this browser is known for the account from
 	// now on, whether or not a session opens below.
 	s.setKnown(w, req.Account)
-	started, conflict, replaced := s.sess.Begin(sessionID(r), account, ip, ua, req.Force)
+	started, conflict, replaced := s.sess.BeginSID(sessionID(r), account, sid, ip, ua, req.Force)
 	if conflict != nil {
 		// The password was right: only now may the page learn that someone
 		// else is signed in, and the next step needs the password again.
@@ -883,7 +883,7 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ip, ua := clientIP(r), r.UserAgent()
-	caller := &Caller{Account: cur.Account, IP: ip, UserAgent: ua, log: s.o.Log,
+	caller := &Caller{Account: cur.Account, SID: cur.SID, IP: ip, UserAgent: ua, log: s.o.Log,
 		confirm: func() (string, error) {
 			return s.confirmPassword(r.Header.Get(headerConfirm), cur.Account, ip, ua, method)
 		}}

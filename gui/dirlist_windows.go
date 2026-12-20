@@ -55,15 +55,6 @@ func listRoots() ([]DirEntry, error) {
 	return roots, nil
 }
 
-// accountSID is the SID of account (a local or a domain account), as text.
-func accountSID(account string) (string, error) {
-	sid, _, _, err := windows.LookupSID("", account)
-	if err != nil {
-		return "", err
-	}
-	return sid.String(), nil
-}
-
 // userNetworkDrives reads HKEY_USERS\<sid>\Network\<letter>\RemotePath: the
 // drives that user mapped. The hive is there only while the user is signed
 // in on the computer; it is never loaded here, so otherwise nothing is

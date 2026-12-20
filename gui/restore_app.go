@@ -142,16 +142,16 @@ func (a *App) GetSnapshotMeta(pbsID, backupID string, snapshotUnix int64) (*Back
 // completion via "restore:complete".
 func (a *App) RestoreSnapshot(pbsID, backupID, snapshotID, destPath, mode string,
 	includePaths []string, allowCrossHost, restoreACLs, restoreADS, restoreTimestamps, overwrite, verifyAfterRestore bool) error {
-	_, err := a.startRestore(pbsID, backupID, snapshotID, destPath, mode, includePaths, allowCrossHost,
+	_, err := a.startRestore(appActor, pbsID, backupID, snapshotID, destPath, mode, includePaths, allowCrossHost,
 		restoreACLs, restoreADS, restoreTimestamps, overwrite, verifyAfterRestore, nil, restoreOwnerSource{})
 	return err
 }
 
 // startRestore is RestoreSnapshot, and RestoreSnapshotWith (restore_choices.go)
 // with the finer options in choices (nil: the switches as they are) and the
-// owner map from owners (restore_owner.go). It returns the run's id, for
-// CancelRestoreRun (restore_runs.go).
-func (a *App) startRestore(pbsID, backupID, snapshotID, destPath, mode string,
+// owner map from owners (restore_owner.go), for who (actor.go). It returns
+// the run's id, for CancelRestoreRun (restore_runs.go).
+func (a *App) startRestore(who actor, pbsID, backupID, snapshotID, destPath, mode string,
 	includePaths []string, allowCrossHost, restoreACLs, restoreADS, restoreTimestamps, overwrite, verifyAfterRestore bool,
 	choices *pbscommon.RestoreChoices, owners restoreOwnerSource) (string, error) {
 	writeDebugLog(fmt.Sprintf("RestoreSnapshot(pbs=%s, backupID=%s, snap=%s, mode=%s, dest=%s, includes=%d, crossHost=%v, acl=%v, ads=%v, ts=%v, overwrite=%v, verify=%v)",
@@ -237,6 +237,15 @@ func (a *App) startRestore(pbsID, backupID, snapshotID, destPath, mode string,
 		OwnerMap:           owners.ownerMap(), // restore_owner.go
 	}
 	restoreChoicesInto(&opts, choices)
+	// In place: each folder the snapshot's metadata names is checked, from
+	// the web page, as a folder typed there would be (checkWebPath: a network
+	// share only on a server with a saved login), and a share is connected
+	// with its saved login for the restore, before anything is written.
+	// They are let go when the restore ends (targets.release).
+	var targets restoreTargets
+	if restoreMode == RestoreModeOriginal {
+		opts.TargetRoot = func(root string) error { return targets.add(a, who, runCtx, root) }
+	}
 	var fileEmitMu sync.Mutex
 	var lastFileEmit time.Time
 	opts.OnFile = func(path string) {
@@ -321,16 +330,19 @@ func (a *App) startRestore(pbsID, backupID, snapshotID, destPath, mode string,
 				// A destination on a network share: connected with its
 				// server's saved login for this restore (share_logins.go).
 				if restoreMode != RestoreModeOriginal {
-					release, serr := a.holdShares(destPath)
+					release, serr := a.holdSharesCtx(runCtx, destPath)
 					if serr != nil {
 						err = serr
 						return
 					}
 					defer release()
 				}
+				defer targets.release()
 				err = RestoreSnapshotInline(opts)
 				if restoreMode != RestoreModeOriginal {
 					err = shareIOError(destPath, err)
+				} else {
+					err = targets.ioError(err)
 				}
 			}()
 		}

@@ -49,7 +49,7 @@ func useFakeShares(t *testing.T, password string) *fakeShares {
 	t.Cleanup(func() {
 		useShareLogins, shareConnect, shareDisconnect, shareOpenable = savedUse, savedC, savedD, savedO
 		shareUseMu.Lock()
-		shareUse, shareUsedAs = map[string]int{}, map[string]ShareLogin{}
+		shareConns = map[string]*shareConn{}
 		shareUseMu.Unlock()
 	})
 	return f

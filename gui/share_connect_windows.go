@@ -57,6 +57,9 @@ func connectShare(root, username, password string) error {
 		return err
 	}
 	nr := netResource{Type: resourcetypeDisk, RemoteName: remote}
+	if strings.HasSuffix(strings.ToUpper(root), `\IPC$`) {
+		nr.Type = 0 // RESOURCETYPE_ANY: IPC$ is not a disk (share listing, NetShareEnum)
+	}
 	add := func() error {
 		r, _, _ := procWNetAddConnection2W.Call(uintptr(unsafe.Pointer(&nr)), uintptr(unsafe.Pointer(pass)), uintptr(unsafe.Pointer(user)), 0)
 		if r != 0 {
@@ -64,19 +67,21 @@ func connectShare(root, username, password string) error {
 		}
 		return nil
 	}
-	err = add()
-	// This session is already connected to the server under another user
-	// name (a run of an older version that did not let go, or one ended
-	// abruptly): Windows takes one per server, so drop that one and connect
-	// again.
-	if errors.Is(err, errorSessionCredentialConflict) {
-		disconnectServer(root)
-		err = add()
-	}
-	if err != nil {
+	// A connection under another user name already made by this session
+	// (ERROR_SESSION_CREDENTIAL_CONFLICT) is handled by the caller
+	// (connectShareConn), which knows whether a share of that server is
+	// still in use here.
+	if err := add(); err != nil {
 		return describeShareError(err)
 	}
 	return nil
+}
+
+// isShareCredentialConflict reports that this session is already connected
+// to the server under another user name (a run of an older version that did
+// not let go, or one ended abruptly): Windows takes one per server.
+func isShareCredentialConflict(err error) bool {
+	return errors.Is(err, errorSessionCredentialConflict)
 }
 
 func disconnectShare(root string) {
