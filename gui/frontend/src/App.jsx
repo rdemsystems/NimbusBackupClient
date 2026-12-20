@@ -540,7 +540,8 @@ function skippedWarns(p) {
 // stopped, otherwise by level.
 function messageIcon(entry) {
   const icon = (name, tone) => <Icon name={name} className={'tone-' + tone} />
-  if (entry.message_key === 'logBackupCancelled' || /cancelled by user/i.test(entry.message || '')) return icon('stop', 'muted')
+  if (entry.message_key === 'logBackupCancelled' || entry.message_key === 'logRestoreStopped' ||
+    /cancelled by user|stopped by the user/i.test(entry.message || '')) return icon('stop', 'muted')
   if (entry.level === 'error') return icon('cross', 'error')
   if (entry.level === 'warning') return icon('warning', 'warning')
   if (SUCCESS_KEYS.has(entry.message_key)) return skippedWarns(entry.message_params) ? icon('warning', 'warning') : icon('check', 'success')
@@ -1798,8 +1799,11 @@ function App() {
       if (data.success && data.verify_ran) {
         localizedMsg += ' (' + t('restoreVerifiedSuffix', { n: (data.verified || 0).toLocaleString(language) }) + ')'
       }
-      showStatus(data.success ? `✅ ${localizedMsg}` : `❌ ${localizedMsg}`, data.success ? 'success' : 'error')
-      setLastRestoreResult({ kind: data.kind || 'restore', type: data.success ? 'success' : 'error', message: data.success ? `✅ ${localizedMsg}` : `❌ ${localizedMsg}` })
+      // Stopped with Stop: neither a success nor an error.
+      const type = data.success ? 'success' : data.stopped ? 'warning' : 'error'
+      const shown = data.success ? `✅ ${localizedMsg}` : data.stopped ? localizedMsg : `❌ ${localizedMsg}`
+      showStatus(shown, type)
+      setLastRestoreResult({ kind: data.kind || 'restore', type, message: shown })
       if (GetJobHistory) GetJobHistory().then(h => setJobHistory(h || []))
     })
     return () => {
@@ -3993,7 +3997,7 @@ function App() {
     restorePBSID, selectedSnapshot && selectedSnapshot.backup_id, selectedSnapshot && selectedSnapshot.id,
     [...selectedPaths].sort(), restoreDestPath, restoreMode, restoreKeepTree, restoreAllowCrossHost, restoreOptions,
   ]), [restorePBSID, selectedSnapshot, selectedPaths, restoreDestPath, restoreMode, restoreKeepTree, restoreAllowCrossHost, restoreOptions])
-  const restoreDone = !!lastRestoreResult && lastRestoreResult.kind === 'restore' && lastRestoreResult.type !== 'error'
+  const restoreDone = !!lastRestoreResult && lastRestoreResult.kind === 'restore' && lastRestoreResult.type === 'success'
     && !restoreLoading && restoreRanRef.current === restoreChoiceKey
   const isSnapSelected = s => !!selectedSnapshot && s.id === selectedSnapshot.id && s.backup_id === selectedSnapshot.backup_id
   const snapPage = pageItems(snapSorted, {

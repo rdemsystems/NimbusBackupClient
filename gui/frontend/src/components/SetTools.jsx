@@ -291,7 +291,7 @@ export function UndeletePage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
   const ranRef = useRef('')
   const choiceKey = useMemo(() => JSON.stringify([jobId, chosen.map(fileKey).sort(), dest, dest === 'other' ? destPath : '', verify]),
     [jobId, chosen, dest, destPath, verify])
-  const done = !!lastResult && lastResult.type !== 'error' && !restoreLoading && ranRef.current === choiceKey
+  const done = !!lastResult && lastResult.type === 'success' && !restoreLoading && ranRef.current === choiceKey
 
   const start = async () => {
     if (chosen.length === 0) return

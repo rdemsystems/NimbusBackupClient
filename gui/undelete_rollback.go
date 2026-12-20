@@ -1327,11 +1327,13 @@ func (a *App) runSetRestore(op setRestoreOp) {
 		var verified int
 		var verifyFails []string
 		var err error
+		stoppedBefore := false // Stop while the backup before a roll back ran
 		if op.BeforeSlot != nil {
 			pctx, pcancel := context.WithCancel(context.Background())
 			setPendingSetOpCancel(pcancel)
 			err = op.BeforeSlot(pctx, emit, stage)
 			setPendingSetOpCancel(nil)
+			stoppedBefore = stoppedByUser(pctx, err)
 			pcancel()
 		}
 		var release func()
@@ -1436,20 +1438,18 @@ func (a *App) runSetRestore(op setRestoreOp) {
 		if op.Kind == "rollback" && extra != "" {
 			msg = what + " completed. " + extra
 		}
-		if err != nil {
+		stopped := stoppedBefore || stoppedByUser(ctx, err)
+		switch {
+		case stopped:
+			writeDebugLog(fmt.Sprintf("%s stopped by the user: %v", what, err))
+			msg = setOpStoppedMsg(what, extra)
+		case err != nil:
 			msg = fmt.Sprintf("%s failed: %s", what, err.Error())
 			if extra != "" {
 				msg += ". " + extra
 			}
 		}
-		level := "info"
-		status := "success"
-		if !success {
-			level, status = "error", "failed"
-			if strings.Contains(strings.ToLower(err.Error()), "cancel") {
-				status = "cancelled"
-			}
-		}
+		level, status := stoppedRunOutcome(success, stopped)
 		LogMessage("Restore", level, msg, "", "", nil)
 		if herr := a.appendJobHistory(JobHistory{
 			ID:                  fmt.Sprintf("%s-%d", op.Kind, start.UnixNano()),
@@ -1476,6 +1476,7 @@ func (a *App) runSetRestore(op setRestoreOp) {
 		if a.ctx != nil {
 			a.emitEvent("restore:complete", map[string]interface{}{
 				"success":       success,
+				"stopped":       stopped,
 				"message":       msg,
 				"verify_ran":    op.Verify,
 				"verified":      verified,
@@ -1489,6 +1490,8 @@ func (a *App) runSetRestore(op setRestoreOp) {
 		}
 		if success {
 			a.ShowToastNotification(what+" complete", op.Label, false)
+		} else if stopped {
+			a.ShowToastNotification(what+" stopped", msg, false)
 		} else {
 			a.ShowToastNotification(what+" failed", msg, true)
 		}

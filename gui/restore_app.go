@@ -8,7 +8,6 @@ package main
 import (
 	"fmt"
 	"runtime/debug"
-	"strings"
 	"sync"
 	"time"
 
@@ -296,6 +295,13 @@ func (a *App) startRestore(pbsID, backupID, snapshotID, destPath, mode string,
 		markRestoreStarted()
 		defer markRestoreDone()
 		restoreStart := time.Now()
+		// The context Stop cancels, registered here (once this restore has
+		// its turn) so its end can tell a stop from a failure.
+		if opts.Ctx == nil {
+			stopCtx, _ := newRestoreContext()
+			defer doneRestoreContext()
+			opts.Ctx = stopCtx
+		}
 		// A restore can fail in surprising ways (corrupt archive, disk full).
 		// Recover so a panic surfaces as an error in the UI instead of taking
 		// the whole GUI process down.
@@ -310,19 +316,22 @@ func (a *App) startRestore(pbsID, backupID, snapshotID, destPath, mode string,
 			err = RestoreSnapshotInline(opts)
 		}()
 		success := err == nil
+		stopped := stoppedByUser(opts.Ctx, err)
 		msg := "Restore completed"
 		msgKey := MsgRestoreCompleted
 		var msgP msgParams
-		if err != nil {
+		switch {
+		case stopped:
+			writeDebugLog(fmt.Sprintf("Restore stopped by the user: %v", err))
+			msgKey = MsgRestoreStopped
+			msg = restoreStoppedMsg
+		case err != nil:
 			writeDebugLog(fmt.Sprintf("Restore failed: %v", err))
 			msgKey = MsgRestoreFailed
 			msgP = msgParams{"error": err.Error()}
 			msg = fmt.Sprintf("Restore failed: %s", err.Error())
 		}
-		restoreLevel := "info"
-		if !success {
-			restoreLevel = "error"
-		}
+		restoreLevel, histStatus := stoppedRunOutcome(success, stopped)
 		LogMessage("Restore", restoreLevel, msg, "", msgKey, msgP)
 		if verifyAfterRestore {
 			if len(verifyFailures) > 0 {
@@ -341,13 +350,6 @@ func (a *App) startRestore(pbsID, backupID, snapshotID, destPath, mode string,
 
 		// Record the run on the Reports tab (written before restore:complete
 		// so the page's refresh on that event already sees it).
-		histStatus := "success"
-		if !success {
-			histStatus = "failed"
-			if strings.Contains(strings.ToLower(err.Error()), "cancel") {
-				histStatus = "cancelled"
-			}
-		}
 		histDest := destPath
 		if restoreMode == RestoreModeOriginal {
 			histDest = "(original location)"
@@ -384,6 +386,7 @@ func (a *App) startRestore(pbsID, backupID, snapshotID, destPath, mode string,
 		if a.ctx != nil {
 			a.emitEvent("restore:complete", map[string]interface{}{
 				"success":        success,
+				"stopped":        stopped,
 				"message":        msg,
 				"message_key":    msgKey,
 				"message_params": msgP,
@@ -399,6 +402,8 @@ func (a *App) startRestore(pbsID, backupID, snapshotID, destPath, mode string,
 				toastBody = fmt.Sprintf("%s (%d files verified)", restoreLabel, verifiedFiles)
 			}
 			a.ShowToastNotification("Restore Complete", toastBody, false)
+		} else if stopped {
+			a.ShowToastNotification("Restore Stopped", fmt.Sprintf("%s: %s", restoreLabel, msg), false)
 		} else {
 			a.ShowToastNotification("Restore Failed", fmt.Sprintf("%s: %s", restoreLabel, msg), true)
 		}

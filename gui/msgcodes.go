@@ -120,9 +120,10 @@ const (
 	MsgWakeTimersEnabledBattery MessageKey = "logWakeTimersEnabledBattery" // {plan}
 	MsgWakeTimersEnabled        MessageKey = "logWakeTimersEnabled"        // {plan}
 
-	// Restore (gui/main.go, RestoreSnapshot's goroutine).
+	// Restore (gui/restore_app.go, startRestore's goroutine).
 	MsgRestoreCompleted MessageKey = "logRestoreCompleted" // (none)
 	MsgRestoreFailed    MessageKey = "logRestoreFailed"    // {error}
+	MsgRestoreStopped   MessageKey = "logRestoreStopped"   // (none): Stop pressed
 
 	// Settings deployed with the installer (gui/settings_deploy.go).
 	MsgDeploySettingsApplied MessageKey = "logDeploySettingsApplied" // {servers}, {sets}
