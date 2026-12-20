@@ -186,6 +186,8 @@ Anything that opens a window, a dialog or a file picker on the computer the serv
 
 A greyed out button says why when you point at it: "Not available in the web page yet; use the app on this machine." The page also leaves out what belongs to the desktop only: the tray, Restart as administrator, Run as Service (the service controls) and the system's own folder picker, which the folder browser replaces.
 
+Changes to files on the computer are for administrators only: an administrator of the computer signed in with the computer's own sign-in, or the web password's own account (which only an administrator of the computer can set). That covers a restore of any kind, undelete, roll back, its undo, deleting the versions a roll back kept, New folder in the folder browser, saving a network share login, and the backup server and encryption key file changes. The service writes these with its own rights, not those of the account signed in, so in this version no other account may ask for them. An account that is not an administrator may still browse, search and preview; these buttons are greyed out for it with "Restoring from the web page needs an administrator sign-in.", and the service refuses the same with that message, whatever sends it. In this version only administrators can sign in at all ([section 5](#5-signing-in)), so this matters once other accounts may; restores with an account's own rights come in a later version.
+
 ## 11. Troubleshooting
 
 * The browser warns about the certificate. Expected with the certificate the service makes itself ([section 4](#4-opening-it-host-names-and-certificates)): check its fingerprint against `salvanza-cli webui status`, then accept it, or give the service a certificate your browsers trust.
