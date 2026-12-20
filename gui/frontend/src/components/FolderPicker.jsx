@@ -13,6 +13,12 @@ import Icon from './Icon'
 // folder (CreateFolder, written to the access log). Keyboard: the arrow keys
 // move in the list, Enter opens the folder marked, Backspace goes up, Escape
 // cancels; Tab stays inside the box.
+//
+// Network shares (Windows): the service uses a share only with its server's
+// saved network share login. A place whose server has none (the account's
+// own mapped drive, say), or a share path refused for want of one, opens a
+// small form to save a login there and then (SetShareLogin, which asks the
+// password again and tries the login on that share before saving it).
 
 let open = null
 
@@ -21,6 +27,13 @@ let open = null
 const sentence = (err) => {
   const s = String(err || '')
   return s.charAt(0).toUpperCase() + s.slice(1)
+}
+
+// needLoginServer is the server named by the service's refusal of a share
+// whose server has no saved login, or ''.
+export function needLoginServer(err) {
+  const m = /no network share login is saved for \\\\([^\s:\\/]+)/.exec(String(err || ''))
+  return m ? m[1] : ''
 }
 
 export function pickFolder(opts = {}) {
@@ -60,6 +73,8 @@ export default function FolderPickerHost() {
   const [error, setError] = useState('')
   const [naming, setNaming] = useState(false)
   const [newName, setNewName] = useState('')
+  const [notes, setNotes] = useState([]) // remarks on the places that cannot be used
+  const [login, setLogin] = useState(null) // { server, path, user, pass } while saving a share login
   const boxRef = useRef(null)
   const listRef = useRef(null)
   const returnFocus = useRef(null)
@@ -72,6 +87,7 @@ export default function FolderPickerHost() {
       setError('')
       setNaming(false)
       setNewName('')
+      setLogin(null)
       go(r.start || '', undefined, true)
     }
     return () => { open = null }
@@ -96,7 +112,10 @@ export default function FolderPickerHost() {
       if (gen !== loadGen.current) return
       setPath(dir)
       setTyped(dir)
-      setItems(list || [])
+      setLogin(null)
+      setNotes((list || []).filter((e) => !e.path && e.note).map((e) => e.note))
+      list = (list || []).filter((e) => e.path)
+      setItems(list)
       // Nothing is highlighted in a folder just opened, so Choose takes the
       // folder itself; going up highlights the folder come from, and a new
       // folder is highlighted once made.
@@ -104,6 +123,14 @@ export default function FolderPickerHost() {
       setMark(i)
     } catch (err) {
       if (gen !== loadGen.current) return
+      const server = needLoginServer(err)
+      if (server && dir !== '') {
+        // A share whose server has no saved login: offer to save one.
+        setError(sentence(err))
+        setTyped(dir)
+        setLogin({ server, path: dir, user: '', pass: '' })
+        return
+      }
       if (fallBack && dir !== '') {
         go(parentOf(dir), undefined, true)
         return
@@ -156,6 +183,34 @@ export default function FolderPickerHost() {
     }
   }
 
+  // open is go for a row: a share whose server has no saved login asks for
+  // one first.
+  const openRow = (e) => {
+    if (e.need_login) {
+      setError('')
+      setLogin({ server: e.need_login, path: e.path, user: '', pass: '' })
+      return
+    }
+    go(e.path)
+  }
+
+  // saveLogin saves the network share login typed (the service tries it on
+  // the share first, after the password typed again), then opens the share.
+  const saveLogin = async () => {
+    if (!login || !login.user.trim() || !login.pass) return
+    setBusy(true)
+    setError('')
+    try {
+      await app().SetShareLogin(login.server, login.user.trim(), login.pass, login.path)
+      const to = login.path
+      setLogin(null)
+      await go(to)
+    } catch (err) {
+      setError(sentence(err))
+      setBusy(false)
+    }
+  }
+
   // Picking in the list drops a path typed but not opened (one that could
   // not be opened, say), so Choose takes the list's folder again.
   const dropTyped = () => {
@@ -173,7 +228,7 @@ export default function FolderPickerHost() {
     else if (e.key === 'PageDown') { e.preventDefault(); setMark((m) => Math.min(items.length - 1, m + 10)) }
     else if (e.key === 'PageUp') { e.preventDefault(); setMark((m) => Math.max(0, m - 10)) }
     else if (e.key === ' ' && mark >= 0) { e.preventDefault(); setMark(-1) } // Space: back to the open folder itself
-    else if (e.key === 'Enter' || e.key === 'ArrowRight') { e.preventDefault(); if (items[mark]) go(items[mark].path) }
+    else if (e.key === 'Enter' || e.key === 'ArrowRight') { e.preventDefault(); if (items[mark]) openRow(items[mark]) }
     else if (e.key === 'Backspace' || e.key === 'ArrowLeft') { e.preventDefault(); goUp() }
   }
 
@@ -181,6 +236,7 @@ export default function FolderPickerHost() {
     if (e.key === 'Escape') {
       e.preventDefault()
       if (naming) { setNaming(false); setNewName(''); return }
+      if (login) { setLogin(null); return }
       close(null)
       return
     }
@@ -202,7 +258,9 @@ export default function FolderPickerHost() {
   // would return the folder still open).
   const target = mark >= 0 && items[mark] ? items[mark].path : path
   const typedPending = typed.trim() !== path
-  const canChoose = target !== '' && !busy && !typedPending
+  // A share whose server has no saved login cannot be chosen until one is.
+  const markNeedsLogin = mark >= 0 && items[mark] && items[mark].need_login
+  const canChoose = target !== '' && !busy && !typedPending && !markNeedsLogin && !login
 
   return (
     <div
@@ -260,6 +318,11 @@ export default function FolderPickerHost() {
         <div style={{ padding: '8px 18px 0', fontSize: '13px', color: 'var(--fg-64748b, #64748b)', overflowWrap: 'anywhere' }} aria-live="polite">
           {busy ? tl('fpLoading', 'Loading...') : where}
         </div>
+        {notes.length > 0 && path === '' && (
+          <div data-testid="fp-notes" style={{ margin: '8px 18px 0', padding: '8px 10px', borderRadius: '6px', background: 'var(--bg-fffbeb, #fffbeb)', color: 'var(--fg-92400e, #92400e)', fontSize: '13px', overflowWrap: 'anywhere' }}>
+            {notes.map((n) => <div key={n}>{n}</div>)}
+          </div>
+        )}
         {error && (
           <div role="alert" style={{ margin: '8px 18px 0', padding: '8px 10px', borderRadius: '6px', background: 'var(--bg-fff5f5, #fff5f5)', color: 'var(--fg-c53030, #c53030)', fontSize: '13px', overflowWrap: 'anywhere' }}>
             {error}
@@ -290,14 +353,17 @@ export default function FolderPickerHost() {
               role="option"
               aria-selected={i === mark}
               onClick={() => { dropTyped(); setMark(i) }}
-              onDoubleClick={() => go(e.path)}
+              onDoubleClick={() => openRow(e)}
               style={{
                 padding: '6px 10px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '14px',
                 background: i === mark ? 'var(--bg-ebf4ff, #ebf4ff)' : 'transparent',
               }}
             >
               <Icon name="folder" size="16px" />
-              <span style={{ overflowWrap: 'anywhere' }}>{path === '' ? e.path : e.name}</span>
+              <span style={{ overflowWrap: 'anywhere' }}>{path === '' && !e.name.includes(' (') ? e.path : e.name}</span>
+              {e.need_login && (
+                <span style={{ fontSize: '12px', color: 'var(--fg-64748b, #64748b)' }}>{tl('fpNeedsLogin', 'needs a network share login')}</span>
+              )}
             </div>
           ))}
         </div>
@@ -311,6 +377,48 @@ export default function FolderPickerHost() {
               ? <>{tl('fpTarget', 'Folder to use:')} <span style={{ fontFamily: 'var(--mono, monospace)' }}>{target}</span></>
               : null}
         </div>
+        {login && (
+          <form
+            data-testid="fp-login"
+            style={{ display: 'flex', flexDirection: 'column', gap: '8px', margin: '10px 18px 0', padding: '10px', border: '1px solid var(--bd-e2e8f0, #e2e8f0)', borderRadius: '6px' }}
+            onSubmit={(ev) => { ev.preventDefault(); saveLogin() }}
+          >
+            <div style={{ fontSize: '13px', overflowWrap: 'anywhere' }}>
+              {tl('fpLoginIntro', 'No network share login is saved for this server. The service uses a share only with its server\'s saved login: save one to use it. It is tried on the share before it is saved.')}
+              {' '}<span style={{ fontFamily: 'var(--mono, monospace)' }}>{'\\\\' + login.server}</span>
+            </div>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <input
+                type="text"
+                autoFocus
+                value={login.user}
+                onChange={(ev) => setLogin({ ...login, user: ev.target.value })}
+                aria-label={tl('fpLoginUser', 'User name on the server')}
+                placeholder={tl('fpLoginUser', 'User name on the server')}
+                autoComplete="off"
+                spellCheck={false}
+                style={{ flex: '1 1 160px', minWidth: 0 }}
+              />
+              <input
+                type="password"
+                value={login.pass}
+                onChange={(ev) => setLogin({ ...login, pass: ev.target.value })}
+                aria-label={tl('fpLoginPassword', 'Its password')}
+                placeholder={tl('fpLoginPassword', 'Its password')}
+                autoComplete="new-password"
+                style={{ flex: '1 1 160px', minWidth: 0 }}
+              />
+            </div>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <button type="submit" className="btn" style={{ margin: 0 }} disabled={busy || !login.user.trim() || !login.pass || !app().SetShareLogin}>
+                {tl('fpLoginSave', 'Save the login and open the share')}
+              </button>
+              <button type="button" className="btn btn-secondary" style={{ margin: 0 }} onClick={() => setLogin(null)}>
+                {tl('cancel', 'Cancel')}
+              </button>
+            </div>
+          </form>
+        )}
         {naming ? (
           <form
             style={{ display: 'flex', gap: '8px', padding: '10px 18px 0', flexWrap: 'wrap' }}

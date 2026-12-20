@@ -1551,6 +1551,11 @@ const translations = {
     fpChoose: "Choisir ce dossier",
     fpTarget: "Dossier retenu :",
     fpOpenTypedFirst: "Ouvrez d'abord le chemin saisi (Entrée ou Ouvrir), ou choisissez un dossier dans la liste.",
+    fpNeedsLogin: "nécessite un identifiant de partage réseau",
+    fpLoginIntro: "Aucun identifiant de partage réseau n'est enregistré pour ce serveur. Le service n'utilise un partage qu'avec l'identifiant enregistré de son serveur : enregistrez-en un pour l'utiliser. Il est essayé sur le partage avant d'être enregistré.",
+    fpLoginUser: "Nom d'utilisateur sur le serveur",
+    fpLoginPassword: "Son mot de passe",
+    fpLoginSave: "Enregistrer l'identifiant et ouvrir le partage",
   },
   en: {
     // Header
@@ -3094,6 +3099,11 @@ const translations = {
     fpChoose: "Choose this folder",
     fpTarget: "Folder to use:",
     fpOpenTypedFirst: "Open the path typed first (Enter or Open), or pick a folder in the list.",
+    fpNeedsLogin: "needs a network share login",
+    fpLoginIntro: "No network share login is saved for this server. The service uses a share only with its server's saved login: save one to use it. It is tried on the share before it is saved.",
+    fpLoginUser: "User name on the server",
+    fpLoginPassword: "Its password",
+    fpLoginSave: "Save the login and open the share",
   },
   it: {
     // Header
@@ -4659,6 +4669,11 @@ const translations = {
     fpChoose: "Scegli questa cartella",
     fpTarget: "Cartella da usare:",
     fpOpenTypedFirst: "Apri prima il percorso digitato (Invio o Apri), oppure scegli una cartella nell'elenco.",
+    fpNeedsLogin: "richiede un accesso alla condivisione di rete",
+    fpLoginIntro: "Nessun accesso alla condivisione di rete è salvato per questo server. Il servizio usa una condivisione solo con l'accesso salvato del suo server: salvane uno per usarla. Viene provato sulla condivisione prima di essere salvato.",
+    fpLoginUser: "Nome utente sul server",
+    fpLoginPassword: "La sua password",
+    fpLoginSave: "Salva l'accesso e apri la condivisione",
   },
   de: {
     // Header
@@ -6212,6 +6227,11 @@ const translations = {
     fpChoose: "Diesen Ordner wählen",
     fpTarget: "Zu verwendender Ordner:",
     fpOpenTypedFirst: "Öffnen Sie zuerst den eingegebenen Pfad (Eingabe oder Öffnen) oder wählen Sie einen Ordner in der Liste.",
+    fpNeedsLogin: "benötigt eine Netzwerkfreigabe-Anmeldung",
+    fpLoginIntro: "Für diesen Server ist keine Netzwerkfreigabe-Anmeldung gespeichert. Der Dienst nutzt eine Freigabe nur mit der gespeicherten Anmeldung ihres Servers: Speichern Sie eine, um sie zu nutzen. Sie wird vor dem Speichern an der Freigabe geprüft.",
+    fpLoginUser: "Benutzername auf dem Server",
+    fpLoginPassword: "Sein Passwort",
+    fpLoginSave: "Anmeldung speichern und Freigabe öffnen",
   },
   pl: {
     // Header
@@ -7801,6 +7821,11 @@ const translations = {
     fpChoose: "Wybierz ten folder",
     fpTarget: "Folder do użycia:",
     fpOpenTypedFirst: "Najpierw otwórz wpisaną ścieżkę (Enter lub Otwórz) albo wybierz folder z listy.",
+    fpNeedsLogin: "wymaga logowania do udziału sieciowego",
+    fpLoginIntro: "Dla tego serwera nie zapisano logowania do udziału sieciowego. Usługa używa udziału tylko z zapisanym logowaniem jego serwera: zapisz je, aby go użyć. Przed zapisaniem jest sprawdzane na udziale.",
+    fpLoginUser: "Nazwa użytkownika na serwerze",
+    fpLoginPassword: "Jego hasło",
+    fpLoginSave: "Zapisz logowanie i otwórz udział",
   },
   es: {
     // Header
@@ -9356,6 +9381,11 @@ const translations = {
     fpChoose: "Elegir esta carpeta",
     fpTarget: "Carpeta que se usará:",
     fpOpenTypedFirst: "Abra primero la ruta escrita (Intro o Abrir) o elija una carpeta de la lista.",
+    fpNeedsLogin: "necesita un inicio de sesión de recurso compartido",
+    fpLoginIntro: "No hay ningún inicio de sesión de recurso compartido guardado para este servidor. El servicio usa un recurso compartido solo con el inicio de sesión guardado de su servidor: guarde uno para usarlo. Se prueba en el recurso compartido antes de guardarlo.",
+    fpLoginUser: "Nombre de usuario en el servidor",
+    fpLoginPassword: "Su contraseña",
+    fpLoginSave: "Guardar el inicio de sesión y abrir el recurso compartido",
   },
   bg: {
     // Header
@@ -10907,6 +10937,11 @@ const translations = {
     fpChoose: "Избери тази папка",
     fpTarget: "Папка за използване:",
     fpOpenTypedFirst: "Първо отворете въведения път (Enter или Отвори) или изберете папка от списъка.",
+    fpNeedsLogin: "изисква вход за мрежов дял",
+    fpLoginIntro: "За този сървър няма запазен вход за мрежов дял. Услугата използва дял само със запазения вход на сървъра му: запазете такъв, за да го използвате. Той се проверява на дяла, преди да бъде запазен.",
+    fpLoginUser: "Потребителско име на сървъра",
+    fpLoginPassword: "Паролата му",
+    fpLoginSave: "Запази входа и отвори дяла",
   },
   cs: {
     // Header
@@ -12469,6 +12504,11 @@ const translations = {
     fpChoose: "Vybrat tuto složku",
     fpTarget: "Použitá složka:",
     fpOpenTypedFirst: "Nejprve otevřete zadanou cestu (Enter nebo Otevřít), nebo vyberte složku v seznamu.",
+    fpNeedsLogin: "vyžaduje přihlášení ke sdílené složce",
+    fpLoginIntro: "Pro tento server není uloženo přihlášení ke sdílené složce. Služba používá sdílenou složku jen s uloženým přihlášením jejího serveru: uložte ho, abyste ji mohli použít. Před uložením se vyzkouší na sdílené složce.",
+    fpLoginUser: "Uživatelské jméno na serveru",
+    fpLoginPassword: "Jeho heslo",
+    fpLoginSave: "Uložit přihlášení a otevřít sdílenou složku",
   },
   el: {
     // Header
@@ -14037,6 +14077,11 @@ const translations = {
     fpChoose: "Επιλογή αυτού του φακέλου",
     fpTarget: "Φάκελος που θα χρησιμοποιηθεί:",
     fpOpenTypedFirst: "Ανοίξτε πρώτα τη διαδρομή που πληκτρολογήσατε (Enter ή Άνοιγμα) ή επιλέξτε έναν φάκελο από τη λίστα.",
+    fpNeedsLogin: "απαιτεί σύνδεση κοινόχρηστου δικτύου",
+    fpLoginIntro: "Δεν έχει αποθηκευτεί σύνδεση κοινόχρηστου δικτύου για αυτόν τον διακομιστή. Η υπηρεσία χρησιμοποιεί ένα κοινόχρηστο μόνο με την αποθηκευμένη σύνδεση του διακομιστή του: αποθηκεύστε μία για να το χρησιμοποιήσετε. Δοκιμάζεται στο κοινόχρηστο πριν αποθηκευτεί.",
+    fpLoginUser: "Όνομα χρήστη στον διακομιστή",
+    fpLoginPassword: "Ο κωδικός του",
+    fpLoginSave: "Αποθήκευση σύνδεσης και άνοιγμα κοινόχρηστου",
   },
   hu: {
     // Header
@@ -15588,6 +15633,11 @@ const translations = {
     fpChoose: "Ezt a mappát választom",
     fpTarget: "Használandó mappa:",
     fpOpenTypedFirst: "Először nyissa meg a beírt elérési utat (Enter vagy Megnyitás), vagy válasszon mappát a listából.",
+    fpNeedsLogin: "hálózati megosztás bejelentkezést igényel",
+    fpLoginIntro: "Ehhez a kiszolgálóhoz nincs mentett hálózati megosztás bejelentkezés. A szolgáltatás egy megosztást csak a kiszolgálója mentett bejelentkezésével használ: mentsen egyet a használatához. Mentés előtt kipróbálja a megosztáson.",
+    fpLoginUser: "Felhasználónév a kiszolgálón",
+    fpLoginPassword: "A jelszava",
+    fpLoginSave: "Bejelentkezés mentése és a megosztás megnyitása",
   },
   lv: {
     // Header
@@ -17150,6 +17200,11 @@ const translations = {
     fpChoose: "Izvēlēties šo mapi",
     fpTarget: "Izmantojamā mape:",
     fpOpenTypedFirst: "Vispirms atveriet ievadīto ceļu (Enter vai Atvērt) vai izvēlieties mapi sarakstā.",
+    fpNeedsLogin: "nepieciešama tīkla koplietojuma pieteikšanās",
+    fpLoginIntro: "Šim serverim nav saglabāta tīkla koplietojuma pieteikšanās. Pakalpojums izmanto koplietojumu tikai ar tā servera saglabāto pieteikšanos: saglabājiet to, lai to izmantotu. Pirms saglabāšanas tā tiek pārbaudīta koplietojumā.",
+    fpLoginUser: "Lietotājvārds serverī",
+    fpLoginPassword: "Tā parole",
+    fpLoginSave: "Saglabāt pieteikšanos un atvērt koplietojumu",
   },
   lt: {
     // Header
@@ -18715,6 +18770,11 @@ const translations = {
     fpChoose: "Pasirinkti šį aplanką",
     fpTarget: "Naudojamas aplankas:",
     fpOpenTypedFirst: "Pirmiausia atidarykite įvestą kelią (Enter arba Atidaryti) arba pasirinkite aplanką sąraše.",
+    fpNeedsLogin: "reikia tinklo bendrinimo prisijungimo",
+    fpLoginIntro: "Šiam serveriui neišsaugotas tinklo bendrinimo prisijungimas. Tarnyba naudoja bendrinimą tik su išsaugotu jo serverio prisijungimu: išsaugokite jį, kad galėtumėte naudoti. Prieš išsaugant jis išbandomas bendrinime.",
+    fpLoginUser: "Naudotojo vardas serveryje",
+    fpLoginPassword: "Jo slaptažodis",
+    fpLoginSave: "Išsaugoti prisijungimą ir atidaryti bendrinimą",
   },
   nl: {
     // Header
@@ -20266,6 +20326,11 @@ const translations = {
     fpChoose: "Deze map kiezen",
     fpTarget: "Te gebruiken map:",
     fpOpenTypedFirst: "Open eerst het getypte pad (Enter of Openen), of kies een map in de lijst.",
+    fpNeedsLogin: "heeft een aanmelding voor de netwerkshare nodig",
+    fpLoginIntro: "Voor deze server is geen aanmelding voor netwerkshares opgeslagen. De service gebruikt een share alleen met de opgeslagen aanmelding van zijn server: sla er een op om hem te gebruiken. Ze wordt op de share geprobeerd voordat ze wordt opgeslagen.",
+    fpLoginUser: "Gebruikersnaam op de server",
+    fpLoginPassword: "Het wachtwoord",
+    fpLoginSave: "Aanmelding opslaan en de share openen",
   },
   pt: {
     // Header
@@ -21829,6 +21894,11 @@ const translations = {
     fpChoose: "Escolher esta pasta",
     fpTarget: "Pasta a usar:",
     fpOpenTypedFirst: "Abra primeiro o caminho escrito (Enter ou Abrir) ou escolha uma pasta na lista.",
+    fpNeedsLogin: "precisa de um início de sessão de partilha de rede",
+    fpLoginIntro: "Não há nenhum início de sessão de partilha de rede guardado para este servidor. O serviço usa uma partilha só com o início de sessão guardado do seu servidor: guarde um para a usar. É experimentado na partilha antes de ser guardado.",
+    fpLoginUser: "Nome de utilizador no servidor",
+    fpLoginPassword: "A sua palavra-passe",
+    fpLoginSave: "Guardar o início de sessão e abrir a partilha",
   },
   ro: {
     // Header
@@ -23394,6 +23464,11 @@ const translations = {
     fpChoose: "Alege acest dosar",
     fpTarget: "Dosarul folosit:",
     fpOpenTypedFirst: "Deschideți mai întâi calea tastată (Enter sau Deschide) sau alegeți un dosar din listă.",
+    fpNeedsLogin: "necesită o autentificare pentru partajarea de rețea",
+    fpLoginIntro: "Nu este salvată nicio autentificare pentru partajări de rețea pentru acest server. Serviciul folosește o partajare doar cu autentificarea salvată a serverului ei: salvați una pentru a o folosi. Este încercată pe partajare înainte de a fi salvată.",
+    fpLoginUser: "Numele de utilizator pe server",
+    fpLoginPassword: "Parola sa",
+    fpLoginSave: "Salvați autentificarea și deschideți partajarea",
   },
   sk: {
     // Header
@@ -24968,6 +25043,11 @@ const translations = {
     fpChoose: "Vybrať tento priečinok",
     fpTarget: "Použitý priečinok:",
     fpOpenTypedFirst: "Najprv otvorte zadanú cestu (Enter alebo Otvoriť), alebo vyberte priečinok v zozname.",
+    fpNeedsLogin: "vyžaduje prihlásenie k zdieľanému priečinku",
+    fpLoginIntro: "Pre tento server nie je uložené prihlásenie k zdieľanému priečinku. Služba používa zdieľaný priečinok len s uloženým prihlásením jeho servera: uložte ho, aby ste ho mohli použiť. Pred uložením sa vyskúša na zdieľanom priečinku.",
+    fpLoginUser: "Používateľské meno na serveri",
+    fpLoginPassword: "Jeho heslo",
+    fpLoginSave: "Uložiť prihlásenie a otvoriť zdieľaný priečinok",
   },
   tr: {
     // Header
@@ -26519,6 +26599,11 @@ const translations = {
     fpChoose: "Bu klasörü seç",
     fpTarget: "Kullanılacak klasör:",
     fpOpenTypedFirst: "Önce yazılan yolu açın (Enter veya Aç) ya da listeden bir klasör seçin.",
+    fpNeedsLogin: "ağ paylaşımı oturumu gerekir",
+    fpLoginIntro: "Bu sunucu için kayıtlı bir ağ paylaşımı oturumu yok. Hizmet bir paylaşımı yalnızca sunucusunun kayıtlı oturumuyla kullanır: kullanmak için bir tane kaydedin. Kaydedilmeden önce paylaşımda denenir.",
+    fpLoginUser: "Sunucudaki kullanıcı adı",
+    fpLoginPassword: "Parolası",
+    fpLoginSave: "Oturumu kaydet ve paylaşımı aç",
   },
   uk: {
     // Header
@@ -28107,6 +28192,11 @@ const translations = {
     fpChoose: "Вибрати цю папку",
     fpTarget: "Папка, що буде використана:",
     fpOpenTypedFirst: "Спершу відкрийте введений шлях (Enter або Відкрити) або виберіть папку в списку.",
+    fpNeedsLogin: "потрібен вхід до мережевого ресурсу",
+    fpLoginIntro: "Для цього сервера не збережено входу до мережевих ресурсів. Служба використовує ресурс лише зі збереженим входом його сервера: збережіть його, щоб користуватися ресурсом. Перед збереженням вхід перевіряється на ресурсі.",
+    fpLoginUser: "Ім'я користувача на сервері",
+    fpLoginPassword: "Його пароль",
+    fpLoginSave: "Зберегти вхід і відкрити ресурс",
   },
   zh: {
     // Header
@@ -29653,6 +29743,11 @@ const translations = {
     fpChoose: "选择此文件夹",
     fpTarget: "要使用的文件夹：",
     fpOpenTypedFirst: "请先打开输入的路径（Enter 或“打开”），或在列表中选择一个文件夹。",
+    fpNeedsLogin: "需要网络共享登录",
+    fpLoginIntro: "此服务器没有保存网络共享登录。服务只使用其服务器已保存的登录来访问共享：请保存一个登录以使用它。保存前会在该共享上试用。",
+    fpLoginUser: "服务器上的用户名",
+    fpLoginPassword: "其密码",
+    fpLoginSave: "保存登录并打开共享",
   }
 
 }
