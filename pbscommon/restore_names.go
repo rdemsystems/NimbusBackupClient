@@ -36,7 +36,18 @@ type restoreNames struct {
 	// started again (noteWritten), nil otherwise.
 	written     map[uint64]struct{}
 	writtenSeed maphash.Seed
+	// linkGuard, when set, is asked about each symbolic link or junction met
+	// in the place of a folder the restore writes into (throughOtherLink):
+	// "" lets it be followed, otherwise the reason nothing goes through it.
+	linkGuard func(dir string) string
 }
+
+// SetLinkGuard makes the restore ask guard about each symbolic link or
+// junction met in the place of a folder below its destination, before
+// anything is looked at or written through it (throughOtherLink): "" lets it
+// be followed, otherwise the entries below it are left out with that reason.
+// Call before restoring.
+func (r *RestoreNames) SetLinkGuard(guard func(dir string) string) { r.n.linkGuard = guard }
 
 // noteWritten remembers what is in extracted, before the walk starts again from
 // the beginning: it is not "already there" then.

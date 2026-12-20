@@ -193,7 +193,9 @@ func LinkInPlaceOf(folder string) string {
 // of the archive: one of them leads to a link that is at the destination under a
 // name that differs only in case. That is another thing than the folder of the
 // backup, and what it leads to may be anywhere. A link of the very same name is
-// followed: someone may have moved the folder and put a link in its place.
+// followed: someone may have moved the folder and put a link in its place;
+// with a link guard (SetLinkGuard) only when the guard allows it. The folders
+// are looked at from the top down, so nothing below a refused link is.
 func (pr *restoreNames) throughOtherLink(names []string, dir string) string {
 	if len(names) == 0 || filepath.Base(dir) != names[len(names)-1] {
 		return ""
@@ -204,13 +206,20 @@ func (pr *restoreNames) throughOtherLink(names []string, dir string) string {
 	why := pr.throughOtherLink(names[:len(names)-1], filepath.Dir(dir))
 	if why == "" {
 		name := names[len(names)-1]
-		if fi, err := os.Lstat(OSPath(dir)); err == nil && isLinkEntry(dir, fi) && !isShortNameOfAnother(dir) {
-			if there := nameOnDisk(OSPath(dir)); there == "" {
-				// Its name cannot be read (no right to list the folder): it
-				// may be another, so nothing goes through it.
-				why = fmt.Sprintf("a link is in the place of the folder %s and its own name cannot be read, so nothing is written through it: restore to another folder", name)
-			} else if storedForm(there) != storedForm(name) {
-				why = fmt.Sprintf("the link %s is in the place of the folder %s (the two names differ only in case), and nothing is written through it: restore to another folder", there, name)
+		if fi, err := os.Lstat(OSPath(dir)); err == nil && isLinkEntry(dir, fi) {
+			if !isShortNameOfAnother(dir) {
+				if there := nameOnDisk(OSPath(dir)); there == "" {
+					// Its name cannot be read (no right to list the folder): it
+					// may be another, so nothing goes through it.
+					why = fmt.Sprintf("a link is in the place of the folder %s and its own name cannot be read, so nothing is written through it: restore to another folder", name)
+				} else if storedForm(there) != storedForm(name) {
+					why = fmt.Sprintf("the link %s is in the place of the folder %s (the two names differ only in case), and nothing is written through it: restore to another folder", there, name)
+				}
+			}
+			if why == "" && pr.linkGuard != nil {
+				if g := pr.linkGuard(dir); g != "" {
+					why = fmt.Sprintf("a link is in the place of the folder %s, and %s", name, g)
+				}
 			}
 		}
 	}

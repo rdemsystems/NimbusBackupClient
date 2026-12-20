@@ -142,8 +142,13 @@ func (c RestoreChoices) OverwriteRewriter(reader *PXARReader, includes []string,
 		if dst == "" {
 			return ""
 		}
+		// The place first: nothing is looked at through a link that is not
+		// followed (throughOtherLink, a link guard).
+		if reader.placeRefused(p, dst, false) != "" {
+			return dst // the extraction reports it
+		}
 		fi, err := os.Lstat(OSPath(dst))
-		if err != nil || fi.IsDir() || reader.takenByAnother(dst) || reader.underCreatedLink(dst) || reader.placeRefused(p, dst, false) != "" {
+		if err != nil || fi.IsDir() || reader.takenByAnother(dst) || reader.underCreatedLink(dst) {
 			return dst // the extraction writes or reports it
 		}
 		if links[p] && !allowLinks || !links[p] && !allowFiles {

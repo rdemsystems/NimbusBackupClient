@@ -366,6 +366,14 @@ func (pr *PXARReader) KeptThere() bool { return pr.keptThere }
 // kind follows from the target. Call before Extract*.
 func (pr *PXARReader) SetLinkInfo(fn func(archivePath string) *LinkMeta) { pr.linkInfo = fn }
 
+// SetLinkGuard makes the extraction ask guard about each symbolic link or
+// junction met in the place of a folder below its destination, before
+// anything is looked at or written through it (throughOtherLink), and about
+// where a restored link without a recorded kind points before that place is
+// looked at (Windows): "" lets it be followed, otherwise the entries below it
+// are left out with that reason. Call before Extract*.
+func (pr *PXARReader) SetLinkGuard(guard func(dir string) string) { pr.linkGuard = guard }
+
 // pendingLink is a link a Windows restore makes last.
 type pendingLink struct {
 	e         PXARTreeEntry

@@ -17,6 +17,10 @@ func isLinkEntry(_ string, fi os.FileInfo) bool {
 	return fi.Mode()&os.ModeSymlink != 0
 }
 
+// linkTargetRemote: a link's target is never looked at off Windows to decide
+// its kind (link_windows.go).
+func linkTargetRemote(string) bool { return false }
+
 // writeWindowsLink is only reached on Windows (storesWindowsLinks).
 func (a *PXARArchive) writeWindowsLink(path, _ string, _ os.FileInfo) (CatalogFile, error) {
 	return CatalogFile{}, fmt.Errorf("windows link %s outside Windows", path)

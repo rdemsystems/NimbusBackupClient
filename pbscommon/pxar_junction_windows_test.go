@@ -242,9 +242,13 @@ func TestWindowsLinkForWithoutRecord(t *testing.T) {
 		{"d", LinkKindDir, "d", true},
 		{"a/b.txt", LinkKindFile, `a\b.txt`, true},
 		{`C:\Windows`, LinkKindDir, `C:\Windows`, false},
+		// Not looked at (it is on another computer, or would be reached
+		// through one): a folder link.
+		{`\\wr-no-such-host.invalid\share\f.txt`, LinkKindDir, `\\wr-no-such-host.invalid\share\f.txt`, false},
+		{`//wr-no-such-host.invalid/share/f.txt`, LinkKindDir, `\\wr-no-such-host.invalid\share\f.txt`, false},
 	}
 	for _, c := range cases {
-		lm, why := windowsLinkFor(PXARTreeEntry{LinkTarget: c.target}, nil, link)
+		lm, why := windowsLinkFor(PXARTreeEntry{LinkTarget: c.target}, nil, link, nil)
 		if lm == nil {
 			t.Errorf("%s: not made: %s", c.target, why)
 			continue
@@ -253,8 +257,34 @@ func TestWindowsLinkForWithoutRecord(t *testing.T) {
 			t.Errorf("%s: %+v", c.target, lm)
 		}
 	}
-	if lm, why := windowsLinkFor(PXARTreeEntry{LinkTarget: "/etc/hostname"}, nil, link); lm != nil || why == "" {
+	if lm, why := windowsLinkFor(PXARTreeEntry{LinkTarget: "/etc/hostname"}, nil, link, nil); lm != nil || why == "" {
 		t.Errorf("absolute Unix target made: %+v", lm)
+	}
+	// A file the guard refuses to have looked at is not looked at.
+	if err := os.WriteFile(filepath.Join(dir, "f.txt"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	asked := ""
+	guard := func(p string) string { asked = p; return "refused" }
+	if lm, _ := windowsLinkFor(PXARTreeEntry{LinkTarget: "f.txt"}, nil, link, guard); lm == nil || lm.Kind != LinkKindDir || asked != filepath.Join(dir, "f.txt") {
+		t.Errorf("guarded target: %+v, asked %q", lm, asked)
+	}
+	if lm, _ := windowsLinkFor(PXARTreeEntry{LinkTarget: "f.txt"}, nil, link, func(string) string { return "" }); lm == nil || lm.Kind != LinkKindFile {
+		t.Errorf("allowed target: %+v", lm)
+	}
+}
+
+func TestLinkTargetRemote(t *testing.T) {
+	for _, c := range []struct {
+		t      string
+		remote bool
+	}{
+		{`\\srv\share`, true}, {`\??\UNC\srv\share`, true}, {`\??\C:\x`, true}, {`//srv/share`, true},
+		{`D:x`, true}, {`D:`, true}, {`C:\Windows`, false}, {`C:/Windows`, false}, {`rel\x`, false}, {`\rooted`, false},
+	} {
+		if got := linkTargetRemote(c.t); got != c.remote {
+			t.Errorf("linkTargetRemote(%q) = %v", c.t, got)
+		}
 	}
 }
 

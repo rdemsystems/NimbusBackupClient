@@ -256,9 +256,11 @@ const (
 // windowsLinkFor works out how to make the link of archive entry e on
 // Windows: from its recorded LinkMeta when there is one, else (a link from
 // a Linux backup, or a Windows one restored without its metadata record)
-// from the target text, a folder link when the target is a folder. reason
-// is set when it cannot be made here.
-func windowsLinkFor(e PXARTreeEntry, lm *LinkMeta, fullPath string) (out *LinkMeta, reason string) {
+// from the target text, a folder link when the target is a folder. A target
+// on another computer (\\server\share, \??\UNC\..., a device path, a network
+// drive) is not looked at, nor one the guard (SetLinkGuard) refuses: that
+// link is a folder link. reason is set when it cannot be made here.
+func windowsLinkFor(e PXARTreeEntry, lm *LinkMeta, fullPath string, guard func(string) string) (out *LinkMeta, reason string) {
 	if lm != nil && (lm.Kind == LinkKindFile || lm.Kind == LinkKindDir || lm.Kind == LinkKindJunction) {
 		c := *lm
 		return &c, ""
@@ -284,10 +286,33 @@ func windowsLinkFor(e PXARTreeEntry, lm *LinkMeta, fullPath string) (out *LinkMe
 	if out.Relative {
 		resolved = joinDir(fullPath, t)
 	}
-	if fi, err := os.Stat(OSPath(resolved)); err == nil && fi.IsDir() {
+	switch {
+	case linkTargetRemote(resolved), guard != nil && guard(resolved) != "":
 		out.Kind = LinkKindDir
+	default:
+		if fi, err := os.Stat(OSPath(resolved)); err == nil && fi.IsDir() {
+			out.Kind = LinkKindDir
+		}
 	}
 	return out, ""
+}
+
+// linkTargetRemote reports whether the link target t may be on another
+// computer, so that looking at it would reach that computer: a share or
+// device path (\\..., \??\..., also \??\C:\, which a link target is not
+// given as in text), a drive-relative one (D:x) or a network drive letter.
+func linkTargetRemote(t string) bool {
+	if strings.HasPrefix(t, `\\`) || strings.HasPrefix(t, `\??\`) || strings.HasPrefix(t, `//`) {
+		return true
+	}
+	if len(t) < 2 || t[1] != ':' {
+		return false
+	}
+	if len(t) == 2 || (t[2] != '\\' && t[2] != '/') {
+		return true
+	}
+	p, err := windows.UTF16PtrFromString(t[:2] + `\`)
+	return err != nil || windows.GetDriveType(p) == windows.DRIVE_REMOTE
 }
 
 // joinDir resolves a relative link target against the folder holding link.
@@ -321,7 +346,7 @@ func (pr *PXARReader) createWindowsLink(e PXARTreeEntry, fullPath string, overwr
 	if pr.linkInfo != nil {
 		recorded = pr.linkInfo(e.Path)
 	}
-	lm, why := windowsLinkFor(e, recorded, fullPath)
+	lm, why := windowsLinkFor(e, recorded, fullPath, pr.linkGuard)
 	if lm == nil {
 		return skip(why, true)
 	}
