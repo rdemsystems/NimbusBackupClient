@@ -75,12 +75,16 @@ func validShareServer(server string) bool {
 		return false
 	}
 	for i := 0; i < len(server); i++ {
-		c := server[i]
-		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.') {
+		if !shareServerByte(server[i]) {
 			return false
 		}
 	}
 	return true
+}
+
+// shareServerByte: an ASCII letter, a digit, '-', '_' or '.'.
+func shareServerByte(c byte) bool {
+	return isASCIILetter(c) || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.'
 }
 
 // shareLoginsMu guards the ShareLogins field of the App's settings. The map
