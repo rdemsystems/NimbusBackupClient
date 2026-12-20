@@ -2,7 +2,7 @@
 
 This manual covers the web interface of Salvanza for Proxmox Backup Server, formerly Proxmox Backup Client: the app's screens in a browser, served by the background service. It applies to version 2.1 (see the [changelog](../../CHANGELOG.md)).
 
-It covers only what is particular to the web interface. The screens themselves work exactly as in the desktop app, described in [GUI.md](GUI.md); [section 11](#11-everything-else-as-in-the-app) links to the parts you will use most.
+It covers only what is particular to the web interface. The screens themselves work exactly as in the desktop app, described in [GUI.md](GUI.md); [section 12](#12-everything-else-as-in-the-app) links to the parts you will use most.
 
 ## Contents
 
@@ -14,9 +14,10 @@ It covers only what is particular to the web interface. The screens themselves w
 6. [Incorrect passwords and blocked addresses](#6-incorrect-passwords-and-blocked-addresses)
 7. [Sessions and the access log](#7-sessions-and-the-access-log)
 8. [What asks for the password again](#8-what-asks-for-the-password-again)
-9. [What the page greys out, and why](#9-what-the-page-greys-out-and-why)
-10. [Troubleshooting](#10-troubleshooting)
-11. [Everything else: as in the app](#11-everything-else-as-in-the-app)
+9. [Network shares](#9-network-shares)
+10. [What the page greys out, and why](#10-what-the-page-greys-out-and-why)
+11. [Troubleshooting](#11-troubleshooting)
+12. [Everything else: as in the app](#12-everything-else-as-in-the-app)
 
 ## 1. What it is and where it runs
 
@@ -116,7 +117,7 @@ One session at a time. When someone signs in while another browser is signed in,
 
 What runs shows in every browser. A backup, restore, undelete or roll back started from one browser shows, with its Pause or Stop, in a browser signed in later and in the same page loaded again. Stop on a restore's card stops that restore, also while it waits for its turn behind another, never another one.
 
-The access log. The service writes every start and stop of the web interface, sign-in, failed sign-in, lockout, address blocked or unblocked, closed session and sign-out, password typed again (or incorrect), every change to a Backup Set's commands to run before and after it (the set, the commands before and after the change, who and from where), and every restore, undelete, roll back, undo of a roll back, deletion of the versions a roll back kept, Stop of one of these, and folder made with New folder (who and from where, the server, the set or backup ID, the snapshot, what was restored and where to, and the run's id, which a Stop of it names too), with the time, address, user name and, for a refusal, the reason, to `web-access.log` in its log folder (started afresh at 10 MB, with the last 5 files kept). The log folder is `C:\ProgramData\Salvanza\` on Windows, `/var/log/salvanza/` on Linux and `/Library/Logs/Salvanza` on macOS. It never holds passwords: before a command is written there, the password just typed again and every password the service knows (the servers' tokens and passwords, the mail password, the network shares' passwords and the encryption key passphrases) are replaced with `[password removed]`, also URL-encoded, escaped for a shell, cmd or PowerShell, or with their quotes doubled (a password shorter than 4 characters only where it stands as a whole word, so the rest of the line stays readable), and so are the values of the usual ways a command carries one, such as `password=...`, `--password ...`, `pass:...`, `token=...`, names with such a word in them (`AWS_SECRET_ACCESS_KEY=...`, `--secret-access-key ...`, `clientSecret: ...`), environment variables ending in `_KEY` or `_TOKEN`, a web address's `user:password@`, and the options of the programs that take a password that way (`mysql -p...` and the other MySQL and MariaDB tools, `sshpass -p`, `7z -p`, `rar -hp`, `zip -P`, `sqlcmd -P`, `smbclient -U user%...`, `lftp -u user,...`, the password of `net use`), only after that program's name, so `mkdir -p` and `cp -p` read as typed, and also inside a command given in quotes to another (`cmd /c "..."`, `sh -c '...'`). That filter cannot know every program's options, so still do not put a password in those commands.
+The access log. The service writes every start and stop of the web interface, sign-in, failed sign-in, lockout, address blocked or unblocked, closed session and sign-out, password typed again (or incorrect), every change to a Backup Set's commands to run before and after it (the set, the commands before and after the change, who and from where), and every restore, undelete, roll back, undo of a roll back, deletion of the versions a roll back kept, Stop of one of these, folder made with New folder, and network share login saved or removed (the server and the login's user name), and the network share and login used by each of these (who and from where, the server, the set or backup ID, the snapshot, what was restored and where to, and the run's id, which a Stop of it names too), with the time, address, user name and, for a refusal, the reason, to `web-access.log` in its log folder (started afresh at 10 MB, with the last 5 files kept). The log folder is `C:\ProgramData\Salvanza\` on Windows, `/var/log/salvanza/` on Linux and `/Library/Logs/Salvanza` on macOS. It never holds passwords: before a command is written there, the password just typed again and every password the service knows (the servers' tokens and passwords, the mail password, the network shares' passwords and the encryption key passphrases) are replaced with `[password removed]`, also URL-encoded, escaped for a shell, cmd or PowerShell, or with their quotes doubled (a password shorter than 4 characters only where it stands as a whole word, so the rest of the line stays readable), and so are the values of the usual ways a command carries one, such as `password=...`, `--password ...`, `pass:...`, `token=...`, names with such a word in them (`AWS_SECRET_ACCESS_KEY=...`, `--secret-access-key ...`, `clientSecret: ...`), environment variables ending in `_KEY` or `_TOKEN`, a web address's `user:password@`, and the options of the programs that take a password that way (`mysql -p...` and the other MySQL and MariaDB tools, `sshpass -p`, `7z -p`, `rar -hp`, `zip -P`, `sqlcmd -P`, `smbclient -U user%...`, `lftp -u user,...`, the password of `net use`), only after that program's name, so `mkdir -p` and `cp -p` read as typed, and also inside a command given in quotes to another (`cmd /c "..."`, `sh -c '...'`). That filter cannot know every program's options, so still do not put a password in those commands.
 
 ## 8. What asks for the password again
 
@@ -129,14 +130,34 @@ The page works with the service's rights (Local System or root), which are more 
 | Every undelete, to where the files were or to another folder | It puts files back with the owners and permissions the backup recorded, including files that were deleted on purpose (a key, a rule) |
 | A roll back, and undoing one | They replace files in the Backup Set's folders and can remove files from them |
 | Deleting the versions a roll back kept | It cannot be undone |
+| Saving or removing a network share login (Windows) | The service uses it for every backup and restore on that server's shares ([section 9](#9-network-shares)) |
 
 Each comes after the confirmation the app shows for it. The same limits as signing in apply to the password typed again (incorrect passwords count towards the same lockout, [section 6](#6-incorrect-passwords-and-blocked-addresses)), and each is written to the access log. Cancelling the box does nothing ("Not done: this needs your password."). Making a folder with the folder browser's New folder, and Stop, do not ask.
 
 A server's token or password, and the mail password, are kept when left empty only while the server's address and account (or the mail server and user) stay the same; after changing them, give the secret again.
 
-Folders typed or picked on the page. Restore, Undelete and Roll back work on the computer the service runs on. Browse opens the page's own folder browser, as the app on the computer keeps the system's own folder picker: it lists the drives (on Linux and macOS, `/` with the mounted disks and network shares), the folders in the one open, and a folder whose path is typed in, and New folder makes a folder in the one open (written to the access log). Choose this folder takes the folder highlighted in the list, or the one open when none is highlighted; the line above the buttons says which. While the path box holds a path that has not been opened, or could not be, Choose waits until it is. It works from the keyboard: the arrow keys move in the list, Enter opens the folder marked, Space takes the mark off, Backspace goes up, Escape closes it. A folder typed or picked on the web page must be a full path, without a `..` part and, on Windows, not a device path such as `\\?\` or `\\.\` and not a network share such as `\\server\share`: the service would sign in to that server as the computer itself. Restore to a network share from the app on the computer.
+Folders typed or picked on the page. Restore, Undelete and Roll back work on the computer the service runs on. Browse opens the page's own folder browser, as the app on the computer keeps the system's own folder picker: it lists the places (the drives, or on Linux and macOS `/` with the mounted disks and network shares, and the network shares of [section 9](#9-network-shares)), the folders in the one open, and a folder whose path is typed in, and New folder makes a folder in the one open (written to the access log). Choose this folder takes the folder highlighted in the list, or the one open when none is highlighted; the line above the buttons says which. While the path box holds a path that has not been opened, or could not be, Choose waits until it is, or until a folder in the list is picked. It works from the keyboard: the arrow keys move in the list, Enter opens the folder marked, Space takes the mark off, Backspace goes up, Escape closes it. A folder typed or picked on the web page must be a full path, without a `..` part and, on Windows, not a device path such as `\\?\` or `\\.\` (`\\?\UNC\` included); a network share only as [section 9](#9-network-shares) says.
 
-## 9. What the page greys out, and why
+## 9. Network shares
+
+The service runs as Local System on Windows and as root elsewhere, so it does not see the network drives a user maps, and it reaches another computer's share as the computer itself, not as the person at the page. The web page therefore works with shares as follows.
+
+Windows. A folder on a share (`\\server\share\folder`) can be used from the web page, to browse, to make a folder in, and to restore, undelete or roll back to, only when a network share login is saved for that server (Preferences, Network Shares; [GUI.md](GUI.md#14-preferences)), the same logins the Backup Sets use. The service then connects to the share with that login for that one operation and lets go after; it never connects as the computer itself or without a password. Any other share is refused before anything reaches the network, with "no network share login is saved for `\\server`". The server is compared as it is written in the saved login, capitals aside: `\\nas` and `\\NAS` are the same, but `\\nas.example.lan` or the server's address are other servers, so give the same name as the login. A login is saved for a server, so it covers every share of that server the login may reach.
+
+* The folder browser's places list each server with a saved login (`\\nas (network share login: backup)`), which opens to the server's shares, and the drives mapped by the account signed in to the page, as `Z: (\\nas\share)`, opening the share itself. These are read from that account's own part of the registry while it is signed in on the computer (they are not read otherwise, and another user's drives are never shown). A mapped drive whose server has no saved login is marked "needs a network share login".
+* Opening such a share, or typing the path of one, offers to save a login there and then: the server is filled in, give the user name and password on that server, and Save the login and open the share. The password typed again is asked first; the login is tried on that share and saved only when it works. From the web page a folder to try it on is always needed (in Preferences, Network Shares too). The share's password is never shown or sent back to the page, and the access log names the server and the login's user name only.
+* A Backup Set saved from the web page may take a new folder on a share only when its server has a saved login; checking a set's shares from the page never tries a server without one.
+* Restores, undeletes and roll backs to a share need the password typed again as any other ([section 8](#8-what-asks-for-the-password-again)), and the access log names the share and the login's user name.
+* When a share cannot be used, the restore ends as failed with the reason: the server or share cannot be reached, or the connection to it was lost; the server refused the saved login; access is denied to it; the folder was not found; or the share is full. Stop works as for any restore, though a write already waiting on a share that has stopped answering ends only when Windows gives up on it.
+* Owners and permissions are restored on a share as far as the server allows; where it refuses, the restore says so as it does for a local folder.
+
+Linux. A share is a folder mounted for the system (in `/etc/fstab`, as `cifs` or `nfs`), and the service uses it as any folder: the places list the kernel's network mounts (`cifs`, `smb3`, `nfs`, `nfs4`) with what is mounted, such as `/mnt/nas (network share: //nas/share)`. The web page does not mount shares. A share opened on a user's desktop (gvfs, under `/run/user/<number>/gvfs`) belongs to that user only and root cannot enter it, so it is not listed; when the account signed in to the page has such shares, the places say that they must be mounted for the system to be used.
+
+macOS. Shares mounted in `/Volumes` are listed, network shares marked. A share a user mounted may keep root out; opening one that does says so: mount it for the system (with automount, or `mount_smbfs` as root) to use it.
+
+In an application container, the folders given to the container (its volumes) are listed as before; mount a share on the host and give it to the container as a volume.
+
+## 10. What the page greys out, and why
 
 Anything that opens a window, a dialog or a file picker on the computer the service runs on cannot work in a browser on another computer, as nobody would see it there. In this version the page greys these out, with a note to use the app on the computer itself:
 
@@ -151,7 +172,7 @@ Anything that opens a window, a dialog or a file picker on the computer the serv
 
 A greyed out button says why when you point at it: "Not available in the web page yet; use the app on this machine." The page also leaves out what belongs to the desktop only: the tray, Restart as administrator, Run as Service (the service controls) and the system's own folder picker, which the folder browser replaces.
 
-## 10. Troubleshooting
+## 11. Troubleshooting
 
 * The browser warns about the certificate. Expected with the certificate the service makes itself ([section 4](#4-opening-it-host-names-and-certificates)): check its fingerprint against `salvanza-cli webui status`, then accept it, or give the service a certificate your browsers trust.
 * "403 Forbidden". The address is not allowed, is on the deny list, or is blocked after incorrect passwords. `salvanza-cli webui status` shows who is allowed, and `salvanza-cli webui blocks` the blocks (`webui unblock` lifts one); the access log line says which it was. In a container behind a bridge network, the browser may be coming from the bridge's gateway: use host networking ([section 3](#3-who-may-reach-it)).
@@ -161,10 +182,12 @@ A greyed out button says why when you point at it: "Not available in the web pag
 * The session ended. Another browser signed in (it says who and from where), it was left unused for 30 minutes, or the address was put on the deny list.
 * The page lost its connection. The service stopped or restarted, or the address is no longer allowed (a card's range changed, or it was put on the deny list).
 * A password box appears for a restore, undelete or roll back. Expected: see [section 8](#8-what-asks-for-the-password-again).
-* A folder path is refused. It must be a full path on this computer, without `..`, and on Windows not a device path or a network share ([section 8](#8-what-asks-for-the-password-again)).
+* A folder path is refused. It must be a full path on this computer, without `..`, and on Windows not a device path ([section 8](#8-what-asks-for-the-password-again)).
+* "No network share login is saved for \\\\server". Save a login for that server, from the folder browser or in Preferences, Network Shares, using the server name as it is written in the path ([section 9](#9-network-shares)).
+* A share on Linux or macOS is not listed, or refuses the service. Mount it for the system rather than on a desktop ([section 9](#9-network-shares)).
 * Something else. The service's own log, in the log folder above, says why the web interface did not start or refused something; for a problem report, see [GUI.md, Reporting a problem](GUI.md#reporting-a-problem).
 
-## 11. Everything else: as in the app
+## 12. Everything else: as in the app
 
 The pages work exactly as in the desktop app, on the computer the service runs on. For what each screen does, see the GUI manual:
 

@@ -840,7 +840,7 @@ One login is kept per server and used for all its shares; Windows allows one use
 
 A drive letter you map (`Z:`) exists only in your own session, and the service does not see it, so a folder on one is kept in the Backup Set as the share's own path: choose `Z:\Photos` and the set says `\\server\share\Photos`. A set saved by an earlier version with a mapped letter fails with "the background service has no drive Z:"; edit it and save it again.
 
-Without the background service the app runs the backups itself, as you, and reads shares with your own access: no login is needed, and the Network Shares tab says so. Restores, Undelete and Roll back always run in the app, as you. On Linux, see below.
+Without the background service the app runs the backups itself, as you, and reads shares with your own access: no login is needed, and the Network Shares tab says so. Restores, Undelete and Roll back always run in the app, as you. From the web interface they run in the background service, which uses a folder on a share only with its server's saved login ([WEB.md, Network shares](WEB.md#9-network-shares)). On Linux, see below.
 
 #### Backing up network shares on Linux
 
