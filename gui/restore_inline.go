@@ -2165,6 +2165,9 @@ func logMetaNotes(what string, notes []string) {
 // files that failed verification.
 func finishExtraction(opts RestoreOptions, extracted pbscommon.RestoredFiles, extractEnd float64,
 	progress func(float64, string), stage func(string, string)) (errorSkipCount int, verifyFailures []string, err error) {
+	// The passes below ask the place guard about each folder and file right
+	// before they change it (a list the reader made has it already).
+	extracted = pbscommon.WithPlaceGuard(extracted, opts.PlaceGuard)
 	if opts.OnExtracted != nil {
 		// Undelete and Roll back keep the list of what they restored (a
 		// selection, so a short one): a copy of it, read from disk if need be.

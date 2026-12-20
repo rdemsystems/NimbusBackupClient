@@ -669,11 +669,27 @@ func restoreImageSnapshot(opts RestoreOptions, mode RestoreMode, progress func(f
 		opts.OnStats(&RestoreProgressStats{BytesDone: uint64(written), BytesTotal: uint64(total)})
 	}
 
+	// The passes below change files and folders by path: each is asked about
+	// right before (RestoreOptions.PlaceGuard), as one may have been swapped
+	// for a link since it was made.
+	guarded := func(what, p string) bool {
+		if opts.PlaceGuard == nil {
+			return true
+		}
+		if why := opts.PlaceGuard(p); why != "" {
+			writeBackupLog(fmt.Sprintf("%s not put back on %s: %s", what, p, why))
+			return false
+		}
+		return true
+	}
+
 	// Creation times of the folders, now that their contents are written;
 	// their modification times are set by finishExtraction, deepest first,
 	// after everything.
 	for _, d := range dirs {
-		rs.Created(d.dest, d.entry)
+		if guarded("Creation time", d.dest) {
+			rs.Created(d.dest, d.entry)
+		}
 	}
 
 	if rs.Streams > 0 || rs.StreamErrs > 0 {
@@ -691,7 +707,7 @@ func restoreImageSnapshot(opts RestoreOptions, mode RestoreMode, progress func(f
 	if meta.ACLs || meta.Owners {
 		stage("acls", "")
 		apply := func(j job) {
-			if j.keep || cancelled() {
+			if j.keep || cancelled() || !guarded("Permissions", j.dest) {
 				return
 			}
 			_, _, _ = rs.Permissions(opened[j.vol.Display], j.dest, j.entry)
@@ -711,15 +727,17 @@ func restoreImageSnapshot(opts RestoreOptions, mode RestoreMode, progress func(f
 	// its attributes.
 	if meta.Attrs {
 		for _, j := range jobs {
-			if !j.keep {
+			if !j.keep && guarded("Attributes", j.dest) {
 				rs.Attributes(j.dest, j.entry)
 			}
 		}
 		for _, j := range links {
-			rs.Attributes(j.dest, j.entry)
+			if guarded("Attributes", j.dest) {
+				rs.Attributes(j.dest, j.entry)
+			}
 		}
 		for _, d := range dirs {
-			if !d.keep {
+			if !d.keep && guarded("Attributes", d.dest) {
 				rs.Attributes(d.dest, d.entry)
 			}
 		}
@@ -817,6 +835,10 @@ func restoreImageSymlink(opts RestoreOptions, names imagefs.Names, dest string, 
 		res.Skipped, res.Extras().SkipReason = true, why
 		return res
 	}
+	if why := pbscommon.LinkTargetRefused(opts.PlaceGuard, dest, e.LinkTarget); why != "" {
+		res.Skipped, res.Extras().SkipReason = true, why
+		return res
+	}
 	if why, expected := names.Claim(e.Path, dest, opts.imageOverwrite(true)); why != "" {
 		res.Skipped, res.Expected, res.Extras().SkipReason = true, expected, why
 		return res
@@ -856,7 +878,10 @@ func imageLinkRefused(opts RestoreOptions, dest, target string) string {
 func restoreImageNTFSLink(opts RestoreOptions, rs *imagefs.Restorer, names imagefs.Names, dest string, e imagefs.Entry, vol string) pbscommon.PXARExtractedFile {
 	res := pbscommon.PXARExtractedFile{Path: dest, ArchivePath: vol + "/" + e.Path, Mode: os.ModeSymlink | 0o777,
 		ModTime: imagefs.UnixSeconds(e.MTime), ModNanos: filetimeNanos(e.MTime), Ext: &pbscommon.PXARFileExtras{LinkTarget: e.LinkTarget}}
-	reason, expected := names.Claim(e.Path, dest, opts.imageOverwrite(true))
+	reason, expected := pbscommon.LinkTargetRefused(opts.PlaceGuard, dest, e.LinkTarget), false
+	if reason == "" {
+		reason, expected = names.Claim(e.Path, dest, opts.imageOverwrite(true))
+	}
 	if reason == "" {
 		if reason, expected = rs.Link(dest, e, opts.imageOverwrite(true)); reason != "" {
 			names.Drop(dest)

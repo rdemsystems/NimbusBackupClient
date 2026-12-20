@@ -31,9 +31,19 @@ func applyDirectoryTimesOf(extracted pbscommon.RestoredFiles, cancelled func() b
 	}
 
 	var last time.Time
+	guard := pbscommon.PlaceGuardOf(extracted)
 	for n, d := range dirs {
 		if cancelled != nil && cancelled() {
 			break
+		}
+		// Asked right before: the folder may have been swapped for a link
+		// since it was made (pbscommon.WithPlaceGuard).
+		if guard != nil {
+			if why := guard(d.Path); why != "" {
+				failed++
+				writeBackupLog("Folder timestamp not set on " + d.Path + ": " + why)
+				continue
+			}
 		}
 		t := time.Unix(d.ModTime, int64(d.ModNanos))
 		if err := os.Chtimes(pbscommon.OSPath(d.Path), t, t); err != nil {
