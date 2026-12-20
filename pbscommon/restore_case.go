@@ -153,6 +153,19 @@ func (pr *restoreNames) placeRefused(archivePath, fullPath string, folder bool) 
 	return ""
 }
 
+// placeAgain asks the place guard once more about fullPath, right before a
+// file is created there and before it is moved into place, so a folder on
+// the way swapped for a link after the entry was first looked at is seen
+// with one entry's delay, not the run's. "" when there is no guard or it
+// lets the file be made. The guard keeps nothing between calls and may be
+// asked from a worker.
+func (pr *restoreNames) placeAgain(fullPath string) string {
+	if pr.placeGuard == nil {
+		return ""
+	}
+	return pr.placeGuard(fullPath)
+}
+
 // namesRefused is placeRefused for the names: a colon or backslash Windows
 // would take as something else, a link in the place of a folder.
 func (pr *restoreNames) namesRefused(archivePath, fullPath string, folder bool) string {

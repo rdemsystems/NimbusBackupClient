@@ -1941,7 +1941,16 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 		// O_TRUNC: a local attacker could otherwise pre-create/guess that path
 		// (v2-H-08). NOTE: a symlink/reparse point in the destination's PARENT chain
 		// can still redirect the write — confining the parent chain (no-follow /
-		// Windows reparse handling) is a separate hardening.
+		// Windows reparse handling) is a separate hardening. The place guard
+		// is asked again here and before the rename (placeAgain), which
+		// narrows that window to one entry.
+		if why := pr.placeAgain(fullPath); why != "" {
+			extracted.Append(PXARExtractedFile{
+				Path: fullPath, Size: e.Size,
+				Skipped: true, Ext: &PXARFileExtras{SkipReason: why},
+			})
+			return nil
+		}
 		fsStart := time.Now()
 		out, err := createPartFile(filepath.Dir(osp), PartTempPattern(filepath.Base(fullPath)), &pr.flagUnlocks)
 		pr.fsOverheadNanos.Add(int64(time.Since(fsStart)))
@@ -1987,6 +1996,14 @@ func (pr *PXARReader) extractWithRewriter(rewriter PathRewriter, includePaths []
 			extracted.Append(PXARExtractedFile{
 				Path: fullPath, Size: e.Size,
 				Skipped: true, Ext: &PXARFileExtras{SkipReason: fmt.Sprintf("close: %v", closeErr)},
+			})
+			return nil
+		}
+		if why := pr.placeAgain(fullPath); why != "" {
+			_ = os.Remove(tmpPath)
+			extracted.Append(PXARExtractedFile{
+				Path: fullPath, Size: e.Size,
+				Skipped: true, Ext: &PXARFileExtras{SkipReason: why},
 			})
 			return nil
 		}
@@ -2563,6 +2580,10 @@ func (pr *PXARReader) extractWithRewriterParallel(rewriter PathRewriter, include
 // ExtractWithRewriterParallel's doc comment).
 func (pr *PXARReader) extractOneFileParallel(e PXARTreeEntry, fullPath string, payload *io.SectionReader) PXARExtractedFile {
 	osp := OSPath(fullPath) // the \\?\ form for a Windows device name (com1, nul.txt)
+	// The place guard asked again, as ExtractWithRewriter does.
+	if why := pr.placeAgain(fullPath); why != "" {
+		return PXARExtractedFile{Path: fullPath, Size: e.Size, Skipped: true, Ext: &PXARFileExtras{SkipReason: why}}
+	}
 	fsStart := time.Now()
 	out, err := createPartFile(filepath.Dir(osp), PartTempPattern(filepath.Base(fullPath)), &pr.flagUnlocks)
 	pr.fsOverheadNanos.Add(int64(time.Since(fsStart)))
@@ -2612,6 +2633,10 @@ func (pr *PXARReader) extractOneFileParallel(e PXARTreeEntry, fullPath string, p
 		}
 	}
 
+	if why := pr.placeAgain(fullPath); why != "" {
+		_ = os.Remove(tmpPath)
+		return PXARExtractedFile{Path: fullPath, Size: e.Size, Skipped: true, Ext: &PXARFileExtras{SkipReason: why}}
+	}
 	fsStart = time.Now()
 	timed := pr.timeBeforePlacing(rawEFS, tmpPath, e)
 	pl, renErr := pr.placeFile(rawEFS, tmpPath, osp, fullPath)
