@@ -72,8 +72,9 @@ VOLUME ["/var/lib/salvanza", "/var/log/salvanza"]
 HEALTHCHECK --interval=1m --timeout=20s --start-period=1m --retries=3 \
     CMD ["salvanza-cli", "tui", "-check"]
 
-# The optional web window (only with UI_PASSWORD or UI_PASSWORD_FILE).
-EXPOSE 7681
+# The optional web page (HTTPS, with SALVANZA_WEBUI=on) and text window in a
+# browser (only with UI_PASSWORD or UI_PASSWORD_FILE).
+EXPOSE 18766 7681
 
 ENTRYPOINT ["/usr/libexec/salvanza/entrypoint.sh"]
 CMD ["serve"]
