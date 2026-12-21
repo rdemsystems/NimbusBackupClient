@@ -764,6 +764,34 @@ jobs:
           fi
           docker rm -f salvanza-check
 
+          # The web page, as docker-compose.yml sets it up: host networking,
+          # a web password from a file. It answers over HTTPS on the
+          # computer's own address, and the password stays out of the logs.
+          pw=$(mktemp -d)/web-password
+          printf 'ci-web-password-1234' > "$pw"
+          docker run -d --name salvanza-check --network host \
+            -e SALVANZA_BACKUP_ID=ci-nas -e SALVANZA_WEBUI=on -e SALVANZA_WEBUI_LISTEN=network \
+            -e SALVANZA_WEBUI_AUTH=password -e SALVANZA_WEBUI_PASSWORD_FILE=/run/salvanza-web-password \
+            -v "$pw:/run/salvanza-web-password:ro" salvanza-check:amd64
+          wait_check || { echo "::error::the service did not answer (web page on)"; exit 1; }
+          ip=$(hostname -I | awk '{print $1}')
+          code=
+          for _ in $(seq 1 30); do
+            code=$(curl -sk -o /dev/null -w '%{http_code}' "https://$ip:18766/" || true)
+            case "$code" in 2??|3??|401) break ;; esac
+            sleep 2
+          done
+          case "$code" in
+            2??|3??|401) echo "web page: HTTPS $code on $ip:18766" ;;
+            *) docker logs salvanza-check; docker exec salvanza-check salvanza-cli webui status || true
+               echo "::error::web page not answering on $ip:18766 (HTTP $code)"; exit 1 ;;
+          esac
+          docker exec salvanza-check salvanza-cli webui status
+          if docker logs salvanza-check 2>&1 | grep -q ci-web-password-1234; then
+            echo "::error::the web password appears in the container log"; exit 1
+          fi
+          docker rm -f salvanza-check
+
       - name: Log in to GHCR
         if: steps.meta.outputs.publish == 'true'
         uses: docker/login-action@v3

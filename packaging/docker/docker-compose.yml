@@ -1,9 +1,10 @@
-# Salvanza on a NAS: the background service, managed with the text window.
+# Salvanza on a NAS: the background service, managed from a browser with its
+# web page, https://<nas>:18766 (optional, below), or with the text window:
 #
 #     docker compose up -d
 #     docker exec -it salvanza salvanza-cli tui
 #
-# or, with the optional web window below, http://<nas>:7681.
+# (the text window also in a browser, http://<nas>:7681, optional, below).
 #
 # On Synology (Container Manager > Project > Create) and QNAP (Container
 # Station > Applications > Create), paste this file and change the lines
@@ -12,9 +13,11 @@ services:
   salvanza:
     image: ghcr.io/salvanza/salvanza:latest
     container_name: salvanza
-    # CHANGE: the container's name, which the backups and e-mails mention.
-    # Without it, Docker picks a random one for every new container.
-    hostname: my-nas
+    # The NAS's own network: the web page sees each browser's real address
+    # (which its sign-in limits and blocks go by), and the container has the
+    # NAS's name instead of a random one. The service's API stays on the
+    # loopback (127.0.0.1:18765), behind its token.
+    network_mode: host
     restart: unless-stopped
     # Reaps child processes and passes the stop signal on.
     init: true
@@ -26,14 +29,21 @@ services:
       # CHANGE: the backup ID of Backup Sets that leave theirs empty (their
       # backup group on the PBS). Keep it when the container is recreated.
       SALVANZA_BACKUP_ID: my-nas
-      # Optional: the text window in a web browser, http://<nas>:7681, behind
-      # this login. It has full control of the backups: put the password in a
-      # file next to this one (chmod 600) and uncomment these lines, the
-      # ui-password volume and the ports below.
+      # Optional: the web page, https://<nas>:18766, account admin. Put a
+      # password of 12 characters or more in a file next to this one
+      # (web-password, chmod 600), then uncomment these lines and the
+      # web-password volume below. It sets the password on first start; the
+      # text window changes it later. See docs/manual/WEB.md.
+      # SALVANZA_WEBUI: "on"
+      # SALVANZA_WEBUI_LISTEN: network
+      # SALVANZA_WEBUI_AUTH: password
+      # SALVANZA_WEBUI_PASSWORD_FILE: /run/salvanza-web-password
+      # Optional: the text window in a web browser, http://<nas>:7681 (plain
+      # HTTP: on the local network only), behind this login. It has full
+      # control of the backups: put the password in a file next to this one
+      # (chmod 600) and uncomment these lines and the ui-password volume.
       # UI_USER: admin
       # UI_PASSWORD_FILE: /run/salvanza-ui-password
-    # ports:
-    #   - "7681:7681"
     volumes:
       # Settings, Backup Sets, keys, and the logs. Keep them: without them
       # the service starts from nothing (and the encryption key is lost if
@@ -48,4 +58,5 @@ services:
       # Synology, make it a shared folder first (Control Panel, Shared Folder),
       # so restored files get their Synology permissions back.
       - /volume1/salvanza-restore:/restore
+      # - ./web-password:/run/salvanza-web-password:ro
       # - ./ui-password:/run/salvanza-ui-password:ro

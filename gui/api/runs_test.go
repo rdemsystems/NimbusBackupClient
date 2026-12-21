@@ -344,6 +344,7 @@ func TestUnknownCompressionRefused(t *testing.T) {
 // service, as it does everywhere else; it was refused with
 // "backup_id is required".
 func TestEmptyBackupIDIsComputerName(t *testing.T) {
+	t.Setenv("SALVANZA_BACKUP_ID", "")
 	fake := &fakeHandler{}
 	_, c := newTestService(t, fake)
 	resp, err := c.StartBackup(&BackupRequest{BackupType: "directory", BackupDirs: []string{`C:\Data`}})
@@ -359,6 +360,34 @@ func TestEmptyBackupIDIsComputerName(t *testing.T) {
 		if len(ids) == 1 {
 			if ids[0] != host {
 				t.Fatalf("backup ID %q, want the computer's name %q", ids[0], host)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("backup not started: %v", ids)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// In a container SALVANZA_BACKUP_ID names the backup group instead: the
+// container's hostname is random, so Run Now from the web page on a set with
+// no ID would back up to a new group each time the container is recreated.
+func TestEmptyBackupIDUsesTheVariable(t *testing.T) {
+	t.Setenv("SALVANZA_BACKUP_ID", " my-nas ")
+	fake := &fakeHandler{}
+	_, c := newTestService(t, fake)
+	if _, err := c.StartBackup(&BackupRequest{BackupType: "directory", BackupDirs: []string{`C:\Data`}}); err != nil {
+		t.Fatalf("StartBackup with no backup ID: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		fake.mu.Lock()
+		ids := append([]string(nil), fake.backupIDs...)
+		fake.mu.Unlock()
+		if len(ids) == 1 {
+			if ids[0] != "my-nas" {
+				t.Fatalf("backup ID %q, want SALVANZA_BACKUP_ID's %q", ids[0], "my-nas")
 			}
 			return
 		}

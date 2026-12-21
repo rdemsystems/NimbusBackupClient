@@ -274,6 +274,12 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request, machine bool) 
 	// file (CONFIGFILE), or one whose ID was cleared. Run Now on such a set,
 	// handed to the service, failed with "backup_id is required".
 	if req.BackupID == "" {
+		// SALVANZA_BACKUP_ID first, as pbscommon.DefaultBackupID does (this
+		// package keeps to the standard library): a container's hostname is
+		// random, so each new container would back up to a new group.
+		req.BackupID = strings.TrimSpace(os.Getenv("SALVANZA_BACKUP_ID"))
+	}
+	if req.BackupID == "" {
 		host, err := os.Hostname()
 		if err != nil || host == "" {
 			s.writeError(w, "backup_id is required (the computer's name could not be read)", http.StatusBadRequest)
