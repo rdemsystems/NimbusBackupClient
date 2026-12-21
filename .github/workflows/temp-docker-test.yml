@@ -1,0 +1,143 @@
+# TEMP, fork test only, never for Salvanza: runs the docker-image job of
+# build-and-release.yml (copied as is, without its needs) on a push to
+# test/nas-docker, and publishes a dev image for the NAS test.
+name: TEMP docker image test
+on:
+  push:
+    branches: ['test/nas-docker']
+jobs:
+  docker-image:
+    name: Docker image
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@v5
+
+      # The programs are cross-compiled; emulation runs the arm64 image's
+      # apk step and the arm64 checks below.
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Version and image name
+        id: meta
+        run: |
+          if [ "${{ github.ref_type }}" = tag ]; then
+            version=${GITHUB_REF_NAME#v}
+          else
+            version=dev-${GITHUB_SHA::7}
+          fi
+          # Published: a v* tag (its version, and latest for a release), and
+          # every push to develop (the develop tag, for testers).
+          publish=false
+          if [ "${{ github.ref_type }}" = tag ] || { [ "${{ github.event_name }}" = push ] && [ "${{ github.ref }}" = refs/heads/develop ]; }; then
+            publish=true
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/salvanza" >> "$GITHUB_OUTPUT"
+
+      # For each processor: the service alone answers the text window
+      # (salvanza-cli tui -check) and stops on docker stop; with a password,
+      # the web window asks for the login, lets it in, and the login stays
+      # out of the container log.
+      - name: Build and check (amd64, arm64)
+        run: |
+          set -eu
+          wait_check() {
+            for _ in $(seq 1 90); do
+              if docker exec salvanza-check salvanza-cli tui -check >/dev/null 2>&1; then return 0; fi
+              sleep 2
+            done
+            docker logs salvanza-check; return 1
+          }
+          for platform in linux/amd64 linux/arm64; do
+            tag=salvanza-check:${platform#linux/}
+            docker buildx build -f packaging/docker/Dockerfile --platform "$platform" \
+              --build-arg VERSION=${{ steps.meta.outputs.version }} --load -t "$tag" .
+
+            docker run -d --platform "$platform" --name salvanza-check --hostname ci-nas "$tag"
+            wait_check || { echo "::error::$platform: the service did not answer"; exit 1; }
+            docker exec salvanza-check salvanza-cli tui -check
+            start=$(date +%s)
+            docker stop -t 90 salvanza-check
+            echo "$platform: stopped in $(( $(date +%s) - start ))s, exit code $(docker inspect -f '{{.State.ExitCode}}' salvanza-check)"
+            docker rm salvanza-check
+
+            docker run -d --platform "$platform" --name salvanza-check --hostname ci-nas \
+              -e UI_PASSWORD=ci-secret -p 7681:7681 "$tag"
+            wait_check || { echo "::error::$platform: the service did not answer (web window on)"; exit 1; }
+            code=
+            for _ in $(seq 1 30); do
+              code=$(curl -s -o /dev/null -w '%{http_code}' -u admin:ci-secret http://127.0.0.1:7681/ || true)
+              [ "$code" = 200 ] && break
+              sleep 2
+            done
+            [ "$code" = 200 ] || { docker logs salvanza-check; echo "::error::$platform: web window not answering (HTTP $code)"; exit 1; }
+            [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:7681/)" = 401 ] \
+              || { echo "::error::$platform: the web window answers without a login"; exit 1; }
+            if docker logs salvanza-check 2>&1 | grep -q -e "$(printf 'admin:ci-secret' | base64)" -e ci-secret; then
+              echo "::error::$platform: the web login appears in the container log"; exit 1
+            fi
+            docker stop -t 90 salvanza-check
+            docker rm salvanza-check
+          done
+
+          # Without SALVANZA_BACKUP_ID, a hostname Docker picked brings a
+          # warning in the log; with it, none.
+          docker run -d --name salvanza-check salvanza-check:amd64
+          sleep 3
+          docker logs salvanza-check 2>&1 | grep -q "looks like one Docker picked at random" \
+            || { docker logs salvanza-check; echo "::error::no warning about a random hostname"; exit 1; }
+          docker rm -f salvanza-check
+          docker run -d --name salvanza-check -e SALVANZA_BACKUP_ID=ci-nas salvanza-check:amd64
+          sleep 3
+          if docker logs salvanza-check 2>&1 | grep -q "looks like one Docker picked at random"; then
+            echo "::error::random-hostname warning despite SALVANZA_BACKUP_ID"; exit 1
+          fi
+          docker rm -f salvanza-check
+
+          # The web page, as docker-compose.yml sets it up: host networking,
+          # a web password from a file. It answers over HTTPS on the
+          # computer's own address, and the password stays out of the logs.
+          pw=$(mktemp -d)/web-password
+          printf 'ci-web-password-1234' > "$pw"
+          docker run -d --name salvanza-check --network host \
+            -e SALVANZA_BACKUP_ID=ci-nas -e SALVANZA_WEBUI=on -e SALVANZA_WEBUI_LISTEN=network \
+            -e SALVANZA_WEBUI_AUTH=password -e SALVANZA_WEBUI_PASSWORD_FILE=/run/salvanza-web-password \
+            -v "$pw:/run/salvanza-web-password:ro" salvanza-check:amd64
+          wait_check || { echo "::error::the service did not answer (web page on)"; exit 1; }
+          ip=$(hostname -I | awk '{print $1}')
+          code=
+          for _ in $(seq 1 30); do
+            code=$(curl -sk -o /dev/null -w '%{http_code}' "https://$ip:18766/" || true)
+            case "$code" in 2??|3??|401) break ;; esac
+            sleep 2
+          done
+          case "$code" in
+            2??|3??|401) echo "web page: HTTPS $code on $ip:18766" ;;
+            *) docker logs salvanza-check; docker exec salvanza-check salvanza-cli webui status || true
+               echo "::error::web page not answering on $ip:18766 (HTTP $code)"; exit 1 ;;
+          esac
+          docker exec salvanza-check salvanza-cli webui status
+          if docker logs salvanza-check 2>&1 | grep -q ci-web-password-1234; then
+            echo "::error::the web password appears in the container log"; exit 1
+          fi
+          docker rm -f salvanza-check
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: TEMP publish dev (fork test only)
+        run: |
+          image=${{ steps.meta.outputs.image }}
+          docker buildx build -f packaging/docker/Dockerfile --platform linux/amd64,linux/arm64 \
+            --build-arg VERSION=${{ steps.meta.outputs.version }} \
+            -t "$image:dev" -t "$image:${{ steps.meta.outputs.version }}" --push .
+          echo "pushed $image:dev" >> "$GITHUB_STEP_SUMMARY"
