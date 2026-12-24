@@ -312,6 +312,9 @@ func (a *App) pbsReader(cfg *Config, backupType, backupID string, t int64) *pbsc
 	}
 }
 
+// masterKeyMaxFile is the largest master private key or key copy file read.
+const masterKeyMaxFile = 64 << 10
+
 // RecoverKeyRequest says where a key copy is and how to read it: the master
 // private key and its passphrase, and either a key copy saved as a file
 // (KeyCopyFile, from salvanza-cli restore <snapshot> rsa-encrypted.key) or a
@@ -338,9 +341,12 @@ func (a *App) RecoverKeyWithMasterKey(req RecoverKeyRequest) (ImportedKeyResult,
 	if err := security.ValidatePath(req.PrivateKeyFile); err != nil {
 		return ImportedKeyResult{}, fmt.Errorf("invalid path: %w", err)
 	}
-	privPEM, err := os.ReadFile(req.PrivateKeyFile) // #nosec G304 -- the master private key the user picked
+	// Both files are small (a 4096 bit private half is about 3.4 KiB, a key
+	// copy 512 bytes): a large file picked by mistake is refused, not read
+	// into memory whole.
+	privPEM, err := readLimited(req.PrivateKeyFile, masterKeyMaxFile)
 	if err != nil {
-		return ImportedKeyResult{}, fmt.Errorf("reading %s: %w", req.PrivateKeyFile, err)
+		return ImportedKeyResult{}, err
 	}
 	var enc []byte
 	source := ""
@@ -348,8 +354,8 @@ func (a *App) RecoverKeyWithMasterKey(req RecoverKeyRequest) (ImportedKeyResult,
 		if err := security.ValidatePath(p); err != nil {
 			return ImportedKeyResult{}, fmt.Errorf("invalid path: %w", err)
 		}
-		if enc, err = os.ReadFile(p); err != nil { // #nosec G304 -- the key copy the user picked
-			return ImportedKeyResult{}, fmt.Errorf("reading %s: %w", p, err)
+		if enc, err = readLimited(p, masterKeyMaxFile); err != nil {
+			return ImportedKeyResult{}, err
 		}
 		source = p
 	} else {

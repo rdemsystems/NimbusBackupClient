@@ -165,6 +165,49 @@ func TestWebRecoverKeyWithMasterKey(t *testing.T) {
 			t.Fatalf("the passphrase is in the access log: %q", line)
 		}
 	}
+
+	// A large file picked by mistake is refused, not read whole.
+	big := filepath.Join(r.dir, "big.pem")
+	if err := os.WriteFile(big, append(append([]byte(nil), priv...), make([]byte, masterKeyMaxFile)...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []RecoverKeyRequest{req(big, copyPath), req(privPath, big)} {
+		if _, err := d.CallAs(r.right, "RecoverKeyWithMasterKey", args(t, bad)); err == nil || !strings.Contains(err.Error(), "too large") {
+			t.Fatalf("%+v: %v", bad, err)
+		}
+	}
+}
+
+// The three calls are for administrators only: anyone else is refused before
+// the password is asked or anything is made, read or changed.
+func TestWebMasterKeyCallsAdminOnly(t *testing.T) {
+	r := newWebRig(t)
+	d := masterKeyDispatcher(t, r)
+	saved, savedKey := webGenerateMasterKey, webKeyCall
+	t.Cleanup(func() { webGenerateMasterKey, webKeyCall = saved, savedKey })
+	made := 0
+	webGenerateMasterKey = func([]byte) ([]byte, []byte, error) { made++; return nil, nil, nil }
+	webKeyCall = func(*App, string, []json.RawMessage) (any, error) { made++; return EncryptionKeyInfo{}, nil }
+	user := webui.NewCaller("standard", "10.0.0.8", func() (string, error) { r.checks++; return "fake-typed", nil }, webui.NewAccessLog(func(l string) { r.lines = append(r.lines, l) }))
+	user.Admin = false
+	dir, err := getConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := filepath.Join(dir, "keys", "k.json")
+	for name, a := range map[string][]json.RawMessage{
+		"CreateMasterKeyForWeb":         args(t, "copper lantern river moss"),
+		"RecoverKeyWithMasterKey":       args(t, RecoverKeyRequest{PrivateKeyFile: filepath.Join(r.dir, "m.pem"), MasterPassphrase: "x", KeyCopyFile: filepath.Join(r.dir, "c.key")}),
+		"ChangeEncryptionKeyPassphrase": args(t, key, "old-pass", "new-pass-long"),
+	} {
+		_, err := d.CallAs(user, name, a)
+		if err == nil || err.Error() != errWebAdminSignIn.Error() {
+			t.Errorf("%s for a standard user: %v", name, err)
+		}
+	}
+	if r.checks != 0 || made != 0 {
+		t.Fatalf("password asked %d, work done %d for a standard user", r.checks, made)
+	}
 }
 
 // Changing a key's passphrase from the page asks for the password again, and
