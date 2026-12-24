@@ -49,6 +49,51 @@ type NTFSMetaCollector struct {
 	// backup stores (StoreStreams) while the files can still be read.
 	pending []PendingStream
 	short   shortNameGuard
+
+	// held is the temporary file with the content of the pending streams the
+	// walk read already (holdEarly); heldBad says a write to it failed, and
+	// those streams are then read again from the files, as before.
+	held    *spillFile
+	heldBad bool
+}
+
+// holdEarly moves the content of the pending streams the walk read already
+// into c.held, so that it is not kept in memory until the backup stores it.
+// Called with c.mu held.
+func (c *NTFSMetaCollector) holdEarly(pend []PendingStream) {
+	for i := range pend {
+		p := &pend[i]
+		if !p.early {
+			continue
+		}
+		data := p.data
+		p.data, p.early = nil, false
+		if c.heldBad {
+			continue
+		}
+		if c.held == nil {
+			f, err := newSpillFile()
+			if err != nil {
+				c.heldBad = true
+				continue
+			}
+			c.held = f
+		}
+		off, err := c.held.write(data)
+		if err != nil {
+			c.heldBad = true
+			continue
+		}
+		p.held, p.off, p.n = c.held, off, int64(len(data))
+	}
+}
+
+// closeHeld frees c.held. Called with c.mu held.
+func (c *NTFSMetaCollector) closeHeld() {
+	if c.held != nil {
+		_ = c.held.close()
+		c.held = nil
+	}
 }
 
 // probe reads the details beyond the basics from an open handle: object ID,
@@ -71,6 +116,17 @@ func (c *NTFSMetaCollector) probe(d *detailsProbe, h windows.Handle, absPath, re
 func (c *NTFSMetaCollector) PendingStreams() []PendingStream {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.held != nil && !c.heldBad && c.held.flush() != nil {
+		c.heldBad = true
+	}
+	if c.heldBad {
+		// What was written may not all be there: every stream is read
+		// from its file instead.
+		for i := range c.pending {
+			c.pending[i].held = nil
+		}
+		c.closeHeld()
+	}
 	return c.pending
 }
 
@@ -95,6 +151,7 @@ func (c *NTFSMetaCollector) spillNote() string {
 func (c *NTFSMetaCollector) closeDetails() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.closeHeld()
 	return c.meta.Close()
 }
 
@@ -255,6 +312,7 @@ func (c *NTFSMetaCollector) Collect(absPath string, info os.FileInfo, isDir bool
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.holdEarly(pend)
 	c.pending = append(c.pending, pend...)
 	c.streamBudget -= start - budget
 	for _, s := range streams {
@@ -411,6 +469,7 @@ func (c *NTFSMetaCollector) dropUnstored() {
 func (c *NTFSMetaCollector) Finalize() ([]byte, error) {
 	c.mu.Lock()
 	c.dropUnstored()
+	c.closeHeld()
 	// Update finalized counters before releasing the lock on meta
 	c.meta.Collected = c.meta.EntryCount()
 	c.meta.Errors = c.errors
@@ -433,6 +492,7 @@ func (c *NTFSMetaCollector) FinalizeRaw() (*BackupFileMeta, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.dropUnstored()
+	c.closeHeld()
 	c.meta.Collected = c.meta.EntryCount()
 	c.meta.Errors = c.errors
 	if err := c.meta.finishCollected(); err != nil {

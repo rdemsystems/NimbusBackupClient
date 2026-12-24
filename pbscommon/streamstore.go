@@ -43,6 +43,16 @@ func StreamStoreName(base string) string { return base + StreamStoreSuffix }
 type PendingStream struct {
 	Entry *StreamEntry
 	Path  string
+
+	// data is the content the walk read already (early set), until the
+	// collector moves it to its temporary file: held, at off, n bytes. A
+	// stream that is held is stored from there, without opening the file
+	// again; one that is not is read from Path.
+	data  []byte
+	early bool
+	held  *spillFile
+	off   int64
+	n     int64
 }
 
 const (
@@ -69,6 +79,7 @@ type StreamStoreWriter struct {
 
 	chunker Chunker
 	cur     []byte
+	buf     []byte // AddReader's read buffer
 	pos     uint64
 	chunks  []*ssChunk
 
@@ -188,7 +199,12 @@ func (w *StreamStoreWriter) AddReader(r io.Reader, aligned bool) (off, n int64, 
 		w.chunker.Reset()
 	}
 	off = int64(w.pos) + int64(len(w.cur))
-	buf := make([]byte, 1<<20)
+	// One buffer for every call: a store of many small streams made a new
+	// 1 MiB buffer for each of them.
+	if w.buf == nil {
+		w.buf = make([]byte, 1<<20)
+	}
+	buf := w.buf
 	for {
 		k, rerr := r.Read(buf)
 		if k > 0 {
@@ -276,6 +292,11 @@ type StreamStoreResult struct {
 	Reused  int64 // chunks PBS already had
 }
 
+var (
+	errNotHeld   = errors.New("the stream was not read during the walk")
+	errHeldShort = errors.New("the copy of the stream read during the walk is incomplete")
+)
+
 // StoreStreams reads each pending stream and writes it into a new store
 // called name, completing its entry (Ref, Off, Size). A stream that cannot be
 // read or stored is marked Skipped with the reason, so the snapshot says
@@ -296,17 +317,31 @@ func StoreStreams(client *PBSClient, name string, pending []PendingStream) (Stre
 	}
 	for _, p := range pending {
 		e := p.Entry
-		f, oerr := openStreamSource(p.Path)
-		if oerr != nil {
-			e.pending, e.Skipped = false, oerr.Error()
-			res.Failed++
-			continue
-		}
 		// A large stream starts its own chunk, so unchanged content is found
 		// again by the next snapshot whatever came before it; the many small
 		// ones that passed the details file's budget are packed together.
-		off, n, rerr := w.AddReader(f, e.Size >= 256<<10)
-		_ = f.Close()
+		aligned := e.Size >= 256<<10
+		var off, n int64
+		rerr := errNotHeld
+		if p.held != nil && p.held.f != nil {
+			// Read during the walk: from the collector's temporary file. Should
+			// that fail, the stream is read from the file below; what was added
+			// of it stays in the store unused.
+			off, n, rerr = w.AddReader(io.NewSectionReader(p.held.f, p.off, p.n), aligned)
+			if rerr == nil && n != p.n {
+				rerr = errHeldShort
+			}
+		}
+		if rerr != nil {
+			f, oerr := openStreamSource(p.Path)
+			if oerr != nil {
+				e.pending, e.Skipped = false, oerr.Error()
+				res.Failed++
+				continue
+			}
+			off, n, rerr = w.AddReader(f, aligned)
+			_ = f.Close()
+		}
 		if rerr != nil {
 			e.pending, e.Skipped = false, rerr.Error()
 			res.Failed++

@@ -78,14 +78,32 @@ func openMetaHandle(path string, sacl bool) (windows.Handle, error) {
 // A stream that is too large for the details file (over MaxStreamBytes, or past
 // budget) is noted in pend, for the backup to store (StoreStreams); with pend
 // nil it is recorded by name only, as before the stream store existed.
+//
+// A stream past the budget but no larger than MaxStreamBytes is read here
+// already, while the file's records are in the cache, and noted in pend with
+// its content (PendingStream.data) for the collector to keep in its temporary
+// file: StoreStreams then needs no second open of the file. Opening each of
+// them again after the walk was the slow part of a large backup (issue #180:
+// 437,351 streams took 19 minutes, one disk seek each, as the walk of 16 TB had
+// long pushed those records out of the cache). One that cannot be read now is
+// read again then, as before.
 func streamsAndEAsOf(h windows.Handle, path string, budget *int64, pend *[]PendingStream) ([]StreamEntry, []EAEntry) {
 	var streams []StreamEntry
+	var early []earlyStream // one for each stream, when one was read early
 	for _, s := range streamNames(h) {
 		e := StreamEntry{Name: s.name, Size: s.size}
 		switch {
 		case s.size > MaxStreamBytes || s.size > *budget:
 			if pend != nil {
 				e.pending = true
+				if s.size <= MaxStreamBytes {
+					if data, rerr := readStream(path + ":" + s.name); rerr == nil && len(data) <= MaxStreamBytes {
+						if early == nil {
+							early = make([]earlyStream, len(streams), len(streams)+4)
+						}
+						early = append(early, earlyStream{data, true})
+					}
+				}
 			} else if s.size > MaxStreamBytes {
 				e.Skipped = fmt.Sprintf("larger than %d MiB", MaxStreamBytes>>20)
 			} else {
@@ -101,16 +119,29 @@ func streamsAndEAsOf(h windows.Handle, path string, budget *int64, pend *[]Pendi
 			}
 		}
 		streams = append(streams, e)
+		if early != nil && len(early) < len(streams) {
+			early = append(early, earlyStream{})
+		}
 	}
 	if pend != nil {
 		// The slice is final now, so the pointers stay valid.
 		for i := range streams {
 			if streams[i].pending {
-				*pend = append(*pend, PendingStream{Entry: &streams[i], Path: path + ":" + streams[i].Name})
+				p := PendingStream{Entry: &streams[i], Path: path + ":" + streams[i].Name}
+				if i < len(early) && early[i].ok {
+					p.data, p.early = early[i].data, true
+				}
+				*pend = append(*pend, p)
 			}
 		}
 	}
 	return streams, queryEAs(h)
+}
+
+// earlyStream is the content of a pending stream read during the walk.
+type earlyStream struct {
+	data []byte
+	ok   bool
 }
 
 // openStreamSource opens a stream ("file:name") to be stored, with backup
