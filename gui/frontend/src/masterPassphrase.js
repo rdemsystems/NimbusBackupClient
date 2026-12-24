@@ -4,7 +4,7 @@
 // gui/master_passphrase_page_test.go checks the hint and the list against
 // pbscommon's, masterPassphrase.test.mjs the cases of the Go test.
 
-export const MASTER_PASSPHRASE_HINT = 'Use 12 or more characters (several random words work well), or at least 10 mixing capitals, small letters, numbers and symbols. Write it down and keep it with the master key.'
+export const MASTER_PASSPHRASE_HINT = 'Use 12 or more characters (several random words work well), or at least 10 mixing uppercase and lowercase letters, numbers and symbols. Write it down and keep it with the master key.'
 
 const COMMON = new Set([
   'password1234', 'password123!', 'password12345', 'password123456',
@@ -34,7 +34,7 @@ export function masterPassphraseProblem(pass) {
       else if (/\p{Nd}/u.test(c)) digit = true
       else symbol = true
     }
-    if (!upper || !lower || !digit || !symbol) return { key: 'mpMixNeeded', text: 'A passphrase of 10 or 11 characters needs a capital, a small letter, a number and a symbol.' }
+    if (!upper || !lower || !digit || !symbol) return { key: 'mpMixNeeded', text: 'A passphrase of 10 or 11 characters needs uppercase and lowercase letters, numbers and symbols.' }
   }
   if (r.every((c) => c === r[0])) return { key: 'mpRepeated', text: 'The passphrase is one character repeated.' }
   const codes = r.map((c) => c.toLowerCase().codePointAt(0))

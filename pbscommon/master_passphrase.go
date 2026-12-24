@@ -12,13 +12,14 @@ import (
 // whoever finds it can try passphrases on it without limit, so it needs more
 // than the 5 characters an encryption key's passphrase does:
 //   - 12 characters or more, of any kind (several random words work well);
-//   - or 10 or 11 that mix a capital, a small letter, a number and a symbol;
+//   - or 10 or 11 that mix uppercase and lowercase letters, numbers and
+//     symbols (at least one of each);
 //   - and never a whole passphrase that is one character repeated, a simple
 //     run (123456..., abcdef..., in either direction) or one of the most
 //     common passwords.
 
 // MasterPassphraseHint says the rule in one sentence, for the windows.
-const MasterPassphraseHint = "Use 12 or more characters (several random words work well), or at least 10 mixing capitals, small letters, numbers and symbols. Write it down and keep it with the master key."
+const MasterPassphraseHint = "Use 12 or more characters (several random words work well), or at least 10 mixing uppercase and lowercase letters, numbers and symbols. Write it down and keep it with the master key."
 
 // commonPasswords are passwords of 10 or more characters seen most often in
 // leaked lists, compared without case.
@@ -72,7 +73,7 @@ func CheckMasterPassphrase(pass []byte) error {
 			}
 		}
 		if !upper || !lower || !digit || !symbol {
-			return errors.New("a passphrase of 10 or 11 characters needs a capital, a small letter, a number and a symbol: " + MasterPassphraseHint)
+			return errors.New("a passphrase of 10 or 11 characters needs uppercase and lowercase letters, numbers and symbols: " + MasterPassphraseHint)
 		}
 	}
 	if allSame(runes) {

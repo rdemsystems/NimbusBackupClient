@@ -527,11 +527,11 @@ A key generated or imported by the GUI is written with a protected ACL (you, SYS
 
 | Button | What it does |
 |---|---|
-| Create master key... | Makes an RSA 4096 master key pair in a folder you choose: `master-public.pem` and `master-private.pem`, the private half protected by a passphrase you type twice: 12 or more characters, or at least 10 mixing capitals, small letters, numbers and symbols (see below the table). Making the pair takes a few seconds, up to a minute on a slow computer. Existing files are never overwritten. The public half is copied into the keys folder and set for the server |
+| Create master key... | Makes an RSA 4096 master key pair in a folder you choose: `master-public.pem` and `master-private.pem`, the private half protected by a passphrase you type twice: 12 or more characters, or at least 10 mixing uppercase and lowercase letters, numbers and symbols (see below the table). Making the pair takes a few seconds, up to a minute on a slow computer. Existing files are never overwritten. The public half is copied into the keys folder and set for the server |
 | Use a master public key file... | Copies a `master-public.pem` made by the app, `salvanza-cli key create-master-key` or `proxmox-backup-client key create-master-key` into the keys folder and sets it for the server. A private key is refused |
 | Stop storing key copies | Takes the master public key off the server. Copies already in snapshots stay there |
 
-The master key's passphrase needs 12 or more characters (several random words work well), or at least 10 mixing capitals, small letters, numbers and symbols. A passphrase that is one character repeated, a simple run such as `abcdefghijkl` or `123456789012`, or one of the most common passwords is refused. The rule is for new master keys only: a master private key made before, with a shorter passphrase or by the official client, opens as before.
+The master key's passphrase needs 12 or more characters (several random words work well), or at least 10 mixing uppercase and lowercase letters, numbers and symbols. A passphrase that is one character repeated, a simple run such as `abcdefghijkl` or `123456789012`, or one of the most common passwords is refused. The rule is for new master keys only: a master private key made before, with a shorter passphrase or by the official client, opens as before.
 
 The tab shows the master public key's size and a short fingerprint. **Keep the private half and its passphrase away from this computer** (a USB stick in a drawer, a password manager): the app never stores them, and nobody can recover them for you. Without them a lost key cannot be recovered.
 
