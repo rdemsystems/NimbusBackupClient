@@ -57,6 +57,11 @@ type NTFSMetaCollector struct {
 	heldBad bool
 }
 
+// maxHeldBytes bounds the temporary file of the streams read during the walk
+// (each is at most MaxStreamBytes; the 437,351 of issue #180 came to 32.5 MiB).
+// A variable for the tests.
+var maxHeldBytes int64 = 1 << 30
+
 // holdEarly moves the content of the pending streams the walk read already
 // into c.held, so that it is not kept in memory until the backup stores it.
 // Called with c.mu held.
@@ -68,7 +73,9 @@ func (c *NTFSMetaCollector) holdEarly(pend []PendingStream) {
 		}
 		data := p.data
 		p.data, p.early = nil, false
-		if c.heldBad {
+		if c.heldBad || c.held != nil && c.held.size+int64(len(data)) > maxHeldBytes {
+			// Past the limit the stream is read from its file after the
+			// walk, as before, rather than fill the temporary folder.
 			continue
 		}
 		if c.held == nil {

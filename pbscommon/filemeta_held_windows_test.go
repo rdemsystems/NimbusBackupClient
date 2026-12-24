@@ -140,6 +140,47 @@ func TestReadStreamRelative(t *testing.T) {
 	}
 }
 
+// Past maxHeldBytes in the temporary file a stream is not held: it is read
+// from its file after the walk, as before, and nothing is lost.
+func TestHeldStreamsLimit(t *testing.T) {
+	old := maxHeldBytes
+	maxHeldBytes = 450
+	defer func() { maxHeldBytes = old }()
+	src := t.TempDir()
+	c := NewNTFSMetaCollector(src, "h")
+	c.streamBudget = 0
+	for i := 0; i < 4; i++ {
+		f := filepath.Join(src, fmt.Sprintf("f%d.txt", i))
+		if err := os.WriteFile(f, []byte("data"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f+":s", bytes.Repeat([]byte{'x'}, 200), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		fi, err := os.Lstat(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Collect(f, fi, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pend := c.PendingStreams()
+	held := 0
+	for _, p := range pend {
+		if !p.Entry.pending || p.data != nil {
+			t.Errorf("%s: %+v", p.Path, p)
+		}
+		if p.held != nil {
+			held++
+		}
+	}
+	if len(pend) != 4 || held != 2 {
+		t.Errorf("%d pending, %d held; want 4 and 2", len(pend), held)
+	}
+	_ = CloseCollector(c)
+}
+
 // A write to the temporary file that failed: every pending stream is read from
 // its file again, as before the streams were held.
 func TestHeldStreamsAfterAFailedWrite(t *testing.T) {
