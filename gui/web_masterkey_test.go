@@ -166,15 +166,23 @@ func TestWebRecoverKeyWithMasterKey(t *testing.T) {
 		}
 	}
 
-	// A large file picked by mistake is refused, not read whole.
+	// A large file picked by mistake is refused before the password, and is
+	// not read whole.
 	big := filepath.Join(r.dir, "big.pem")
 	if err := os.WriteFile(big, append(append([]byte(nil), priv...), make([]byte, masterKeyMaxFile)...), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	asked := r.checks
 	for _, bad := range []RecoverKeyRequest{req(big, copyPath), req(privPath, big)} {
 		if _, err := d.CallAs(r.right, "RecoverKeyWithMasterKey", args(t, bad)); err == nil || !strings.Contains(err.Error(), "too large") {
 			t.Fatalf("%+v: %v", bad, err)
 		}
+	}
+	if r.checks != asked {
+		t.Fatalf("the password was asked for a file too large (%d)", r.checks-asked)
+	}
+	if _, err := r.a.RecoverKeyWithMasterKey(req(big, copyPath)); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("the app read a file too large: %v", err)
 	}
 }
 

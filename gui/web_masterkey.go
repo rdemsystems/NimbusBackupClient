@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -41,6 +42,19 @@ type webMasterKeyDownload struct {
 var webGenerateMasterKey = func(pass []byte) (pub, priv []byte, err error) {
 	pub, priv, _, err = pbscommon.GenerateMasterKey(pass)
 	return pub, priv, err
+}
+
+// webMasterKeySmall refuses a file too large to be a master private key or a
+// key copy, before the password is asked (the read checks it again).
+func webMasterKeySmall(path string) error {
+	st, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if st.Size() > masterKeyMaxFile {
+		return fmt.Errorf("%s is too large (over %d KiB) to be what was expected", path, masterKeyMaxFile>>10)
+	}
+	return nil
 }
 
 // webMasterKeyCalls makes the page's master key and passphrase calls
@@ -82,9 +96,15 @@ func webMasterKeyCalls(a *App, d *webui.Dispatcher) error {
 				return nil, fmt.Errorf("the master private key: %w", err)
 			}
 			req.PrivateKeyFile = p
+			if err := webMasterKeySmall(p); err != nil {
+				return nil, err
+			}
 			if strings.TrimSpace(req.KeyCopyFile) != "" {
 				if req.KeyCopyFile, err = webLocalFile(req.KeyCopyFile); err != nil {
 					return nil, fmt.Errorf("the key copy: %w", err)
+				}
+				if err := webMasterKeySmall(req.KeyCopyFile); err != nil {
+					return nil, err
 				}
 			} else if req.BackupID == "" || req.Unix == 0 {
 				return nil, errors.New("choose the snapshot to recover the key from, or a saved key copy")
