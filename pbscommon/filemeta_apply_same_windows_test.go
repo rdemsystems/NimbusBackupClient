@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"unsafe"
 
@@ -94,6 +95,114 @@ func TestSecurityAsRecordedSkipsTheSet(t *testing.T) {
 	}
 	if securityAsRecorded(f, "") || securityAsRecorded(f, "D:(A;;FA;;;WD)") {
 		t.Error("an incomplete record taken as recorded")
+	}
+}
+
+// The one open of probeEntry: its attributes, links seen as reparse points,
+// and owner, group and access list taken as recorded only where the look by
+// path (securityAsRecorded) takes them so too, over files and folders with
+// inherited, own, protected and old style lists and another owner, each
+// compared with every other one's record.
+func TestProbeEntryAgreesWithTheLookByPath(t *testing.T) {
+	needPermissions(t)
+	restorePrivileges()
+	dir := t.TempDir()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	setDACL := func(p, s string, si windows.SECURITY_INFORMATION) {
+		t.Helper()
+		sd, err := windows.SecurityDescriptorFromString(s)
+		must(err)
+		dacl, _, err := sd.DACL()
+		must(err)
+		must(windows.SetNamedSecurityInfo(p, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|si, nil, nil, dacl, nil))
+	}
+	old := filepath.Join(dir, "old")
+	must(os.Mkdir(old, 0o755))
+	sd, err := windows.SecurityDescriptorFromString("D:(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;WD)")
+	must(err)
+	op, err := windows.UTF16PtrFromString(old)
+	must(err)
+	set := windows.NewLazySystemDLL("advapi32.dll").NewProc("SetFileSecurityW")
+	if r, _, err := set.Call(uintptr(unsafe.Pointer(op)), uintptr(windows.DACL_SECURITY_INFORMATION), uintptr(unsafe.Pointer(sd))); r == 0 {
+		t.Fatal(err)
+	}
+	var paths []string
+	file := func(p string) string {
+		t.Helper()
+		must(os.WriteFile(p, []byte("x"), 0o644))
+		paths = append(paths, p)
+		return p
+	}
+	file(filepath.Join(dir, "inherited.txt"))
+	setDACL(file(filepath.Join(dir, "own.txt")), "D:(A;;FR;;;WD)", windows.UNPROTECTED_DACL_SECURITY_INFORMATION)
+	setDACL(file(filepath.Join(dir, "protected.txt")), "D:P(A;;FA;;;BA)(A;;FA;;;SY)", windows.PROTECTED_DACL_SECURITY_INFORMATION)
+	other := file(filepath.Join(dir, "other owner.txt"))
+	if users, err := windows.StringToSid("S-1-5-32-545"); err == nil {
+		if err := windows.SetNamedSecurityInfo(other, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION, users, nil, nil, nil); err != nil {
+			t.Logf("owner not changed: %v", err)
+		}
+	}
+	file(filepath.Join(old, "in old.txt"))
+	sub := filepath.Join(dir, "sub")
+	must(os.Mkdir(sub, 0o755))
+	paths = append(paths, sub, old)
+	ro := file(filepath.Join(dir, "read only.txt"))
+	rp, err := windows.UTF16PtrFromString(ro)
+	must(err)
+	must(windows.SetFileAttributes(rp, windows.FILE_ATTRIBUTE_READONLY|windows.FILE_ATTRIBUTE_HIDDEN))
+
+	// Every record a backup could have made of these, read as it reads them.
+	var records []string
+	for _, p := range paths {
+		h, err := openMetaHandle(p, false)
+		must(err)
+		sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.GROUP_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|labelSecurityInformation)
+		windows.CloseHandle(h)
+		must(err)
+		records = append(records, sd.String())
+	}
+	records = append(records, records[0]+"S:(ML;;NW;;;LW)", "D:(A;;FA;;;WD)", "")
+	for i, p := range paths {
+		for j, r := range records {
+			pr := probeEntry(APIPath(p), r)
+			if pr == nil {
+				t.Fatalf("%s did not open", p)
+			}
+			byPath := securityAsRecorded(p, r)
+			if pr.securityAsRecorded() && !byPath {
+				t.Errorf("%s: taken as recorded by the probe only: %s", p, r)
+			}
+			if i == j && !byPath {
+				t.Errorf("%s: its own record not taken as recorded: %s", p, r)
+			}
+			if i == j && strings.Contains(r, "AI(") && !pr.securityAsRecorded() {
+				// The usual case: the probe alone decides it.
+				t.Errorf("%s: its own record not taken as recorded by the probe: %s", p, r)
+			}
+		}
+		fi, err := os.Lstat(p)
+		must(err)
+		want := fi.Sys().(*syscall.Win32FileAttributeData).FileAttributes
+		if pr := probeEntry(APIPath(p), ""); pr == nil || pr.attrs != want || pr.securityAsRecorded() {
+			t.Errorf("%s: probe without a record %+v, attributes %#x", p, pr, want)
+		}
+	}
+	if pr := probeEntry(APIPath(filepath.Join(dir, "missing")), records[0]); pr != nil {
+		t.Errorf("a missing file probed: %+v", pr)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(paths[0], link); err != nil {
+		t.Logf("no link tried: %v", err)
+		return
+	}
+	pr := probeEntry(APIPath(link), records[0])
+	if pr == nil || pr.attrs&windows.FILE_ATTRIBUTE_REPARSE_POINT == 0 || pr.securityAsRecorded() {
+		t.Errorf("link probed as %+v", pr)
 	}
 }
 

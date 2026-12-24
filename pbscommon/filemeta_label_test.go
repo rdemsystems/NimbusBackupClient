@@ -5,6 +5,34 @@ import (
 	"testing"
 )
 
+// What a restore compares with a file's owner, group and access list to leave
+// its permissions alone: those three of the record, and nothing when the
+// record has an audit entry or a label (always put back) or lacks one of them.
+func TestRecordedOGD(t *testing.T) {
+	for _, c := range []struct {
+		name, sddl, want string
+		ok               bool
+	}{
+		{"inherited", "O:BAG:SYD:AI(A;ID;FA;;;SY)(A;ID;0x1200a9;;;BU)", "O:BAG:SYD:AI(A;ID;FA;;;SY)(A;ID;0x1200a9;;;BU)", true},
+		{"protected", "O:S-1-5-21-1-2-3-1001G:DUD:PAI(A;;FA;;;BA)", "O:S-1-5-21-1-2-3-1001G:DUD:PAI(A;;FA;;;BA)", true},
+		{"old style", "O:BAG:BAD:(A;OICI;FA;;;BA)", "O:BAG:BAD:(A;OICI;FA;;;BA)", true},
+		{"empty audit list", "O:BAG:SYD:AI(A;ID;FA;;;SY)S:AI", "O:BAG:SYD:AI(A;ID;FA;;;SY)", true},
+		{"protected empty audit list", "O:BAG:SYD:AI(A;ID;FA;;;SY)S:PAI", "", false},
+		{"label", "O:BAG:SYD:AI(A;ID;FA;;;SY)S:(ML;;NW;;;LW)", "", false},
+		{"audit entry", "O:BAG:SYD:AI(A;ID;FA;;;SY)S:AI(AU;SA;FA;;;WD)", "", false},
+		{"S: in a condition", `O:BAG:SYD:(XA;;FX;;;WD;(@User.Team == "S:"))`, `O:BAG:SYD:(XA;;FX;;;WD;(@User.Team == "S:"))`, true},
+		{"no owner", "G:SYD:AI(A;ID;FA;;;SY)", "", false},
+		{"no group", "O:BAD:AI(A;ID;FA;;;SY)", "", false},
+		{"no access list", "O:BAG:SY", "", false},
+		{"empty", "", "", false},
+	} {
+		got, ok := recordedOGD(c.sddl)
+		if got != c.want || ok != c.ok {
+			t.Errorf("%s: recordedOGD(%q) = %q, %v; want %q, %v", c.name, c.sddl, got, ok, c.want, c.ok)
+		}
+	}
+}
+
 // Windows reads and writes the integrity label apart from the audit entries,
 // so a recorded SACL is split into the two before it is put back.
 func TestSplitSACL(t *testing.T) {

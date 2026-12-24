@@ -129,15 +129,22 @@ func ApplySidecarSecurity(destPath string, entry FileMetaEntry, sddls []string, 
 	// The form for the Windows functions called directly below: also \\?\
 	// for a long path. Messages keep destPath.
 	apiDest := APIPath(destPath)
-	// A link's own details, never its target's: also for a link whose backup
-	// recorded no link details (an older one), which would otherwise be
-	// followed to the target.
-	isLink := entry.Link != nil || isLinkPath(destPath)
 	sddl := ""
 	if opt.ACLs && entry.SDDLIdx >= 0 && entry.SDDLIdx < len(sddls) {
 		sddl = sddls[entry.SDDLIdx]
 	}
-	if sddl != "" && !isLink && securityAsRecorded(destPath, sddl) {
+	// One open of the file for what the checks below need in most cases: its
+	// attributes (whether it is a link, whether they are as recorded) and its
+	// owner, group and access list as stored (probeEntry).
+	var pr *entryProbe
+	if entry.Link == nil {
+		pr = probeEntry(apiDest, sddl)
+	}
+	// A link's own details, never its target's: also for a link whose backup
+	// recorded no link details (an older one), which would otherwise be
+	// followed to the target. Only a reparse point can be one.
+	isLink := entry.Link != nil || (pr == nil || pr.attrs&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0) && isLinkPath(destPath)
+	if sddl != "" && !isLink && (pr.securityAsRecorded() || securityAsRecorded(destPath, sddl)) {
 		sddl = "" // nothing to set
 	}
 	if opt.Attrs && entry.Attrs != 0 {
@@ -159,8 +166,15 @@ func ApplySidecarSecurity(destPath string, entry FileMetaEntry, sddls []string, 
 			}
 			if sddl == "" {
 				// No descriptor to set: the attributes only when they differ
-				// (the first pass has mostly put them back already).
-				reapply()
+				// (the first pass has mostly put them back already). They were
+				// read a moment ago (probeEntry), and nothing has changed them.
+				if pr != nil && settableAttrs(pr.attrs) == settableAttrs(a) {
+					if opt.notes != nil {
+						opt.notes.attrsNow, opt.notes.attrsKnown = a, true
+					}
+				} else {
+					reapply()
+				}
 			} else {
 				_ = windows.SetFileAttributes(pathW, a)
 				// Changing the permissions below sets the archive attribute
@@ -358,19 +372,12 @@ var securitySets atomic.Int64
 // the first. A backup asks for the label, so such a record is compared with
 // both.
 func securityAsRecorded(path, sddl string) bool {
-	want := sddl
-	if i := saclStart(sddl); i >= 0 {
-		if label, audit := splitSACL(sddl); label != "" || audit != "" {
-			return false
-		}
-		want = sddl[:i]
-	}
-	if !strings.HasPrefix(want, "O:") || !strings.Contains(want, "G:") || !strings.Contains(want, "D:") {
+	want, ok := recordedOGD(sddl)
+	if !ok {
 		return false
 	}
-	const parts = windows.OWNER_SECURITY_INFORMATION | windows.GROUP_SECURITY_INFORMATION | windows.DACL_SECURITY_INFORMATION
 	path = APIPath(path)
-	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, parts)
+	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, ogdParts)
 	if err != nil || sd == nil {
 		return false
 	}
@@ -381,7 +388,7 @@ func securityAsRecorded(path, sddl string) bool {
 	if strings.Contains(flags, "AI") {
 		return false // only described one way
 	}
-	sd, err = windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, parts|labelSecurityInformation)
+	sd, err = windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, ogdParts|labelSecurityInformation)
 	if err != nil || sd == nil {
 		return false
 	}
@@ -391,6 +398,65 @@ func securityAsRecorded(path, sddl string) bool {
 	}
 	return have == want
 }
+
+// ogdParts is what securityAsRecorded compares: owner, group and access list.
+const ogdParts = windows.OWNER_SECURITY_INFORMATION | windows.GROUP_SECURITY_INFORMATION | windows.DACL_SECURITY_INFORMATION
+
+// entryProbe is what one open of a restored file or folder tells the
+// permission pass: its attributes, and whether its owner, group and access
+// list are as recorded, as stored (asRecorded).
+type entryProbe struct {
+	attrs      uint32
+	asRecorded bool
+}
+
+// probeEntry opens path once, without following a link, for its attributes
+// and, when sddl records something securityAsRecorded can compare, its owner,
+// group and access list (the handle's descriptor: as stored, which is how a
+// backup reads them). nil when it does not open; the callers then look by
+// path, as before.
+//
+// Each look by path costs a lookup of every folder of the path: the pass made
+// three for each file (whether it is a link, its descriptor, its attributes),
+// about 100 us a file, nearly all of the pass for a restore of many files
+// already as recorded. One open is about a third of that.
+func probeEntry(path, sddl string) *entryProbe {
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return nil
+	}
+	want, compare := "", false
+	if sddl != "" {
+		want, compare = recordedOGD(sddl)
+	}
+	access := uint32(windows.FILE_READ_ATTRIBUTES)
+	if compare {
+		access |= windows.READ_CONTROL
+	}
+	h, err := windows.CreateFile(p, access, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil,
+		windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return nil
+	}
+	defer windows.CloseHandle(h)
+	var bi windows.ByHandleFileInformation
+	if windows.GetFileInformationByHandle(h, &bi) != nil {
+		return nil
+	}
+	pr := &entryProbe{attrs: bi.FileAttributes}
+	if compare && bi.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT == 0 {
+		if sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, ogdParts); err == nil && sd != nil {
+			pr.asRecorded = sd.String() == want
+		}
+	}
+	return pr
+}
+
+// securityAsRecorded reports whether the probe found the owner, group and
+// access list as recorded. False for a nil probe, and when they differ as
+// stored: securityAsRecorded by path then compares the other ways Windows
+// describes them.
+func (pr *entryProbe) securityAsRecorded() bool { return pr != nil && pr.asRecorded }
 
 // setLinkSecurity puts a security descriptor on a link itself, through a
 // handle opened on the link: SetNamedSecurityInfo would follow it and change

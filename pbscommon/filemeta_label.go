@@ -24,6 +24,25 @@ func sddlEntryEnd(sddl string, i int) int {
 	return i
 }
 
+// recordedOGD is the owner, group and access list part of a recorded SDDL,
+// the part a file already as recorded has (a restore then leaves its
+// permissions alone). ok is false when the record has more that is always put
+// back (audit entries, an integrity label) or lacks one of the three: then it
+// is set in any case.
+func recordedOGD(sddl string) (want string, ok bool) {
+	want = sddl
+	if i := saclStart(sddl); i >= 0 {
+		if label, audit := splitSACL(sddl); label != "" || audit != "" {
+			return "", false
+		}
+		want = sddl[:i]
+	}
+	if !strings.HasPrefix(want, "O:") || !strings.Contains(want, "G:") || !strings.Contains(want, "D:") {
+		return "", false
+	}
+	return want, true
+}
+
 // saclStart returns where the SACL part ("S:") of an SDDL string starts, -1
 // when it has none. An "S:" inside an entry is not it.
 func saclStart(sddl string) int {
