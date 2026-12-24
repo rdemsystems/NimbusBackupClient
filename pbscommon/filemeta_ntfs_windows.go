@@ -269,7 +269,7 @@ func (c *NTFSMetaCollector) Collect(absPath string, info os.FileInfo, isDir bool
 				// into the metadata record.
 				eas = queryEAs(h)
 			} else {
-				streams, eas = streamsAndEAsOf(h, absPath, &budget, &pend)
+				streams, eas = streamsAndEAsOf(h, !isDir, absPath, &budget, &pend)
 			}
 			c.probe(&det, h, absPath, rel, isDir)
 			windows.CloseHandle(h)

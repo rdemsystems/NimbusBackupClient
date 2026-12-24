@@ -50,7 +50,7 @@ func readStreamsAndEAsP(path string, budget *int64, pend *[]PendingStream) ([]St
 		return nil, nil, err
 	}
 	defer windows.CloseHandle(h)
-	streams, eas := streamsAndEAsOf(h, path, budget, pend)
+	streams, eas := streamsAndEAsOf(h, false, path, budget, pend)
 	return streams, eas, nil
 }
 
@@ -87,7 +87,10 @@ func openMetaHandle(path string, sacl bool) (windows.Handle, error) {
 // 437,351 streams took 19 minutes, one disk seek each, as the walk of 16 TB had
 // long pushed those records out of the cache). One that cannot be read now is
 // read again then, as before.
-func streamsAndEAsOf(h windows.Handle, path string, budget *int64, pend *[]PendingStream) ([]StreamEntry, []EAEntry) {
+//
+// With file set (h is a file, not a folder) each stream is opened relative to
+// h (readStreamOf), without Windows going through the whole path again.
+func streamsAndEAsOf(h windows.Handle, file bool, path string, budget *int64, pend *[]PendingStream) ([]StreamEntry, []EAEntry) {
 	var streams []StreamEntry
 	var early []earlyStream // one for each stream, when one was read early
 	for _, s := range streamNames(h) {
@@ -97,7 +100,7 @@ func streamsAndEAsOf(h windows.Handle, path string, budget *int64, pend *[]Pendi
 			if pend != nil {
 				e.pending = true
 				if s.size <= MaxStreamBytes {
-					if data, rerr := readStream(path + ":" + s.name); rerr == nil && len(data) <= MaxStreamBytes {
+					if data, rerr := readStreamOf(h, file, path, s.name); rerr == nil && len(data) <= MaxStreamBytes {
 						if early == nil {
 							early = make([]earlyStream, len(streams), len(streams)+4)
 						}
@@ -110,7 +113,7 @@ func streamsAndEAsOf(h windows.Handle, path string, budget *int64, pend *[]Pendi
 				e.Skipped = "too much stream data in this backup"
 			}
 		default:
-			data, rerr := readStream(path + ":" + s.name)
+			data, rerr := readStreamOf(h, file, path, s.name)
 			if rerr != nil {
 				e.Skipped = rerr.Error()
 			} else {
@@ -206,6 +209,44 @@ func streamNames(h windows.Handle) []streamName {
 func alignedBuffer(n int) []byte {
 	words := make([]uint64, (n+7)/8)
 	return unsafe.Slice((*byte)(unsafe.Pointer(&words[0])), n)
+}
+
+// readStreamOf reads the stream name of the file at path, open as h. With file
+// set the stream is opened relative to h, the way a backup program reads
+// streams (NtCreateFile with the file's handle as the root and ":name" as the
+// name), which spares Windows looking up every folder of the path again; when
+// that does not work it is opened by its path, as before.
+func readStreamOf(h windows.Handle, file bool, path, name string) ([]byte, error) {
+	if file {
+		if data, err := readStreamRelative(h, name); err == nil {
+			return data, nil
+		}
+	}
+	return readStream(path + ":" + name)
+}
+
+// readStreamRelative reads the stream name of the file open as h, opened
+// relative to h, with backup rights when they are on (as openPlain).
+func readStreamRelative(h windows.Handle, name string) ([]byte, error) {
+	us, err := windows.NewNTUnicodeString(":" + name)
+	if err != nil {
+		return nil, err
+	}
+	oa := windows.OBJECT_ATTRIBUTES{RootDirectory: h, ObjectName: us}
+	oa.Length = uint32(unsafe.Sizeof(oa))
+	opts := uint32(windows.FILE_SYNCHRONOUS_IO_NONALERT | windows.FILE_NON_DIRECTORY_FILE)
+	if BackupPrivilegeActive() {
+		opts |= windows.FILE_OPEN_FOR_BACKUP_INTENT
+	}
+	var sh windows.Handle
+	var iosb windows.IO_STATUS_BLOCK
+	if err := windows.NtCreateFile(&sh, windows.GENERIC_READ|windows.SYNCHRONIZE, &oa, &iosb, nil, 0,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, windows.FILE_OPEN, opts, 0, 0); err != nil {
+		return nil, err
+	}
+	f := os.NewFile(uintptr(sh), name)
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, MaxStreamBytes+1))
 }
 
 // readStream reads one alternate data stream ("path:name").
