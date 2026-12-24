@@ -620,15 +620,13 @@ jobs:
   # background service and the command line, with the launchd install.sh.
   # Built on a Mac: the service needs cgo for its web interface's sign-in
   # with the Mac's own accounts (PAM, gui/webui/auth_system_darwin.go);
-  # clang's -arch builds the Intel one on the Apple silicon runner too. The
-  # command line is built without cgo, as before.
+  # clang's -arch builds the Intel one on the Apple silicon runner too, so both
+  # are built in one job: one Mac runner instead of two, as GitHub's Mac
+  # runners are the ones that run short. The command line is built without
+  # cgo, as before.
   build-macos-service:
-    name: macOS service archive (${{ matrix.arch }})
+    name: macOS service archives (amd64, arm64)
     needs: [security, test]
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [amd64, arm64]
     runs-on: macos-latest
 
     steps:
@@ -639,9 +637,7 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
           cache-dependency-path: "**/go.sum"
 
-      - name: Build the archive
-        env:
-          PBS_ARCH: ${{ matrix.arch }}
+      - name: Build the archives
         run: |
           if [ "${{ github.ref_type }}" = tag ]; then
             PBS_VERSION=$(echo "${GITHUB_REF_NAME#v}" | tr '-' '~')
@@ -651,19 +647,34 @@ jobs:
           fi
           export PBS_VERSION
           export GOFLAGS=-buildvcs=false
-          sh packaging/macos/build-service-archive.sh dist "$PBS_ARCH"
-          tar -xzf dist/*.tar.gz -C "$RUNNER_TEMP"
-          svc=$(ls "$RUNNER_TEMP"/salvanza-service-*/salvanza-svc)
-          file "$svc"
-          # The PAM sign-in is in: the program links libpam.
-          otool -L "$svc" | grep -q libpam || { echo "error: salvanza-svc does not link libpam (built without cgo?)" >&2; exit 1; }
-          ls -l dist
+          for arch in amd64 arm64; do
+            sh packaging/macos/build-service-archive.sh "dist/$arch" "$arch"
+            mkdir -p "$RUNNER_TEMP/$arch"
+            tar -xzf dist/"$arch"/*.tar.gz -C "$RUNNER_TEMP/$arch"
+            svc=$(ls "$RUNNER_TEMP/$arch"/salvanza-service-*/salvanza-svc)
+            file "$svc"
+            # The program is for this architecture.
+            want=x86_64
+            [ "$arch" = arm64 ] && want=arm64
+            file "$svc" | grep -q "$want" || { echo "error: $svc is not $want" >&2; exit 1; }
+            # The PAM sign-in is in: the program links libpam.
+            otool -L "$svc" | grep -q libpam || { echo "error: salvanza-svc ($arch) does not link libpam (built without cgo?)" >&2; exit 1; }
+            ls -l "dist/$arch"
+          done
 
-      - name: Upload the archive
+      # One artifact per architecture, named as before, so the release job
+      # and anyone downloading a build find them where they were.
+      - name: Upload the Intel archive
         uses: actions/upload-artifact@v6
         with:
-          name: macos-service-${{ matrix.arch }}
-          path: dist/*
+          name: macos-service-amd64
+          path: dist/amd64/*
+
+      - name: Upload the Apple silicon archive
+        uses: actions/upload-artifact@v6
+        with:
+          name: macos-service-arm64
+          path: dist/arm64/*
 
   # Decides whether this run builds the bare-metal restore ISO, and its
   # version. The ISO takes 15 minutes or so and changes far less often than the
