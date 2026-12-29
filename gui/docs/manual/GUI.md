@@ -1133,7 +1133,7 @@ The same reading is what Undelete and Roll back use for machine sets.
 
 **Step 1, Set** ("Which files went missing?"):
 
-1. Pick the **Backup Set**. A machine set is listed with the folders it covers ([section 6.1](#61-source-tab)); their file lists are read from the disk images (NTFS on Windows; ext4 or XFS on Linux, where folders on LVM or RAID are left out with the reason).
+1. Pick the **Backup Set**. A machine set is listed with the folders it covers ([section 6.1](#61-source-tab)); their file lists are read from the disk images (NTFS on Windows; ext4 or XFS on Linux, where folders on LVM or RAID are left out with the reason). For a machine set, choose which folders this run looks in ([Folders for one run](#folders-for-one-run), below).
 2. Choose how far to **Look back**:
 
    | Choice | What is checked |
@@ -1160,13 +1160,43 @@ Tick **Verify after restore** to check every restored file against the backup. *
 
 Undelete also runs from the command line for any Backup Set ([below](#undelete-and-roll-back-from-the-command-line)).
 
+### Folders for one run
+
+Step 1 of Undelete and of Roll back has, for a machine set, a choice of the folders this run works on:
+
+| Choice | What the run works on |
+|---|---|
+| Folders of the Backup Set | The set's Folders for Undelete and Roll back ([section 6.1](#61-source-tab)), as before. This is the default |
+| Only these folders | The folders in the box, one per line, typed or added with Browse..., and their subfolders |
+
+The folders you give are for this run only: they are not saved in the Backup Set, and the next run starts with Folders of the Backup Set again. The set's exclusions still apply. A folder Backup Set always works on its own folders, so for one the choice is shown greyed, with the reason.
+
+Choosing Only these folders needs an administrator: the app run as administrator (Windows) or root (Linux), or working through the background service; on the web interface, a user the web interface counts as an administrator ([WEB.md](WEB.md)). Each folder is checked before the run:
+
+* it must be a full path, such as `C:\Data` or `/srv/data`;
+* it must exist, or be on a disk the set backs up (a folder deleted since the backup can still be undeleted); a folder on a disk the set does not back up is refused with the reason;
+* it must not be a symbolic link or junction, a file, or inside a roll back safety folder (`.pbs-rollback`);
+* each folder is given once.
+
+Some folders are guarded, since putting files back there can stop the computer from working:
+
+| Folder | Undelete | Roll back |
+|---|---|---|
+| An ordinary folder | Runs as usual | Runs as usual |
+| A system folder (on Windows the Windows folder, Program Files and ProgramData; on Linux `/etc`, `/usr`, `/bin`, `/sbin`, `/boot`, `/var`, `/opt`, the library folders, `/root` and the folder that holds the home folders) | Runs as usual | A warning, then your password again |
+| The root of a drive (on Windows `C:\` or a volume mounted in a folder; on Linux `/` or the mount point of any file system the set backs up) | A warning, then your password again | A stronger warning, the path typed again exactly as it is, then your password again |
+
+The password is the one of the account you are signed in with, and that account must be an administrator of this computer by the web interface's rule: on Windows a member of Administrators; on Linux root or a member of a sudo, wheel or admin group, or of an administrator group named in the web interface settings. On the web interface the page asks for it again as it does for any restore. The same checks are made by the background service, whatever asks for the run. Where the password cannot be checked on this computer, the app says so: use the command line with `-folder` and `-confirm-folder` instead.
+
+A roll back on folders chosen this way is listed with the set's other roll backs, and Undo and Delete kept versions work on it as usual: the background service keeps its own note of the folders each such roll back used, and trusts only that note. The safety folder is placed by the same rule as for the set's own folders.
+
 ## 11. Roll back
 
 **Roll back** (side menu, or **More > Roll back to chosen snapshot...** on a Backup Set's card) puts a Backup Set's folders back as they were at a chosen backup. You see what would change first, and everything it replaces or removes is kept, so the roll back can be undone. For a machine set it works on the set's **Folders for Undelete and Roll back**, reading them from the disk images.
 
 Like Restore it is a wizard ([section 9](#9-restore)), with four steps: **1 Set**, **2 Backup**, **3 Changes** and **4 Roll back**, a summary bar with **Change** (or **Change backup**), and **← Back** and **Next** buttons. Choosing Roll back in the side menu, or on a card, starts it afresh unless it is busy listing, comparing or undoing.
 
-1. **Step 1, Set** ("Which folders?"): pick the **Backup Set**. Its earlier roll backs are listed here, with **Undo** (see **Earlier roll backs of this set** below). Click **Next: choose a backup →**.
+1. **Step 1, Set** ("Which folders?"): pick the **Backup Set**. Its earlier roll backs are listed here, with **Undo** (see **Earlier roll backs of this set** below). For a machine set, choose which folders this run rolls back ([Folders for one run](#folders-for-one-run)). Click **Next: choose a backup →**.
 2. **Step 2, Backup** ("Roll back to which backup?"): the set's backups, newest first, with their size; 🔒 marks a protected snapshot. The list is paged as Restore's snapshot list is ([section 9.1](#91-find-the-snapshot)), with the same **Show** choice. Pick a backup, or enter a date and time in **The backup at or before:** to pick the newest backup at or before it and list only those.
 3. Click **Show what would change →**. Nothing is written. **Step 3, Changes** compares the backup with the folders now:
 
@@ -1211,8 +1241,10 @@ The service program works on the background service's Backup Sets, in `C:\Progra
 ```
 salvanza-svc.exe -list-sets
 salvanza-svc.exe -undelete "Documents" [-days 7] [-to D:\Recovered] [-dry-run] [-no-verify]
+                 [-folder D:\Data [-folder ...]] [-confirm-folder D:\ [-confirm-folder ...]]
 salvanza-svc.exe -rollback "Documents" [-at "2026-10-10 14:30"] [-policy replace|missing|exact]
                  [-backup-first] [-dry-run] [-yes] [-no-verify]
+                 [-folder D:\Data [-folder ...]] [-confirm-folder D:\ [-confirm-folder ...]]
 salvanza-svc.exe -list-rollbacks "Documents"
 salvanza-svc.exe -undo-rollback "Documents" -created 2026-11-08T14:30:00Z
 salvanza-svc.exe -delete-rollback-copies "Documents" -created 2026-11-08T14:30:00Z
@@ -1234,6 +1266,10 @@ salvanza-svc.exe -delete-rollback-copies "Documents" -created 2026-11-08T14:30:0
 | `-yes` | Roll back: do not ask for `yes` |
 | `-dry-run` | Only show what would be done |
 | `-no-verify` | Do not check the restored files against the backup |
+| `-folder <folder>` | Undelete and Roll back of a machine set: work on this folder instead of the set's folders, for this run only ([Folders for one run](#folders-for-one-run)). Give it once per folder |
+| `-confirm-folder <folder>` | Confirms a guarded folder given with `-folder`: the root of a drive for Undelete, a system folder or the root of a drive for Roll back. Give it once per guarded folder, written as for `-folder` |
+
+A guarded folder without its `-confirm-folder` prints the warning and stops with exit code 2 and "Nothing was changed."; with `-dry-run` the warning is printed and the look or preview goes ahead, since nothing is changed.
 
 A set is named by its name (any case) or its id. Undelete does not ask before it restores (it never replaces a file), so use `-dry-run` to look first. The exit code is 0 when it worked, 1 on any failure (or when a roll back was not confirmed), 2 for bad options. Machine sets work too: their folders are read from the disk images.
 
