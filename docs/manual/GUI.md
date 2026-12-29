@@ -1171,12 +1171,14 @@ Step 1 of Undelete and of Roll back has, for a machine set, a choice of the fold
 
 The folders you give are for this run only: they are not saved in the Backup Set, and the next run starts with Folders of the Backup Set again. The set's exclusions still apply. A folder Backup Set always works on its own folders, so for one the choice is shown greyed, with the reason.
 
-Choosing Only these folders needs an administrator: the app run as administrator (Windows) or root (Linux), or working through the background service; on the web interface, a user the web interface counts as an administrator ([WEB.md](WEB.md)). Each folder is checked before the run:
+Choosing Only these folders needs an administrator: the app run as administrator (Windows) or root (Linux), or an app connected to the background service, which then asks for your password for every run on these folders (see below); on the web interface, a user the web interface counts as an administrator ([WEB.md](WEB.md)). Machine sets read their folders from disk images of Windows and Linux computers, so the choice is for those. Each folder is checked before the run:
 
-* it must be a full path, such as `C:\Data` or `/srv/data`;
+* it must be a full path, such as `C:\Data` or `/srv/data`; on Windows, on a drive with a letter, written with its full long names (a short name such as `C:\PROGRA~1` is refused with the long path to give instead), with no colon after the drive letter and no name ending in a dot or a space;
 * it must exist, or be on a disk the set backs up (a folder deleted since the backup can still be undeleted); a folder on a disk the set does not back up is refused with the reason;
-* it must not be a symbolic link or junction, a file, or inside a roll back safety folder (`.pbs-rollback`);
-* each folder is given once.
+* it must not be a symbolic link or junction, a file, or inside a roll back safety folder (`.pbs-rollback`); on Windows a volume mounted in a folder is refused too: choose a folder on a drive with a letter;
+* each folder is given once, and no folder may be inside another one given: give only one of them.
+
+The folders are checked again just before the run looks at them, and again before it moves or puts back any file, so a folder swapped for a link or junction in the meantime stops the run.
 
 Some folders are guarded, since putting files back there can stop the computer from working:
 
@@ -1184,11 +1186,13 @@ Some folders are guarded, since putting files back there can stop the computer f
 |---|---|---|
 | An ordinary folder | Runs as usual | Runs as usual |
 | A system folder (on Windows the Windows folder, Program Files and ProgramData; on Linux `/etc`, `/usr`, `/bin`, `/sbin`, `/boot`, `/var`, `/opt`, the library folders, `/root` and the folder that holds the home folders) | Runs as usual | A warning, then your password again |
-| The root of a drive (on Windows `C:\` or a volume mounted in a folder; on Linux `/` or the mount point of any file system the set backs up) | A warning, then your password again | A stronger warning, the path typed again exactly as it is, then your password again |
+| The root of a drive (on Windows `C:\`; on Linux `/` or the mount point of any file system the set backs up) | A warning, then your password again | A stronger warning, the path typed again exactly as it is, then your password again |
 
-The password is the one of the account you are signed in with, and that account must be an administrator of this computer by the web interface's rule: on Windows a member of Administrators; on Linux root or a member of a sudo, wheel or admin group, or of an administrator group named in the web interface settings. On the web interface the page asks for it again as it does for any restore. The same checks are made by the background service, whatever asks for the run. Where the password cannot be checked on this computer, the app says so: use the command line with `-folder` and `-confirm-folder` instead.
+Typed again exactly means the path as shown: only capitals may differ (Windows), and one separator may follow it; `C:\.` or `/etc/./` is not the same.
 
-A roll back on folders chosen this way is listed with the set's other roll backs, and Undo and Delete kept versions work on it as usual: the background service keeps its own note of the folders each such roll back used, and trusts only that note. The safety folder is placed by the same rule as for the set's own folders.
+The password is the one of the account you are signed in with, and that account must be an administrator of this computer by the web interface's rule: on Windows a member of Administrators; on Linux root or a member of a sudo, wheel or admin group, or of an administrator group named in the web interface settings. When the app does not run as administrator or root (it works through the background service), it asks for the password for every run on folders chosen this way, ordinary ones too, and the background service checks it. The checks are held to the web interface's sign-in limits: after incorrect passwords in a row, no password is checked for a while, and on Linux a password typed again is never the attempt that makes pam_faillock lock the account. On the web interface the page asks for it again as it does for any restore. The same checks are made by the background service, whatever asks for the run. Where the password cannot be checked on this computer, the app says so: use the command line with `-folder` and `-confirm-folder` instead.
+
+A roll back on folders chosen this way is listed with the set's other roll backs, and Undo and Delete kept versions work on it as usual: the background service keeps its own note of the folders each such roll back used, one file per roll back in a folder of its settings folder that only administrators can change, and trusts only that note. It takes a note only after checking it against the set and the roll back's own record. The safety folder is placed by the same rule as for the set's own folders.
 
 ## 11. Roll back
 
@@ -1267,7 +1271,7 @@ salvanza-svc.exe -delete-rollback-copies "Documents" -created 2026-11-08T14:30:0
 | `-dry-run` | Only show what would be done |
 | `-no-verify` | Do not check the restored files against the backup |
 | `-folder <folder>` | Undelete and Roll back of a machine set: work on this folder instead of the set's folders, for this run only ([Folders for one run](#folders-for-one-run)). Give it once per folder |
-| `-confirm-folder <folder>` | Confirms a guarded folder given with `-folder`: the root of a drive for Undelete, a system folder or the root of a drive for Roll back. Give it once per guarded folder, written as for `-folder` |
+| `-confirm-folder <folder>` | Confirms a guarded folder given with `-folder`: the root of a drive for Undelete, a system folder or the root of a drive for Roll back. Give it once per guarded folder, written exactly as the folder is shown (capitals aside on Windows, one separator after it allowed) |
 
 A guarded folder without its `-confirm-folder` prints the warning and stops with exit code 2 and "Nothing was changed."; with `-dry-run` the warning is printed and the look or preview goes ahead, since nothing is changed.
 
