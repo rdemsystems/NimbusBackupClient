@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/salvanza/salvanza_client/gui/api"
 	"github.com/salvanza/salvanza_client/gui/webui"
 	"pbscommon"
 )
@@ -64,10 +65,9 @@ func stubRunFolders(t *testing.T, base string, places systemPlaces, admin bool) 
 func testPlaces() systemPlaces {
 	if runtime.GOOS == "windows" {
 		return systemPlaces{
-			system:     []string{`C:\Windows`, `C:\Program Files`, `C:\Program Files (x86)`, `C:\ProgramData`},
-			homes:      []string{`C:\Users`},
-			own:        `C:\Users\mick`,
-			volumeRoot: func(d string) string { return filepath.VolumeName(d) + `\` },
+			system: []string{`C:\Windows`, `C:\Program Files`, `C:\Program Files (x86)`, `C:\ProgramData`},
+			homes:  []string{`C:\Users`},
+			own:    `C:\Users\mick`,
 		}
 	}
 	return systemPlaces{
@@ -86,18 +86,11 @@ func TestClassifyFolder(t *testing.T) {
 	p := testPlaces()
 	var cases map[string]string
 	if runtime.GOOS == "windows" {
-		mount := `C:\Mount\Disk2`
-		p.volumeRoot = func(d string) string {
-			if pathWithin(d, mount) {
-				return mount
-			}
-			return filepath.VolumeName(d) + `\`
-		}
+		// A volume mounted in a folder is never a run's folder
+		// (checkRunFolder): only a drive's own root is one.
 		cases = map[string]string{
 			`C:\`:                         folderDriveRoot,
 			`D:\`:                         folderDriveRoot,
-			mount:                         folderDriveRoot,
-			mount + `\Photos`:             folderOrdinary,
 			`C:\Windows`:                  folderSystem,
 			`c:\windows\System32\drivers`: folderSystem,
 			`C:\Program Files\App`:        folderSystem,
@@ -168,7 +161,7 @@ func TestClassifyFolder(t *testing.T) {
 }
 
 // What each kind of run needs for each kind of folder, as the window, the
-// web page, the command line and a desktop without a password check ask it.
+// web page and the command line ask it.
 func TestRunFolderGuardOf(t *testing.T) {
 	none := runFolderGuard{}
 	for _, c := range []struct {
@@ -182,10 +175,9 @@ func TestRunFolderGuardOf(t *testing.T) {
 		{"rollback", folderSystem, "app", runFolderGuard{warn: true, password: true}},
 		{"rollback", folderDriveRoot, "app", runFolderGuard{warn: true, typed: true, password: true}},
 		{"rollback", folderDriveRoot, "page", runFolderGuard{warn: true, typed: true, password: true}},
-		{"undelete", folderDriveRoot, "typed", runFolderGuard{warn: true, typed: true}},
-		{"rollback", folderSystem, "typed", runFolderGuard{warn: true, typed: true}},
-		{"rollback", folderOrdinary, "typed", none},
-		{"undelete", folderSystem, "cli", runFolderGuard{warn: true, typed: true}},
+		{"undelete", folderSystem, "cli", none},
+		{"undelete", folderDriveRoot, "cli", runFolderGuard{warn: true, typed: true}},
+		{"rollback", folderSystem, "cli", runFolderGuard{warn: true, typed: true}},
 		{"rollback", folderDriveRoot, "cli", runFolderGuard{warn: true, typed: true}},
 		{"rollback", folderOrdinary, "cli", none},
 	} {
@@ -221,24 +213,32 @@ func TestCheckRunFolders(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		twice = []string{docs, strings.ToUpper(docs)}
 	}
-	for name, c := range map[string]struct {
+	sub := filepath.Join(docs, "Sub")
+	for _, c := range []struct {
+		name    string
 		folders []string
 		want    string
 	}{
-		"relative":       {[]string{"Docs"}, "is not a full path"},
-		"control":        {[]string{docs + "\x07"}, "control character"},
-		"safety folder":  {[]string{filepath.Join(base, pbscommon.RollbackSafetyFolder, "PC")}, "safety folder"},
-		"a file":         {[]string{file}, "is a file"},
-		"twice":          {twice, "is given twice"},
-		"other disk":     {[]string{filepath.Join(base, "otherdisk", "Photos")}, "cannot be used: it is on disk 2, which the set does not back up"},
-		"only blank":     {[]string{"", "  "}, errRunFoldersNone.Error()},
-		"none":           {nil, errRunFoldersNone.Error()},
-		"two, one is bad": {[]string{docs, "rel"}, "is not a full path"},
+		{"relative", []string{"Docs"}, "is not a full path"},
+		{"control", []string{docs + "\x07"}, "control character"},
+		{"safety folder", []string{filepath.Join(base, pbscommon.RollbackSafetyFolder, "PC")}, "safety folder"},
+		{"a file", []string{file}, "is a file"},
+		{"twice", twice, "is given twice"},
+		{"other disk", []string{filepath.Join(base, "otherdisk", "Photos")}, "cannot be used: it is on disk 2, which the set does not back up"},
+		{"only blank", []string{"", "  "}, errRunFoldersNone.Error()},
+		{"none", nil, errRunFoldersNone.Error()},
+		{"two, one is bad", []string{docs, "rel"}, "is not a full path"},
+		{"inside another", []string{docs, sub}, quotePath(sub) + " is inside " + quotePath(docs)},
+		{"another inside", []string{sub, docs}, quotePath(sub) + " is inside " + quotePath(docs)},
 	} {
 		_, err := checkRunFolders(job, c.folders, testPlaces())
 		if err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%s: %v, want %q", name, err, c.want)
+			t.Errorf("%s: %v, want %q", c.name, err, c.want)
 		}
+	}
+	// Side by side, and one whose name only starts like another's: both.
+	if _, err := checkRunFolders(job, []string{docs, docs + "2", filepath.Join(base, "Other")}, testPlaces()); err != nil {
+		t.Errorf("folders side by side: %v", err)
 	}
 	if _, err := checkRunFolders(ScheduledJob{BackupType: "directory"}, []string{docs}, testPlaces()); !errors.Is(err, errRunFoldersMachineOnly) {
 		t.Errorf("folder set: %v", err)
@@ -254,6 +254,93 @@ func TestCheckRunFolders(t *testing.T) {
 		if _, err := checkRunFolders(job, []string{p}, testPlaces()); err == nil || !strings.Contains(err.Error(), "symbolic link or junction") {
 			t.Errorf("%s: %v", p, err)
 		}
+	}
+
+	// Checked, then swapped for a link before the run walks or writes it:
+	// the run stops (recheckRunFolders).
+	swap := filepath.Join(base, "Swapped")
+	if err := os.Mkdir(swap, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	infos, err = checkRunFolders(job, []string{swap}, testPlaces())
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := withRunFolders(job, infos)
+	if err := recheckRunFolders(run); err != nil {
+		t.Fatalf("nothing changed: %v", err)
+	}
+	if err := os.Remove(swap); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(docs, swap); err != nil {
+		t.Fatal(err)
+	}
+	if err := recheckRunFolders(run); err == nil || !strings.Contains(err.Error(), "has changed since it was checked") || !strings.Contains(err.Error(), "symbolic link or junction") {
+		t.Errorf("swapped for a link: %v", err)
+	}
+	// The set's own folders are not run folders: nothing to check again.
+	if err := recheckRunFolders(job); err != nil {
+		t.Errorf("own folders: %v", err)
+	}
+}
+
+// What keeps a Windows path from being a plain folder on a drive with a
+// letter: checked on its own, so on every system.
+func TestWindowsFolderProblem(t *testing.T) {
+	for p, want := range map[string]string{
+		`C:\Data\Projects`:              "",
+		`C:\`:                           "",
+		`d:\x`:                          "",
+		`C:\Windows::$INDEX_ALLOCATION`: "colon after the drive letter",
+		`C:\Data:stream`:                "colon after the drive letter",
+		`C:\Data\file.txt:$DATA`:        "colon after the drive letter",
+		`C:\Data.`:                      "ending in a dot or a space",
+		`C:\Data \Sub`:                  "ending in a dot or a space",
+		`\\server\share\x`:              "not a folder on a drive with a letter",
+		`\\?\C:\x`:                      "not a folder on a drive with a letter",
+		`1:\x`:                          "not a folder on a drive with a letter",
+		`C:x`:                           "not a folder on a drive with a letter",
+	} {
+		got := windowsFolderProblem(p)
+		if (want == "") != (got == "") || !strings.Contains(got, want) {
+			t.Errorf("windowsFolderProblem(%q) = %q, want %q", p, got, want)
+		}
+	}
+}
+
+// A folder typed again must be the folder exactly: capitals aside on
+// Windows, and one separator after it; nothing is cleaned.
+func TestTypedAgain(t *testing.T) {
+	sep := string(filepath.Separator)
+	dir := filepath.Join(filepath.VolumeName(os.TempDir())+sep, "etc")
+	root := filepath.VolumeName(os.TempDir()) + sep
+	for _, c := range []struct {
+		path, typed string
+		want        bool
+	}{
+		{dir, dir, true},
+		{dir, " " + dir + " ", true},
+		{dir, dir + sep, true},
+		{dir, dir + sep + sep, false},
+		{dir, dir + sep + ".", false},
+		{dir, dir + sep + "." + sep, false},
+		{dir, filepath.Join(dir, "x") + sep + "..", false},
+		{dir, "", false},
+		{root, root, true},
+		{root, root + ".", false},
+		{root, root + sep, false},
+	} {
+		if got := typedAgain(c.path, []string{c.typed}); got != c.want {
+			t.Errorf("typedAgain(%q, %q) = %v", c.path, c.typed, got)
+		}
+	}
+	if runtime.GOOS == "windows" {
+		if !typedAgain(`C:\Windows`, []string{`c:\WINDOWS`}) || !typedAgain(`C:\Windows`, []string{`C:\Windows/`}) {
+			t.Errorf("capitals or the other separator refused on Windows")
+		}
+	} else if typedAgain("/etc", []string{"/ETC"}) {
+		t.Errorf("capitals accepted where names are case sensitive")
 	}
 }
 
@@ -348,8 +435,10 @@ func TestCheckRunFolderGuards(t *testing.T) {
 	root := RunFolderInfo{Path: filepath.VolumeName(os.TempDir()) + string(filepath.Separator), Class: folderDriveRoot}
 	sys := RunFolderInfo{Path: filepath.Join(root.Path, "etc"), Class: folderSystem}
 	plain := RunFolderInfo{Path: filepath.Join(root.Path, "data"), Class: folderOrdinary}
-	oldCheck := appPasswordCheck
-	t.Cleanup(func() { appPasswordCheck = oldCheck })
+	oldCheck, oldAdmin := appPasswordCheck, appRunFoldersAdmin
+	t.Cleanup(func() { appPasswordCheck, appRunFoldersAdmin = oldCheck, oldAdmin })
+	// The app run as an administrator first; without, at the end.
+	appRunFoldersAdmin = func(*App) bool { return true }
 	var checked []string
 	a := &App{config: &Config{}}
 	appPasswordCheck = func(got *App, account, password string) error {
@@ -438,30 +527,109 @@ func TestCheckRunFolderGuards(t *testing.T) {
 		t.Errorf("page, root not typed: %v", err)
 	}
 
-	// No password check at all: the folder typed instead.
-	appPasswordCheck = nil
-	if err := guard(appActor, "rollback", []RunFolderInfo{sys}, RunFolders{}); err == nil || !strings.Contains(err.Error(), "type the folder again") {
-		t.Errorf("typed mode, not typed: %v", err)
+	// The command line: -confirm-folder for what needs more than a warning;
+	// an undelete in a system folder runs as ever, there as in the app.
+	if err := guard(cliActor, "undelete", []RunFolderInfo{sys}, RunFolders{}); err != nil {
+		t.Errorf("cli, undelete in a system folder: %v", err)
 	}
-	if err := guard(appActor, "rollback", []RunFolderInfo{sys}, RunFolders{Confirm: []string{sys.Path}}); err != nil {
-		t.Errorf("typed mode, typed: %v", err)
+	if err := guard(cliActor, "undelete", []RunFolderInfo{root}, RunFolders{}); err == nil || !strings.Contains(err.Error(), "-confirm-folder") {
+		t.Errorf("cli, undelete in a root not confirmed: %v", err)
 	}
-
-	// The command line: -confirm-folder for a system folder or a root.
-	if err := guard(cliActor, "undelete", []RunFolderInfo{sys}, RunFolders{}); err == nil || !strings.Contains(err.Error(), "-confirm-folder") {
+	if err := guard(cliActor, "rollback", []RunFolderInfo{sys}, RunFolders{}); err == nil || !strings.Contains(err.Error(), "-confirm-folder") {
 		t.Errorf("cli, system not confirmed: %v", err)
 	}
 	if err := guard(cliActor, "rollback", []RunFolderInfo{plain, root}, RunFolders{Confirm: []string{root.Path}}); err != nil {
 		t.Errorf("cli, root confirmed: %v", err)
 	}
+
+	// The app without an administrator's rights (connected to the service):
+	// the password for every run on folders chosen for it, ordinary ones
+	// too; the web page and the command line are not changed by it.
+	appRunFoldersAdmin = func(*App) bool { return false }
+	checked = nil
+	for _, kind := range []string{"undelete", "rollback"} {
+		if err := guard(appActor, kind, []RunFolderInfo{plain}, RunFolders{}); !errors.Is(err, errRunFoldersPasswordNeeded) {
+			t.Errorf("not elevated, %s ordinary without the password: %v", kind, err)
+		}
+		if err := guard(appActor, kind, []RunFolderInfo{plain}, RunFolders{Password: "incorrect"}); !errors.Is(err, errRunFoldersPasswordRefused) {
+			t.Errorf("not elevated, %s ordinary, incorrect password: %v", kind, err)
+		}
+		if err := guard(appActor, kind, []RunFolderInfo{plain}, RunFolders{Password: "right"}); err != nil {
+			t.Errorf("not elevated, %s ordinary, right password: %v", kind, err)
+		}
+	}
+	if len(checked) != 4 {
+		t.Errorf("checked %d passwords, want 4", len(checked))
+	}
+	if err := guard(appActor, "undelete", nil, RunFolders{}); err != nil {
+		t.Errorf("not elevated, the set's own folders: %v", err)
+	}
+	if err := guard(page, "rollback", []RunFolderInfo{plain}, RunFolders{}); err != nil {
+		t.Errorf("not elevated app, web page ordinary: %v", err)
+	}
+	if err := guard(cliActor, "rollback", []RunFolderInfo{plain}, RunFolders{}); err != nil {
+		t.Errorf("not elevated app, cli ordinary: %v", err)
+	}
 }
 
-// Another account's profile is a system folder for this account, its own
-// is not (the profile of the web page's account by its name when no SID).
-func TestAccountUserPart(t *testing.T) {
-	for in, want := range map[string]string{`OFFICE\mick`: "mick", "mick@office.local": "mick", " mick ": "mick", "": ""} {
-		if got := accountUserPart(in); got != want {
-			t.Errorf("accountUserPart(%q) = %q", in, got)
+// Who may choose a run's folders, by the real rule (appRunFoldersAdmin as
+// it is): this process's own rights; an app connected to the service, with
+// the password always; never an app that is not connected, nor the command
+// line without the rights.
+func TestAppRunFoldersAdminRule(t *testing.T) {
+	plain := &App{config: &Config{}}
+	if appRunFoldersAdmin(plain) != jobsAdmin() {
+		t.Fatalf("appRunFoldersAdmin %v, this process's rights %v", appRunFoldersAdmin(plain), jobsAdmin())
+	}
+	if !appRunFoldersAdmin(&App{config: &Config{}, isServiceProcess: true}) {
+		t.Errorf("the service is not taken as an administrator")
+	}
+
+	// An app on the service's settings, holding its token or not.
+	notConnected := &App{config: &Config{}, apiClient: &api.Client{}}
+	notConnected.serviceSettings.Store(true)
+	connected := &App{config: &Config{}, apiClient: &api.Client{}}
+	connected.serviceSettings.Store(true)
+	connected.svcConnected.Store(true)
+	if appRunFoldersAdmin(connected) != jobsAdmin() {
+		t.Errorf("working through the service counts as an administrator's rights")
+	}
+
+	if jobsAdmin() {
+		// Run as an administrator or root: every way may choose them, and
+		// the app asks the password only for what needs it.
+		for name, a := range map[string]*App{"plain": plain, "not connected": notConnected, "connected": connected} {
+			if err := a.mayChooseRunFolders(appActor); err != nil {
+				t.Errorf("%s, elevated: %v", name, err)
+			}
+			if appPasswordAlways(a, appActor) {
+				t.Errorf("%s, elevated: the password for every run", name)
+			}
 		}
+		if err := plain.mayChooseRunFolders(cliActor); err != nil {
+			t.Errorf("cli, elevated: %v", err)
+		}
+		t.Log("run with an administrator's rights: the refusals without them are not seen here")
+		return
+	}
+	if err := plain.mayChooseRunFolders(appActor); !errors.Is(err, errRunFoldersNeedAdmin) {
+		t.Errorf("app on its own, not elevated: %v", err)
+	}
+	if err := notConnected.mayChooseRunFolders(appActor); !errors.Is(err, errRunFoldersNeedAdmin) {
+		t.Errorf("app not connected to the service: %v", err)
+	}
+	if err := connected.mayChooseRunFolders(appActor); err != nil {
+		t.Errorf("app connected to the service: %v", err)
+	}
+	if !appPasswordAlways(connected, appActor) {
+		t.Errorf("app connected to the service, not elevated: the password is not asked for every run")
+	}
+	for name, a := range map[string]*App{"plain": plain, "connected": connected} {
+		if err := a.mayChooseRunFolders(cliActor); !errors.Is(err, errRunFoldersNeedAdmin) {
+			t.Errorf("cli (%s), not elevated: %v", name, err)
+		}
+	}
+	if appPasswordAlways(connected, webActor("mick")) || appPasswordAlways(connected, cliActor) {
+		t.Errorf("the web page or the command line asked for the app's password")
 	}
 }

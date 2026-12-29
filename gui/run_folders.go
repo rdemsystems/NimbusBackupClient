@@ -10,6 +10,9 @@ package main
 // refused: it needs a warning, the password again and, for a roll back of a
 // drive's root, the folder typed again (runFolderGuardOf), which the start
 // calls check themselves (checkRunFolderGuards), whatever the window did.
+// The folders are checked again just before they are walked, moved and
+// written (recheckRunFolders), so one swapped for a link in between stops
+// the run.
 
 import (
 	"errors"
@@ -19,6 +22,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 
 	"github.com/salvanza/salvanza_client/gui/api"
 	"github.com/salvanza/salvanza_client/gui/webui"
@@ -30,8 +34,7 @@ import (
 type RunFolders struct {
 	Folders []string `json:"folders"`
 	// Confirm are folders typed again, each exactly as it is: a drive's root
-	// for a roll back (and, where no password can be checked, any folder
-	// that would need it; on the command line every system folder and root).
+	// for a roll back (on the command line every guarded folder).
 	Confirm []string `json:"confirm,omitempty"`
 	// Password: in the app, the password of the account signed in to this
 	// computer typed again, checked as the web interface's sign-in checks it
@@ -48,7 +51,8 @@ const (
 	folderDriveRoot = "driveRoot"
 )
 
-// RunFolderInfo is one checked folder: its cleaned path and what it is.
+// RunFolderInfo is one checked folder: its path as the system has it and
+// what it is.
 type RunFolderInfo struct {
 	Path  string `json:"path"`
 	Class string `json:"class"`
@@ -58,10 +62,13 @@ type RunFolderInfo struct {
 type RunFoldersCheck struct {
 	Folders []RunFolderInfo `json:"folders"`
 	// Password says how a run that needs the password again asks for it:
-	// "page" (the web page's own password box), "app" (the signed-in
-	// account's password typed in the warning) or "typed" (no password can
-	// be checked here: the folder is typed again instead).
+	// "page" (the web page's own password box) or "app" (the signed-in
+	// account's password typed in the warning).
 	Password string `json:"password"`
+	// PasswordAlways: the app does not run with an administrator's rights,
+	// so every run on these folders asks for the password, whatever they
+	// are (appPasswordAlways).
+	PasswordAlways bool `json:"passwordAlways,omitempty"`
 	// Account is the account signed in to this computer, whose password the
 	// warning asks for.
 	Account string `json:"account,omitempty"`
@@ -73,26 +80,50 @@ var errRunFoldersMachineOnly = errors.New("Only these folders is for machine Bac
 
 var errRunFoldersNone = errors.New("Give at least one folder, one per line.") //nolint:staticcheck // ST1005: a sentence shown to the user as it is
 
-var errRunFoldersPasswordNeeded = errors.New("Type your password again: this run works on a system folder or the root of a drive.") //nolint:staticcheck // ST1005: a sentence shown to the user as it is
+var errRunFoldersPasswordNeeded = errors.New("Type your password again: this run works on a system folder or the root of a drive, or the app does not run as an administrator.") //nolint:staticcheck // ST1005: a sentence shown to the user as it is
 
 var errRunFoldersPasswordRefused = errors.New("The password is incorrect, or the account is not an administrator of this computer.") //nolint:staticcheck // ST1005: a sentence shown to the user as it is
 
+// passwordRefusal is a refused password check as the check itself words
+// it (the pauses after incorrect passwords included), still
+// errRunFoldersPasswordRefused for errors.Is.
+type passwordRefusal struct{ msg string }
+
+func (e *passwordRefusal) Error() string { return e.msg }
+
+func (e *passwordRefusal) Is(target error) bool { return target == errRunFoldersPasswordRefused }
+
 // appPasswordCheck checks the password of the account signed in to this
 // computer, typed again in the app, as the web interface's sign-in checks
-// a password (webui.SystemAuth, with its administrator groups): the
-// account must be an administrator by the same rule. An app that works on
-// the service's settings asks the service, which can always check it; the
-// service and an app on its own check it here. A variable so tests can
-// stand in for it (nil: no check, the folder is typed again instead).
+// a password (webui.SystemAuth, with its administrator groups, and its
+// limits: checkAdminPassword): the account must be an administrator by the
+// same rule. An app that works on the service's settings asks the service,
+// which can always check it; the service and an app on its own check it
+// here. A variable so tests can stand in for it.
 var appPasswordCheck = func(a *App, account, password string) error {
 	if a != nil && a.delegated() {
-		return a.apiClient.Call("CheckAdminPassword", nil, account, password)
+		if err := a.apiClient.Call("CheckAdminPassword", nil, account, password); err != nil {
+			return &passwordRefusal{msg: err.Error()}
+		}
+		return nil
 	}
 	return checkAdminPassword(a, account, password)
 }
 
+// adminRecheck holds the limits of the passwords typed again in this
+// process (webui.NewRecheck): pam_faillock's count, and pauses after
+// incorrect ones, as the web interface's own.
+var adminRecheck = sync.OnceValue(func() *webui.Server {
+	return webui.NewRecheck(webui.Options{
+		Faillock:     webui.SystemFaillock(writeDebugLog),
+		RefusalFloor: webui.RefusalFloor,
+		Debug:        writeDebugLog,
+	})
+})
+
 // checkAdminPassword is the web interface's own check of an account's
-// password, with the administrator groups of its settings.
+// password, with the administrator groups of its settings and the limits
+// of a password typed again on its page (adminRecheck).
 func checkAdminPassword(a *App, account, password string) error {
 	var stored api.WebSettings
 	if a != nil && a.config != nil && a.config.WebInterface != nil {
@@ -103,20 +134,28 @@ func checkAdminPassword(a *App, account, password string) error {
 		Policy: webui.AdminPolicy{Groups: eff.AdminGroups, Sudo: eff.SudoAdmins},
 		Debug:  writeDebugLog,
 	})
-	_, err := auth.Check(account, password)
-	return err
+	return adminRecheck().RecheckPassword(auth, account, password, "Undelete or Roll back on folders chosen for the run")
 }
 
 // adminPasswordRefusal is what the user is told of a refused password check:
-// the check could not be made here (and what to do instead), or the password
-// is incorrect or the account no administrator (which of them is not said).
+// the check could not be made here (and what to do instead), or what the
+// check said (the password incorrect or the account no administrator, which
+// of them is not said, and any pause).
 func adminPasswordRefusal(err error) error {
+	var pr *passwordRefusal
+	if errors.As(err, &pr) {
+		return pr // the service's answer, as it said it
+	}
+	var ce *webui.ConfirmError
+	if errors.As(err, &ce) {
+		if ce.Unavailable {
+			return fmt.Errorf("the password cannot be checked on this computer (%s): use the command line with -folder and -confirm-folder instead", ce.Message)
+		}
+		return &passwordRefusal{msg: ce.Message}
+	}
 	var un *webui.UnavailableError
 	if errors.As(err, &un) {
 		return fmt.Errorf("the password cannot be checked on this computer (%s): use the command line with -folder and -confirm-folder instead", un.Reason)
-	}
-	if strings.Contains(err.Error(), "the password cannot be checked") {
-		return err // the service's answer, as it said it
 	}
 	return errRunFoldersPasswordRefused
 }
@@ -130,26 +169,38 @@ func signedInAccount() string {
 	return ""
 }
 
-// appRunFoldersAdmin reports whether the app (or the command line) may choose
-// the folders of a run: the service itself, an app that reaches the
-// service's Backup Sets (it holds the service's token, fetched as an
-// administrator), or a process with an administrator's rights. A variable so
-// tests can say either.
+// appRunFoldersAdmin reports whether this process itself has an
+// administrator's rights: the service, or the app or the command line run
+// as administrator (Windows) or root (Linux). An app that only works
+// through the service is not one by that alone: its token may have been
+// fetched by someone else's elevation. A variable so tests can say either.
 var appRunFoldersAdmin = func(a *App) bool {
-	return a.isServiceProcess || a.delegated() || jobsAdmin()
+	return a.isServiceProcess || jobsAdmin()
+}
+
+// appPasswordAlways reports whether a run of who on folders chosen for it
+// asks for the password whatever the folders are: in the app without an
+// administrator's rights, the password is how the account shows it is an
+// administrator (checked by the service, by the web interface's rule).
+func appPasswordAlways(a *App, who actor) bool {
+	return !who.Web && !who.CLI && !appRunFoldersAdmin(a)
 }
 
 // mayChooseRunFolders checks that who may choose folders other than the
-// set's: from the web page an administrator's sign-in, elsewhere
-// appRunFoldersAdmin.
+// set's: from the web page an administrator's sign-in; on the command line
+// an administrator's rights; in the app those rights, or an app connected
+// to the service (it holds the service's token), whose every run on them
+// then needs the password of an administrator, which the service checks
+// (appPasswordAlways). An app not connected is neither.
 func (a *App) mayChooseRunFolders(who actor) error {
-	if who.Web {
+	switch {
+	case who.Web:
 		if !who.Admin {
 			return errRunFoldersNeedAdmin
 		}
-		return nil
-	}
-	if !appRunFoldersAdmin(a) {
+	case appRunFoldersAdmin(a):
+	case !who.CLI && a.delegated() && a.svcConnected.Load():
+	default:
 		return errRunFoldersNeedAdmin
 	}
 	return nil
@@ -245,16 +296,20 @@ func runKey(job ScheduledJob) string {
 
 // checkRunFolders checks the folders typed or picked for a run of the
 // machine set job, one per entry (blank ones aside), and says what each is.
-// Each must be a full path; it is cleaned; it may be gone from the disk (a
-// folder deleted altogether), but must be on a disk the set backs up
-// (imageFolderBase), and neither it nor a folder above it may be a symbolic
-// link or junction (the image is read by the path, the disk through the
-// link); it must not be in a roll back's safety folder; none may be given
-// twice. The set's exclusions apply to the run as to its own folders.
+// Each must be a full path; it is cleaned and taken as the system names it
+// (checkRunFolder); it may be gone from the disk (a folder deleted
+// altogether), but must be on a disk the set backs up (imageFolderBase),
+// and neither it nor a folder above it may be a symbolic link or junction
+// (the image is read by the path, the disk through the link); it must not
+// be in a roll back's safety folder; none may be given twice or be inside
+// another one given. The set's exclusions apply to the run as to its own
+// folders.
 func checkRunFolders(job ScheduledJob, folders []string, places systemPlaces) ([]RunFolderInfo, error) {
 	if job.BackupType != "machine" {
 		return nil, errRunFoldersMachineOnly
 	}
+	// Machine sets read their folders from images of Windows and Linux
+	// disks only: elsewhere imageFolderBase refuses every folder.
 	var out []RunFolderInfo
 	for _, raw := range folders {
 		d := strings.TrimSpace(raw)
@@ -266,8 +321,13 @@ func checkRunFolders(job ScheduledJob, folders []string, places systemPlaces) ([
 			return nil, err
 		}
 		for _, f := range out {
-			if samePath(f.Path, clean) {
+			switch {
+			case samePath(f.Path, clean):
 				return nil, fmt.Errorf("%s is given twice", quotePath(clean))
+			case pathWithin(clean, f.Path):
+				return nil, fmt.Errorf("%s is inside %s, which is given too: give only one of them", quotePath(clean), quotePath(f.Path))
+			case pathWithin(f.Path, clean):
+				return nil, fmt.Errorf("%s is inside %s, which is given too: give only one of them", quotePath(f.Path), quotePath(clean))
 			}
 		}
 		out = append(out, RunFolderInfo{Path: clean, Class: classifyFolder(clean, places)})
@@ -278,7 +338,37 @@ func checkRunFolders(job ScheduledJob, folders []string, places systemPlaces) ([
 	return out, nil
 }
 
-// checkRunFolder checks one folder of checkRunFolders and returns it cleaned.
+// windowsFolderProblem says what keeps p, a cleaned Windows path, from being
+// a plain folder on a drive with a letter ("" when nothing does): a path
+// that does not start with a drive letter (a network share, a device path),
+// a colon after the drive letter (a stream of a file or folder, such as
+// C:\Windows::$INDEX_ALLOCATION, which Windows opens as the folder itself),
+// or a name ending in a dot or a space (which Windows reads without it).
+func windowsFolderProblem(p string) string {
+	if len(p) < 3 || p[1] != ':' || (p[2] != '\\' && p[2] != '/') || !isDriveLetter(p[0]) {
+		return `is not a folder on a drive with a letter, such as C:\Users\Name\Documents`
+	}
+	if strings.ContainsRune(p[2:], ':') {
+		return "has a colon after the drive letter, which names a stream of a file or folder: give the folder's own path"
+	}
+	for _, part := range strings.FieldsFunc(p[2:], func(r rune) bool { return r == '\\' || r == '/' }) {
+		if strings.HasSuffix(part, ".") || strings.HasSuffix(part, " ") {
+			return "has a name ending in a dot or a space, which Windows reads as another name: give the folder's own path"
+		}
+	}
+	return ""
+}
+
+// isDriveLetter reports whether b is an ASCII letter.
+func isDriveLetter(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+// checkRunFolder checks one folder of checkRunFolders and returns it as the
+// system names it: cleaned, and on Windows with every short (8.3) name in
+// its long form. A folder typed with a short name, or in another form than
+// the one Windows has for it, is refused rather than taken in that form, so
+// what it is (classifyFolder) is decided on the folder's own path.
 func checkRunFolder(job ScheduledJob, d string) (string, error) {
 	for _, r := range d {
 		if r < 0x20 || r == 0x7f {
@@ -289,6 +379,11 @@ func checkRunFolder(job ScheduledJob, d string) (string, error) {
 		return "", fmt.Errorf("%s is not a full path, such as %s", quotePath(d), runFolderExample())
 	}
 	clean := filepath.Clean(d)
+	if runtime.GOOS == "windows" {
+		if why := windowsFolderProblem(clean); why != "" {
+			return "", fmt.Errorf("%s %s", quotePath(clean), why)
+		}
+	}
 	for _, part := range strings.FieldsFunc(clean, func(r rune) bool { return r == '/' || r == '\\' }) {
 		if part == pbscommon.RollbackSafetyFolder || (foldsCase && strings.EqualFold(part, pbscommon.RollbackSafetyFolder)) {
 			return "", fmt.Errorf("%s is in a roll back's safety folder (%s), where Undelete and Roll back never work", quotePath(clean), pbscommon.RollbackSafetyFolder)
@@ -299,6 +394,14 @@ func checkRunFolder(job ScheduledJob, d string) (string, error) {
 	}
 	for p := clean; ; p = filepath.Dir(p) {
 		if fi, err := os.Lstat(pbscommon.OSPath(p)); err == nil && pbscommon.IsLinkEntry(p, fi) {
+			// A volume mounted in a folder is one too (Windows): said as what
+			// it is, as it is not taken either.
+			if runFolderMountedVolume(p) {
+				if p == clean {
+					return "", fmt.Errorf("%s is a volume mounted in a folder: choose a folder on a drive with a letter", quotePath(clean))
+				}
+				return "", fmt.Errorf("%s is on %s, a volume mounted in a folder: choose a folder on a drive with a letter", quotePath(clean), quotePath(p))
+			}
 			if p == clean {
 				return "", fmt.Errorf("%s is a symbolic link or junction: choose the folder it leads to", quotePath(clean))
 			}
@@ -308,10 +411,37 @@ func checkRunFolder(job ScheduledJob, d string) (string, error) {
 			break
 		}
 	}
-	if _, err := mapImageFolder(job, clean); err != nil {
-		return "", fmt.Errorf("%s cannot be used: %v", quotePath(clean), err)
+	long, err := runFolderLongPath(clean)
+	if err != nil {
+		return "", fmt.Errorf("%s cannot be read: %v", quotePath(clean), err)
 	}
-	return clean, nil
+	if !sameTyped(clean, long) {
+		return "", fmt.Errorf("%s is the folder %s: give its full long path", quotePath(clean), quotePath(long))
+	}
+	if _, err := mapImageFolder(job, long); err != nil {
+		return "", fmt.Errorf("%s cannot be used: %v", quotePath(long), err)
+	}
+	return long, nil
+}
+
+// recheckRunFolders checks the folders of the run copy job again
+// (checkRunFolder) just before they are walked, moved or written: a folder
+// swapped since for a link or junction, or one that now leads to another
+// place, stops the run. Nothing for a run on the set's own folders.
+func recheckRunFolders(job ScheduledJob) error {
+	if !job.runFolders {
+		return nil
+	}
+	for _, d := range job.ImageFolders {
+		got, err := checkRunFolder(job, d)
+		if err != nil {
+			return fmt.Errorf("a folder of this run has changed since it was checked: %w", err)
+		}
+		if got != d {
+			return fmt.Errorf("a folder of this run has changed since it was checked: %s is now %s", quotePath(d), quotePath(got))
+		}
+	}
+	return nil
 }
 
 // runFolderExample is a full path for a message.
@@ -337,12 +467,14 @@ type systemPlaces struct {
 	single []string
 	// own is the caller's own profile or home ("" when not known).
 	own string
-	// volumeRoot is the top folder of the volume holding a folder.
+	// volumeRoot, when set, is the top folder of the file system holding a
+	// folder (Linux: a mount point). nil: only a drive's own root is one
+	// (Windows, where a volume mounted in a folder is not taken at all).
 	volumeRoot func(string) string
 }
 
 // classifyFolder says what the folder dir is: the root of a drive (or of a
-// mounted volume), a system folder (a folder of the system or of its
+// mounted file system), a system folder (a folder of the system or of its
 // programs, or another user's profile), or an ordinary folder.
 func classifyFolder(dir string, p systemPlaces) string {
 	d := filepath.Clean(dir)
@@ -377,30 +509,16 @@ func classifyFolder(dir string, p systemPlaces) string {
 	return folderOrdinary
 }
 
-// accountUserPart is the user name of an account written DOMAIN\name or
-// name@domain.
-func accountUserPart(account string) string {
-	a := strings.TrimSpace(account)
-	if i := strings.LastIndexAny(a, `\/`); i >= 0 {
-		a = a[i+1:]
-	}
-	if i := strings.IndexByte(a, '@'); i >= 0 {
-		a = a[:i]
-	}
-	return a
-}
-
-// ownHomeOf is who's own profile or home folder: for the web page's account
-// the one the system has for it (accountHome), for the app and the command
-// line the home of the account they run as.
+// ownHomeOf is who's own profile or home folder, as the system has it for
+// the account: for the web page's account by its SID (Windows) or name, for
+// the app and the command line the account they run as (ownAccountHome),
+// never a folder an environment variable names. "" when not known: then
+// every profile is someone else's.
 func ownHomeOf(who actor) string {
 	if who.Web {
 		return accountHome(who.Account, who.SID)
 	}
-	if h, err := os.UserHomeDir(); err == nil {
-		return h
-	}
-	return ""
+	return ownAccountHome()
 }
 
 // ---- guards -----------------------------------------------------------------
@@ -418,9 +536,8 @@ type runFolderGuard struct {
 // it needs the password; a roll back of an ordinary folder runs as ever
 // (with its own confirmation), of a system folder it needs the password, of
 // a drive's root the folder typed again and the password. On the command
-// line ("cli") a system folder or a root needs the folder typed again
-// (-confirm-folder) instead; where no password can be checked ("typed") the
-// folder is typed again in its place.
+// line ("cli") each folder that needs more needs the folder typed again
+// (-confirm-folder) instead.
 func runFolderGuardOf(kind, class, mode string) runFolderGuard {
 	var g runFolderGuard
 	switch {
@@ -431,62 +548,74 @@ func runFolderGuardOf(kind, class, mode string) runFolderGuard {
 	case kind == "undelete" && class == folderDriveRoot:
 		g = runFolderGuard{warn: true, password: true}
 	}
-	switch mode {
-	case "cli":
-		if class != folderOrdinary {
-			g = runFolderGuard{warn: true, typed: true}
-		}
-	case "typed":
-		if g.password {
-			g.password, g.typed = false, true
-		}
+	if mode == "cli" && g.warn {
+		g = runFolderGuard{warn: true, typed: true}
 	}
 	return g
 }
 
 // runFolderMode is how a run of who asks again: "page" from the web page,
 // "cli" on the command line, "app" in the app (the signed-in account's
-// password, appPasswordCheck), "typed" only where there is no check.
+// password, appPasswordCheck).
 func runFolderMode(who actor) string {
 	switch {
 	case who.Web:
 		return "page"
 	case who.CLI:
 		return "cli"
-	case appPasswordCheck != nil:
-		return "app"
 	}
-	return "typed"
+	return "app"
 }
 
-// typedAgain reports whether one of typed is path, cleaned, capitals aside
-// on Windows.
+// typedAgain reports whether one of typed is path exactly, spaces round it
+// aside: only capitals may differ (Windows), and one separator may follow.
+// Nothing is cleaned, so C:\. or /etc/./ is not the folder typed again.
 func typedAgain(path string, typed []string) bool {
 	for _, t := range typed {
-		t = strings.TrimSpace(t)
-		if t != "" && samePath(t, path) {
+		if sameTyped(path, strings.TrimSpace(t)) {
 			return true
 		}
 	}
 	return false
 }
 
+// sameTyped reports whether t is path as typedAgain takes it.
+func sameTyped(path, t string) bool {
+	if t == "" {
+		return false
+	}
+	isSep := func(b byte) bool { return b == '/' || (runtime.GOOS == "windows" && b == '\\') }
+	// One separator after the folder; a root has its own already.
+	if len(t) == len(path)+1 && isSep(t[len(t)-1]) && (path == "" || !isSep(path[len(path)-1])) {
+		t = t[:len(t)-1]
+	}
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(t, path)
+	}
+	return t == path
+}
+
 // classWords names what a guarded folder is, for a message.
 func classWords(class string) string {
-	if class == folderDriveRoot {
+	switch class {
+	case folderDriveRoot:
 		return "the root of a drive"
+	case folderSystem:
+		return "a system folder"
 	}
-	return "a system folder"
+	return "a folder"
 }
 
 // checkRunFolderGuards refuses to start a run of kind for who on folders
 // without what their guards need (runFolderGuardOf): each folder to be typed
 // again among run.Confirm, and the password again: from the web page asked
 // by the call itself (who.Reconfirmed), in the app a's signed-in account's
-// password in run, checked as the web interface's sign-in checks it.
+// password in run, checked as the web interface's sign-in checks it, for
+// every run of an app without an administrator's rights
+// (appPasswordAlways).
 func checkRunFolderGuards(a *App, who actor, kind string, folders []RunFolderInfo, run RunFolders) error {
 	mode := runFolderMode(who)
-	needPassword := false
+	needPassword := mode == "app" && len(folders) > 0 && appPasswordAlways(a, who)
 	for _, f := range folders {
 		g := runFolderGuardOf(kind, f.Class, mode)
 		if g.typed && !typedAgain(f.Path, run.Confirm) {
@@ -542,11 +671,9 @@ func (a *App) checkRunFoldersFor(who actor, jobID string, folders []string) (*Ru
 		return nil, err
 	}
 	out := &RunFoldersCheck{Folders: infos, Password: runFolderMode(who)}
-	if out.Password == "cli" {
-		out.Password = "typed"
-	}
 	if out.Password == "app" {
 		out.Account = signedInAccount()
+		out.PasswordAlways = appPasswordAlways(a, who)
 	}
 	return out, nil
 }

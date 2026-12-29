@@ -5,14 +5,17 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 
 	"golang.org/x/sys/windows"
-	"golang.org/x/sys/windows/registry"
+	"pbscommon"
 )
 
 // runFolderPlaces are the system's folders on Windows: %SystemRoot%, the
-// Program Files folders and ProgramData, the profiles folder (where only
-// who's own profile is not a system folder), and the volume roots.
+// Program Files folders and ProgramData, and the profiles folder (where only
+// who's own profile is not a system folder). A drive's root is found by its
+// path alone: a volume mounted in a folder is not taken as a run's folder
+// (checkRunFolder), so it is never a root to find.
 func runFolderPlaces(who actor) systemPlaces {
 	drive := os.Getenv("SystemDrive")
 	if drive == "" {
@@ -30,56 +33,91 @@ func runFolderPlaces(who actor) systemPlaces {
 		}
 	}
 	return systemPlaces{
-		system:     sys,
-		homes:      []string{profilesDirectory()},
-		own:        ownHomeOf(who),
-		volumeRoot: runFolderVolumeRoot,
+		system: sys,
+		homes:  []string{profilesDirectory()},
+		own:    ownHomeOf(who),
 	}
 }
 
-// runFolderVolumeRoot is the top folder of the volume holding dir: a drive's
-// root (C:\), or the folder a volume is mounted in (C:\Mount\Disk2), as
-// Windows says for the nearest folder of dir that exists.
-func runFolderVolumeRoot(dir string) string {
-	d := filepath.Clean(dir)
-	for p := d; ; p = filepath.Dir(p) {
-		if _, err := os.Lstat(p); err == nil {
-			d = p
-			break
-		}
-		if filepath.Dir(p) == p {
-			break
-		}
+// runFolderMountedVolume reports whether dir, a reparse point, is a folder
+// a volume is mounted in (Windows has a volume for it), rather than a
+// junction or link to another folder.
+func runFolderMountedVolume(dir string) bool {
+	p := dir
+	if !strings.HasSuffix(p, `\`) {
+		p += `\`
 	}
-	p16, err := windows.UTF16PtrFromString(d)
+	p16, err := windows.UTF16PtrFromString(p)
 	if err != nil {
-		return rollbackVolumeRoot(dir)
+		return false
 	}
 	buf := make([]uint16, windows.MAX_PATH+1)
-	if err := windows.GetVolumePathName(p16, &buf[0], uint32(len(buf))); err != nil {
-		return rollbackVolumeRoot(dir)
+	return windows.GetVolumeNameForVolumeMountPoint(p16, &buf[0], uint32(len(buf))) == nil
+}
+
+// runFolderLongPath is clean, a cleaned path on a drive, as Windows names
+// it: each short (8.3) name of the folders that exist in its long form
+// (GetLongPathName), the part that does not exist (a folder deleted
+// altogether) as it is.
+func runFolderLongPath(clean string) (string, error) {
+	exist, rest := clean, ""
+	for {
+		if _, err := os.Lstat(pbscommon.OSPath(exist)); err == nil {
+			break
+		}
+		parent := filepath.Dir(exist)
+		if parent == exist {
+			return clean, nil // not even the drive is there: mapImageFolder says so
+		}
+		rest = filepath.Join(filepath.Base(exist), rest)
+		exist = parent
 	}
-	return filepath.Clean(windows.UTF16ToString(buf))
+	call := pbscommon.APIPath(exist)
+	p16, err := windows.UTF16PtrFromString(call)
+	if err != nil {
+		return "", err
+	}
+	n := uint32(windows.MAX_PATH + 1)
+	var long string
+	for {
+		buf := make([]uint16, n)
+		got, err := windows.GetLongPathName(p16, &buf[0], n)
+		if err != nil {
+			return "", err
+		}
+		if got < n {
+			long = windows.UTF16ToString(buf[:got])
+			break
+		}
+		n = got + 1
+	}
+	if call != exist {
+		// The \\?\ form went in (a long path): the plain one comes back.
+		long = strings.TrimPrefix(long, `\\?\`)
+	}
+	if rest != "" {
+		long = filepath.Join(long, rest)
+	}
+	return long, nil
+}
+
+// ownAccountHome is the profile folder Windows has for the account this
+// process runs as, found by the SID of its token ("" when none).
+func ownAccountHome() string {
+	tu, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil || tu.User.Sid == nil {
+		return ""
+	}
+	return profileOfSID(tu.User.Sid.String())
 }
 
 // accountHome is the profile folder of the web page's account: the one
-// Windows keeps for its SID, else the profile of its name in the profiles
-// folder.
-func accountHome(account, sid string) string {
-	if sid != "" {
-		k, err := registry.OpenKey(registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\`+sid, registry.QUERY_VALUE)
-		if err == nil {
-			defer k.Close()
-			if v, _, err := k.GetStringValue("ProfileImagePath"); err == nil {
-				if exp, err := registry.ExpandString(v); err == nil && exp != "" {
-					return exp
-				}
-			}
-		}
-	}
-	name := accountUserPart(account)
-	if name == "" {
+// Windows keeps for its SID. Without a SID (or a profile for it) it is not
+// known, and every profile counts as someone else's: a name alone may be
+// another account's (a domain account and a local one alike).
+func accountHome(_, sid string) string {
+	if sid == "" {
 		return ""
 	}
-	return filepath.Join(profilesDirectory(), name)
+	return profileOfSID(sid)
 }

@@ -26,9 +26,10 @@ import (
 //
 // -folder (machine sets, once per folder) works on that folder and its
 // subfolders only, for this run, instead of the set's folders for Undelete
-// and Roll back; the set is not changed. A system folder or the root of a
-// drive also needs -confirm-folder with the same folder (runFolderGuardOf),
-// except for -dry-run, which changes nothing.
+// and Roll back; the set is not changed. A roll back of a system folder or
+// the root of a drive, and an undelete in the root of a drive, also need
+// -confirm-folder with the same folder (runFolderGuardOf), except for
+// -dry-run, which changes nothing.
 //
 // The service program (a console program on Windows) and the Linux GUI
 // program both take them; runSetCLI returns false when none of them is on
@@ -129,11 +130,12 @@ func parseSetFlags(cmd string, args []string) (*setFlags, error) {
 }
 
 // cliRunFolderWarnings are the lines that say what a run of kind does in
-// each system folder or drive root chosen for it.
+// each folder chosen for it that needs a warning (runFolderGuardOf): a
+// system folder or drive root to roll back, a drive root to undelete in.
 func cliRunFolderWarnings(kind string, folders []RunFolderInfo) []string {
 	var out []string
 	for _, f := range folders {
-		if f.Class == folderOrdinary {
+		if !runFolderGuardOf(kind, f.Class, "cli").warn {
 			continue
 		}
 		what := "Undelete puts back the files the backup has there and that are gone now, with the owners and permissions it recorded"

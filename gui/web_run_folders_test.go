@@ -176,12 +176,68 @@ func TestWebRunFolderCalls(t *testing.T) {
 // for its own password.
 func TestWebCheckRunFolders(t *testing.T) {
 	r := newWebRunRig(t)
-	chk, err := r.a.checkRunFoldersFor(webActor("mick"), "pc", []string{r.folder, r.sys, r.root})
+	chk, err := r.a.checkRunFoldersFor(webActor("mick"), "pc", []string{r.folder, r.sys})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if chk.Password != "page" || chk.Account != "" || len(chk.Folders) != 3 ||
-		chk.Folders[0].Class != folderOrdinary || chk.Folders[1].Class != folderSystem || chk.Folders[2].Class != folderDriveRoot {
+	if chk.Password != "page" || chk.Account != "" || chk.PasswordAlways || len(chk.Folders) != 2 ||
+		chk.Folders[0].Class != folderOrdinary || chk.Folders[1].Class != folderSystem {
 		t.Fatalf("check %+v", chk)
+	}
+	// The root holds the others: given on its own.
+	if _, err := r.a.checkRunFoldersFor(webActor("mick"), "pc", []string{r.folder, r.root}); err == nil || !strings.Contains(err.Error(), "is inside") {
+		t.Errorf("a folder and the root it is on: %v", err)
+	}
+	chk, err = r.a.checkRunFoldersFor(webActor("mick"), "pc", []string{r.root})
+	if err != nil || len(chk.Folders) != 1 || chk.Folders[0].Class != folderDriveRoot {
+		t.Fatalf("root check %+v %v", chk, err)
+	}
+}
+
+// The start itself checks the guards, whatever the page's call did: with
+// the page's checks passed, a start that is not told the password was asked
+// again, or not given the root typed again, is refused inside
+// rollbackRunFor and undeleteRunFor (the real ones, called through).
+func TestWebRunFolderStartGuards(t *testing.T) {
+	r := newWebRunRig(t)
+	var inner []error
+	webStartRollbackIn = func(a *App, who actor, jobID string, snapshotUnix int64, policy string, backupFirst bool, confirmRemove int, verify bool, run RunFolders) (string, error) {
+		who.Reconfirmed = false
+		id, err := a.rollbackRunFor(who, jobID, snapshotUnix, policy, backupFirst, confirmRemove, verify, run)
+		inner = append(inner, err)
+		return id, err
+	}
+	webStartUndeleteIn = func(a *App, who actor, jobID string, items []UndeleteItem, dest string, verify bool, run RunFolders) (string, error) {
+		who.Reconfirmed = false
+		id, err := a.undeleteRunFor(who, jobID, items, dest, verify, run)
+		inner = append(inner, err)
+		return id, err
+	}
+	rollback := func(run RunFolders) error {
+		_, err := webRollbackInCall(r.a, r.right, args(t, "pc", int64(1766181600), "replace", false, 0, true, run))
+		return err
+	}
+	if err := rollback(RunFolders{Folders: []string{r.sys}}); !errors.Is(err, errRunFoldersPasswordNeeded) {
+		t.Errorf("roll back of a system folder, not asked again: %v", err)
+	}
+	items := []UndeleteItem{{Archive: "drive-sata0.img.fidx", Path: "a.txt", SnapshotUnix: 1766181600}}
+	if _, err := webUndeleteInCall(r.a, r.right, args(t, "pc", items, "", true, RunFolders{Folders: []string{r.root}})); !errors.Is(err, errRunFoldersPasswordNeeded) {
+		t.Errorf("undelete in a root, not asked again: %v", err)
+	}
+	// The root typed again for the page's check, but not for the start.
+	webStartRollbackIn = func(a *App, who actor, jobID string, snapshotUnix int64, policy string, backupFirst bool, confirmRemove int, verify bool, run RunFolders) (string, error) {
+		run.Confirm = nil
+		id, err := a.rollbackRunFor(who, jobID, snapshotUnix, policy, backupFirst, confirmRemove, verify, run)
+		inner = append(inner, err)
+		return id, err
+	}
+	if err := rollback(RunFolders{Folders: []string{r.root}, Confirm: []string{r.root}}); err == nil || !strings.Contains(err.Error(), "type the folder again") {
+		t.Errorf("roll back of a root, not typed for the start: %v", err)
+	}
+	if len(inner) != 3 {
+		t.Fatalf("the start was reached %d times, want 3", len(inner))
+	}
+	if len(r.started) != 0 {
+		t.Errorf("started: %v", r.started)
 	}
 }

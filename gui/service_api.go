@@ -681,13 +681,14 @@ var apiCalls = map[string]func(a *App, args []json.RawMessage) (interface{}, err
 	},
 	// The folders of a roll back done in the app with folders chosen for it
 	// (rollback_run_folders.go): kept in the service's own folder, which the
-	// app may not write itself.
+	// app may not write itself, once the service has checked them against
+	// the set and the roll back's own record (checkRunFolderEntry).
 	"RecordRollbackRunFolders": func(a *App, args []json.RawMessage) (interface{}, error) {
 		var r runFolderRecord
 		if err := arg(args, 0, &r); err != nil {
 			return nil, err
 		}
-		return nil, addRunFolderRecord(r)
+		return nil, a.storeRunFolderRecord(r)
 	},
 	"RollbackRunFolderRecords": func(a *App, args []json.RawMessage) (interface{}, error) {
 		var jobID string
@@ -711,9 +712,10 @@ var apiCalls = map[string]func(a *App, args []json.RawMessage) (interface{}, err
 		return nil, forgetRunFolderRecord(jobID, manifest)
 	},
 	// The password of the account signed in to the app, typed again for a
-	// run on a system folder or a drive's root (checkRunFolderGuards):
-	// checked as the web interface's sign-in checks it, which the service
-	// can always do (an app need not run as an administrator).
+	// run on folders chosen for it (checkRunFolderGuards): checked as the web
+	// interface's sign-in checks it, with the limits of a password typed
+	// again on its page (checkAdminPassword), which the service can always
+	// do (an app need not run as an administrator).
 	"CheckAdminPassword": func(a *App, args []json.RawMessage) (interface{}, error) {
 		var account, password string
 		if err := arg(args, 0, &account); err != nil {

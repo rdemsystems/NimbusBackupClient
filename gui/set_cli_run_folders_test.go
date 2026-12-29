@@ -57,24 +57,42 @@ func TestCLIRunFolderStop(t *testing.T) {
 	if len(w) != 2 || !strings.Contains(w[0], "a system folder") || !strings.Contains(w[0], "replaces the files") || !strings.Contains(w[1], "the root of a drive") {
 		t.Errorf("roll back warnings %q", w)
 	}
-	if w := cliRunFolderWarnings("undelete", []RunFolderInfo{root}); len(w) != 1 || !strings.Contains(w[0], "puts back the files") {
+	if w := cliRunFolderWarnings("undelete", []RunFolderInfo{plain, sys, root}); len(w) != 1 || !strings.Contains(w[0], "puts back the files") || !strings.Contains(w[0], "the root of a drive") {
 		t.Errorf("undelete warnings %q", w)
 	}
 
 	if why := cliRunFolderStop("rollback", []RunFolderInfo{plain}, nil); why != "" {
 		t.Errorf("ordinary folder stopped: %s", why)
 	}
-	for _, kind := range []string{"undelete", "rollback"} {
-		for _, f := range []RunFolderInfo{sys, root} {
-			if why := cliRunFolderStop(kind, []RunFolderInfo{plain, f}, nil); !strings.Contains(why, "-confirm-folder") {
-				t.Errorf("%s %s without -confirm-folder: %q", kind, f.Class, why)
-			}
-			if why := cliRunFolderStop(kind, []RunFolderInfo{f}, []string{plain.Path}); !strings.Contains(why, "-confirm-folder") {
-				t.Errorf("%s %s confirmed with another folder: %q", kind, f.Class, why)
-			}
-			if why := cliRunFolderStop(kind, []RunFolderInfo{plain, f}, []string{f.Path + string(filepath.Separator)}); why != "" {
-				t.Errorf("%s %s confirmed: %q", kind, f.Class, why)
-			}
+	// An undelete in a system folder runs as it does in the app.
+	if why := cliRunFolderStop("undelete", []RunFolderInfo{plain, sys}, nil); why != "" {
+		t.Errorf("undelete in a system folder stopped: %s", why)
+	}
+	for _, c := range []struct {
+		kind string
+		f    RunFolderInfo
+	}{{"undelete", root}, {"rollback", sys}, {"rollback", root}} {
+		kind, f := c.kind, c.f
+		if why := cliRunFolderStop(kind, []RunFolderInfo{plain, f}, nil); !strings.Contains(why, "-confirm-folder") {
+			t.Errorf("%s %s without -confirm-folder: %q", kind, f.Class, why)
 		}
+		if why := cliRunFolderStop(kind, []RunFolderInfo{f}, []string{plain.Path}); !strings.Contains(why, "-confirm-folder") {
+			t.Errorf("%s %s confirmed with another folder: %q", kind, f.Class, why)
+		}
+		if why := cliRunFolderStop(kind, []RunFolderInfo{plain, f}, []string{f.Path}); why != "" {
+			t.Errorf("%s %s confirmed: %q", kind, f.Class, why)
+		}
+	}
+	// One separator after the folder is the folder; anything else is not.
+	if why := cliRunFolderStop("rollback", []RunFolderInfo{sys}, []string{sys.Path + string(filepath.Separator)}); why != "" {
+		t.Errorf("system folder confirmed with a separator after it: %q", why)
+	}
+	for _, typed := range []string{sys.Path + string(filepath.Separator) + ".", filepath.Join(sys.Path, "x") + string(filepath.Separator) + ".."} {
+		if why := cliRunFolderStop("rollback", []RunFolderInfo{sys}, []string{typed}); why == "" {
+			t.Errorf("confirmed with %q", typed)
+		}
+	}
+	if why := cliRunFolderStop("rollback", []RunFolderInfo{root}, []string{root.Path + "."}); why == "" {
+		t.Errorf("root confirmed with %q", root.Path+".")
 	}
 }

@@ -1,23 +1,38 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
 
+// stubRunFolderStore leaves the store's folder as made (the test cannot give
+// it to SYSTEM and the administrators alone) and gives each folder its own
+// safety root, under base, as a folder on its own volume or in its own
+// profile would have.
+func stubRunFolderStore(t *testing.T, base string) {
+	t.Helper()
+	oldHarden, oldRoot := hardenRunFolderStore, rollbackSafetyRoot
+	hardenRunFolderStore = func(string) error { return nil }
+	rollbackSafetyRoot = func(d string) string {
+		return filepath.Join(base, "safety-"+filepath.Base(d), ".pbs-rollback")
+	}
+	t.Cleanup(func() { hardenRunFolderStore, rollbackSafetyRoot = oldHarden, oldRoot })
+}
+
 // A roll back of folders chosen for it is undone, listed and its kept
 // versions deleted by the folders the service stored for that very record,
-// never by the folders the record names.
+// never by the folders the record names; it is found under the safety root
+// of the run's folder, not the set's.
 func TestRollbackRunFolderStore(t *testing.T) {
 	deployTestDir(t)
 	base := realTempDir(t)
 	stubRunFolders(t, base, testPlaces(), true)
-	old := rollbackSafetyRoot
-	rollbackSafetyRoot = func(string) string { return filepath.Join(base, ".pbs-rollback") }
-	t.Cleanup(func() { rollbackSafetyRoot = old })
+	stubRunFolderStore(t, base)
 
 	own := filepath.Join(base, "Own")
 	run := filepath.Join(base, "Chosen")
@@ -31,7 +46,11 @@ func TestRollbackRunFolderStore(t *testing.T) {
 	writeTestJobs(t, set)
 	a := &App{config: &Config{}}
 
-	safety := filepath.Join(base, ".pbs-rollback", "PC", "20261229-101500")
+	// The run folder's own safety root, not the set folder's.
+	safety := filepath.Join(rollbackSafetyRoot(run), "PC", "20261229-101500")
+	if samePath(rollbackSafetyRoot(run), rollbackSafetyRoot(own)) {
+		t.Fatal("the test needs a safety root per folder")
+	}
 	manifest := filepath.Join(safety, "rollback.json")
 	created := time.Date(2026, 12, 29, 10, 15, 0, 123456789, time.UTC)
 	record := func(folder string) *rollbackManifest {
@@ -53,6 +72,16 @@ func TestRollbackRunFolderStore(t *testing.T) {
 	}
 	if len(infos) != 1 {
 		t.Fatalf("folders %+v", infos)
+	}
+	// The store takes the folders only once the record is there.
+	if err := a.recordRunFolders(runFolderRecordOf(job, manifest, record(run))); err == nil {
+		t.Fatal("stored before the roll back's record was written")
+	}
+	if err := os.MkdirAll(safety, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeRollbackManifest(manifest, record(run)); err != nil {
+		t.Fatal(err)
 	}
 	if err := a.recordRunFolders(runFolderRecordOf(job, manifest, record(run))); err != nil {
 		t.Fatal(err)
@@ -76,7 +105,7 @@ func TestRollbackRunFolderStore(t *testing.T) {
 	}
 	// An entry for another record does not help: another stamp, another
 	// time, another set.
-	otherManifest := filepath.Join(base, ".pbs-rollback", "PC", "20261230-080000", "rollback.json")
+	otherManifest := filepath.Join(rollbackSafetyRoot(run), "PC", "20261230-080000", "rollback.json")
 	if err := checkRollbackRecordWith(set, otherManifest, record(run), stored); err == nil {
 		t.Error("another record was accepted by this record's entry")
 	}
@@ -89,19 +118,19 @@ func TestRollbackRunFolderStore(t *testing.T) {
 		t.Errorf("another set's record got %q", got)
 	}
 
-	// Written to disk: listed, with the stored folder's safety folder.
-	if err := os.MkdirAll(safety, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := writeRollbackManifest(manifest, record(run)); err != nil {
-		t.Fatal(err)
-	}
+	// Listed from the run folder's own safety root, which the set's folders
+	// alone would never look in.
 	list, err := a.listRollbacksFor(appActor, "m")
 	if err != nil || len(list) != 1 || !samePath(list[0].Path, manifest) {
 		t.Fatalf("listed %+v, %v", list, err)
 	}
-	if _, j, err := a.openRollbackRecord(manifest, "changed"); err != nil || !j.runFolders {
+	_, j, err := a.openRollbackRecord(manifest, "changed")
+	if err != nil || !j.runFolders {
 		t.Fatalf("opened as %+v, %v", j, err)
+	}
+	// The set's own folders stay with the run's.
+	if len(j.ImageFolders) != 2 || j.ImageFolders[0] != own || j.ImageFolders[1] != run {
+		t.Errorf("opened with folders %q", j.ImageFolders)
 	}
 	// Edited on disk to another folder: not listed, not opened.
 	if err := writeRollbackManifest(manifest, record(other)); err != nil {
@@ -134,39 +163,176 @@ func TestRollbackRunFolderStore(t *testing.T) {
 	}
 }
 
-// The store only takes an entry that names its set, a roll back record and
-// a folder, and forgets only the entry asked.
+// A set saved with no folders of its own (its default ones): a roll back of
+// folders chosen for it keeps the defaults when it is opened again.
+func TestOpenRollbackRecordKeepsDefaultFolders(t *testing.T) {
+	deployTestDir(t)
+	base := realTempDir(t)
+	stubRunFolders(t, base, testPlaces(), true)
+	stubRunFolderStore(t, base)
+	run := filepath.Join(base, "Chosen")
+	if err := os.Mkdir(run, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTestJobs(t, ScheduledJob{ID: "m", Name: "PC", BackupType: "machine"})
+	a := &App{config: &Config{}}
+	job, _, err := a.setJobForRun(appActor, "m", []string{run})
+	if err != nil {
+		t.Fatal(err)
+	}
+	safety := filepath.Join(rollbackSafetyRoot(run), "PC", "20261229-101500")
+	manifest := filepath.Join(safety, "rollback.json")
+	m := &rollbackManifest{JobID: "m", SetName: "PC", Created: time.Now(), Status: "done", SafetyRoots: []string{safety},
+		Restored: []string{filepath.Join(run, "a.txt")}}
+	if err := os.MkdirAll(safety, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeRollbackManifest(manifest, m); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.recordRunFolders(runFolderRecordOf(job, manifest, m)); err != nil {
+		t.Fatal(err)
+	}
+	_, j, err := a.openRollbackRecord(manifest, "changed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := append(defaultImageFolders(), run)
+	if strings.Join(j.ImageFolders, "|") != strings.Join(want, "|") {
+		t.Errorf("opened with folders %q, want %q", j.ImageFolders, want)
+	}
+}
+
+// The service checks what it is given to keep, whoever gives it: the set,
+// the folders as checked, the record in the safety folder of one of them,
+// and the record itself.
+func TestStoreRunFolderRecordChecks(t *testing.T) {
+	deployTestDir(t)
+	base := realTempDir(t)
+	stubRunFolders(t, base, testPlaces(), true)
+	stubRunFolderStore(t, base)
+	run := filepath.Join(base, "Chosen")
+	elsewhere := filepath.Join(base, "Elsewhere")
+	for _, d := range []string{run, elsewhere} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeTestJobs(t,
+		ScheduledJob{ID: "m", Name: "PC", BackupType: "machine"},
+		ScheduledJob{ID: "d", Name: "Docs", BackupType: "directory", BackupDirs: []string{run}})
+	a := &App{config: &Config{}}
+	created := time.Date(2026, 12, 29, 10, 15, 0, 0, time.UTC)
+	write := func(root string) string {
+		t.Helper()
+		dir := filepath.Join(root, "PC", "20261229-101500")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		p := filepath.Join(dir, "rollback.json")
+		if err := writeRollbackManifest(p, &rollbackManifest{JobID: "m", SetName: "PC", Created: created, Status: "done", SafetyRoots: []string{dir}}); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	manifest := write(rollbackSafetyRoot(run))
+	notTheirs := write(rollbackSafetyRoot(elsewhere))
+	good := runFolderRecord{JobID: "m", Manifest: manifest, Stamp: "20261229-101500", Created: created, Folders: []string{run}}
+	with := func(f func(*runFolderRecord)) runFolderRecord {
+		r := good
+		r.Folders = append([]string(nil), good.Folders...)
+		f(&r)
+		return r
+	}
+	for name, bad := range map[string]runFolderRecord{
+		"no such set":     with(func(r *runFolderRecord) { r.JobID = "gone" }),
+		"folder set":      with(func(r *runFolderRecord) { r.JobID = "d" }),
+		"relative folder": with(func(r *runFolderRecord) { r.Folders = []string{"Chosen"} }),
+		"not as checked":  with(func(r *runFolderRecord) { r.Folders = []string{run + string(filepath.Separator) + "."} }),
+		"nested folders":  with(func(r *runFolderRecord) { r.Folders = []string{run, filepath.Join(run, "Sub")} }),
+		"another stamp":   with(func(r *runFolderRecord) { r.Stamp = "20261230-080000" }),
+		"other safety":    with(func(r *runFolderRecord) { r.Manifest = notTheirs }),
+		"not written":     with(func(r *runFolderRecord) { r.Manifest = filepath.Join(filepath.Dir(filepath.Dir(manifest)), "20261231-000000", "rollback.json"); r.Stamp = "20261231-000000" }),
+		"another time":    with(func(r *runFolderRecord) { r.Created = created.Add(time.Second) }),
+		"not a record":    with(func(r *runFolderRecord) { r.Manifest = filepath.Join(run, "notes.json") }),
+	} {
+		if err := a.storeRunFolderRecord(bad); err == nil {
+			t.Errorf("%s: stored", name)
+		}
+	}
+	if recs, _ := runFolderRecordsOf("m"); len(recs) != 0 {
+		t.Fatalf("refused entries kept: %+v", recs)
+	}
+	if err := a.storeRunFolderRecord(good); err != nil {
+		t.Fatal(err)
+	}
+	// The service's API takes it the same way.
+	raw, err := json.Marshal(with(func(r *runFolderRecord) { r.Manifest = notTheirs }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := apiCalls["RecordRollbackRunFolders"](a, []json.RawMessage{raw}); err == nil {
+		t.Error("the API stored an entry for another folder's record")
+	}
+}
+
+// The store keeps each entry in a file of its own, made once: the same entry
+// again is taken, another for the same record refused; it forgets only the
+// entry asked, and is its owner's only.
 func TestRunFolderStoreEntries(t *testing.T) {
 	deployTestDir(t)
 	base := realTempDir(t)
+	stubRunFolderStore(t, base)
 	mp := func(stamp string) string {
 		return filepath.Join(base, ".pbs-rollback", "PC", stamp, "rollback.json")
 	}
+	created := time.Date(2026, 12, 29, 10, 15, 0, 0, time.UTC)
 	for name, bad := range map[string]runFolderRecord{
 		"no set":     {Manifest: mp("a"), Folders: []string{base}},
 		"no record":  {JobID: "m", Folders: []string{base}},
 		"no folder":  {JobID: "m", Manifest: mp("a")},
 		"not record": {JobID: "m", Manifest: filepath.Join(base, "notes.json"), Folders: []string{base}},
 	} {
-		if err := addRunFolderRecord(bad); err == nil {
+		if err := addRunFolderEntry(bad); err == nil {
 			t.Errorf("%s: stored", name)
 		}
 	}
 	for _, s := range []string{"a", "b"} {
-		if err := addRunFolderRecord(runFolderRecord{JobID: "m", Manifest: mp(s), Stamp: s, Folders: []string{base}}); err != nil {
+		if err := addRunFolderEntry(runFolderRecord{JobID: "m", Manifest: mp(s), Stamp: s, Created: created, Folders: []string{base}}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	// The same record again replaces its entry.
-	if err := addRunFolderRecord(runFolderRecord{JobID: "m", Manifest: mp("a"), Stamp: "a", Folders: []string{base, filepath.Join(base, "x")}}); err != nil {
-		t.Fatal(err)
+	// The same entry again (a retry): taken. Another for the same record:
+	// refused, the first kept.
+	if err := addRunFolderEntry(runFolderRecord{JobID: "m", Manifest: mp("a"), Stamp: "a", Created: created, Folders: []string{base}}); err != nil {
+		t.Errorf("the same entry again: %v", err)
 	}
-	if err := addRunFolderRecord(runFolderRecord{JobID: "n", Manifest: mp("a"), Stamp: "a", Folders: []string{base}}); err != nil {
+	if err := addRunFolderEntry(runFolderRecord{JobID: "m", Manifest: mp("a"), Stamp: "a", Created: created.Add(time.Second), Folders: []string{base, filepath.Join(base, "x")}}); err == nil {
+		t.Error("another entry for the same record was taken")
+	}
+	if err := addRunFolderEntry(runFolderRecord{JobID: "n", Manifest: mp("a"), Stamp: "a", Created: created, Folders: []string{base}}); err != nil {
 		t.Fatal(err)
 	}
 	recs, err := runFolderRecordsOf("m")
 	if err != nil || len(recs) != 2 {
 		t.Fatalf("records %+v, %v", recs, err)
+	}
+	for _, r := range recs {
+		if len(r.Folders) != 1 {
+			t.Errorf("entry %s changed: %+v", r.Stamp, r)
+		}
+	}
+	// A file copied under another name is not an entry.
+	dir, _ := runFolderStorePath()
+	data, err := os.ReadFile(filepath.Join(dir, runFolderEntryName("m", mp("a"), "a")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "copied.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if recs, _ := runFolderRecordsOf("m"); len(recs) != 2 {
+		t.Errorf("a copied file counted: %+v", recs)
 	}
 	if err := forgetRunFolderRecord("m", mp("a")); err != nil {
 		t.Fatal(err)
@@ -178,13 +344,30 @@ func TestRunFolderStoreEntries(t *testing.T) {
 		t.Errorf("another set's entry went too: %+v", recs)
 	}
 	// In the settings folder, for its owner only (Windows has the folder's
-	// own access list, which the file inherits).
-	path, _ := runFolderStorePath()
-	fi, err := os.Stat(path)
+	// own access list, which the files inherit).
+	fi, err := os.Lstat(dir)
+	if err != nil || !fi.IsDir() {
+		t.Fatalf("store folder %v %v", fi, err)
+	}
+	efi, err := os.Stat(filepath.Join(dir, runFolderEntryName("m", mp("b"), "b")))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if runtime.GOOS != "windows" && fi.Mode().Perm()&0o077 != 0 {
-		t.Errorf("store file mode %v", fi.Mode())
+	if runtime.GOOS != "windows" && (fi.Mode().Perm()&0o077 != 0 || efi.Mode().Perm()&0o077 != 0) {
+		t.Errorf("store folder mode %v, entry mode %v", fi.Mode(), efi.Mode())
+	}
+	// A link in the store's place is refused.
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(base, dir); err != nil {
+		t.Logf("no symbolic links here (%v): link check skipped", err)
+		return
+	}
+	if err := addRunFolderEntry(runFolderRecord{JobID: "m", Manifest: mp("c"), Stamp: "c", Folders: []string{base}}); err == nil {
+		t.Error("stored through a link")
+	}
+	if _, err := runFolderRecordsOf("m"); err == nil {
+		t.Error("read through a link")
 	}
 }
