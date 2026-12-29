@@ -252,9 +252,12 @@ func TestStoreRunFolderRecordChecks(t *testing.T) {
 		"nested folders":  with(func(r *runFolderRecord) { r.Folders = []string{run, filepath.Join(run, "Sub")} }),
 		"another stamp":   with(func(r *runFolderRecord) { r.Stamp = "20261230-080000" }),
 		"other safety":    with(func(r *runFolderRecord) { r.Manifest = notTheirs }),
-		"not written":     with(func(r *runFolderRecord) { r.Manifest = filepath.Join(filepath.Dir(filepath.Dir(manifest)), "20261231-000000", "rollback.json"); r.Stamp = "20261231-000000" }),
-		"another time":    with(func(r *runFolderRecord) { r.Created = created.Add(time.Second) }),
-		"not a record":    with(func(r *runFolderRecord) { r.Manifest = filepath.Join(run, "notes.json") }),
+		"not written": with(func(r *runFolderRecord) {
+			r.Manifest = filepath.Join(filepath.Dir(filepath.Dir(manifest)), "20261231-000000", "rollback.json")
+			r.Stamp = "20261231-000000"
+		}),
+		"another time": with(func(r *runFolderRecord) { r.Created = created.Add(time.Second) }),
+		"not a record": with(func(r *runFolderRecord) { r.Manifest = filepath.Join(run, "notes.json") }),
 	} {
 		if err := a.storeRunFolderRecord(bad); err == nil {
 			t.Errorf("%s: stored", name)
