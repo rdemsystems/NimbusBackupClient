@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The bare-metal restore ISO signs in with an API token too: enter the token ID (`user@realm!name`) as the user name and its secret as the password. This works in the restore wizard, the full computer backup wizard and the manual pbs-nbd entry, for hosted servers that hand out tokens only.
+
 ### Security
 
 - The Windows installer applies `CONFIGFILE` only when it installs or upgrades, or when an administrator runs it again, no longer on a repair. Any user can start a repair of an installed product, and `CONFIGFILE` is passed to it, so a user without administrator rights could have merged a settings file of their own, with Backup Set commands the service runs as SYSTEM.

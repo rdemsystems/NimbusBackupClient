@@ -281,9 +281,18 @@ while [ "$ask_" = "true" ]; do
 done
 echo "PBS server URL  : $PBS_SERVER"
 
+# An API token ID (user@realm!name) signs in as a token, anything else as a
+# user with a password. The secret or password goes in PBS_PASSWORD either way.
+auth_opt() {
+  case "$1" in
+    *'!'*) echo -authid ;;
+    *) echo -username ;;
+  esac
+}
+
 ask_="true"
 while [ "$ask_" = "true" ]; do
-  T="User name on the backup server, with its realm after the @, for example root@pam or backup@pbs:"
+  T="User name (root@pam, backup@pbs) or API token ID (backup@pbs!laptop) on the backup server:"
   dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - user name" \
   --inputbox "$T" $(box_hw "$T") "${SAVED_USER:-root@pam}" $DIA_ESC \
   2> "$DIA_TMP" || stopped
@@ -301,7 +310,7 @@ echo "PBS username    : $PBS_USER"
 ask_password() {
   local ask="true"
   while [ "$ask" = "true" ]; do
-    T="Password for ${PBS_USER} on the backup server:"
+    T="Password (for an API token: its secret) for ${PBS_USER} on the backup server:"
     dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - password" \
     --passwordbox "$T" $(box_hw "$T") \
     2> "$DIA_TMP" || stopped
@@ -497,7 +506,7 @@ T="Signing in to the backup server at ${PBS_HOST} ..."
 dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - sign in" --infobox "$T" $(box_hw "$T")
 KEY_TRIES=1
 while ! PBS_PASSWORD="$PBS_PASS" PBS_ENCRYPTION_PASSWORD="$KEYPASS" \
-     "$PBSNBD" -baseurl "$PBS_SERVER" -certfingerprint "$FP" -username "$PBS_USER" \
+     "$PBSNBD" -baseurl "$PBS_SERVER" -certfingerprint "$FP" "$(auth_opt "$PBS_USER")" "$PBS_USER" \
      -datastore "$PBS_DS" "${NS_OPT[@]}" "${KEY_ARGS[@]}" -groups > "$GROUPS_TMP" 2> "$LIST_ERR"; do
   if [ "$KEY_PROTECTED" = "1" ] && grep -qiE 'wrong password|incorrect password' "$LIST_ERR"; then
     if [ "$KEY_TRIES" -ge 3 ]; then
@@ -718,7 +727,7 @@ dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - confirm" "${LBL
 # 9. the backup. backup-disk draws its own progress bar; the whole screen is
 # recorded with script(1) for the log. The password and the passphrase go in
 # the environment, not on the command line.
-CMD=("$SALVANZA_CLI" backup-disk -baseurl "$PBS_SERVER" -certfingerprint "$FP" -pbsusername "$PBS_USER"
+CMD=("$SALVANZA_CLI" backup-disk -baseurl "$PBS_SERVER" -certfingerprint "$FP" "$(auth_opt "$PBS_USER" | sed 's/^-username$/-pbsusername/')" "$PBS_USER"
      -datastore "$PBS_DS" "${NS_OPT[@]}" -backup-id "$BACKUP_ID" -type host -comment "$COMMENT"
      -progress "${KEY_ARGS[@]}")
 for d in "${DISKS[@]}"; do CMD+=(-backupdev "$d"); done
@@ -757,7 +766,7 @@ DONE_LINE="$(grep -E '^Done in ' <<<"$CLEAN" | tail -n 1)"
 READ_SIZE="$(sed -nE 's/^Done in [^:]*: ([^;]*) read;.*/\1/p' <<<"$DONE_LINE")"
 SENT_SIZE="$(sed -nE 's/.*transferred ([^,]*),.*/\1/p' <<<"$DONE_LINE")"
 # The new snapshot, as the server lists it.
-SNAP="$(PBS_PASSWORD="$PBS_PASS" "$PBSNBD" -baseurl "$PBS_SERVER" -certfingerprint "$FP" -username "$PBS_USER" \
+SNAP="$(PBS_PASSWORD="$PBS_PASS" "$PBSNBD" -baseurl "$PBS_SERVER" -certfingerprint "$FP" "$(auth_opt "$PBS_USER")" "$PBS_USER" \
           -datastore "$PBS_DS" "${NS_OPT[@]}" -list 2>/dev/null | grep "^host/${BACKUP_ID}/" | cut -d/ -f1-3 | sort -u | tail -n 1)"
 
 if [ "$RC" = "0" ] || [ "$RC" = "3" ]; then

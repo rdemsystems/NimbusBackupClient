@@ -155,10 +155,19 @@ done
 echo "PBS server URL  : $PBS_SERVER"
 
 # 4b. PBS username (@pam / @pbs realm) and password
+# An API token ID (user@realm!name) signs in as a token, anything else as a
+# user with a password. The secret or password goes in PBS_PASSWORD either way.
+auth_opt() {
+  case "$1" in
+    *'!'*) echo -authid ;;
+    *) echo -username ;;
+  esac
+}
+
 ask_="true"
 while [ "$ask_" = "true" ]; do
   $DIA --backtitle "$msg_nchc_free_software_labs" --title "PBS NBD attach" \
-  --inputbox "PBS username (must include the realm, e.g. root@pam or user@pbs):" \
+  --inputbox "PBS username (root@pam, user@pbs) or API token ID (user@pbs!name):" \
   0 0 "${SAVED_USER:-root@pam}" $DIA_ESC \
   2> "$DIA_TMP"
   PBS_USER="$(cat "$DIA_TMP")"
@@ -180,7 +189,7 @@ echo "PBS username    : $PBS_USER"
 ask_="true"
 while [ "$ask_" = "true" ]; do
   $DIA --backtitle "$msg_nchc_free_software_labs" --title "PBS NBD attach" \
-  --passwordbox "Enter the password for user '${PBS_USER}':" 8 60 "${SAVED_PASS}" \
+  --passwordbox "Enter the password (API token: the secret) for '${PBS_USER}':" 8 60 "${SAVED_PASS}" \
   2> "$DIA_TMP"
   PBS_PASS="$(cat "$DIA_TMP")"
   if [ -n "$PBS_PASS" ]; then
@@ -329,7 +338,7 @@ echo "> Listing backups on ${PBS_SERVER} (datastore=${PBS_DS}${PBS_NS:+, namespa
 # The password and the key passphrase go to pbsnbd in its environment
 # (PBS_PASSWORD, PBS_ENCRYPTION_PASSWORD), not as arguments, which ps shows.
 if ! PBS_PASSWORD="$PBS_PASS" PBS_ENCRYPTION_PASSWORD="$KEYPASS" \
-     "$PBSNBD" -baseurl "$PBS_SERVER" -username "$PBS_USER" \
+     "$PBSNBD" -baseurl "$PBS_SERVER" "$(auth_opt "$PBS_USER")" "$PBS_USER" \
      -datastore "$PBS_DS" $NS_OPT "${KEY_ARGS[@]}" -list > "$LIST_TMP" 2> "$LIST_ERR"; then
   $DIA --backtitle "$msg_nchc_free_software_labs" --title "PBS NBD attach" \
   --msgbox "Could not list the backups:\n$(cat "$LIST_ERR")\n\n$msg_program_stop" 0 0 $DIA_ESC
@@ -467,7 +476,7 @@ echo "> Attaching '${SELECTED}' to ${NBDDEV} in the background (datastore=${PBS_
 # setsid + </dev/null: run in its own session without a controlling terminal,
 # so returning to the Clonezilla main menu does not take the NBD server down.
 PBS_PASSWORD="$PBS_PASS" PBS_ENCRYPTION_PASSWORD="$KEYPASS" \
-setsid "$PBSNBD" -baseurl "$PBS_SERVER" -username "$PBS_USER" \
+setsid "$PBSNBD" -baseurl "$PBS_SERVER" "$(auth_opt "$PBS_USER")" "$PBS_USER" \
      -datastore "$PBS_DS" $NS_OPT "${KEY_ARGS[@]}" -nbd "$NBDNUM" -path "$SELECTED" < /dev/null > "$ATTACH_LOG" 2>&1 &
 PBSNBD_PID=$!
 

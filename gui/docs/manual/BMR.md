@@ -36,7 +36,7 @@ A bare-metal restore needs a **machine** backup: a Backup Set or one-off backup 
 ## 2. Before disaster strikes
 
 * Make a machine backup of the system disk on a schedule, and keep folder backups of your data as well.
-* Write down the PBS URL, a PBS **user name and password** that can read the datastore, the datastore name and any namespace. The restore ISO logs in with a user and password; it does not take API tokens. Make a dedicated PBS user (for example `restore@pbs`) with the **DatastoreReader** role on the datastore if you do not want to use an administrator account.
+* Write down the PBS URL, a PBS **user name and password** that can read the datastore, the datastore name and any namespace. The restore ISO logs in with a user and password, or with an API token: enter the token ID (`user@realm!name`) as the user name and its secret as the password. Make a dedicated PBS user (for example `restore@pbs`) with the **DatastoreReader** role on the datastore if you do not want to use an administrator account.
 * If your backups are encrypted, keep a copy of the key file (and its passphrase) on a USB stick, away from the machine. If you gave the backups a master key, a lost key can be recovered from any snapshot with the master key's private half, on another computer, before you start the ISO ([GUI.md, Encryption tab](GUI.md#encryption-tab), [CLI.md, section 14](CLI.md#14-keys-and-the-master-key)).
 * Keep a spare USB stick with some free space, formatted as exFAT, NTFS or ext4. A restore onto a smaller disk may need it as scratch space ([section 8.4](#84-scratch-space)).
 * Make the boot media now and test it once on a spare machine or VM.
@@ -93,8 +93,8 @@ First the wizard looks for server details saved on a USB stick ([section 11](#11
 | Box | Example | Rule |
 |---|---|---|
 | Address of the backup server | `https://pbs.example.com:8007` | Must be complete and start with `https://` (already filled in) |
-| User name | `restore@pbs` | Must include its realm after an @ (`@pam`, `@pbs`). `root@pam` is filled in. A user, not an API token |
-| Password | | The user's password. Must not be empty. The box always starts empty |
+| User name | `restore@pbs` | Must include its realm after an @ (`@pam`, `@pbs`). `root@pam` is filled in. Or an API token ID, `restore@pbs!laptop`; the password is then its secret |
+| Password | | The user's password, or the API token's secret. Must not be empty. The box always starts empty |
 | Datastore | `store1` or `store1/office` | Must not be empty or start with a `/`. Text after the first `/` is the namespace |
 
 Screenshots: [the server address](../screenshots/bmr-02-url.png) and [the password](../screenshots/bmr-03-password.png) (the password is shown as stars while you type). While the wizard runs these details are kept in `/tmp/pbsnbd-credentials` (readable by root only); the file is removed whenever the wizard stops. **Start again** fills in the server, user name and datastore again, but never the password: type it again in full.

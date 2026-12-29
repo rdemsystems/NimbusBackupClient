@@ -474,9 +474,18 @@ done
 echo "PBS server URL  : $PBS_SERVER"
 
 # 4b. PBS username/password
+# An API token ID (user@realm!name) signs in as a token, anything else as a
+# user with a password. The secret or password goes in PBS_PASSWORD either way.
+auth_opt() {
+  case "$1" in
+    *'!'*) echo -authid ;;
+    *) echo -username ;;
+  esac
+}
+
 ask_="true"
 while [ "$ask_" = "true" ]; do
-  T="User name on the backup server, with its realm after the @, for example root@pam or backup@pbs:"
+  T="User name (root@pam, backup@pbs) or API token ID (backup@pbs!laptop) on the backup server:"
   dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - user name" \
   --inputbox "$T" $(box_hw "$T") "${SAVED_USER:-root@pam}" $DIA_ESC \
   2> "$DIA_TMP" || stopped
@@ -505,7 +514,7 @@ if [ -n "$SD_PASS" ] && [ "$PBS_SERVER" = "$SD_SERVER" ] && [ "$PBS_USER" = "$SD
 fi
 SD_PASS=""
 while [ "$ask_" = "true" ]; do
-  T="Password for ${PBS_USER} on the backup server:"
+  T="Password (for an API token: its secret) for ${PBS_USER} on the backup server:"
   dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - password" \
   --passwordbox "$T" $(box_hw "$T") \
   2> "$DIA_TMP" || stopped
@@ -663,7 +672,7 @@ echo "> Listing backups on ${PBS_SERVER} (datastore=${PBS_DS}${PBS_NS:+, namespa
 # (PBS_PASSWORD, PBS_ENCRYPTION_PASSWORD), not as arguments, which ps shows.
 KEY_TRIES=1
 while ! PBS_PASSWORD="$PBS_PASS" PBS_ENCRYPTION_PASSWORD="$KEYPASS" \
-     "$PBSNBD" -baseurl "$PBS_SERVER" -username "$PBS_USER" \
+     "$PBSNBD" -baseurl "$PBS_SERVER" "$(auth_opt "$PBS_USER")" "$PBS_USER" \
      -datastore "$PBS_DS" $NS_OPT "${KEY_ARGS[@]}" -list -sizes > "$LIST_TMP" 2> "$LIST_ERR"; do
   if [ "$KEY_PROTECTED" = "1" ] && grep -qiE 'wrong password|incorrect password' "$LIST_ERR"; then
     if [ "$KEY_TRIES" -ge 3 ]; then
@@ -721,7 +730,7 @@ mv -f "$LIST_TMP.lines" "$LIST_TMP"
 declare -A GCOMMENT
 while IFS=$'\t' read -r g c; do
   [ -n "$g" ] && [ -n "$c" ] && GCOMMENT[$g]="$c"
-done < <(PBS_PASSWORD="$PBS_PASS" "$PBSNBD" -baseurl "$PBS_SERVER" -username "$PBS_USER" \
+done < <(PBS_PASSWORD="$PBS_PASS" "$PBSNBD" -baseurl "$PBS_SERVER" "$(auth_opt "$PBS_USER")" "$PBS_USER" \
            -datastore "$PBS_DS" $NS_OPT -groups 2>>"$WIZ_LOG")
 if [ ! -s "$LIST_TMP" ]; then
   dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - backups" \
@@ -888,7 +897,7 @@ echo "Selected file      : $SELECTED"
 # survives this script's own exit once the restore is running.
 echo "> Attaching '${SELECTED}' to ${NBDDEV}..."
 PBS_PASSWORD="$PBS_PASS" PBS_ENCRYPTION_PASSWORD="$KEYPASS" \
-setsid "$PBSNBD" -baseurl "$PBS_SERVER" -username "$PBS_USER" \
+setsid "$PBSNBD" -baseurl "$PBS_SERVER" "$(auth_opt "$PBS_USER")" "$PBS_USER" \
      -datastore "$PBS_DS" $NS_OPT "${KEY_ARGS[@]}" -nbd "$NBDNUM" -path "$SELECTED" < /dev/null > "$ATTACH_LOG" 2>&1 &
 PBSNBD_PID=$!
 RELEASE_ON_EXIT=1
