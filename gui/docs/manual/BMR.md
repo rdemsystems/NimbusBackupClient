@@ -36,7 +36,7 @@ A bare-metal restore needs a **machine** backup: a Backup Set or one-off backup 
 ## 2. Before disaster strikes
 
 * Make a machine backup of the system disk on a schedule, and keep folder backups of your data as well.
-* Write down the PBS URL, a PBS **user name and password** that can read the datastore, the datastore name and any namespace. The restore ISO logs in with a user and password; it does not take API tokens. Make a dedicated PBS user (for example `restore@pbs`) with the **DatastoreReader** role on the datastore if you do not want to use an administrator account.
+* Write down the PBS URL, a PBS **user name and password** that can read the datastore, the datastore name and any namespace. The restore ISO logs in with a user and password, or with an API token: enter the token ID (`user@realm!name`) as the user name and its secret as the password. Make a dedicated PBS user (for example `restore@pbs`) with the **DatastoreReader** role on the datastore if you do not want to use an administrator account.
 * If your backups are encrypted, keep a copy of the key file (and its passphrase) on a USB stick, away from the machine. If you gave the backups a master key, a lost key can be recovered from any snapshot with the master key's private half, on another computer, before you start the ISO ([GUI.md, Encryption tab](GUI.md#encryption-tab), [CLI.md, section 14](CLI.md#14-keys-and-the-master-key)).
 * Keep a spare USB stick with some free space, formatted as exFAT, NTFS or ext4. A restore onto a smaller disk may need it as scratch space ([section 8.4](#84-scratch-space)).
 * Make the boot media now and test it once on a spare machine or VM.
@@ -93,13 +93,13 @@ First the wizard looks for server details saved on a USB stick ([section 11](#11
 | Box | Example | Rule |
 |---|---|---|
 | Address of the backup server | `https://pbs.example.com:8007` | Must be complete and start with `https://` (already filled in) |
-| User name | `restore@pbs` | Must include its realm after an @ (`@pam`, `@pbs`). `root@pam` is filled in. A user, not an API token |
-| Password | | The user's password. Must not be empty. The box always starts empty |
+| User name | `restore@pbs` | Must include its realm after an @ (`@pam`, `@pbs`). `root@pam` is filled in. Or an API token ID, `restore@pbs!laptop`; the password is then its secret |
+| Password | | The user's password, or the API token's secret. Must not be empty. The box always starts empty |
 | Datastore | `store1` or `store1/office` | Must not be empty or start with a `/`. Text after the first `/` is the namespace |
 
 Screenshots: [the server address](../screenshots/bmr-02-url.png) and [the password](../screenshots/bmr-03-password.png) (the password is shown as stars while you type). While the wizard runs these details are kept in `/tmp/pbsnbd-credentials` (readable by root only); the file is removed whenever the wizard stops. **Start again** fills in the server, user name and datastore again, but never the password: type it again in full.
 
-The backups are then listed. When that works, the wizard offers to save the details to a USB stick for next time ([section 11](#11-server-details-on-a-usb-stick)); **Do not save** carries on. If listing fails, a box says why in plain words, for example "The server refused the user name or password." or "The server could not be reached at pbs.example.com:8007.", and the restore stops without writing anything. The server's own message is kept in `/var/log/clonezilla/pbs-bare-metal-restore.log`. [Troubleshooting](#9-troubleshooting) lists the messages.
+The backups are then listed. When that works, the wizard offers to save the details to a USB stick for next time ([section 11](#11-server-details-on-a-usb-stick)); **Do not save** carries on. If listing fails, a box says why in plain words, for example "The server refused the user name or password." (for an API token: "The server refused the API token ID or its secret.") or "The server could not be reached at pbs.example.com:8007.", and the restore stops without writing anything. The server's own message is kept in `/var/log/clonezilla/pbs-bare-metal-restore.log`. [Troubleshooting](#9-troubleshooting) lists the messages.
 
 ### 4.4 Encryption key
 
@@ -418,11 +418,13 @@ Each was restored with the ISO in a Proxmox VE VM and started with its network o
 |---|---|
 | "The restore system could not load the part of Linux it needs to read the backup (the nbd kernel module)." | The ISO's kernel lacks the module. Rebuild from a current Clonezilla ISO |
 | "The server refused the user name or password." | The user name with its realm (`@pam`, `@pbs`) and the password. The password box starts empty on **Start again**: type the whole password |
+| "The server refused the API token ID or its secret." | The whole token ID (`user@realm!name`) and its secret. The box starts empty on **Start again**: type the whole secret |
 | "The server could not be reached at ..." | The address and port, the network cable, and that the server is running |
 | "A secure connection to the server at ... could not be made: the server's certificate was not accepted." | The address; the certificate of the server at that address |
 | "The server at ... did not answer as a secure (https) server." | The port in the address: a Proxmox Backup Server uses 8007 |
 | "There is no datastore called ... on that server." or "There is no namespace called ..." | The datastore name, and the namespace after the first `/` |
 | "The user ... may not see the backups in datastore ..." | The PBS user needs the DatastoreReader role (or higher) on the datastore |
+| "The API token ... may not see the backups in datastore ..." | A token has permissions of its own, and its user's are not enough: give the token itself the DatastoreReader role on the datastore (DatastoreBackup for the backup wizard) |
 | "The backups could not be listed. The server or the network said: ..." | The server address, user name, password and datastore. The full message is in `/var/log/clonezilla/pbs-bare-metal-restore.log` |
 | "No backups were found in datastore ..." | Datastore and namespace (text after the first `/`), and the user's rights on it |
 | "That passphrase did not unlock the key file" | Retype the passphrase; 3 attempts in total |
@@ -462,7 +464,7 @@ The user needs the **DatastoreBackup** role (or higher) on the datastore or name
 2. **Server details**: loaded from a USB stick ([section 11](#11-server-details-on-a-usb-stick)) or typed in, in the same four boxes as the restore ([4.3](#43-the-backup-server)). A password saved with the details is used, and its box skipped, only for the same server and user.
 3. **The server's certificate**: the wizard reads the fingerprint the server shows. With details from a stick that hold the same fingerprint it goes on without asking. Otherwise it shows the fingerprint and asks **Trust it** or **Stop**; compare it with **Show Fingerprint** on the server's dashboard. A fingerprint that differs from the saved one is shown as a warning, with **Stop** highlighted.
 4. **Encryption**: "Encrypt the backup with an encryption key?" The same choices as the restore's key question ([4.4](#44-encryption-key)). Keep the key file: the backup cannot be restored without it.
-5. **Sign in**: the wizard checks the user name, password, datastore and key before going on. A refused sign-in stops it with the reason in plain words, as in the restore.
+5. **Sign in**: the wizard checks the user name and password (or API token ID and secret), datastore and key before going on. A refused sign-in stops it with the reason in plain words, as in the restore.
 6. **Disks**: with one disk it is chosen for you. With several, a list with every disk ticked: Space unticks one to leave it out. The stick or disc the system started from, removable USB sticks and the stick the server details came from are not ticked or not offered, and the box says why.
 7. **Name**: the wizard looks for the computer's name on its disks (read only): the Windows computer name in the registry, or `/etc/hostname` (or `/etc/HOSTNAME`) on Linux. Without one it suggests `computer-<last 8 characters of the disk's serial number>`. Change it if you like: letters, digits, `-`, `_` and `.` only. Use the same name each time for the same computer, so its backups are kept together and only what changed is sent. The box says when the server already has backups of that name.
 8. **Confirm**: the server, name, encryption and disks with their sizes. **Start the backup** or **Stop**.
@@ -486,10 +488,10 @@ Both wizards can keep the server details in a file on a USB stick, `salvanza-ser
 **Saving.** After the sign-in has worked (the backups listed, in the restore wizard; at the end of a backup, in the backup wizard), the wizard asks "Save these server details to a USB stick?". **Do not save** is highlighted. Then:
 
 1. Choose the stick. Only USB sticks and other removable disks are offered, never the computer's own disks (the restore may be about to overwrite them), nor a disk just backed up.
-2. Choose a password for the file, twice. It protects the whole file, the server password included, which is then saved with it.
+2. Choose a password for the file, twice. It protects the whole file, the server password or API token secret included, which is then saved with it.
 3. An empty password warns that anyone with the stick can read the file, and asks again. To save it without a password, choose **No password**. Then:
-   * "Save the backup server's password ... in it too?", **Do not save it** highlighted. Without it the file holds the server address, user name, datastore and certificate fingerprint only, and the password is asked for each time.
-   * **Save it** brings a second question, "SECURITY RISK", which spells out that anyone with the stick or a copy of the file can sign in to the backup server as that user. **Do not save it** is highlighted there too.
+   * "Save the backup server's password ... in it too?" (for a token: "Save the API token's secret ... in it too?"), **Do not save it** highlighted. Without it the file holds the server address, user name, datastore and certificate fingerprint only, and the password is asked for each time.
+   * **Save it** brings a second question, "SECURITY RISK", which spells out that anyone with the stick or a copy of the file can sign in to the backup server as that user, or with that token. **Do not save it** is highlighted there too.
 
 The restore wizard does not check the server's certificate, so it saves no fingerprint of its own (one loaded with the details for the same server is kept). The backup wizard asks for the certificate to be confirmed the first time, and saves the fingerprint.
 

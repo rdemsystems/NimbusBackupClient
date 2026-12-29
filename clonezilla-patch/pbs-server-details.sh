@@ -277,6 +277,11 @@ sd_offer_save() {
   local server="$1" user="$2" pass="$3" dsns="$4" fp="$5" ex="$6"
   local t menu devs fss i c dev fs size disk label pw pw2 savepw="" lbl prot rc mode
   [ -x "$SALVANZA_CLI" ] || return 0
+  # What is saved, said for what was typed in: a password or a token's secret.
+  local what="backup server's password" word="password" seen="that user may see"
+  if [[ "$user" == *'!'* ]]; then
+    what="API token's secret" word="secret" seen="the token may see"
+  fi
   # The same details read from a file: nothing new to save.
   if [ -n "$SD_FROM_DEV" ] && [ "$server" = "$SD_SERVER" ] && [ "$user" = "$SD_USER" ] && \
      [ "$dsns" = "$SD_DSNS" ] && { [ -z "$fp" ] || [ "$fp" = "$SD_FP" ]; }; then
@@ -338,11 +343,11 @@ sd_offer_save() {
     # No password on the file: the server password stays out of it, unless
     # the person says twice that it goes in.
     mapfile -t lbl < <(yes_no_labels "Save it" "Do not save it")
-    t="The file has no password. Save the backup server's password for ${user} in it too?\n\nIf not, it is asked for each time, as now."
+    t="The file has no password. Save the ${what} for ${user} in it too?\n\nIf not, it is asked for each time, as now."
     if dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - server password" "${lbl[@]}" \
          --defaultno --yesno "$t" $(box_hw "$t"); then
       mapfile -t lbl < <(yes_no_labels "Save it anyway" "Do not save it")
-      t="SECURITY RISK\n\nThe password would be on the stick as plain text, with no password on the file. ANYONE who has this stick, or a copy of the file, can then sign in to the backup server as ${user} and read every backup that user may see, and may be able to delete them.\n\nSave the server password in the file anyway?"
+      t="SECURITY RISK\n\nThe ${word} would be on the stick as plain text, with no password on the file. ANYONE who has this stick, or a copy of the file, can then sign in to the backup server as ${user} and read every backup ${seen}, and may be able to delete them.\n\nSave the ${what} in the file anyway?"
       if dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - security risk" "${lbl[@]}" \
            --defaultno --yesno "$t" $(box_hw "$t"); then
         savepw="$pass"
@@ -367,9 +372,9 @@ sd_offer_save() {
   pw=""
   if [ "$rc" = 0 ]; then
     if [ -n "$savepw" ]; then
-      t="The server details, with the backup server's password, were saved to ${dev} as ${SD_NAME}. ${prot}\n\nNext time, choose them at the start of either wizard."
+      t="The server details, with the ${what}, were saved to ${dev} as ${SD_NAME}. ${prot}\n\nNext time, choose them at the start of either wizard."
     else
-      t="The server details were saved to ${dev} as ${SD_NAME}. ${prot} The backup server's password is not in the file: it is asked for each time.\n\nNext time, choose them at the start of either wizard."
+      t="The server details were saved to ${dev} as ${SD_NAME}. ${prot} The ${what} is not in the file: it is asked for each time.\n\nNext time, choose them at the start of either wizard."
     fi
   else
     t="The details could not be saved to ${dev}:\n\n$(tail -n 2 /tmp/pbs-details-save.log | cut -c1-200)"
