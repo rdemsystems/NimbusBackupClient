@@ -25,6 +25,9 @@ type ConfirmError struct {
 	// Why says what the password is asked for, shown with the box ("" for
 	// a Backup Set's commands, which the page explains itself).
 	Why string
+	// Unavailable: the password could not be checked on this computer at
+	// all (UnavailableError), rather than refused.
+	Unavailable bool
 }
 
 func (e *ConfirmError) Error() string { return e.Message }

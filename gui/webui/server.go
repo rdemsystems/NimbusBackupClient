@@ -922,6 +922,12 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 // must be the signed in account's own password. It returns the password,
 // for the call's access log lines to leave out (Caller.Log).
 func (s *Server) confirmPassword(sent, account, ip, ua, method string) (string, error) {
+	return s.confirmPasswordWith(s.o.Auth, sent, account, ip, ua, method)
+}
+
+// confirmPasswordWith is confirmPassword checked by auth (RecheckPassword
+// gives the settings' own; the page's is Options.Auth).
+func (s *Server) confirmPasswordWith(auth Authenticator, sent, account, ip, ua, method string) (string, error) {
 	if sent == "" {
 		return "", &ConfirmError{Message: confirmNeeded}
 	}
@@ -964,7 +970,7 @@ func (s *Server) confirmPassword(sent, account, ip, ua, method string) (string, 
 	}
 	defer tk.end(checkCancelled)
 	start := time.Now()
-	got, err := checkFrom(s.o.Auth, account, string(pw), ip)
+	got, err := checkFrom(auth, account, string(pw), ip)
 	if err == nil && !strings.EqualFold(got, account) {
 		err = refuse(ErrBadPassword, "another account's password")
 	}
@@ -973,7 +979,7 @@ func (s *Server) confirmPassword(sent, account, ip, ua, method string) (string, 
 		if errors.As(err, &un) {
 			tk.end(checkCancelled)
 			s.o.Log.Log(EventConfirmFailed, account, ip, ua, method+": unavailable: "+un.Error())
-			return "", &ConfirmError{Message: un.PageReason()}
+			return "", &ConfirmError{Message: un.PageReason(), Unavailable: true}
 		}
 		detail := "incorrect password"
 		var rf *Refusal
