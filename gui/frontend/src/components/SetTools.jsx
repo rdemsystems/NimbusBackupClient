@@ -8,6 +8,8 @@ import { openSteps, clampStep, undeleteReached, rollbackReached } from './stepRu
 import { ListPagerBar, ListPagerFoot, useListShow } from './ListPager.jsx'
 import { newestFirst, pageSize, pageItems, pageOf, unixFromLocal } from './listPaging.mjs'
 import { WEB_NEEDS_ADMIN } from '../webAccess'
+import { RunFoldersChoice, useRunFolderGuard, runFoldersAsk } from './RunFolders.jsx'
+import { folderLines } from './runFolders.mjs'
 
 // Undelete and Roll back pages (side menu) and the Run as Service section of
 // Preferences > Advanced. Backend: gui/undelete_rollback.go,
@@ -241,13 +243,22 @@ export function UndeletePage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
   const [step, setStep] = useState(1) // 1 Set, 2 Deleted files, 3 Destination and undelete
   const [progressLine, setProgressLine, progressFraction] = useScanProgress(ui, !!scanning)
   const [, tick] = useState(0)
+  // Only these folders (RunFolders.jsx): for this run only, never saved.
+  const [runMode, setRunMode] = useState('set')
+  const [runText, setRunText] = useState('')
+  const [runCheck, setRunCheck] = useState(null)
+  const [askGuard, guardDialog] = useRunFolderGuard()
+  const job = (jobs || []).find(j => j.id === jobId)
+  const runFolders = job && job.backupType === 'machine' && runMode === 'only' ? folderLines(runText) : []
+  const runNeedsFolders = runMode === 'only' && !!job && job.backupType === 'machine' && runFolders.length === 0
 
   useEffect(() => {
     if (!scanning) return undefined
     const id = setInterval(() => tick(n => n + 1), 1000)
     return () => clearInterval(id)
   }, [scanning])
-  useEffect(() => { setScan(null); setSelected(new Set()); setError('') }, [jobId])
+  useEffect(() => { setScan(null); setSelected(new Set()); setError(''); setRunCheck(null) }, [jobId])
+  const changeRun = (mode, text) => { setRunMode(mode); setRunText(text); setScan(null); setSelected(new Set()); setRunCheck(null) }
   useReportBusy(onBusy, 'undelete', !!scanning)
   useEffect(() => {
     if (!ui.EventsOn) return undefined
@@ -260,7 +271,15 @@ export function UndeletePage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
     setError(''); setScan(null); setSelected(new Set()); setStale(false); setProgressLine('')
     setScanning(Date.now())
     try {
-      const res = await ui.ScanUndelete(jobId, parseInt(days, 10))
+      let res
+      if (runFolders.length > 0) {
+        // What each folder is, for the warnings before the run starts.
+        setRunCheck(await ui.CheckRunFolders(jobId, runFolders))
+        res = await ui.ScanUndeleteIn(jobId, parseInt(days, 10), runFolders)
+      } else {
+        setRunCheck(null)
+        res = await ui.ScanUndelete(jobId, parseInt(days, 10))
+      }
       setScan(res)
       const files = res.files || []
       setSelected(new Set(files.filter(f => !f.movedTo).map(fileKey)))
@@ -300,27 +319,35 @@ export function UndeletePage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
   // finished, the button says Completed and is greyed; a change of files or
   // destination makes it Undelete again.
   const ranRef = useRef('')
-  const choiceKey = useMemo(() => JSON.stringify([jobId, chosen.map(fileKey).sort(), dest, dest === 'other' ? destPath : '', verify]),
-    [jobId, chosen, dest, destPath, verify])
+  const runKey = runCheck ? runCheck.folders.map(f => f.path).join('\n') : ''
+  const choiceKey = useMemo(() => JSON.stringify([jobId, chosen.map(fileKey).sort(), dest, dest === 'other' ? destPath : '', verify, runKey]),
+    [jobId, chosen, dest, destPath, verify, runKey])
   const done = !!lastResult && lastResult.type === 'success' && !restoreLoading && ranRef.current === choiceKey
 
   const start = async () => {
     if (chosen.length === 0) return
     if (dest === 'other' && !destPath) { setError(t('destinationRequired')); return }
-    const msg = dest === 'original'
+    const msg = (dest === 'original'
       ? tl('undeleteConfirmOriginal', 'Put {n} files ({size}) back where they were? Files that exist again at those places are left alone.')
-      : tl('undeleteConfirmOther', 'Restore {n} files ({size}) to {path}?').replace('{path}', destPath)
-    if (!(await askConfirm({
-      title: tl('dlgUndeleteTitle', 'Restore deleted files?'),
-      message: msg.replace('{n}', chosen.length.toLocaleString()).replace('{size}', formatBytesDual(chosenSize)),
-      confirmLabel: tl('dlgRestoreBtn', 'Restore'),
-    }))) return
+      : tl('undeleteConfirmOther', 'Restore {n} files ({size}) to {path}?').replace('{path}', destPath))
+      .replace('{n}', chosen.length.toLocaleString()).replace('{size}', formatBytesDual(chosenSize))
+    const title = tl('dlgUndeleteTitle', 'Restore deleted files?')
+    const confirmLabel = tl('dlgRestoreBtn', 'Restore')
+    // Only these folders: a drive's root needs the warning and the password
+    // again first (RunFolders.jsx); the backend checks it again.
+    let run = null
+    if (runCheck) {
+      run = await runFoldersAsk({ ui, ask: askGuard, askConfirm, kind: 'undelete', check: runCheck, folders: runCheck.folders.map(f => f.path), title, message: msg, confirmLabel })
+      if (!run) return
+    } else if (!(await askConfirm({ title, message: msg, confirmLabel }))) return
     setError('')
     ranRef.current = choiceKey
+    const items = chosen.map(f => ({ archive: f.archive, path: f.path, snapshotUnix: f.snapshotUnix }))
+    const to = dest === 'original' ? '' : destPath
     try {
       onStarted()
       // The run's id: Stop on the restore card stops this run (App.jsx).
-      ui.onRunStarted?.(await ui.StartUndelete(jobId, chosen.map(f => ({ archive: f.archive, path: f.path, snapshotUnix: f.snapshotUnix })), dest === 'original' ? '' : destPath, verify))
+      ui.onRunStarted?.(await (run ? ui.StartUndeleteIn(jobId, items, to, verify, run) : ui.StartUndelete(jobId, items, to, verify)))
     } catch (err) {
       ui.onStartFailed(String(err))
     }
@@ -361,6 +388,8 @@ export function UndeletePage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
               { value: '30', label: tl('undeleteDays30', 'Last 30 days') },
             ]} />
         </div>
+        <RunFoldersChoice ui={ui} idSuffix="undelete" job={job} mode={runMode} onMode={(m) => changeRun(m, runText)}
+          text={runText} onText={(v) => changeRun(runMode, v)} disabled={!!scanning} />
       </div>
       {errorBox}
       <WizardNav
@@ -368,8 +397,8 @@ export function UndeletePage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
         next={{
           label: tl('undeleteFind', 'Find deleted files'),
           onClick: runScan,
-          disabled: !jobId || !!scanning || restoreLoading,
-          title: jobId ? undefined : tl('wizNeedSet', 'Choose a set first'),
+          disabled: !jobId || !!scanning || restoreLoading || runNeedsFolders,
+          title: !jobId ? tl('wizNeedSet', 'Choose a set first') : runNeedsFolders ? tl('runFoldersNeedOne', 'Give at least one folder, one per line.') : undefined,
         }}
       />
       {scanning && <WaitBar label={progressLine || tl('undeleteScanning', 'Looking for deleted files...')} startedAt={scanning} fraction={progressFraction}
@@ -382,6 +411,7 @@ export function UndeletePage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
             items={[
               [tl('wizStepSet', 'Set'), setName],
               [tl('undeleteLookBack', 'Look back'), lookBackLabel],
+              ...(runCheck ? [[tl('runFoldersOnly', 'Only these folders'), runCheck.folders.map(f => f.path).join(', ')]] : []),
             ]}
             action={{ label: tl('wizChange', 'Change'), onClick: () => setStep(1) }}
           />
@@ -456,6 +486,7 @@ export function UndeletePage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
             <h3 style={{margin: '16px 0 0'}}>{tl('wizReadyUndelete', 'Ready to undelete')}</h3>
             <dl className="wiz-sum-list">
               <dt>{tl('wizStepSet', 'Set')}</dt><dd>{setName}</dd>
+              {runCheck && <><dt>{tl('runFoldersOnly', 'Only these folders')}</dt><dd>{runCheck.folders.map(f => f.path).join(', ')}</dd></>}
               <dt>{tl('wizFiles', 'Files')}</dt><dd>{chosenText}</dd>
               <dt>{tl('wizDestination', 'Destination')}</dt>
               <dd>{dest === 'original' ? tl('undeleteToOriginal', 'Where they were') : (destPath || '?')}</dd>
@@ -480,6 +511,7 @@ export function UndeletePage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
           </>)}
         </div>
       )}
+      {guardDialog}
     </div>
   )
 }
@@ -521,6 +553,16 @@ export function RollbackPage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
   const [progressLine, setProgressLine, progressFraction] = useScanProgress(ui, !!previewing)
   const [, tick] = useState(0)
   const isMachineSet = (jobs || []).some(j => j.id === jobId && j.backupType === 'machine')
+  // Only these folders (RunFolders.jsx): for this run only, never saved.
+  const [runMode, setRunMode] = useState('set')
+  const [runText, setRunText] = useState('')
+  const [runCheck, setRunCheck] = useState(null)
+  const [askGuard, guardDialog] = useRunFolderGuard()
+  const job = (jobs || []).find(j => j.id === jobId)
+  const runFolders = isMachineSet && runMode === 'only' ? folderLines(runText) : []
+  const runOnly = isMachineSet && runMode === 'only'
+  const runNeedsFolders = runOnly && runFolders.length === 0
+  const changeRun = (mode, text) => { setRunMode(mode); setRunText(text); setRunCheck(null); setPreview(null); setConfirmText('') }
 
   useEffect(() => {
     if (!loadingSnaps && !previewing) return undefined
@@ -533,7 +575,7 @@ export function RollbackPage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
     try { setRecords(await ui.ListRollbacks(id) || []) } catch (e) { setRecords([]) }
   }
   useEffect(() => {
-    setSnaps(null); setSnapUnix(0); setPreview(null); setError(''); setAtTime(''); setConfirmText('')
+    setSnaps(null); setSnapUnix(0); setPreview(null); setError(''); setAtTime(''); setConfirmText(''); setRunCheck(null)
     // A machine set's backup is a whole-disk image, far longer than the
     // roll back itself, so it is not done first unless asked for.
     setBackupFirst(!isMachineSet)
@@ -598,7 +640,9 @@ export function RollbackPage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
     setPreviewing(Date.now())
     setStep(3)
     try {
-      setPreview(await ui.PreviewRollback(jobId, snapUnix))
+      setPreview(await (runCheck
+        ? ui.PreviewRollbackIn(jobId, snapUnix, runCheck.folders.map(f => f.path))
+        : ui.PreviewRollback(jobId, snapUnix)))
     } catch (e) {
       setError(String(e))
     } finally {
@@ -613,7 +657,23 @@ export function RollbackPage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
 
   // The steps open in turn (stepRules.mjs): a new set clears its backups,
   // a new backup clears the preview, and the page falls back to match.
-  const open = openSteps(rollbackReached({ set: !!jobId && !!snaps && !loadingSnaps, backup: snapUnix > 0, preview: !!preview }))
+  const open = openSteps(rollbackReached({ set: !!jobId && !!snaps && !loadingSnaps && (!runOnly || !!runCheck), backup: snapUnix > 0, preview: !!preview }))
+
+  // Next from step 1. With only these folders: what each folder is (for the
+  // warnings before the run) and the backups that hold their disks.
+  const goBackups = async () => {
+    if (!runOnly) { setStep(2); return }
+    setError(''); setLoadingSnaps(Date.now())
+    try {
+      const chk = await ui.CheckRunFolders(jobId, runFolders)
+      const s = await ui.ListSetSnapshotsIn(jobId, runFolders)
+      setSnaps(s || []); setRunCheck(chk); setStep(2)
+    } catch (e) {
+      setError(String(e))
+    } finally {
+      setLoadingSnaps(null)
+    }
+  }
   const openKey = open.join()
   useEffect(() => {
     const s = clampStep(step, open)
@@ -625,14 +685,23 @@ export function RollbackPage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
     const msg = tl('rollbackConfirm', 'Roll back {set} to {when}? {restore} files will be restored or replaced and {remove} removed. Everything replaced or removed is kept first, so Undo can put it back.')
       .replace('{set}', (jobs.find(j => j.id === jobId) || {}).name || '')
       .replace('{when}', fmtDate(snapUnix)).replace('{restore}', willRestore.toLocaleString()).replace('{remove}', willRemove.toLocaleString())
-    if (!(await askConfirm({
-      title: tl('dlgRollbackTitle', 'Roll back the folders?'), message: msg,
-      confirmLabel: tl('dlgRollbackBtn', 'Roll back'), danger: willRemove > 0,
-    }))) return
+    const title = tl('dlgRollbackTitle', 'Roll back the folders?')
+    const confirmLabel = tl('dlgRollbackBtn', 'Roll back')
+    // Only these folders: a system folder needs the warning and the password
+    // again, a drive's root also the folder typed again (RunFolders.jsx);
+    // the backend checks it again.
+    let run = null
+    if (runCheck) {
+      run = await runFoldersAsk({ ui, ask: askGuard, askConfirm, kind: 'rollback', check: runCheck, folders: runCheck.folders.map(f => f.path), title, message: msg, confirmLabel, danger: willRemove > 0 })
+      if (!run) return
+    } else if (!(await askConfirm({ title, message: msg, confirmLabel, danger: willRemove > 0 }))) return
     setError('')
+    const removeCount = policy === 'exact' ? preview.newCount : 0
     try {
       onStarted()
-      ui.onRunStarted?.(await ui.StartRollback(jobId, snapUnix, policy, backupFirst, policy === 'exact' ? preview.newCount : 0, verify))
+      ui.onRunStarted?.(await (run
+        ? ui.StartRollbackIn(jobId, snapUnix, policy, backupFirst, removeCount, verify, run)
+        : ui.StartRollback(jobId, snapUnix, policy, backupFirst, removeCount, verify)))
     } catch (e) {
       ui.onStartFailed(String(e))
     }
@@ -673,7 +742,9 @@ export function RollbackPage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
 
   const setName = ((jobs || []).find(j => j.id === jobId) || {}).name || ''
   const errorBox = error && <div className="info-box" style={{borderColor: 'var(--bd-e53e3e, #e53e3e)', color: 'var(--fg-c53030, #c53030)', margin: '0 0 12px'}}><Icon name="cross" /> {error}</div>
-  const summarySet = [tl('wizStepSet', 'Set'), setName]
+  const summarySet = [tl('wizStepSet', 'Set'), runCheck
+    ? `${setName} (${tl('runFoldersOnly', 'Only these folders')}: ${runCheck.folders.map(f => f.path).join(', ')})`
+    : setName]
   const summaryBackup = [tl('wizStepBackup', 'Backup'), snapUnix ? fmtDate(snapUnix) : '']
 
   return (
@@ -701,7 +772,9 @@ export function RollbackPage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
       <div className="wiz-panel">
         <h3>{tl('wizWhichFolders', 'Which folders?')}</h3>
         <SetPicker ui={{...ui, idSuffix: 'rollback'}} jobs={jobs} value={jobId} onChange={setJobId} />
-        {loadingSnaps && <WaitBar label={tl('rollbackListing', 'Listing the set\'s backups...')} startedAt={loadingSnaps} slowHint={t('listSlowHint') !== 'listSlowHint' ? t('listSlowHint') : ''} />}
+        <RunFoldersChoice ui={ui} idSuffix="rollback" job={job} mode={runMode} onMode={(m) => changeRun(m, runText)}
+          text={runText} onText={(v) => changeRun(runMode, v)} disabled={!!loadingSnaps || !!previewing} />
+        {loadingSnaps &&<WaitBar label={tl('rollbackListing', 'Listing the set\'s backups...')} startedAt={loadingSnaps} slowHint={t('listSlowHint') !== 'listSlowHint' ? t('listSlowHint') : ''} />}
         {records.length > 0 && (
           <div style={{marginTop: '8px', paddingTop: '12px', borderTop: '1px dashed var(--bd-d5dde8, #d5dde8)'}}>
             <h3 style={{margin: '0 0 8px', fontSize: '15px'}}>{tl('rollbackEarlier', 'Earlier roll backs of this set')}</h3>
@@ -731,9 +804,9 @@ export function RollbackPage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
       <WizardNav
         next={{
           label: tl('wizNextBackup', 'Next: choose a backup'),
-          onClick: () => setStep(2),
-          disabled: !open[1],
-          title: open[1] ? undefined : tl('wizNeedSet', 'Choose a set first'),
+          onClick: goBackups,
+          disabled: runOnly ? (!jobId || runNeedsFolders || !!loadingSnaps) : !open[1],
+          title: runNeedsFolders ? tl('runFoldersNeedOne', 'Give at least one folder, one per line.') : ((runOnly || open[1]) ? undefined : tl('wizNeedSet', 'Choose a set first')),
         }}
       />
       </>)}
@@ -888,6 +961,7 @@ export function RollbackPage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
         )}
       />
       </>)}
+      {guardDialog}
     </div>
   )
 }
