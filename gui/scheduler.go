@@ -199,6 +199,10 @@ type ScheduledJob struct {
 	// Roll back work on (read from the disk images). Empty means the user's
 	// Desktop, Documents, Pictures, Music, Videos and Downloads.
 	ImageFolders []string `json:"imageFolders,omitempty"`
+	// runFolders: a copy of the set for one Undelete or Roll back run, whose
+	// ImageFolders are the folders chosen for that run (run_folders.go). It
+	// is never saved, nor sent anywhere.
+	runFolders bool
 
 	// ==================== POST-BACKUP ACTIONS ====================
 	// Modelled on Backup for Workgroups' "Special Items" wizard step. All

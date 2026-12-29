@@ -679,6 +679,55 @@ var apiCalls = map[string]func(a *App, args []json.RawMessage) (interface{}, err
 	"ListPhysicalDisks": func(a *App, args []json.RawMessage) (interface{}, error) {
 		return physicalDisksWithPartitions()
 	},
+	// The folders of a roll back done in the app with folders chosen for it
+	// (rollback_run_folders.go): kept in the service's own folder, which the
+	// app may not write itself.
+	"RecordRollbackRunFolders": func(a *App, args []json.RawMessage) (interface{}, error) {
+		var r runFolderRecord
+		if err := arg(args, 0, &r); err != nil {
+			return nil, err
+		}
+		return nil, addRunFolderRecord(r)
+	},
+	"RollbackRunFolderRecords": func(a *App, args []json.RawMessage) (interface{}, error) {
+		var jobID string
+		if err := arg(args, 0, &jobID); err != nil {
+			return nil, err
+		}
+		recs, err := runFolderRecordsOf(jobID)
+		if recs == nil {
+			recs = []runFolderRecord{}
+		}
+		return recs, err
+	},
+	"ForgetRollbackRunFolders": func(a *App, args []json.RawMessage) (interface{}, error) {
+		var jobID, manifest string
+		if err := arg(args, 0, &jobID); err != nil {
+			return nil, err
+		}
+		if err := arg(args, 1, &manifest); err != nil {
+			return nil, err
+		}
+		return nil, forgetRunFolderRecord(jobID, manifest)
+	},
+	// The password of the account signed in to the app, typed again for a
+	// run on a system folder or a drive's root (checkRunFolderGuards):
+	// checked as the web interface's sign-in checks it, which the service
+	// can always do (an app need not run as an administrator).
+	"CheckAdminPassword": func(a *App, args []json.RawMessage) (interface{}, error) {
+		var account, password string
+		if err := arg(args, 0, &account); err != nil {
+			return nil, err
+		}
+		if err := arg(args, 1, &password); err != nil {
+			return nil, err
+		}
+		if err := checkAdminPassword(a, account, password); err != nil {
+			writeDebugLog(fmt.Sprintf("Run folders: the password of %s typed again in the app was refused: %v", account, err))
+			return nil, adminPasswordRefusal(err)
+		}
+		return nil, nil
+	},
 	"DeleteScheduledJob": func(a *App, args []json.RawMessage) (interface{}, error) {
 		var id string
 		if err := arg(args, 0, &id); err != nil {

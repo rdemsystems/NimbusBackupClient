@@ -16,11 +16,19 @@ import (
 //
 //	salvanza-svc -list-sets
 //	salvanza-svc -undelete "<set>" [-days N] [-to DIR] [-dry-run] [-no-verify]
+//	             [-folder DIR ...] [-confirm-folder DIR ...]
 //	salvanza-svc -rollback "<set>" [-at "2026-10-10 14:30"] [-policy replace|missing|exact]
 //	             [-backup-first] [-dry-run] [-yes] [-no-verify]
+//	             [-folder DIR ...] [-confirm-folder DIR ...]
 //	salvanza-svc -list-rollbacks "<set>"
 //	salvanza-svc -undo-rollback "<set>" -created <time from -list-rollbacks>
 //	salvanza-svc -delete-rollback-copies "<set>" -created <time from -list-rollbacks>
+//
+// -folder (machine sets, once per folder) works on that folder and its
+// subfolders only, for this run, instead of the set's folders for Undelete
+// and Roll back; the set is not changed. A system folder or the root of a
+// drive also needs -confirm-folder with the same folder (runFolderGuardOf),
+// except for -dry-run, which changes nothing.
 //
 // The service program (a console program on Windows) and the Linux GUI
 // program both take them; runSetCLI returns false when none of them is on
@@ -48,25 +56,114 @@ func runSetCLI(args []string) bool {
 	return true
 }
 
-func setCLI(cmd string, args []string) int {
+// stringList is a flag that may be given more than once (-folder,
+// -confirm-folder), each value in turn.
+type stringList []string
+
+func (s *stringList) String() string { return strings.Join(*s, ", ") }
+
+func (s *stringList) Set(v string) error {
+	*s = append(*s, v)
+	return nil
+}
+
+// setFlags are the command line's options (newSetFlags).
+type setFlags struct {
+	listSets, backupFirst, dryRun, yes, noVerify *bool
+
+	undelete, rollback, to, at, policy *string
+
+	listRollbacks, undoRollback, deleteCopies, created *string
+
+	days *int
+
+	folders, confirmFolders stringList
+}
+
+// newSetFlags is the command line's flag set and where it puts each option.
+func newSetFlags() (*flag.FlagSet, *setFlags) {
 	fs := flag.NewFlagSet("sets", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	listSets := fs.Bool("list-sets", false, "list the Backup Sets")
-	undelete := fs.String("undelete", "", "Backup Set to undelete files for (name or id)")
-	rollback := fs.String("rollback", "", "Backup Set to roll back (name or id)")
-	days := fs.Int("days", 0, "undelete: also look at the snapshots of the last N days (0: the newest only)")
-	to := fs.String("to", "", "undelete: restore under this folder instead of where the files were")
-	at := fs.String("at", "", `roll back: to the newest backup at or before this local time ("2026-10-10 14:30"); default the newest`)
-	policy := fs.String("policy", "replace", "roll back: replace (missing and changed), missing (missing only) or exact (also remove files added since)")
-	backupFirst := fs.Bool("backup-first", false, "roll back: run the set once before changing anything")
-	dryRun := fs.Bool("dry-run", false, "only show what would be done")
-	yes := fs.Bool("yes", false, "roll back without asking")
-	noVerify := fs.Bool("no-verify", false, "do not verify the restored files")
-	listRollbacks := fs.String("list-rollbacks", "", "Backup Set whose earlier roll backs to list (name or id)")
-	undoRollback := fs.String("undo-rollback", "", "Backup Set whose roll back to undo (name or id); needs -created")
-	deleteCopies := fs.String("delete-rollback-copies", "", "Backup Set whose roll back safety copies to delete (name or id); needs -created")
-	created := fs.String("created", "", "undo-rollback, delete-rollback-copies: the roll back's time as -list-rollbacks prints it")
+	f := &setFlags{}
+	f.listSets = fs.Bool("list-sets", false, "list the Backup Sets")
+	f.undelete = fs.String("undelete", "", "Backup Set to undelete files for (name or id)")
+	f.rollback = fs.String("rollback", "", "Backup Set to roll back (name or id)")
+	f.days = fs.Int("days", 0, "undelete: also look at the snapshots of the last N days (0: the newest only)")
+	f.to = fs.String("to", "", "undelete: restore under this folder instead of where the files were")
+	f.at = fs.String("at", "", `roll back: to the newest backup at or before this local time ("2026-10-10 14:30"); default the newest`)
+	f.policy = fs.String("policy", "replace", "roll back: replace (missing and changed), missing (missing only) or exact (also remove files added since)")
+	f.backupFirst = fs.Bool("backup-first", false, "roll back: run the set once before changing anything")
+	f.dryRun = fs.Bool("dry-run", false, "only show what would be done")
+	f.yes = fs.Bool("yes", false, "roll back without asking")
+	f.noVerify = fs.Bool("no-verify", false, "do not verify the restored files")
+	f.listRollbacks = fs.String("list-rollbacks", "", "Backup Set whose earlier roll backs to list (name or id)")
+	f.undoRollback = fs.String("undo-rollback", "", "Backup Set whose roll back to undo (name or id); needs -created")
+	f.deleteCopies = fs.String("delete-rollback-copies", "", "Backup Set whose roll back safety copies to delete (name or id); needs -created")
+	f.created = fs.String("created", "", "undo-rollback, delete-rollback-copies: the roll back's time as -list-rollbacks prints it")
+	fs.Var(&f.folders, "folder", "undelete, rollback of a machine set: only this folder and its subfolders, for this run only (once per folder; the set is not changed)")
+	fs.Var(&f.confirmFolders, "confirm-folder", "with -folder: a system folder or the root of a drive given again, exactly, to go ahead with it")
+	return fs, f
+}
+
+// errSetFlagsSaid is a command line the flag package refused, and has said
+// why already.
+type errSetFlagsSaid struct{ err error }
+
+func (e errSetFlagsSaid) Error() string { return e.err.Error() }
+
+// parseSetFlags reads the command line's options, and refuses
+// -confirm-folder without -folder, and either with a command other than
+// -undelete and -rollback.
+func parseSetFlags(cmd string, args []string) (*setFlags, error) {
+	fs, f := newSetFlags()
 	if err := fs.Parse(args); err != nil {
+		return nil, errSetFlagsSaid{err}
+	}
+	if len(f.confirmFolders) > 0 && len(f.folders) == 0 {
+		return nil, fmt.Errorf("-confirm-folder goes with -folder")
+	}
+	if len(f.folders) > 0 && cmd != "undelete" && cmd != "rollback" {
+		return nil, fmt.Errorf("-folder goes with -undelete or -rollback")
+	}
+	return f, nil
+}
+
+// cliRunFolderWarnings are the lines that say what a run of kind does in
+// each system folder or drive root chosen for it.
+func cliRunFolderWarnings(kind string, folders []RunFolderInfo) []string {
+	var out []string
+	for _, f := range folders {
+		if f.Class == folderOrdinary {
+			continue
+		}
+		what := "Undelete puts back the files the backup has there and that are gone now, with the owners and permissions it recorded"
+		if kind == "rollback" {
+			what = "Roll back replaces the files there that have changed since the backup with the backup's versions, and restores the missing ones; exact also removes the files added since"
+			if f.Class == folderSystem {
+				what += ". This can stop the system or its programs from working"
+			}
+		}
+		out = append(out, fmt.Sprintf("Warning: %s is %s. %s.", quotePath(f.Path), classWords(f.Class), what))
+	}
+	return out
+}
+
+// cliRunFolderStop is why a run of kind on folders stops before it changes
+// anything: a system folder or root without its -confirm-folder ("" to go
+// on). The start checks the same (checkRunFolderGuards with cliActor).
+func cliRunFolderStop(kind string, folders []RunFolderInfo, confirms []string) string {
+	if err := checkRunFolderGuards(nil, cliActor, kind, folders, RunFolders{Confirm: confirms}); err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
+func setCLI(cmd string, args []string) int {
+	f, err := parseSetFlags(cmd, args)
+	if err != nil {
+		if _, said := err.(errSetFlagsSaid); !said {
+			fmt.Fprintln(os.Stderr, err)
+		}
 		return 2
 	}
 
@@ -79,7 +176,7 @@ func setCLI(cmd string, args []string) int {
 		fmt.Fprintln(os.Stderr, "Cannot read the Backup Sets:", err)
 		return 1
 	}
-	if *listSets {
+	if *f.listSets {
 		for _, j := range jobs {
 			what := strings.Join(j.BackupDirs, ", ")
 			if j.BackupType == "machine" {
@@ -89,16 +186,16 @@ func setCLI(cmd string, args []string) int {
 		}
 		return 0
 	}
-	name := *undelete
+	name := *f.undelete
 	switch cmd {
 	case "rollback":
-		name = *rollback
+		name = *f.rollback
 	case "list-rollbacks":
-		name = *listRollbacks
+		name = *f.listRollbacks
 	case "undo-rollback":
-		name = *undoRollback
+		name = *f.undoRollback
 	case "delete-rollback-copies":
-		name = *deleteCopies
+		name = *f.deleteCopies
 	}
 	var job *ScheduledJob
 	for i := range jobs {
@@ -130,27 +227,52 @@ func setCLI(cmd string, args []string) int {
 		return 0
 	}
 
+	// Only these folders: checked first, and stopped before anything is
+	// looked at when a folder needs -confirm-folder that is not there.
+	folders := []string(f.folders)
+	var infos []RunFolderInfo
+	if len(folders) > 0 {
+		chk, err := a.checkRunFoldersFor(cliActor, job.ID, folders)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "-folder:", err)
+			return 1
+		}
+		infos = chk.Folders
+		fmt.Printf("Only these folders, for this run: %s\n", strings.Join(runFolderPaths(infos), ", "))
+		for _, l := range cliRunFolderWarnings(cmd, infos) {
+			fmt.Println(l)
+		}
+		if !*f.dryRun {
+			if why := cliRunFolderStop(cmd, infos, f.confirmFolders); why != "" {
+				fmt.Fprintln(os.Stderr, why)
+				fmt.Fprintln(os.Stderr, "Nothing was changed.")
+				return 2
+			}
+		}
+	}
+	run := RunFolders{Folders: folders, Confirm: f.confirmFolders}
+
 	switch cmd {
 	case "list-rollbacks", "undo-rollback", "delete-rollback-copies":
-		return rollbackRecordsCLI(a, cmd, job, *created)
+		return rollbackRecordsCLI(a, cmd, job, *f.created)
 
 	case "undelete":
 		fmt.Printf("Looking for files of %q that are in its backups but not on disk...\n", job.Name)
-		scan, err := a.ScanUndelete(job.ID, *days)
+		scan, err := a.scanUndeleteRunFor(cliActor, job.ID, *f.days, folders)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Undelete scan:", err)
 			return 1
 		}
 		var total uint64
-		for _, f := range scan.Files {
-			total += f.Size
+		for _, file := range scan.Files {
+			total += file.Size
 			gone := "since the last backup"
-			if f.GoneByUnix > 0 {
-				gone = "between " + time.Unix(f.SnapshotUnix, 0).Format("2006-01-02 15:04") + " and " + time.Unix(f.GoneByUnix, 0).Format("2006-01-02 15:04")
+			if file.GoneByUnix > 0 {
+				gone = "between " + time.Unix(file.SnapshotUnix, 0).Format("2006-01-02 15:04") + " and " + time.Unix(file.GoneByUnix, 0).Format("2006-01-02 15:04")
 			}
-			line := fmt.Sprintf("  %s/%s  (%s, deleted %s)", f.Folder, f.Path, formatByteSize(f.Size), gone)
-			if f.MovedTo != "" {
-				line += "  [probably moved to " + f.MovedTo + "]"
+			line := fmt.Sprintf("  %s/%s  (%s, deleted %s)", file.Folder, file.Path, formatByteSize(file.Size), gone)
+			if file.MovedTo != "" {
+				line += "  [probably moved to " + file.MovedTo + "]"
 			}
 			fmt.Println(line)
 		}
@@ -162,43 +284,43 @@ func setCLI(cmd string, args []string) int {
 		if len(scan.NotOpened) > 0 {
 			fmt.Printf("Not checked: %s (couldn't open as the logged in user)\n", strings.Join(scan.NotOpened, ", "))
 		}
-		if *dryRun || len(scan.Files) == 0 {
+		if *f.dryRun || len(scan.Files) == 0 {
 			return 0
 		}
 		var items []UndeleteItem
-		for _, f := range scan.Files {
-			if f.MovedTo != "" {
+		for _, file := range scan.Files {
+			if file.MovedTo != "" {
 				continue // as in the GUI: a likely move is not restored unless picked
 			}
-			items = append(items, UndeleteItem{Archive: f.Archive, Path: f.Path, SnapshotUnix: f.SnapshotUnix})
+			items = append(items, UndeleteItem{Archive: file.Archive, Path: file.Path, SnapshotUnix: file.SnapshotUnix})
 		}
 		if len(items) == 0 {
 			fmt.Println("Nothing to restore (only probable moves).")
 			return 0
 		}
-		if _, err := a.StartUndelete(job.ID, items, *to, !*noVerify); err != nil {
+		if _, err := a.undeleteRunFor(cliActor, job.ID, items, *f.to, !*f.noVerify, run); err != nil {
 			fmt.Fprintln(os.Stderr, "Undelete:", err)
 			return 1
 		}
 		return wait()
 
 	case "rollback":
-		switch *policy {
+		switch *f.policy {
 		case rollbackReplace, rollbackMissing, rollbackExact:
 		default:
-			fmt.Fprintf(os.Stderr, "-policy must be replace, missing or exact, not %q\n", *policy)
+			fmt.Fprintf(os.Stderr, "-policy must be replace, missing or exact, not %q\n", *f.policy)
 			return 2
 		}
-		snaps, err := a.ListSetSnapshots(job.ID)
+		snaps, err := a.listSetSnapshotsRunFor(cliActor, job.ID, folders)
 		if err != nil || len(snaps) == 0 {
 			fmt.Fprintln(os.Stderr, "No backups of this set to roll back to:", err)
 			return 1
 		}
 		pick := snaps[0] // newest first
-		if *at != "" {
-			when, err := time.ParseInLocation("2006-01-02 15:04", *at, time.Local)
+		if *f.at != "" {
+			when, err := time.ParseInLocation("2006-01-02 15:04", *f.at, time.Local)
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "-at %q: use \"YYYY-MM-DD HH:MM\"\n", *at)
+				fmt.Fprintf(os.Stderr, "-at %q: use \"YYYY-MM-DD HH:MM\"\n", *f.at)
 				return 2
 			}
 			found := false
@@ -209,22 +331,22 @@ func setCLI(cmd string, args []string) int {
 				}
 			}
 			if !found {
-				fmt.Fprintln(os.Stderr, "There is no backup at or before", *at)
+				fmt.Fprintln(os.Stderr, "There is no backup at or before", *f.at)
 				return 1
 			}
 		}
 		fmt.Printf("Comparing %q with its backup of %s...\n", job.Name, time.Unix(pick.Unix, 0).Format("2006-01-02 15:04"))
-		pv, err := a.PreviewRollback(job.ID, pick.Unix)
+		pv, err := a.previewRollbackRunFor(cliActor, job.ID, pick.Unix, folders)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Roll back preview:", err)
 			return 1
 		}
 		restore := pv.MissingCount + pv.ChangedCount
-		if *policy == rollbackMissing {
+		if *f.policy == rollbackMissing {
 			restore = pv.MissingCount
 		}
 		remove := 0
-		if *policy == rollbackExact {
+		if *f.policy == rollbackExact {
 			remove = pv.NewCount
 		}
 		fmt.Printf("  missing now: %d files (%s)\n  changed since: %d files (%s)\n  added since: %d files (%s)\n  unchanged: %d\n",
@@ -234,15 +356,15 @@ func setCLI(cmd string, args []string) int {
 			fmt.Printf("  left alone: %s (couldn't open as the logged in user)\n", strings.Join(pv.NotOpened, ", "))
 		}
 		fmt.Printf("Policy %s: %d files restored or replaced, %d removed; everything replaced or removed is kept in %s for Undo.\n",
-			*policy, restore, remove, strings.Join(pv.SafetyFolders, ", "))
-		if *dryRun {
+			*f.policy, restore, remove, strings.Join(pv.SafetyFolders, ", "))
+		if *f.dryRun {
 			return 0
 		}
 		if restore == 0 && remove == 0 {
 			fmt.Println("Nothing to do.")
 			return 0
 		}
-		if !*yes {
+		if !*f.yes {
 			fmt.Print("Type yes to roll back: ")
 			line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 			if strings.TrimSpace(strings.ToLower(line)) != "yes" {
@@ -250,7 +372,7 @@ func setCLI(cmd string, args []string) int {
 				return 1
 			}
 		}
-		if _, err := a.StartRollback(job.ID, pick.Unix, *policy, *backupFirst, pv.NewCount, !*noVerify); err != nil {
+		if _, err := a.rollbackRunFor(cliActor, job.ID, pick.Unix, *f.policy, *f.backupFirst, pv.NewCount, !*f.noVerify, run); err != nil {
 			fmt.Fprintln(os.Stderr, "Roll back:", err)
 			return 1
 		}

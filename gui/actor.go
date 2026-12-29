@@ -34,7 +34,19 @@ type actor struct {
 	// accounts (webui.Caller.System), so its name is one of them: the folder
 	// browser's places are that account's own folders (accountUserFolders).
 	System bool
+	// CLI: the operation was asked for on the command line (set_cli.go),
+	// where a folder chosen for a run that needs more is typed again with
+	// -confirm-folder (runFolderGuardOf).
+	CLI bool
+	// Reconfirmed: the web page's account typed its password again for this
+	// very call (webui.Caller.ConfirmFor), as a run on a system folder or a
+	// drive's root needs (checkRunFolderGuards).
+	Reconfirmed bool
 }
+
+// cliActor is the command line's user, who runs it with an administrator's
+// rights (it reads the service's own settings).
+var cliActor = actor{CLI: true}
 
 // appActor is the app's own user: the app runs with that user's own rights,
 // so nothing more is checked.

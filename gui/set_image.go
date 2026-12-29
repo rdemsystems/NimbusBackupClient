@@ -56,7 +56,7 @@ func imageSetFolders(job ScheduledJob) []setFolder {
 		if dir == "" || dir == "." {
 			continue
 		}
-		base, err := imageFolderBase(job, dir)
+		base, err := mapImageFolder(job, dir)
 		if err != nil {
 			writeDebugLog(fmt.Sprintf("Machine set %q: %s left out: %v", job.Name, dir, err))
 			continue

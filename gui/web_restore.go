@@ -38,6 +38,8 @@ var (
 	webStartRestore     = (*App).restoreFor
 	webStartUndelete    = (*App).undeleteFor
 	webStartRollback    = (*App).rollbackFor
+	webStartUndeleteIn  = (*App).undeleteRunFor
+	webStartRollbackIn  = (*App).rollbackRunFor
 	webUndoRollback     = (*App).undoRollbackFor
 	webDeleteKept       = (*App).deleteRollbackCopiesFor
 	webCancelRestore    = (*App).CancelRestoreRun
@@ -66,8 +68,28 @@ const (
 	webWhyDeleteKept       = "Deleting the versions a roll back kept cannot be undone."
 	webWhyShareLogin       = "A network share login is used by the service for every restore and backup on that server's shares."
 	webWhyShareLoginDelete = "Backups and restores on that server's shares cannot connect without the login."
+	webWhyUndeleteRoot     = "This undelete works on the root of a drive and can put back files anywhere on it, with the owners and permissions the backup recorded."
+	webWhyRollbackSystem   = "This roll back works on a system folder or the root of a drive: it replaces files there, which can stop the system or its programs from working."
 	webLogPathsListed      = 20
 )
+
+// webWhyRunFolders is why the password is asked again for a run of kind on
+// folders chosen for it: the stronger words when one of them needs it
+// (runFolderGuardOf), else plain.
+func webWhyRunFolders(kind string, folders []RunFolderInfo) string {
+	for _, f := range folders {
+		if runFolderGuardOf(kind, f.Class, "page").password {
+			if kind == "undelete" {
+				return webWhyUndeleteRoot
+			}
+			return webWhyRollbackSystem
+		}
+	}
+	if kind == "undelete" {
+		return webWhyUndelete
+	}
+	return webWhyRollback
+}
 
 // webActorOf is the account of a web call, an administrator or not (nil:
 // nobody, not one).
@@ -240,6 +262,48 @@ func webFileCalls(a *App, d *webui.Dispatcher) error {
 				return nil, err
 			}
 			return a.listRollbacksFor(webActorOf(c), jobID)
+		},
+		// Only these folders (run_folders.go): an administrator's only, here
+		// too (not webReadCalls; mayChooseRunFolders checks it again).
+		"CheckRunFolders": func(c *webui.Caller, args []json.RawMessage) (any, error) {
+			var jobID string
+			var folders []string
+			if err := webArgs(args, &jobID, &folders); err != nil {
+				return nil, err
+			}
+			return a.checkRunFoldersFor(webActorOf(c), jobID, folders)
+		},
+		"ScanUndeleteIn": func(c *webui.Caller, args []json.RawMessage) (any, error) {
+			var jobID string
+			var days int
+			var folders []string
+			if err := webArgs(args, &jobID, &days, &folders); err != nil {
+				return nil, err
+			}
+			return a.scanUndeleteRunFor(webActorOf(c), jobID, days, folders)
+		},
+		"ListSetSnapshotsIn": func(c *webui.Caller, args []json.RawMessage) (any, error) {
+			var jobID string
+			var folders []string
+			if err := webArgs(args, &jobID, &folders); err != nil {
+				return nil, err
+			}
+			return a.listSetSnapshotsRunFor(webActorOf(c), jobID, folders)
+		},
+		"PreviewRollbackIn": func(c *webui.Caller, args []json.RawMessage) (any, error) {
+			var jobID string
+			var snapshotUnix int64
+			var folders []string
+			if err := webArgs(args, &jobID, &snapshotUnix, &folders); err != nil {
+				return nil, err
+			}
+			return a.previewRollbackRunFor(webActorOf(c), jobID, snapshotUnix, folders)
+		},
+		"StartUndeleteIn": func(c *webui.Caller, args []json.RawMessage) (any, error) {
+			return webUndeleteInCall(a, c, args)
+		},
+		"StartRollbackIn": func(c *webui.Caller, args []json.RawMessage) (any, error) {
+			return webRollbackInCall(a, c, args)
 		},
 	}
 	names := make([]string, 0, len(calls))
@@ -473,6 +537,120 @@ func webRollbackCall(a *App, c *webui.Caller, args []json.RawMessage) (string, e
 		"to", strings.Join(webSetDirs(job), ", "), "run", run)
 	writeDebugLog(fmt.Sprintf("Web interface: roll back of %q to %s started by %s from %s", job.Name, snap, c.Account, c.IP))
 	return run, nil
+}
+
+// webRunFoldersStart checks a run of kind on the folders chosen for it from
+// the page, before the password is asked: who may choose them, the folders
+// themselves (setJobForRun), and each folder to be typed again. It returns
+// the run's copy of the set, the folders, and what the start is given: the
+// folders and those typed again, never a password sent with the call (the
+// page's own password box is the one asked, webui.Caller.ConfirmFor).
+func webRunFoldersStart(a *App, c *webui.Caller, kind, jobID string, sent RunFolders) (ScheduledJob, []RunFolderInfo, RunFolders, error) {
+	if !hasRunFolders(sent.Folders) {
+		return ScheduledJob{}, nil, RunFolders{}, errRunFoldersNone
+	}
+	job, infos, err := a.setJobForRun(webActorOf(c), jobID, sent.Folders)
+	if err != nil {
+		return ScheduledJob{}, nil, RunFolders{}, err
+	}
+	run := RunFolders{Folders: sent.Folders, Confirm: sent.Confirm}
+	// The typed folders now, so a missing one is said before the password
+	// is asked; the password itself is the call's (the start checks both).
+	asked := webActorOf(c)
+	asked.Reconfirmed = true
+	if err := checkRunFolderGuards(a, asked, kind, infos, run); err != nil {
+		return ScheduledJob{}, nil, RunFolders{}, err
+	}
+	return job, infos, run, nil
+}
+
+// webUndeleteInCall is StartUndeleteIn from the page: an undelete in the
+// folders chosen for it only, always with the password again.
+func webUndeleteInCall(a *App, c *webui.Caller, args []json.RawMessage) (string, error) {
+	var jobID, dest string
+	var items []UndeleteItem
+	var verify bool
+	var sent RunFolders
+	if err := webArgs(args, &jobID, &items, &dest, &verify, &sent); err != nil {
+		return "", err
+	}
+	if err := webAdminOnly(c); err != nil {
+		return "", err
+	}
+	if dest != "" {
+		if err := checkWebPath(dest); err != nil {
+			return "", fmt.Errorf("destination: %w", err)
+		}
+	}
+	job, infos, run, err := webRunFoldersStart(a, c, "undelete", jobID, sent)
+	if err != nil {
+		return "", err
+	}
+	if err := c.ConfirmFor(webWhyRunFolders("undelete", infos)); err != nil {
+		return "", err
+	}
+	who := webActorOf(c)
+	who.Reconfirmed = true
+	id, err := webStartUndeleteIn(a, who, jobID, items, dest, verify, run)
+	if err != nil {
+		return "", err
+	}
+	snaps := map[int64]bool{}
+	paths := make([]string, 0, len(items))
+	for _, it := range items {
+		snaps[it.SnapshotUnix] = true
+		paths = append(paths, archiveBaseOf(it.Archive)+": "+it.Path)
+	}
+	folders := strings.Join(runFolderPaths(infos), ", ")
+	to := dest
+	if dest == "" {
+		to = "where they were: " + folders
+	}
+	c.Log(webui.EventUndelete, fmt.Sprintf("Undelete of %d files of Backup Set %s (%s), only in %s", len(items), job.Name, job.ID, folders),
+		append([]string{"backup", setBackupID(job), "snapshot", webSnapshotList(snaps), "folders", folders, "from", webPathList(paths), "to", to, "run", id}, webShareFields(a, dest)...)...)
+	writeDebugLog(fmt.Sprintf("Web interface: undelete of %d files of %q in %s started by %s from %s", len(items), job.Name, folders, c.Account, c.IP))
+	return id, nil
+}
+
+// webRollbackInCall is StartRollbackIn from the page: a roll back of the
+// folders chosen for it only, always with the password again.
+func webRollbackInCall(a *App, c *webui.Caller, args []json.RawMessage) (string, error) {
+	var jobID, policy string
+	var snapshotUnix int64
+	var backupFirst, verify bool
+	var confirmRemove int
+	var sent RunFolders
+	if err := webArgs(args, &jobID, &snapshotUnix, &policy, &backupFirst, &confirmRemove, &verify, &sent); err != nil {
+		return "", err
+	}
+	if err := webAdminOnly(c); err != nil {
+		return "", err
+	}
+	switch policy {
+	case rollbackReplace, rollbackMissing, rollbackExact:
+	default:
+		return "", fmt.Errorf("unknown roll back policy %q", policy)
+	}
+	job, infos, run, err := webRunFoldersStart(a, c, "rollback", jobID, sent)
+	if err != nil {
+		return "", err
+	}
+	if err := c.ConfirmFor(webWhyRunFolders("rollback", infos)); err != nil {
+		return "", err
+	}
+	who := webActorOf(c)
+	who.Reconfirmed = true
+	id, err := webStartRollbackIn(a, who, jobID, snapshotUnix, policy, backupFirst, confirmRemove, verify, run)
+	if err != nil {
+		return "", err
+	}
+	snap := time.Unix(snapshotUnix, 0).UTC().Format("2006-01-02T15:04:05Z")
+	folders := strings.Join(runFolderPaths(infos), ", ")
+	c.Log(webui.EventRollback, fmt.Sprintf("Roll back of Backup Set %s (%s), only %s", job.Name, job.ID, folders),
+		"backup", setBackupID(job), "snapshot", snap, "policy", policy, "backup_first", strconv.FormatBool(backupFirst),
+		"folders", folders, "to", folders, "run", id)
+	writeDebugLog(fmt.Sprintf("Web interface: roll back of %q to %s in %s started by %s from %s", job.Name, snap, folders, c.Account, c.IP))
+	return id, nil
 }
 
 // webRollbackRecord opens the roll back record the page names, and makes

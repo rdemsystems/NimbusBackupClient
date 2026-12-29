@@ -57,26 +57,20 @@ type SetSnapshot struct {
 // it counts how often a call reads the set from the settings.
 var loadSetJobHook func(jobID string)
 
+// loadSetJob is the Backup Set jobID as saved (findSetJob), with at least
+// one folder for Undelete and Roll back.
 func (a *App) loadSetJob(jobID string) (ScheduledJob, error) {
-	if loadSetJobHook != nil {
-		loadSetJobHook(jobID)
-	}
-	jobs, err := a.GetScheduledJobs()
+	j, err := a.findSetJob(jobID)
 	if err != nil {
-		return ScheduledJob{}, fmt.Errorf("failed to load Backup Sets: %w", err)
+		return ScheduledJob{}, err
 	}
-	for _, j := range jobs {
-		if j.ID == jobID {
-			if j.BackupType == "machine" && len(setFoldersOf(j)) == 0 {
-				return ScheduledJob{}, fmt.Errorf("machine Backup Set %q: none of its folders for Undelete and Roll back is on a disk it backs up (edit the set to choose them)", j.Name)
-			}
-			if len(setFoldersOf(j)) == 0 {
-				return ScheduledJob{}, fmt.Errorf("Backup Set %q has no folders", j.Name) //nolint:staticcheck // ST1005: starts with the feature name
-			}
-			return j, nil
-		}
+	if j.BackupType == "machine" && len(setFoldersOf(j)) == 0 {
+		return ScheduledJob{}, fmt.Errorf("machine Backup Set %q: none of its folders for Undelete and Roll back is on a disk it backs up (edit the set to choose them, or choose Only these folders)", j.Name)
 	}
-	return ScheduledJob{}, fmt.Errorf("Backup Set %s not found", jobID) //nolint:staticcheck // ST1005: starts with the feature name
+	if len(setFoldersOf(j)) == 0 {
+		return ScheduledJob{}, fmt.Errorf("Backup Set %q has no folders", j.Name) //nolint:staticcheck // ST1005: starts with the feature name
+	}
+	return j, nil
 }
 
 // setBackupID is the backup ID a set's runs write to (the hostname when the

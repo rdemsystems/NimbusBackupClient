@@ -101,7 +101,14 @@ func (a *App) scanProgress(phase, detail string, done, total int) {
 
 // ListSetSnapshots returns a folder Backup Set's snapshots, newest first.
 func (a *App) ListSetSnapshots(jobID string) ([]SetSnapshot, error) {
-	job, err := a.loadSetJob(jobID)
+	return a.listSetSnapshotsRunFor(appActor, jobID, nil)
+}
+
+// listSetSnapshotsRunFor is ListSetSnapshots for the folders chosen for a
+// run of who (setJobForRun; none: the set's own): the snapshots holding the
+// disks of those folders.
+func (a *App) listSetSnapshotsRunFor(who actor, jobID string, folders []string) ([]SetSnapshot, error) {
+	job, _, err := a.setJobForRun(who, jobID, folders)
 	if err != nil {
 		return nil, err
 	}
@@ -130,6 +137,11 @@ func (a *App) liveFolders(job ScheduledJob, idx snapshotIndex, snap SetSnapshot,
 		// links out; a folder set's archive keeps them where its backup does.
 		keepLinks := pbscommon.KeepsSymlinks && job.BackupType != "machine"
 		li, err := walkLive(f.Dir, job.ExcludeList, keepLinks, cancel, report)
+		if err != nil && job.runFolders && os.IsNotExist(err) {
+			// A folder chosen for this run that is gone altogether: all the
+			// backup has there is missing (checkRunFolders let it through).
+			li, err = &LiveIndex{Root: filepath.Clean(f.Dir)}, nil
+		}
 		if err != nil {
 			if errors.Is(err, errCompareCancelled) {
 				return nil, err
@@ -228,12 +240,18 @@ func (a *App) ScanUndelete(jobID string, days int) (*UndeleteScan, error) {
 // folder the page may not reach (actor.mayReadSet) is refused before any of
 // its folders is looked at.
 func (a *App) scanUndeleteFor(who actor, jobID string, days int) (*UndeleteScan, error) {
+	return a.scanUndeleteRunFor(who, jobID, days, nil)
+}
+
+// scanUndeleteRunFor is scanUndeleteFor in the folders chosen for the run
+// (setJobForRun; none: the set's own).
+func (a *App) scanUndeleteRunFor(who actor, jobID string, days int, folders []string) (*UndeleteScan, error) {
 	cancel, done, err := startSetScan(who)
 	if err != nil {
 		return nil, err
 	}
 	defer done()
-	job, err := a.loadSetJob(jobID)
+	job, _, err := a.setJobForRun(who, jobID, folders)
 	if err != nil {
 		return nil, err
 	}
@@ -398,10 +416,17 @@ func (a *App) StartUndelete(jobID string, items []UndeleteItem, dest string, ver
 // undeleteFor is StartUndelete for who (actor.go): the folders it writes to
 // are dest, or the set's own folders.
 func (a *App) undeleteFor(who actor, jobID string, items []UndeleteItem, dest string, verify bool) (string, error) {
+	return a.undeleteRunFor(who, jobID, items, dest, verify, RunFolders{})
+}
+
+// undeleteRunFor is undeleteFor in the folders chosen for the run
+// (setJobForRun; none: the set's own), with what their guards need
+// (checkRunFolderGuards): only the files of those folders are restored.
+func (a *App) undeleteRunFor(who actor, jobID string, items []UndeleteItem, dest string, verify bool, run RunFolders) (string, error) {
 	if err := who.mayChange(); err != nil {
 		return "", err
 	}
-	job, err := a.loadSetJob(jobID)
+	job, infos, err := a.setJobForRun(who, jobID, run.Folders)
 	if err != nil {
 		return "", err
 	}
@@ -409,6 +434,9 @@ func (a *App) undeleteFor(who actor, jobID string, items []UndeleteItem, dest st
 		return "", fmt.Errorf("no files selected")
 	}
 	if err := who.mayWriteSet(job, dest); err != nil {
+		return "", err
+	}
+	if err := checkRunFolderGuards(a, who, "undelete", infos, run); err != nil {
 		return "", err
 	}
 	cfg, err := a.resolveRestorePBS(job.PBSServerID)
@@ -548,6 +576,11 @@ type rollbackPlan struct {
 	folders  []setFolder
 	compares map[string]CompareResult // by folder base
 	preview  *RollbackPreview
+	// recorded, when set, is told of the roll back's record once it is first
+	// written, before anything is moved (a roll back with folders chosen for
+	// it records them in the service's own store: runFolderRecord); an
+	// error stops the roll back there.
+	recorded func(manifestPath string, m *rollbackManifest) error
 }
 
 // planRollbackJob compares the snapshot with the folders of the set job as it
@@ -652,12 +685,18 @@ func (a *App) PreviewRollback(jobID string, snapshotUnix int64) (*RollbackPrevie
 // any of its folders is looked at. The set is loaded once, and the one
 // checked is the one compared (planRollbackJob).
 func (a *App) previewRollbackFor(who actor, jobID string, snapshotUnix int64) (*RollbackPreview, error) {
+	return a.previewRollbackRunFor(who, jobID, snapshotUnix, nil)
+}
+
+// previewRollbackRunFor is previewRollbackFor of the folders chosen for the
+// run (setJobForRun; none: the set's own).
+func (a *App) previewRollbackRunFor(who actor, jobID string, snapshotUnix int64, folders []string) (*RollbackPreview, error) {
 	cancel, done, err := startSetScan(who)
 	if err != nil {
 		return nil, err
 	}
 	defer done()
-	job, err := a.loadSetJob(jobID)
+	job, _, err := a.setJobForRun(who, jobID, folders)
 	if err != nil {
 		return nil, err
 	}
@@ -673,7 +712,7 @@ func (a *App) previewRollbackFor(who actor, jobID string, snapshotUnix int64) (*
 	if err != nil {
 		return nil, err
 	}
-	previewNotOpened.Store(previewKey(jobID, snapshotUnix), p.preview.NotOpened)
+	previewNotOpened.Store(previewKey(runKey(job), snapshotUnix), p.preview.NotOpened)
 	return p.preview, nil
 }
 
@@ -758,6 +797,15 @@ func (a *App) StartRollback(jobID string, snapshotUnix int64, policy string, bac
 
 // rollbackFor is StartRollback for who (actor.go).
 func (a *App) rollbackFor(who actor, jobID string, snapshotUnix int64, policy string, backupFirst bool, confirmRemove int, verify bool) (string, error) {
+	return a.rollbackRunFor(who, jobID, snapshotUnix, policy, backupFirst, confirmRemove, verify, RunFolders{})
+}
+
+// rollbackRunFor is rollbackFor of the folders chosen for the run
+// (setJobForRun; none: the set's own), with what their guards need
+// (checkRunFolderGuards). Only those folders are rolled back, and they are
+// recorded for the roll back's record in the service's own store, so Undo
+// and Delete kept versions accept them (checkRollbackRecordWith).
+func (a *App) rollbackRunFor(who actor, jobID string, snapshotUnix int64, policy string, backupFirst bool, confirmRemove int, verify bool, run RunFolders) (string, error) {
 	if err := who.mayChange(); err != nil {
 		return "", err
 	}
@@ -766,11 +814,14 @@ func (a *App) rollbackFor(who actor, jobID string, snapshotUnix int64, policy st
 	default:
 		return "", fmt.Errorf("unknown roll back policy %q", policy)
 	}
-	job, err := a.loadSetJob(jobID)
+	job, infos, err := a.setJobForRun(who, jobID, run.Folders)
 	if err != nil {
 		return "", err
 	}
 	if err := who.mayWriteSet(job, ""); err != nil {
+		return "", err
+	}
+	if err := checkRunFolderGuards(a, who, "rollback", infos, run); err != nil {
 		return "", err
 	}
 	runningJobsMutex.Lock()
@@ -829,10 +880,15 @@ func (a *App) rollbackFor(who actor, jobID string, snapshotUnix int64, policy st
 			if err != nil {
 				return nil, err
 			}
+			if job.runFolders {
+				plan.recorded = func(manifestPath string, m *rollbackManifest) error {
+					return a.recordRunFolders(runFolderRecordOf(job, manifestPath, m))
+				}
+			}
 			if policy == rollbackExact && plan.preview.NewCount != confirmRemove {
 				return nil, fmt.Errorf("the folders have changed since the preview: %d files would now be removed, not %d. Nothing was changed; preview again", plan.preview.NewCount, confirmRemove)
 			}
-			if v, ok := previewNotOpened.Load(previewKey(job.ID, snapshotUnix)); ok {
+			if v, ok := previewNotOpened.Load(previewKey(runKey(job), snapshotUnix)); ok {
 				if opened := openedSincePreview(v.([]string), plan.preview.NotOpened); len(opened) > 0 {
 					return nil, fmt.Errorf("the folders have changed since the preview: %s can be opened now, and the preview left it alone. Nothing was changed; preview again", strings.Join(opened, ", "))
 				}
@@ -1021,6 +1077,11 @@ func (a *App) applyRollbackMoves(ctx context.Context, p *rollbackPlan, policy st
 	}
 	if err := writeRollbackManifest(manifestPath, m); err != nil {
 		return nil, "", nil, fmt.Errorf("cannot write %s: %w. Nothing was changed", manifestPath, err)
+	}
+	if p.recorded != nil {
+		if err := p.recorded(manifestPath, m); err != nil {
+			return nil, "", nil, fmt.Errorf("cannot record the folders of this roll back: %w. Nothing was changed", err)
+		}
 	}
 
 	total := 0
@@ -1232,7 +1293,9 @@ func (a *App) ListRollbacks(jobID string) ([]RollbackRecord, error) {
 // folder the page may not reach (actor.mayReadSet) is refused before any of
 // its folders is looked at.
 func (a *App) listRollbacksFor(who actor, jobID string) ([]RollbackRecord, error) {
-	job, err := a.loadSetJob(jobID)
+	// As saved, also with none of its own folders mapping now: its roll backs
+	// of folders chosen for them are still listed.
+	job, err := a.findSetJob(jobID)
 	if err != nil {
 		return nil, err
 	}
@@ -1245,9 +1308,16 @@ func (a *App) listRollbacksFor(who actor, jobID string) ([]RollbackRecord, error
 	seen := map[string]bool{}
 	var out []RollbackRecord
 	var bases []string
-	for _, f := range setFoldersOf(job) {
+	// The set's folders, and those of its roll backs done with folders chosen
+	// for them (in the service's own store, not taken from any record).
+	stored := a.runFolderRecords(job.ID)
+	dirs := setWriteDirs(job, "")
+	for _, r := range stored {
+		dirs = append(dirs, r.Folders...)
+	}
+	for _, d := range dirs {
 		// Also where earlier versions kept them (rollbackSafetyRoots).
-		for _, r := range rollbackSafetyRoots(f.Dir) {
+		for _, r := range rollbackSafetyRoots(d) {
 			bases = append(bases, filepath.Join(r, safetyName(job.Name)))
 		}
 	}
@@ -1288,7 +1358,7 @@ func (a *App) listRollbacksFor(who actor, jobID string) ([]RollbackRecord, error
 			if err != nil || m.JobID != job.ID {
 				continue
 			}
-			if err := checkRollbackRecord(job, mp, m); err != nil {
+			if err := checkRollbackRecordWith(job, mp, m, stored); err != nil {
 				writeDebugLog(fmt.Sprintf("Roll back record not listed: %v", err))
 				continue
 			}
@@ -1355,12 +1425,21 @@ func (a *App) openRollbackRecord(manifestPath, what string) (*rollbackManifest, 
 	if err != nil {
 		return nil, ScheduledJob{}, err
 	}
-	job, err := a.loadSetJob(m.JobID)
+	// The set as saved, also when none of its own folders maps now: a roll
+	// back of folders chosen for it is checked against those (stored).
+	job, err := a.findSetJob(m.JobID)
 	if err != nil {
 		return nil, ScheduledJob{}, fmt.Errorf("the Backup Set of this roll back cannot be read (%v); nothing was %s", err, what)
 	}
-	if err := checkRollbackRecord(job, manifestPath, m); err != nil {
+	stored := a.runFolderRecords(job.ID)
+	if err := checkRollbackRecordWith(job, manifestPath, m, stored); err != nil {
 		return nil, ScheduledJob{}, fmt.Errorf("%w; nothing was %s", err, what)
+	}
+	// A roll back of folders chosen for it: those folders are checked and
+	// held as the set's are (a copy of the set, never saved).
+	if run := runFoldersOfRecord(stored, job.ID, manifestPath, m); len(run) > 0 && job.BackupType == "machine" {
+		job.ImageFolders = append(append([]string(nil), job.ImageFolders...), run...)
+		job.runFolders = true
 	}
 	return m, job, nil
 }
@@ -1501,6 +1580,10 @@ func (a *App) undoRollbackFor(who actor, manifestPath string) (string, error) {
 		for _, r := range m.SafetyRoots {
 			removeEmptyTree(r, manifestPath)
 		}
+		// The record went with it: what the store kept for it goes too.
+		if _, err := os.Lstat(pbscommon.OSPath(manifestPath)); os.IsNotExist(err) {
+			a.forgetRunFolders(job.ID, manifestPath)
+		}
 	}
 	return msg, nil
 }
@@ -1584,6 +1667,8 @@ func (a *App) deleteRollbackCopiesFor(who actor, manifestPath string) error {
 			return err
 		}
 	}
+	// The record is gone: so is what the store kept for it.
+	a.forgetRunFolders(job.ID, manifestPath)
 	LogMessage("Restore", "info", fmt.Sprintf("Deleted the copies kept by the roll back of %s to %s", m.SetName, m.SnapshotID), "", "", nil)
 	return nil
 }

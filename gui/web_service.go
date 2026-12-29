@@ -98,6 +98,9 @@ var webCallNames = []string{
 	// in, logged, and with the password again where files can be replaced
 	"RestoreSnapshotWith", "CancelRestore", "CancelRestoreRun", "StartUndelete", "StartRollback", "UndoRollback", "DeleteRollbackCopies",
 	"ListFolderPlaces", "CreateFolder", "RenameFolder",
+	// Undelete and Roll back in folders chosen for one run (run_folders.go):
+	// an administrator's only, the looking as well as the starts
+	"CheckRunFolders", "ScanUndeleteIn", "ListSetSnapshotsIn", "PreviewRollbackIn", "StartUndeleteIn", "StartRollbackIn",
 	// The web interface's own setting, to see (never to change)
 	"GetWebInterface",
 }
@@ -139,6 +142,7 @@ func init() {
 var webRestoreCalls = map[string]bool{
 	"RestoreSnapshotWith": true, "StartUndelete": true, "StartRollback": true, "UndoRollback": true,
 	"DeleteRollbackCopies": true, "CreateFolder": true, "RenameFolder": true,
+	"StartUndeleteIn": true, "StartRollbackIn": true,
 }
 
 // webCallGate refuses every call but webReadCalls to a caller that is not an

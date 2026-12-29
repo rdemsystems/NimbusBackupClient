@@ -106,13 +106,25 @@ func pathWithin(p, root string) bool {
 // change the record would otherwise choose what an administrator's Undo
 // deletes.
 func checkRollbackRecord(job ScheduledJob, manifestPath string, m *rollbackManifest) error {
+	return checkRollbackRecordWith(job, manifestPath, m, nil)
+}
+
+// checkRollbackRecordWith is checkRollbackRecord where the set's folders
+// are joined by the folders chosen for this very roll back, as the service's
+// own store has them for it (stored: the set's entries there, matched to
+// the record by runFoldersOfRecord), never as the record names them.
+func checkRollbackRecordWith(job ScheduledJob, manifestPath string, m *rollbackManifest, stored []runFolderRecord) error {
 	if m.JobID != job.ID {
 		return fmt.Errorf("the roll back record %s belongs to another Backup Set", manifestPath)
 	}
-	folders := setFoldersOf(job)
+	var folders []string
+	for _, f := range setFoldersOf(job) {
+		folders = append(folders, f.Dir)
+	}
+	folders = append(folders, runFoldersOfRecord(stored, job.ID, manifestPath, m)...)
 	var bases []string
-	for _, f := range folders {
-		for _, r := range rollbackSafetyRoots(f.Dir) {
+	for _, d := range folders {
+		for _, r := range rollbackSafetyRoots(d) {
 			bases = append(bases, filepath.Join(r, safetyName(job.Name)))
 		}
 	}
@@ -140,8 +152,8 @@ func checkRollbackRecord(job ScheduledJob, manifestPath string, m *rollbackManif
 		return fmt.Errorf("the roll back record %s is not in one of its own safety folders", manifestPath)
 	}
 	inSet := func(p string) bool {
-		for _, f := range folders {
-			if pathWithin(p, f.Dir) {
+		for _, d := range folders {
+			if pathWithin(p, d) {
 				return true
 			}
 		}
