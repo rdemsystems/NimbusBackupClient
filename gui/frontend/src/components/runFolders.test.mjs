@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { folderLines, addFolderLine, cleanPath, samePath, guardFor, runGuards, typedAgain } from './runFolders.mjs'
+import { folderLines, addFolderLine, cleanPath, samePath, guardFor, runGuards, sameTyped, typedAgain } from './runFolders.mjs'
 
 test('one folder per line, blank lines left out', () => {
   assert.deepEqual(folderLines(' C:\\Data \r\n\n  \nD:\\Photos\n'), ['C:\\Data', 'D:\\Photos'])
@@ -31,15 +31,12 @@ test('paths are compared cleaned, capitals aside on Windows only', () => {
 
 test('what each run needs, as the backend has it', () => {
   const none = { warn: false, typed: false, password: false }
-  assert.deepEqual(guardFor('undelete', 'ordinary', 'app'), none)
-  assert.deepEqual(guardFor('undelete', 'system', 'app'), none)
-  assert.deepEqual(guardFor('undelete', 'driveRoot', 'app'), { warn: true, typed: false, password: true })
-  assert.deepEqual(guardFor('rollback', 'ordinary', 'page'), none)
-  assert.deepEqual(guardFor('rollback', 'system', 'page'), { warn: true, typed: false, password: true })
-  assert.deepEqual(guardFor('rollback', 'driveRoot', 'app'), { warn: true, typed: true, password: true })
-  // No password check here: the folder typed instead.
-  assert.deepEqual(guardFor('rollback', 'system', 'typed'), { warn: true, typed: true, password: false })
-  assert.deepEqual(guardFor('undelete', 'driveRoot', 'typed'), { warn: true, typed: true, password: false })
+  assert.deepEqual(guardFor('undelete', 'ordinary'), none)
+  assert.deepEqual(guardFor('undelete', 'system'), none)
+  assert.deepEqual(guardFor('undelete', 'driveRoot'), { warn: true, typed: false, password: true })
+  assert.deepEqual(guardFor('rollback', 'ordinary'), none)
+  assert.deepEqual(guardFor('rollback', 'system'), { warn: true, typed: false, password: true })
+  assert.deepEqual(guardFor('rollback', 'driveRoot'), { warn: true, typed: true, password: true })
 })
 
 test('the guards of a run, together', () => {
@@ -48,12 +45,32 @@ test('the guards of a run, together', () => {
     { path: '/etc', class: 'system' },
     { path: '/', class: 'driveRoot' },
   ]
-  const g = runGuards('rollback', folders, 'app')
+  const g = runGuards('rollback', folders, false)
   assert.deepEqual(g.warn.map((f) => f.path), ['/etc', '/'])
   assert.deepEqual(g.typed, ['/'])
   assert.equal(g.password, true)
-  const u = runGuards('undelete', folders.slice(0, 2), 'app')
+  const u = runGuards('undelete', folders.slice(0, 2), false)
   assert.deepEqual(u, { warn: [], typed: [], password: false })
+  // The app without an administrator's rights: the password every time.
+  assert.deepEqual(runGuards('undelete', folders.slice(0, 1), true), { warn: [], typed: [], password: true })
+  assert.equal(runGuards('rollback', [], true).password, false)
+})
+
+test('a folder typed again is the folder exactly, nothing cleaned', () => {
+  assert.ok(sameTyped('/etc', ' /etc ', false))
+  assert.ok(sameTyped('/etc', '/etc/', false))
+  assert.ok(!sameTyped('/etc', '/etc//', false))
+  assert.ok(!sameTyped('/etc', '/etc/.', false))
+  assert.ok(!sameTyped('/etc', '/etc/./', false))
+  assert.ok(!sameTyped('/etc', '/ETC', false))
+  assert.ok(!sameTyped('/', '//', false))
+  assert.ok(!sameTyped('/', '/.', false))
+  assert.ok(sameTyped('C:\\Windows', 'c:\\WINDOWS', true))
+  assert.ok(sameTyped('C:\\Windows', 'C:\\Windows/', true))
+  assert.ok(!sameTyped('C:\\', 'C:', true))
+  assert.ok(!sameTyped('C:\\', 'C:\\.', true))
+  assert.ok(!sameTyped('C:\\', 'C:\\\\', true))
+  assert.ok(!sameTyped('C:\\Windows', 'C:/Windows', true))
 })
 
 test('the folders typed again must each be there, exactly', () => {
@@ -61,6 +78,6 @@ test('the folders typed again must each be there, exactly', () => {
   assert.ok(typedAgain(['/'], [' / '], false))
   assert.ok(!typedAgain(['/'], ['/etc'], false))
   assert.ok(!typedAgain(['/', '/etc'], ['/'], false))
-  assert.ok(typedAgain(['C:\\'], ['c:'], true))
+  assert.ok(typedAgain(['C:\\'], ['c:\\'], true))
   assert.ok(!typedAgain(['D:\\'], [''], true))
 })

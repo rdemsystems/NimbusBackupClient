@@ -41,34 +41,49 @@ export function samePath(a, b, windows) {
 }
 
 // guardFor is what a run of kind ('undelete' or 'rollback') needs for a
-// folder of cls ('ordinary', 'system', 'driveRoot') when the run asks again
-// in mode ('app', 'page', 'typed'): warn, the folder typed again, the
-// password again.
-export function guardFor(kind, cls, mode) {
-  let g = { warn: false, typed: false, password: false }
-  if (kind === 'rollback' && cls === 'driveRoot') g = { warn: true, typed: true, password: true }
-  else if (kind === 'rollback' && cls === 'system') g = { warn: true, typed: false, password: true }
-  else if (kind === 'undelete' && cls === 'driveRoot') g = { warn: true, typed: false, password: true }
-  if (mode === 'typed' && g.password) g = { ...g, password: false, typed: true }
-  return g
+// folder of cls ('ordinary', 'system', 'driveRoot'): warn, the folder typed
+// again, the password again (the window asks in the app or on the page).
+export function guardFor(kind, cls) {
+  if (kind === 'rollback' && cls === 'driveRoot') return { warn: true, typed: true, password: true }
+  if (kind === 'rollback' && cls === 'system') return { warn: true, typed: false, password: true }
+  if (kind === 'undelete' && cls === 'driveRoot') return { warn: true, typed: false, password: true }
+  return { warn: false, typed: false, password: false }
 }
 
 // runGuards are what a run of kind on the checked folders needs, together:
 // the folders to warn about (with what they are), the folders to type again,
-// and whether the password is asked again.
-export function runGuards(kind, folders, mode) {
+// and whether the password is asked again. always: the app does not run
+// with an administrator's rights, so it asks the password for every run on
+// folders chosen for it (the check's passwordAlways).
+export function runGuards(kind, folders, always) {
   const out = { warn: [], typed: [], password: false }
   for (const f of folders || []) {
-    const g = guardFor(kind, f.class, mode)
+    const g = guardFor(kind, f.class)
     if (g.warn) out.warn.push(f)
     if (g.typed) out.typed.push(f.path)
     if (g.password) out.password = true
   }
+  if (always && (folders || []).length > 0) out.password = true
   return out
 }
 
+// sameTyped reports whether t, typed again, is the folder p exactly, as the
+// backend takes it (typedAgain in gui/run_folders.go): spaces round it
+// aside, capitals aside on Windows, and one separator after it (not after a
+// root, which has its own). Nothing is cleaned: C:\. or /etc/./ is not it.
+export function sameTyped(p, t, windows) {
+  const path = String(p || '')
+  let s = String(t || '').trim()
+  if (s === '') return false
+  const isSep = (c) => c === '/' || (windows && c === '\\')
+  if (s.length === path.length + 1 && isSep(s[s.length - 1]) && (path === '' || !isSep(path[path.length - 1]))) {
+    s = s.slice(0, -1)
+  }
+  return windows ? s.toLowerCase() === path.toLowerCase() : s === path
+}
+
 // typedAgain reports whether every folder to type again is among typed, each
-// exactly (cleaned, capitals aside on Windows).
+// exactly (sameTyped).
 export function typedAgain(need, typed, windows) {
-  return (need || []).every((p) => (typed || []).some((t) => String(t || '').trim() !== '' && samePath(p, t, windows)))
+  return (need || []).every((p) => (typed || []).some((t) => sameTyped(p, t, windows)))
 }

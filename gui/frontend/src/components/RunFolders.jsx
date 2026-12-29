@@ -74,7 +74,7 @@ function RunFolderGuardDialog({ req, done }) {
   const { ui, kind, check, message, title, confirmLabel } = req
   const { tl } = ui
   const win = onWindows(ui)
-  const g = runGuards(kind, check.folders, check.password)
+  const g = runGuards(kind, check.folders, check.passwordAlways)
   const [typed, setTyped] = useState(g.typed.map(() => ''))
   const [password, setPassword] = useState('')
   const boxRef = useRef(null)
@@ -133,7 +133,7 @@ function RunFolderGuardDialog({ req, done }) {
 // guard dialog when a folder needs it, else the plain question (askConfirm).
 // It gives the start call's run folders, or null when cancelled.
 export async function runFoldersAsk({ ui, ask, askConfirm, kind, check, folders, title, message, confirmLabel, danger }) {
-  const g = runGuards(kind, check.folders, check.password)
+  const g = runGuards(kind, check.folders, check.passwordAlways)
   if (g.warn.length === 0 && g.typed.length === 0 && !(g.password && check.password === 'app')) {
     if (!(await askConfirm({ title, message, confirmLabel, danger }))) return null
     return { folders, confirm: [], password: '' }
