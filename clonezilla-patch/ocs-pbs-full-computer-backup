@@ -57,12 +57,20 @@ readable() {
     sed -E 's#^[0-9]{4}/[0-9]{2}/[0-9]{2} [0-9:]{8}(\.[0-9]+)? ##; s/^panic: //'
 }
 collapse() { sed -E ':a; s/(^|: )([^:]+): \2: /\1\2: /; ta'; }
+# refused: the sign-in was not accepted, said for what was typed in.
+refused() {
+  if [[ "$PBS_USER" == *'!'* ]]; then
+    echo "The server refused the API token ID or its secret."
+  else
+    echo "The server refused the user name or password."
+  fi
+}
 # plain_error TEXT: a known failure in plain words, or nothing.
 plain_error() {
   local e="$1" host="${PBS_SERVER#https://}"
   host="${host%%/*}"
   if grep -qiE 'ticket' <<<"$e" && grep -qiE '401|permission check failed|authentication|unauthori[sz]ed' <<<"$e"; then
-    echo "The server refused the user name or password."
+    refused
   elif grep -qiE 'x509|certificate|tls: ' <<<"$e"; then
     echo "A secure connection to the server at ${host} could not be made: the server's certificate was not accepted."
   elif grep -qiE 'HTTP response to HTTPS client' <<<"$e"; then
@@ -74,9 +82,13 @@ plain_error() {
   elif grep -qiE 'HTTP error: 404|HTTP 404|does not exist|no such datastore|datastore .*not found' <<<"$e"; then
     echo "There is no datastore called ${PBS_DS} on that server."
   elif grep -qiE '401|unauthori[sz]ed' <<<"$e"; then
-    echo "The server refused the user name or password."
+    refused
   elif grep -qiE '403|permission check failed|permission denied' <<<"$e"; then
-    echo "The user ${PBS_USER} may not make backups in datastore ${PBS_DS}${PBS_NS:+ (namespace ${PBS_NS})}, or there is no such datastore on that server. The user needs the DatastoreBackup role there."
+    if [[ "$PBS_USER" == *'!'* ]]; then
+      echo "The API token ${PBS_USER} may not make backups in datastore ${PBS_DS}${PBS_NS:+ (namespace ${PBS_NS})}, or there is no such datastore on that server. Give the token itself the DatastoreBackup role there."
+    else
+      echo "The user ${PBS_USER} may not make backups in datastore ${PBS_DS}${PBS_NS:+ (namespace ${PBS_NS})}, or there is no such datastore on that server. The user needs the DatastoreBackup role there."
+    fi
   fi
   return 0
 }
@@ -286,7 +298,7 @@ echo "PBS server URL  : $PBS_SERVER"
 auth_opt() {
   case "$1" in
     *'!'*) echo -authid ;;
-    *) echo -username ;;
+    *) echo "${2:--username}" ;;
   esac
 }
 
@@ -310,8 +322,14 @@ echo "PBS username    : $PBS_USER"
 ask_password() {
   local ask="true"
   while [ "$ask" = "true" ]; do
-    T="Password (for an API token: its secret) for ${PBS_USER} on the backup server:"
-    dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - password" \
+    if [[ "$PBS_USER" == *'!'* ]]; then
+      T="Secret of the API token ${PBS_USER} on the backup server:"
+      W="secret"
+    else
+      T="Password for ${PBS_USER} on the backup server:"
+      W="password"
+    fi
+    dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - $W" \
     --passwordbox "$T" $(box_hw "$T") \
     2> "$DIA_TMP" || stopped
     PBS_PASS="$(cat "$DIA_TMP")"
@@ -319,8 +337,8 @@ ask_password() {
     if [ -n "$PBS_PASS" ]; then
       ask="false"
     else
-      dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - password" \
-      --yesno "The password cannot be empty.\n\nTry again?" 0 0
+      dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - $W" \
+      --yesno "The $W cannot be empty.\n\nTry again?" 0 0
       [ "$?" = "0" ] || stopped
     fi
   done
@@ -525,7 +543,9 @@ while ! PBS_PASSWORD="$PBS_PASS" PBS_ENCRYPTION_PASSWORD="$KEYPASS" \
   { echo "$(date '+%F %T') sign-in failed (${PBS_SERVER}, ${PBS_USER}, ${PBS_DS_NS}):"; cat "$LIST_ERR"; } >> "$WIZ_LOG" 2>/dev/null
   WHY="$(plain_error "$RAW")"
   [ -n "$WHY" ] || WHY="The backup server did not accept the sign-in. The server or the network said:\n\n${RAW}"
-  T="${WHY}\n\nNothing has been sent to the backup server.\n\nCheck the server address, user name, password and datastore, then start again.\n\nThe full message is in ${WIZ_LOG}."
+  CREDS="user name, password"
+  [[ "$PBS_USER" == *'!'* ]] && CREDS="API token ID, its secret"
+  T="${WHY}\n\nNothing has been sent to the backup server.\n\nCheck the server address, ${CREDS} and datastore, then start again.\n\nThe full message is in ${WIZ_LOG}."
   dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - sign in" --msgbox "$T" $(box_hw "$T") $DIA_ESC
   stopped
 done
@@ -727,7 +747,7 @@ dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - confirm" "${LBL
 # 9. the backup. backup-disk draws its own progress bar; the whole screen is
 # recorded with script(1) for the log. The password and the passphrase go in
 # the environment, not on the command line.
-CMD=("$SALVANZA_CLI" backup-disk -baseurl "$PBS_SERVER" -certfingerprint "$FP" "$(auth_opt "$PBS_USER" | sed 's/^-username$/-pbsusername/')" "$PBS_USER"
+CMD=("$SALVANZA_CLI" backup-disk -baseurl "$PBS_SERVER" -certfingerprint "$FP" "$(auth_opt "$PBS_USER" -pbsusername)" "$PBS_USER"
      -datastore "$PBS_DS" "${NS_OPT[@]}" -backup-id "$BACKUP_ID" -type host -comment "$COMMENT"
      -progress "${KEY_ARGS[@]}")
 for d in "${DISKS[@]}"; do CMD+=(-backupdev "$d"); done

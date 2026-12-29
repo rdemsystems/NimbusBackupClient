@@ -160,7 +160,7 @@ echo "PBS server URL  : $PBS_SERVER"
 auth_opt() {
   case "$1" in
     *'!'*) echo -authid ;;
-    *) echo -username ;;
+    *) echo "${2:--username}" ;;
   esac
 }
 
@@ -188,15 +188,22 @@ echo "PBS username    : $PBS_USER"
 
 ask_="true"
 while [ "$ask_" = "true" ]; do
+  if [[ "$PBS_USER" == *'!'* ]]; then
+    T="Enter the secret of the API token '${PBS_USER}':"
+    W="secret"
+  else
+    T="Enter the password for '${PBS_USER}':"
+    W="password"
+  fi
   $DIA --backtitle "$msg_nchc_free_software_labs" --title "PBS NBD attach" \
-  --passwordbox "Enter the password (API token: the secret) for '${PBS_USER}':" 8 60 "${SAVED_PASS}" \
+  --passwordbox "$T" 8 60 "${SAVED_PASS}" \
   2> "$DIA_TMP"
   PBS_PASS="$(cat "$DIA_TMP")"
   if [ -n "$PBS_PASS" ]; then
     ask_="false"
   else
     $DIA --backtitle "$msg_nchc_free_software_labs" --title "$msg_nchc_clonezilla" \
-    --yesno "The password must not be empty.\n\n$msg_do_u_want_to_do_it_again" 0 0
+    --yesno "The $W must not be empty.\n\n$msg_do_u_want_to_do_it_again" 0 0
     case "$?" in
       0) ask_="true" ;;
       1) echo "$msg_program_stop!"; exit 1 ;;
