@@ -53,8 +53,9 @@ func (a *App) undeleteSet() {
 	form := styleForm(tview.NewForm()).AddFormItem(days).AddFormItem(to).AddFormItem(verify)
 	form.SetTitle(" Undelete: " + s.Name + " ")
 	addHint(form, tag(colDim)+"Finds files that are in the backups but gone from the disk, and puts them back. A file that has come back is never replaced. Files that look moved are listed, not restored. 0 days looks in the newest backup only. An empty folder puts the files back where they were.", 3)
+	var folders runFolderChoice
 	args := func(dry bool) []string {
-		out := []string{"-undelete", s.ID}
+		out := append([]string{"-undelete", s.ID}, folders.args()...)
 		if n := atoi(days); n > 0 {
 			out = append(out, "-days", strconv.Itoa(n))
 		}
@@ -79,6 +80,7 @@ func (a *App) undeleteSet() {
 		a.toolOutput("Undelete: "+s.Name, args(false), nil)
 	})
 	form.AddButton("Cancel", cancel)
+	a.addRunFolders(form, s, "undelete", &folders)
 	a.formModal("recover", form, 96, cancel)
 }
 
@@ -99,9 +101,10 @@ func (a *App) rollbackSet() {
 	form := styleForm(tview.NewForm()).AddFormItem(at).AddFormItem(policy).AddFormItem(first).AddFormItem(verify)
 	form.SetTitle(" Roll back: " + s.Name + " ")
 	addHint(form, tag(colDim)+"Puts the set's folders back as that backup had them. It compares first and shows the counts, then waits for y. Everything replaced or removed is kept in a safety folder; Earlier roll backs lists them, to undo one or delete its safety copies. Leave the date empty for the newest backup.", 4)
+	var folders runFolderChoice
 	args := func() []string {
 		i, _ := policy.GetCurrentOption()
-		out := []string{"-rollback", s.ID, "-policy", rollbackPolicies[i].id}
+		out := append([]string{"-rollback", s.ID, "-policy", rollbackPolicies[i].id}, folders.args()...)
 		if t := strings.TrimSpace(at.GetText()); t != "" {
 			out = append(out, "-at", t)
 		}
@@ -127,6 +130,7 @@ func (a *App) rollbackSet() {
 		a.rollbackList(s)
 	})
 	form.AddButton("Cancel", cancel)
+	a.addRunFolders(form, s, "rollback", &folders)
 	a.formModal("recover", form, 100, cancel)
 }
 
