@@ -96,9 +96,9 @@ plain_error() {
     refused
   elif grep -qiE '403|permission check failed' <<<"$e"; then
     if [[ "$PBS_USER" == *'!'* ]]; then
-      echo "The API token ${PBS_USER} may not see the backups in datastore ${PBS_DS}, or there is no datastore called ${PBS_DS} on that server. Give the token itself the DatastoreReader role on the datastore."
+      echo "The API token ${PBS_USER} may not see the backups in datastore ${PBS_DS}${PBS_NS:+ (namespace ${PBS_NS})}, or there is no datastore called ${PBS_DS} on that server. Give the token itself the DatastoreReader role there."
     else
-      echo "The user ${PBS_USER} may not see the backups in datastore ${PBS_DS}, or there is no datastore called ${PBS_DS} on that server."
+      echo "The user ${PBS_USER} may not see the backups in datastore ${PBS_DS}${PBS_NS:+ (namespace ${PBS_NS})}, or there is no datastore called ${PBS_DS} on that server. The user needs the DatastoreReader role there."
     fi
   fi
   return 0
@@ -753,8 +753,10 @@ while IFS=$'\t' read -r g c; do
 done < <(PBS_PASSWORD="$PBS_PASS" "$PBSNBD" -baseurl "$PBS_SERVER" "$(auth_opt "$PBS_USER")" "$PBS_USER" \
            -datastore "$PBS_DS" $NS_OPT -groups 2>>"$WIZ_LOG")
 if [ ! -s "$LIST_TMP" ]; then
+  WHO="this user"
+  [[ "$PBS_USER" == *'!'* ]] && WHO="this API token"
   dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - backups" \
-  --msgbox "No backups were found in datastore '${PBS_DS}'${PBS_NS:+ (namespace '${PBS_NS}')}.\n\nNothing has been written to any disk.\n\nCheck the datastore and namespace names, and that this user may see the backups, then start the restore again." 0 0 $DIA_ESC
+  --msgbox "No backups were found in datastore '${PBS_DS}'${PBS_NS:+ (namespace '${PBS_NS}')}.\n\nNothing has been written to any disk.\n\nCheck the datastore and namespace names, and that ${WHO} may see the backups, then start the restore again." 0 0 $DIA_ESC
   stopped
 fi
 

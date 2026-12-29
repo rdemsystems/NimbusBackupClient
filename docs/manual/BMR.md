@@ -423,10 +423,10 @@ Each was restored with the ISO in a Proxmox VE VM and started with its network o
 | "A secure connection to the server at ... could not be made: the server's certificate was not accepted." | The address; the certificate of the server at that address |
 | "The server at ... did not answer as a secure (https) server." | The port in the address: a Proxmox Backup Server uses 8007 |
 | "There is no datastore called ... on that server." or "There is no namespace called ..." | The datastore name, and the namespace after the first `/` |
-| "The user ... may not see the backups in datastore ..." | The PBS user needs the DatastoreReader role (or higher) on the datastore |
-| "The API token ... may not see the backups in datastore ..." | A token has permissions of its own, and its user's are not enough: give the token itself the DatastoreReader role on the datastore (DatastoreBackup for the backup wizard) |
-| "The backups could not be listed. The server or the network said: ..." | The server address, user name, password and datastore. The full message is in `/var/log/clonezilla/pbs-bare-metal-restore.log` |
-| "No backups were found in datastore ..." | Datastore and namespace (text after the first `/`), and the user's rights on it |
+| "The user ... may not see the backups in datastore ..." | The PBS user needs the DatastoreReader role (or higher) on the datastore, or on the namespace the message names |
+| "The API token ... may not see the backups in datastore ..." | A token has permissions of its own, and its user's are not enough: give the token itself the DatastoreReader role on the datastore, or on the namespace the message names (DatastoreBackup for the backup wizard) |
+| "The backups could not be listed. The server or the network said: ..." | The server address, the user name and password (or API token ID and secret) and the datastore. The full message is in `/var/log/clonezilla/pbs-bare-metal-restore.log` |
+| "No backups were found in datastore ..." | Datastore and namespace (text after the first `/`), and the rights of the user or API token on it |
 | "That passphrase did not unlock the key file" | Retype the passphrase; 3 attempts in total |
 | "No USB stick or disk with a readable partition was found, so the key file cannot be loaded." | Plug in the key USB stick, then **Start again** |
 | "The chosen backup could not be opened for reading." | The box gives the error and the likely cause: a key file that does not fit the backup (the attach log then says "this snapshot was encrypted with another key" and shows the fingerprint of the key the snapshot needs and of the key given), an encrypted backup with no key given, a refused sign-in, or a server that cannot be reached. Full details in `/tmp/pbsbmr-attach-<number>.log` |
@@ -490,7 +490,7 @@ Both wizards can keep the server details in a file on a USB stick, `salvanza-ser
 1. Choose the stick. Only USB sticks and other removable disks are offered, never the computer's own disks (the restore may be about to overwrite them), nor a disk just backed up.
 2. Choose a password for the file, twice. It protects the whole file, the server password or API token secret included, which is then saved with it.
 3. An empty password warns that anyone with the stick can read the file, and asks again. To save it without a password, choose **No password**. Then:
-   * "Save the backup server's password ... in it too?" (for a token: "Save the API token's secret ... in it too?"), **Do not save it** highlighted. Without it the file holds the server address, user name, datastore and certificate fingerprint only, and the password is asked for each time.
+   * "Save the backup server's password ... in it too?" (for a token: "Save the API token's secret ... in it too?"), in a box headed "server credentials", **Do not save it** highlighted. Without it the file holds the server address, user name or API token ID, datastore and certificate fingerprint only, and the password or secret is asked for each time.
    * **Save it** brings a second question, "SECURITY RISK", which spells out that anyone with the stick or a copy of the file can sign in to the backup server as that user, or with that token. **Do not save it** is highlighted there too.
 
 The restore wizard does not check the server's certificate, so it saves no fingerprint of its own (one loaded with the details for the same server is kept). The backup wizard asks for the certificate to be confirmed the first time, and saves the fingerprint.

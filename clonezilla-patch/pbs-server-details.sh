@@ -344,7 +344,7 @@ sd_offer_save() {
     # the person says twice that it goes in.
     mapfile -t lbl < <(yes_no_labels "Save it" "Do not save it")
     t="The file has no password. Save the ${what} for ${user} in it too?\n\nIf not, it is asked for each time, as now."
-    if dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - server password" "${lbl[@]}" \
+    if dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - server credentials" "${lbl[@]}" \
          --defaultno --yesno "$t" $(box_hw "$t"); then
       mapfile -t lbl < <(yes_no_labels "Save it anyway" "Do not save it")
       t="SECURITY RISK\n\nThe ${word} would be on the stick as plain text, with no password on the file. ANYONE who has this stick, or a copy of the file, can then sign in to the backup server as ${user} and read every backup ${seen}, and may be able to delete them.\n\nSave the ${what} in the file anyway?"
