@@ -218,6 +218,11 @@ function TreeNode({ ui, node, depth, expanded, toggleExpand, selected, setSelect
                     {tl('undeleteMovedTo', 'probably moved to {path}').replace('{path}', f.movedTo)}
                   </span>
                 )}
+                {f.link && (
+                  <span style={{fontSize: '12px', color: 'var(--fg-a06000, #a06000)'}}>
+                    <Icon name="warning" /> {tl('undeleteLinkTag', 'a link is on the way: {path}').replace('{path}', f.link)}
+                  </span>
+                )}
               </label>
             )
           })}
@@ -307,6 +312,10 @@ export function UndeletePage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
   const tree = useMemo(() => buildTree(visible), [visible])
   const chosen = useMemo(() => ((scan && scan.files) || []).filter(f => selected.has(fileKey(f))), [scan, selected])
   const chosenSize = chosen.reduce((s, f) => s + f.size, 0)
+  // Put back where they were, the chosen files with a symbolic link or
+  // junction on the way or in their place are not restored (f.link).
+  const chosenLinked = dest === 'original' ? chosen.filter(f => f.link).length : 0
+  const linkedNote = tl('undeleteConfirmLinked', '{n} of them are not restored, as a symbolic link or junction is on the way to them or in their place.').replace('{n}', chosenLinked.toLocaleString())
   const chosenText = tl('undeleteChosen', '{n} files selected, {size}').replace('{n}', chosen.length.toLocaleString()).replace('{size}', formatBytesDual(chosenSize))
   const toggleExpand = (k) => { const next = new Set(expanded); if (next.has(k)) next.delete(k); else next.add(k); setExpanded(next) }
 
@@ -336,6 +345,7 @@ export function UndeletePage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
       ? tl('undeleteConfirmOriginal', 'Put {n} files ({size}) back where they were? Files that exist again at those places are left alone.')
       : tl('undeleteConfirmOther', 'Restore {n} files ({size}) to {path}?').replace('{path}', destPath))
       .replace('{n}', chosen.length.toLocaleString()).replace('{size}', formatBytesDual(chosenSize))
+      + (chosenLinked > 0 ? ' ' + linkedNote : '')
     const title = tl('dlgUndeleteTitle', 'Restore deleted files?')
     const confirmLabel = tl('dlgRestoreBtn', 'Restore')
     // Only these folders: a drive's root needs the warning and the password
@@ -440,6 +450,12 @@ export function UndeletePage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
             </div>
           )}
           <NotOpenedNote tl={tl} folders={scan.notOpened} text={tl('undeleteNotOpened', "Couldn't open {folders} as the logged in user, so nothing there was checked.")} />
+          {scan.linkCount > 0 && (
+            <div className="info-box" style={{marginBottom: '8px', backgroundColor: 'var(--bg-fff3cd, #fff3cd)', borderColor: 'var(--bd-ffc107, #ffc107)', color: 'var(--fg-1f2937, #1f2937)', overflowWrap: 'anywhere'}}>
+              <Icon name="warning" /> {tl('undeleteLinked', '{n} of these files ({size}) have a symbolic link or junction on the way to them or in their place ({links}). Put back where they were, they are not restored; restored to another folder, they are.')
+                .replace('{n}', scan.linkCount.toLocaleString()).replace('{size}', formatBytesDual(scan.linkBytes || 0)).replace('{links}', (scan.links || []).join(', '))}
+            </div>
+          )}
           {(scan.files || []).length > 0 && (
             <>
               <div style={{display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap', marginBottom: '8px'}}>
@@ -496,6 +512,11 @@ export function UndeletePage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
               <dt>{tl('wizDestination', 'Destination')}</dt>
               <dd>{dest === 'original' ? tl('undeleteToOriginal', 'Where they were') : (destPath || '?')}</dd>
             </dl>
+            {chosenLinked > 0 && (
+              <div className="info-box" style={{marginTop: '10px', marginBottom: 0, backgroundColor: 'var(--bg-fff3cd, #fff3cd)', borderColor: 'var(--bd-ffc107, #ffc107)', color: 'var(--fg-1f2937, #1f2937)'}}>
+                <Icon name="warning" /> {linkedNote}
+              </div>
+            )}
           </div>
           {lastResult && !restoreLoading && <div className={`status ${lastResult.type} visible wiz-result`}><IconText text={lastResult.message} type={lastResult.type} typeIcon /></div>}
           {lastResult && !restoreLoading && <RenamedList count={lastResult.renamed} list={lastResult.renamedList} />}
@@ -678,6 +699,13 @@ export function RollbackPage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
 
   const willRestore = preview ? preview.missingCount + (policy === 'missing' ? 0 : preview.changedCount) : 0
   const willRemove = preview && policy === 'exact' ? preview.newCount : 0
+  // Files the roll back leaves as they are, as a symbolic link or junction
+  // is on the way to them or in their place: not in the counts above. All
+  // of them on the Changes step, those the policy acts on before the run.
+  const linkedAll = preview ? (preview.linkMissingCount || 0) + (preview.linkChangedCount || 0) + (preview.linkNewCount || 0) : 0
+  const linkedAllBytes = preview ? (preview.linkMissingBytes || 0) + (preview.linkChangedBytes || 0) + (preview.linkNewBytes || 0) : 0
+  const willLeaveLinked = preview ? (preview.linkMissingCount || 0) + (policy === 'missing' ? 0 : (preview.linkChangedCount || 0)) + (policy === 'exact' ? (preview.linkNewCount || 0) : 0) : 0
+  const linkedNote = tl('rollbackLinkedNote', '{n} files are left as they are, as a symbolic link or junction is on the way to them or in their place.').replace('{n}', willLeaveLinked.toLocaleString())
   const exactOk = policy !== 'exact' || String(preview?.newCount ?? '') === confirmText.trim()
   const nothingToDo = preview && willRestore === 0 && willRemove === 0
 
@@ -719,6 +747,7 @@ export function RollbackPage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
     const msg = tl('rollbackConfirm', 'Roll back {set} to {when}? {restore} files will be restored or replaced and {remove} removed. Everything replaced or removed is kept first, so Undo can put it back.')
       .replace('{set}', (jobs.find(j => j.id === jobId) || {}).name || '')
       .replace('{when}', fmtDate(snapUnix)).replace('{restore}', willRestore.toLocaleString()).replace('{remove}', willRemove.toLocaleString())
+      + (willLeaveLinked > 0 ? ' ' + linkedNote : '')
     const title = tl('dlgRollbackTitle', 'Roll back the folders?')
     const confirmLabel = tl('dlgRollbackBtn', 'Roll back')
     // Only these folders: a system folder needs the warning and the password
@@ -937,12 +966,20 @@ export function RollbackPage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
               {tl('rollbackFiles', '{n} files').replace('{n}', preview.unchanged.toLocaleString())}
               <div style={{fontSize: '12px', color: 'var(--fg-4a5568, #4a5568)'}}>{tl('rollbackUnchangedHint', 'Left as they are')}</div>
             </div>
+            {linkedAll > 0 && (
+              <div className="info-box" style={{margin: 0, backgroundColor: 'var(--bg-fff3cd, #fff3cd)', borderColor: 'var(--bd-ffc107, #ffc107)', color: 'var(--fg-1f2937, #1f2937)', overflowWrap: 'anywhere'}}>
+                <strong><Icon name="warning" /> {tl('rollbackLinked', 'Left out: a link on the way')}</strong><br />
+                {tl('rollbackFilesSize', '{n} files, {size}').replace('{n}', linkedAll.toLocaleString()).replace('{size}', formatBytesDual(linkedAllBytes))}
+                <div style={{fontSize: '12px'}}>{tl('rollbackLinkedHint', 'A symbolic link or junction is on the way or in the place, so they are not restored, replaced or removed: {links}').replace('{links}', (preview.links || []).join(', '))}</div>
+              </div>
+            )}
           </div>
           {preview.unknown > 0 && <div className="info-box" style={{marginTop: '10px'}}><Icon name="warning" /> {tl('rollbackUnknown', '{n} files are under folders that could not be read now; they are left alone.').replace('{n}', preview.unknown.toLocaleString())}</div>}
           <NotOpenedNote tl={tl} folders={preview.notOpened} text={tl('rollbackNotOpened', "Couldn't open {folders} as the logged in user, so it is left alone.")} style={{marginTop: '10px'}} />
           <details style={{marginTop: '10px'}}><summary>{tl('rollbackShowMissing', 'Missing files')} ({preview.missingCount.toLocaleString()})</summary><ItemList ui={ui} items={preview.missing} total={preview.missingCount} /></details>
           <details><summary>{tl('rollbackShowChanged', 'Changed files')} ({preview.changedCount.toLocaleString()})</summary><ItemList ui={ui} items={preview.changed} total={preview.changedCount} live /></details>
           <details><summary>{tl('rollbackShowAdded', 'Files added since')} ({preview.newCount.toLocaleString()})</summary><ItemList ui={ui} items={preview.new} total={preview.newCount} /></details>
+          {linkedAll > 0 && <details><summary>{tl('rollbackShowLinked', 'Files left out for a link')} ({linkedAll.toLocaleString()})</summary><ItemList ui={ui} items={preview.linked} total={linkedAll} /></details>}
         </div>
       )}
       <WizardNav
@@ -988,6 +1025,11 @@ export function RollbackPage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
           <input type="checkbox" checked={verify} onChange={(e) => setVerify(e.target.checked)} style={{width: 'auto', margin: 0}} />
           {tl('verifyAfterRestore', 'Verify after restore')}
         </label>
+        {willLeaveLinked > 0 && (
+          <div className="info-box" style={{marginTop: '10px', marginBottom: 0, backgroundColor: 'var(--bg-fff3cd, #fff3cd)', borderColor: 'var(--bd-ffc107, #ffc107)', color: 'var(--fg-1f2937, #1f2937)', overflowWrap: 'anywhere'}}>
+            <Icon name="warning" /> {linkedNote} {(preview.links || []).join(', ')}
+          </div>
+        )}
         <div className="info-box" style={{marginTop: '10px', marginBottom: 0}}>
           {tl('wizRollbackSafetyNote', 'Before anything is replaced or removed it is moved to {folder} on the same disk, so Undo on the first step can put it back. While the roll back runs, this set\'s scheduled backups wait.').replace('{folder}', (preview.safetyFolders || []).join(', '))}
         </div>
