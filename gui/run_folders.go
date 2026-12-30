@@ -514,19 +514,26 @@ func linkOnTheWay(root, p string) string {
 // linkOnTheWayOf is linkOnTheWay, with link set when the reason is a
 // symbolic link or junction, not a folder that cannot be looked at.
 func linkOnTheWayOf(root, p string) (why string, link bool) {
+	_, why, link = linkOnTheWayAt(root, p)
+	return why, link
+}
+
+// linkOnTheWayAt is linkOnTheWayOf, with at the folder it answers for (the
+// link, or the folder that cannot be looked at).
+func linkOnTheWayAt(root, p string) (at, why string, link bool) {
 	if !pathWithin(p, root) || samePath(p, root) {
-		return "", false
+		return "", "", false
 	}
 	for d := filepath.Dir(p); ; d = filepath.Dir(d) {
 		fi, err := os.Lstat(pbscommon.OSPath(d))
 		switch {
 		case err != nil && !os.IsNotExist(err):
-			return fmt.Sprintf("%s cannot be checked (%v), so nothing is changed through it", d, err), false
+			return d, fmt.Sprintf("%s cannot be checked (%v), so nothing is changed through it", d, err), false
 		case err == nil && pbscommon.IsLinkEntry(d, fi):
-			return fmt.Sprintf("%s is a symbolic link or junction, and nothing is written, moved or removed through one in the folders of a Backup Set or of a run", d), true
+			return d, fmt.Sprintf("%s is a symbolic link or junction, and nothing is written, moved or removed through one in the folders of a Backup Set or of a run", d), true
 		}
 		if samePath(d, root) || filepath.Dir(d) == d {
-			return "", false
+			return "", "", false
 		}
 	}
 }

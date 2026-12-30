@@ -276,6 +276,9 @@ func setCLI(cmd string, args []string) int {
 			if file.MovedTo != "" {
 				line += "  [probably moved to " + file.MovedTo + "]"
 			}
+			if file.Link != "" && *f.to == "" {
+				line += "  [not restored: a symbolic link or junction is on the way or in the place: " + file.Link + "]"
+			}
 			fmt.Println(line)
 		}
 		fmt.Printf("%d files (%s) from %d snapshot(s)", len(scan.Files), formatByteSize(total), scan.SnapshotsChecked)
@@ -283,6 +286,9 @@ func setCLI(cmd string, args []string) int {
 			fmt.Printf("; %d more under folders that could not be read", scan.Unknown)
 		}
 		fmt.Println()
+		if line := linkedLine(scan.LinkCount, scan.LinkBytes, scan.Links); line != "" && *f.to == "" {
+			fmt.Println(line)
+		}
 		if len(scan.NotOpened) > 0 {
 			fmt.Printf("Not checked: %s (couldn't open as the logged in user)\n", strings.Join(scan.NotOpened, ", "))
 		}
@@ -354,6 +360,11 @@ func setCLI(cmd string, args []string) int {
 		fmt.Printf("  missing now: %d files (%s)\n  changed since: %d files (%s)\n  added since: %d files (%s)\n  unchanged: %d\n",
 			pv.MissingCount, formatByteSize(pv.MissingBytes), pv.ChangedCount, formatByteSize(pv.ChangedBytes),
 			pv.NewCount, formatByteSize(pv.NewBytes), pv.Unchanged)
+		// Left as they are for a link (previewLinks): not in the counts above
+		// nor in the policy's totals.
+		if n, b := pv.linkedFor(*f.policy); n > 0 {
+			fmt.Println("  " + linkedLine(n, b, pv.Links))
+		}
 		if len(pv.NotOpened) > 0 {
 			fmt.Printf("  left alone: %s (couldn't open as the logged in user)\n", strings.Join(pv.NotOpened, ", "))
 		}
@@ -381,6 +392,30 @@ func setCLI(cmd string, args []string) int {
 		return wait()
 	}
 	return 2
+}
+
+// linkedLine says how many files (n, of size bytes) a roll back or an
+// undelete to where they were leaves as they are, because a symbolic link or
+// junction is on the way or in the place, and names the links found (the
+// first few). "" for none.
+func linkedLine(n int, size uint64, links []string) string {
+	if n == 0 {
+		return ""
+	}
+	files := "files"
+	if n == 1 {
+		files = "file"
+	}
+	const named = 5
+	label := "link"
+	if len(links) > 1 {
+		label = "links"
+	}
+	shown := strings.Join(links, ", ")
+	if len(links) > named {
+		shown = strings.Join(links[:named], ", ") + fmt.Sprintf(" and %d more", len(links)-named)
+	}
+	return fmt.Sprintf("not restored, a symbolic link or junction is on the way or in the place: %d %s (%s; %s: %s)", n, files, formatByteSize(size), label, shown)
 }
 
 // rollbackRecordsCLI lists a set's earlier roll backs (one tab-separated

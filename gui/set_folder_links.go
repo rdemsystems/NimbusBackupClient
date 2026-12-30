@@ -19,7 +19,9 @@ package main
 //     run completes with warnings: one the roll back would set aside, a file
 //     or folder it or an undelete would restore (narrowThroughLinks, asked
 //     again by the restore itself before it writes each one: setLinkGuard),
-//     and what Undo puts back or removes (linkCheckedDirs);
+//     and what Undo puts back or removes (linkCheckedDirs). The preview of a
+//     roll back and the scan of an undelete ask the same guard, and count
+//     and name those files apart (previewLinks);
 //   - while a restore runs, each set's folder must stay the folder it was when
 //     the run started (setLinkGuard.rootChanged), so a folder above it swapped
 //     for a link meanwhile is seen too.
@@ -291,17 +293,25 @@ func (g *setLinkGuard) refuse(fullPath string) string {
 // allows can still be followed, and asking before each change keeps that
 // moment short.
 func (g *setLinkGuard) check(fullPath string) (why string, link bool) {
+	_, why, link = g.checkAt(fullPath)
+	return why, link
+}
+
+// checkAt is check, with at the folder it answers for: the link or folder on
+// the way (linkOnTheWayAt), or the set's folder whose identity has changed.
+func (g *setLinkGuard) checkAt(fullPath string) (at, why string, link bool) {
 	if g == nil {
-		return "", false
+		return "", "", false
 	}
 	clean := filepath.Clean(plainDrivePath(fullPath))
 	for i, d := range g.dirs {
 		if !pathWithin(clean, d) {
 			continue
 		}
+		at = d
 		why, link = g.rootChanged(i)
 		if why == "" {
-			why, link = linkOnTheWayOf(d, clean)
+			at, why, link = linkOnTheWayAt(d, clean)
 		}
 		if why != "" {
 			if link {
@@ -309,10 +319,10 @@ func (g *setLinkGuard) check(fullPath string) (why string, link bool) {
 				g.links[why] = true
 				g.mu.Unlock()
 			}
-			return why, link
+			return at, why, link
 		}
 	}
-	return "", false
+	return "", "", false
 }
 
 // rootChanged says why nothing may be written below the folder dirs[i], its
@@ -427,6 +437,75 @@ func eachLinkSkip(extracted []pbscommon.PXARExtractedFile, expected func(why str
 			fn(f.Path, f.SkipReason())
 		}
 	}
+}
+
+// previewLinks says, for the preview of a roll back and the scan of an
+// undelete, which files the run would leave as they are because of a
+// symbolic link or junction, so the preview counts what the run does: the
+// run's own guard (setLinkGuard.check) for each file, and for a file to be
+// restored also a link in its place (linkInPlaceOf), as narrowThroughLinks
+// asks. Only a link answer counts: a folder that cannot be looked at fails
+// the file in the run, and is not said here. The answer for the way to a
+// file is kept by its folder, so a folder of many files below a link is
+// looked at once. A nil previewLinks (a folder set's) finds none.
+type previewLinks struct {
+	g     *setLinkGuard
+	byDir map[string]string // pathKey of a folder: the link on the way to its files, "" none
+}
+
+// previewLinksListed is how many of the links found a preview names.
+const previewLinksListed = 20
+
+// newPreviewLinks is the previewLinks of job: nil for a folder set. The
+// identities of the set's folders are read now (newSetLinkGuard), and its
+// error is the run's.
+func newPreviewLinks(job ScheduledJob) (*previewLinks, error) {
+	if job.BackupType != "machine" {
+		return nil, nil
+	}
+	g, err := newSetLinkGuard(job, nil)
+	if err != nil {
+		return nil, err
+	}
+	return &previewLinks{g: g, byDir: map[string]string{}}, nil
+}
+
+// at is the symbolic link or junction for which the run leaves full as it
+// is ("" for none). restored: full is a file the run would restore, where a
+// link in its place stops it too.
+func (l *previewLinks) at(full string, restored bool) string {
+	if l == nil {
+		return ""
+	}
+	dir := pathKey(filepath.Dir(full))
+	link, seen := l.byDir[dir]
+	if !seen {
+		// The way to full is the way to every file of its folder: the guard
+		// looks at the folders above full, never at full itself.
+		at, _, isLink := l.g.checkAt(full)
+		if isLink {
+			link = plainDrivePath(at)
+		}
+		l.byDir[dir] = link
+	}
+	if link == "" && restored && linkInPlaceOf(full) != "" {
+		link = plainDrivePath(full)
+	}
+	return link
+}
+
+// addLink adds link to links, the first previewLinksListed links found, each
+// once.
+func addLink(links []string, link string) []string {
+	if link == "" || len(links) >= previewLinksListed {
+		return links
+	}
+	for _, l := range links {
+		if pathKey(l) == pathKey(link) {
+			return links
+		}
+	}
+	return append(links, link)
 }
 
 // linkSkipsLogged is how many of the files one run leaves as they were for a

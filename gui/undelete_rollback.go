@@ -221,6 +221,10 @@ type UndeleteFile struct {
 	// still there at the newest snapshot (deleted since).
 	GoneByUnix int64  `json:"goneByUnix"`
 	MovedTo    string `json:"movedTo,omitempty"` // a live file with the same name, size and time
+	// Link is the symbolic link or junction on the way to it, or in its
+	// place, in a machine set's folder (previewLinks): put back where it was
+	// it is not restored; to another folder it is.
+	Link string `json:"link,omitempty"`
 }
 
 // UndeleteScan is the result of ScanUndelete.
@@ -232,6 +236,11 @@ type UndeleteScan struct {
 	Unknown           int            `json:"unknown"`           // under folders that could not be read
 	UnreadableFolders []string       `json:"unreadableFolders"` // "<folder>\<relative>"
 	NotOpened         []string       `json:"notOpened"`         // set folders the logged in user could not open: not checked
+	// LinkCount is how many of Files have a Link: put back where they were,
+	// they are not restored. Links names the first previewLinksListed links.
+	LinkCount int      `json:"linkCount"`
+	LinkBytes uint64   `json:"linkBytes"`
+	Links     []string `json:"links"`
 }
 
 // ScanUndelete lists the files of a Backup Set that are in its snapshots but
@@ -400,9 +409,31 @@ func (a *App) scanUndelete(cfg *Config, job ScheduledJob, snaps []SetSnapshot, c
 		}
 		return pathKey(res.Files[i].Path) < pathKey(res.Files[j].Path)
 	})
-	writeDebugLog(fmt.Sprintf("Undelete scan of %s: %d snapshot(s), %d file(s) missing from disk, %d unknown",
-		job.Name, res.SnapshotsChecked, len(res.Files), res.Unknown))
+	// A machine set's files that an undelete to where they were leaves out,
+	// as a symbolic link or junction is on the way or in the place (the
+	// run's own guard): marked, so the page and the command line say so
+	// before it runs. Restored to another folder they are not refused.
+	links, err := newPreviewLinks(job)
+	if err != nil {
+		return nil, err
+	}
+	res.markLinks(links)
+	writeDebugLog(fmt.Sprintf("Undelete scan of %s: %d snapshot(s), %d file(s) missing from disk, %d unknown, %d with a link on the way",
+		job.Name, res.SnapshotsChecked, len(res.Files), res.Unknown, res.LinkCount))
 	return res, nil
+}
+
+// markLinks sets the Link of each file of res that an undelete to where it
+// was leaves out for a link (links.at), and counts them.
+func (res *UndeleteScan) markLinks(links *previewLinks) {
+	for i := range res.Files {
+		u := &res.Files[i]
+		if u.Link = links.at(filepath.Join(u.Folder, filepath.FromSlash(u.Path)), true); u.Link != "" {
+			res.LinkCount++
+			res.LinkBytes += u.Size
+			res.Links = addLink(res.Links, u.Link)
+		}
+	}
 }
 
 // UndeleteItem is one file to bring back (from an UndeleteScan).
@@ -600,6 +631,11 @@ type RollbackItem struct {
 	MTime     int64  `json:"mtime"`     // ditto
 	LiveSize  uint64 `json:"liveSize"`  // changed files: the version on disk now
 	LiveMTime int64  `json:"liveMtime"` // ditto
+	// Of the files left as they are for a link (RollbackPreview.Linked):
+	// Kind is "missing", "changed" or "new", Link the symbolic link or
+	// junction on the way to it or in its place.
+	Kind string `json:"kind,omitempty"`
+	Link string `json:"link,omitempty"`
 }
 
 // RollbackPreview is what a roll back to a snapshot would do.
@@ -620,6 +656,96 @@ type RollbackPreview struct {
 	Changed       []RollbackItem `json:"changed"`
 	New           []RollbackItem `json:"new"`
 	SafetyFolders []string       `json:"safetyFolders"`
+	// Files of a machine set the roll back leaves as they are, because a
+	// symbolic link or junction is on the way to them or in their place
+	// (previewLinks): they are not in the counts and lists above. Missing
+	// ones are not restored, changed ones not replaced, new ones not removed.
+	LinkMissingCount int            `json:"linkMissingCount"`
+	LinkMissingBytes uint64         `json:"linkMissingBytes"`
+	LinkChangedCount int            `json:"linkChangedCount"`
+	LinkChangedBytes uint64         `json:"linkChangedBytes"`
+	LinkNewCount     int            `json:"linkNewCount"`
+	LinkNewBytes     uint64         `json:"linkNewBytes"`
+	Links            []string       `json:"links"`  // the links, the first previewLinksListed found
+	Linked           []RollbackItem `json:"linked"` // first previewListLimit, with Kind and Link
+}
+
+// add counts c, the comparison of the set's folder dir with the snapshot,
+// into pv: each file the roll back leaves as it is for a link (links.at) in
+// the Link counts and in Linked, the others in Missing, Changed and New.
+func (pv *RollbackPreview) add(dir string, c CompareResult, links *previewLinks) {
+	linked := func(it RollbackItem, kind string, restored bool) bool {
+		link := links.at(filepath.Join(it.Folder, filepath.FromSlash(it.Path)), restored)
+		if link == "" {
+			return false
+		}
+		switch kind {
+		case "missing":
+			pv.LinkMissingCount++
+			pv.LinkMissingBytes += it.Size
+		case "changed":
+			pv.LinkChangedCount++
+			pv.LinkChangedBytes += it.Size
+		default:
+			pv.LinkNewCount++
+			pv.LinkNewBytes += it.Size
+		}
+		pv.Links = addLink(pv.Links, link)
+		if len(pv.Linked) < previewListLimit {
+			it.Kind, it.Link = kind, link
+			pv.Linked = append(pv.Linked, it)
+		}
+		return true
+	}
+	pv.Unchanged += c.Unchanged
+	pv.Unknown += c.Unknown
+	pv.NewDirCount += len(c.NewDirs)
+	for _, m := range c.Missing {
+		it := RollbackItem{Folder: dir, Path: m.Path, Size: m.Size, MTime: m.MTime}
+		if linked(it, "missing", true) {
+			continue
+		}
+		pv.MissingCount++
+		pv.MissingBytes += m.Size
+		if len(pv.Missing) < previewListLimit {
+			pv.Missing = append(pv.Missing, it)
+		}
+	}
+	for _, ch := range c.Changed {
+		it := RollbackItem{Folder: dir, Path: ch.Snap.Path, Size: ch.Snap.Size, MTime: ch.Snap.MTime, LiveSize: ch.Live.Size, LiveMTime: ch.Live.MTime}
+		if linked(it, "changed", false) {
+			continue
+		}
+		pv.ChangedCount++
+		pv.ChangedBytes += ch.Snap.Size
+		if len(pv.Changed) < previewListLimit {
+			pv.Changed = append(pv.Changed, it)
+		}
+	}
+	for _, n := range c.New {
+		it := RollbackItem{Folder: dir, Path: n.Path, Size: n.Size, MTime: n.MTime}
+		if linked(it, "new", false) {
+			continue
+		}
+		pv.NewCount++
+		pv.NewBytes += n.Size
+		if len(pv.New) < previewListLimit {
+			pv.New = append(pv.New, it)
+		}
+	}
+}
+
+// linkedFor is how many files, and their bytes, the roll back with policy
+// leaves as they are for a link (the counts the policy acts on).
+func (pv *RollbackPreview) linkedFor(policy string) (int, uint64) {
+	n, b := pv.LinkMissingCount, pv.LinkMissingBytes
+	if policy != rollbackMissing {
+		n, b = n+pv.LinkChangedCount, b+pv.LinkChangedBytes
+	}
+	if policy == rollbackExact {
+		n, b = n+pv.LinkNewCount, b+pv.LinkNewBytes
+	}
+	return n, b
 }
 
 const previewListLimit = 2000
@@ -691,6 +817,15 @@ func (a *App) planRollbackFor(cfg *Config, job ScheduledJob, snapshotUnix int64,
 	a.scanProgress("compare", "", 0, 0)
 	p := &rollbackPlan{job: job, cfg: cfg, snap: *snap, folders: setFoldersOf(job), compares: map[string]CompareResult{}}
 	pv := &RollbackPreview{SnapshotID: snap.ID, SnapshotUnix: snap.Unix, NotOpened: notOpenedDirs(p.folders, live)}
+	// A machine set's files the run would leave as they are for a symbolic
+	// link or junction (its own guard, set_folder_links.go): counted apart,
+	// so the counts say what the run does. A file below a link is not walked,
+	// so it is mostly missing ones, but a link put in place since the walk
+	// is met here too.
+	links, err := newPreviewLinks(job)
+	if err != nil {
+		return nil, err
+	}
 	safety := map[string]bool{}
 	for _, f := range p.folders {
 		archive := archiveFor(*snap, f.Base)
@@ -702,30 +837,7 @@ func (a *App) planRollbackFor(cfg *Config, job ScheduledJob, snapshotUnix int64,
 		}
 		c := compareIndexes(idx[archive], live[f.Base])
 		p.compares[f.Base] = c
-		pv.Unchanged += c.Unchanged
-		pv.Unknown += c.Unknown
-		pv.MissingCount += len(c.Missing)
-		pv.ChangedCount += len(c.Changed)
-		pv.NewCount += len(c.New)
-		pv.NewDirCount += len(c.NewDirs)
-		for _, m := range c.Missing {
-			pv.MissingBytes += m.Size
-			if len(pv.Missing) < previewListLimit {
-				pv.Missing = append(pv.Missing, RollbackItem{Folder: f.Dir, Path: m.Path, Size: m.Size, MTime: m.MTime})
-			}
-		}
-		for _, ch := range c.Changed {
-			pv.ChangedBytes += ch.Snap.Size
-			if len(pv.Changed) < previewListLimit {
-				pv.Changed = append(pv.Changed, RollbackItem{Folder: f.Dir, Path: ch.Snap.Path, Size: ch.Snap.Size, MTime: ch.Snap.MTime, LiveSize: ch.Live.Size, LiveMTime: ch.Live.MTime})
-			}
-		}
-		for _, n := range c.New {
-			pv.NewBytes += n.Size
-			if len(pv.New) < previewListLimit {
-				pv.New = append(pv.New, RollbackItem{Folder: f.Dir, Path: n.Path, Size: n.Size, MTime: n.MTime})
-			}
-		}
+		pv.add(f.Dir, c, links)
 		safety[rollbackSafetyRoot(f.Dir)] = true // where this roll back will keep its copies
 	}
 	if len(p.compares) == 0 && len(pv.NotOpened) > 0 {

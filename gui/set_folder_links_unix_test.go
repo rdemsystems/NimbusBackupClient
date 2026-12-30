@@ -139,6 +139,43 @@ func TestSystemPlacedLinkTargetChecked(t *testing.T) {
 	}
 }
 
+// A missing file whose place is now a symbolic link (the walk leaves links
+// out) is counted by the preview as left for the link, named as itself, as
+// the restore refuses it (linkInPlaceOf); a file in a folder that cannot be
+// looked at is not counted as one.
+func TestRollbackPreviewLinkInPlace(t *testing.T) {
+	base := realTempDir(t)
+	stubRunFolders(t, base, testPlaces(), true)
+	docs := filepath.Join(base, "Docs")
+	writeTestFiles(t, filepath.Join(docs, "Keep", "c.txt"), filepath.Join(base, "secret.txt"))
+	if err := os.Symlink(filepath.Join(base, "secret.txt"), filepath.Join(docs, "Keep", "n.txt")); err != nil {
+		t.Fatal(err)
+	}
+	job := ScheduledJob{ID: "m", Name: "PC", BackupType: "machine", ImageFolders: []string{docs}}
+	dir := setFoldersOf(job)[0].Dir
+	c := CompareResult{Missing: []IndexEntry{{Path: "Keep/n.txt", Size: 7}, {Path: "Keep/m.txt", Size: 3}}}
+	pv := &RollbackPreview{}
+	pv.add(dir, c, mustPreviewLinks(t, job))
+	want := filepath.Join(dir, "Keep", "n.txt")
+	if pv.MissingCount != 1 || pv.LinkMissingCount != 1 || len(pv.Links) != 1 || pv.Links[0] != want {
+		t.Errorf("missing %d, left for a link %d, links %q; want %s", pv.MissingCount, pv.LinkMissingCount, pv.Links, want)
+	}
+	if os.Geteuid() == 0 {
+		return
+	}
+	shut := filepath.Join(docs, "Keep")
+	if err := os.Chmod(shut, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(shut, 0o755) })
+	c = CompareResult{Missing: []IndexEntry{{Path: "Keep/in/x.txt", Size: 1}}}
+	pv = &RollbackPreview{}
+	pv.add(dir, c, mustPreviewLinks(t, job))
+	if pv.MissingCount != 1 || pv.LinkMissingCount != 0 {
+		t.Errorf("below a folder that cannot be looked at: missing %d, left for a link %d", pv.MissingCount, pv.LinkMissingCount)
+	}
+}
+
 // A folder on the way to a set's folder that cannot be looked at refuses the
 // folder, naming it, rather than ending the look there.
 func TestSetFolderUnreadableComponent(t *testing.T) {
