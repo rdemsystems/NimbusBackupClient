@@ -780,7 +780,7 @@ jobs:
           # computer's own address, and the password stays out of the logs.
           pw=$(mktemp -d)/web-password
           printf 'ci-web-password-1234' > "$pw"
-          docker run -d --name salvanza-check --network host \
+          docker run -d --name salvanza-check --network host --security-opt no-new-privileges:true \
             -e SALVANZA_BACKUP_ID=ci-nas -e SALVANZA_WEBUI=on -e SALVANZA_WEBUI_LISTEN=network \
             -e SALVANZA_WEBUI_AUTH=password -e SALVANZA_WEBUI_PASSWORD_FILE=/run/salvanza-web-password \
             -v "$pw:/run/salvanza-web-password:ro" salvanza-check:amd64
@@ -800,6 +800,46 @@ jobs:
           docker exec salvanza-check salvanza-cli webui status
           if docker logs salvanza-check 2>&1 | grep -q ci-web-password-1234; then
             echo "::error::the web password appears in the container log"; exit 1
+          fi
+          docker rm -f salvanza-check
+
+          # A backup ID PBS would refuse stops the container at once, saying
+          # why; spaces alone count as unset.
+          docker run -d --name salvanza-check -e 'SALVANZA_BACKUP_ID=my nas' salvanza-check:amd64
+          for _ in $(seq 1 15); do [ "$(docker inspect -f '{{.State.Running}}' salvanza-check)" = false ] && break; sleep 1; done
+          [ "$(docker inspect -f '{{.State.ExitCode}}' salvanza-check)" != 0 ] \
+            && docker logs salvanza-check 2>&1 | grep -q "is not a backup ID PBS accepts" \
+            || { docker logs salvanza-check; echo "::error::a wrong SALVANZA_BACKUP_ID was not refused"; exit 1; }
+          docker rm -f salvanza-check
+          docker run -d --name salvanza-check -e 'SALVANZA_BACKUP_ID=   ' salvanza-check:amd64
+          sleep 3
+          docker logs salvanza-check 2>&1 | grep -q "looks like one Docker picked at random" \
+            || { docker logs salvanza-check; echo "::error::SALVANZA_BACKUP_ID of spaces alone did not count as unset"; exit 1; }
+          docker rm -f salvanza-check
+
+          # docker stop while the text window is still starting: the service
+          # still gets its own shutdown, and the container exits with 0.
+          docker run -d --name salvanza-check --init -e SALVANZA_BACKUP_ID=ci-nas -e UI_PASSWORD=ci-secret salvanza-check:amd64
+          sleep 1
+          docker stop -t 90 salvanza-check
+          code=$(docker inspect -f '{{.State.ExitCode}}' salvanza-check)
+          [ "$code" = 0 ] || { docker logs salvanza-check; echo "::error::stopped while starting: exit code $code"; exit 1; }
+          docker rm salvanza-check
+
+          # UI_INTERFACE=lo: with host networking, the text window answers on
+          # the loopback only, for the NAS's reverse proxy.
+          docker run -d --name salvanza-check --network host -e SALVANZA_BACKUP_ID=ci-nas \
+            -e UI_PASSWORD=ci-secret -e UI_INTERFACE=lo salvanza-check:amd64
+          wait_check || { echo "::error::the service did not answer (UI_INTERFACE=lo)"; exit 1; }
+          code=
+          for _ in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:7681/ || true)
+            [ "$code" = 401 ] && break
+            sleep 2
+          done
+          [ "$code" = 401 ] || { docker logs salvanza-check; echo "::error::UI_INTERFACE=lo: no login asked on 127.0.0.1 (HTTP $code)"; exit 1; }
+          if curl -s -o /dev/null --max-time 5 "http://$ip:7681/"; then
+            echo "::error::UI_INTERFACE=lo: the text window answers on $ip"; exit 1
           fi
           docker rm -f salvanza-check
 

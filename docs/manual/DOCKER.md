@@ -45,7 +45,9 @@ What to change:
 
 * **`SALVANZA_BACKUP_ID`**: the name your backups get on the PBS (the
   backup ID of every Backup Set that leaves its own empty, as a computer's
-  name would be). Keep it the same when you recreate the container.
+  name would be). Letters, digits, `_`, `.` and `-` only, as PBS requires:
+  the container does not start with another one, and says why in its log.
+  Keep it the same when you recreate the container.
 * **`network_mode: host`** (keep it): the container uses the NAS's own
   network and name. The web page then sees each browser's real address,
   which its sign-in limits and blocks go by ([section 2](#2-set-it-up-in-the-web-page)).
@@ -153,12 +155,23 @@ gets its own window, and closing it leaves the backups running.
 3. `docker compose up -d`, then open `http://<nas>:7681` and sign in.
 
 The window can do anything the service can, as root: change the Backup Sets,
-restore over files, export the keys. It is plain HTTP: keep the port on your own network, and
-for HTTPS put it behind the NAS's reverse proxy (Synology: Control Panel,
-Login Portal, Advanced, Reverse Proxy; QNAP: its Reverse Proxy, QTS 5.1 and
-later). The login never goes to the container log.
-`UI_PASSWORD` works too, but the NAS then shows the password in the
-container's settings.
+restore over files, export the keys. Unlike the web page
+([section 2](#2-set-it-up-in-the-web-page)), it is plain HTTP, on every
+interface of the NAS (host networking), with no limit on incorrect
+passwords. So:
+
+* Keep port 7681 off the internet, and use a long password.
+* For HTTPS, add `UI_INTERFACE: lo`: the window then answers only on the
+  NAS itself, and the NAS's reverse proxy serves it over HTTPS (Synology:
+  Control Panel, Login Portal, Advanced, Reverse Proxy, destination
+  `http://localhost:7681`, with the WebSocket headers; QNAP: its Reverse
+  Proxy, QTS 5.1 and later).
+* ttyd takes the login only on its command line, so the NAS's process list
+  shows it to anyone who can list the NAS's processes (its administrators,
+  over SSH). Use a password of its own, not one used elsewhere.
+
+The login never goes to the container log. `UI_PASSWORD` works too, but the
+NAS then shows the password in the container's settings.
 
 Without a password, there is no web window and the port stays closed.
 
@@ -269,7 +282,8 @@ fails when the backup does, so the NAS reports it.
   **Action**, **Build**). The settings stay in `./config`.
 * **Tags**: `latest` is the newest release, `2.2.0` (say) a given one, and
   `develop` the development branch, built at each change, to try a fix
-  before its release.
+  before its release. `latest` and `develop` move: with a version in the
+  compose file, an update happens only when you change it.
 * **Health**: the container checks every minute that the service answers
   (`salvanza-cli tui -check`). Container Manager and Container Station show
   it as unhealthy when it does not.

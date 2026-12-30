@@ -11,6 +11,8 @@
 # marked CHANGE. See docs/manual/DOCKER.md.
 services:
   salvanza:
+    # latest follows each release; a version (ghcr.io/salvanza/salvanza:2.2.0)
+    # changes only when you change it here.
     image: ghcr.io/salvanza/salvanza:latest
     container_name: salvanza
     # The NAS's own network: the web page sees each browser's real address
@@ -23,6 +25,9 @@ services:
     init: true
     # A running backup gets time to finish its chunk and close its snapshot.
     stop_grace_period: 90s
+    # Nothing in the container may gain rights it was not started with.
+    security_opt:
+      - no-new-privileges:true
     environment:
       # CHANGE: the NAS's time zone, which the timetables follow.
       TZ: Europe/Paris
@@ -38,12 +43,15 @@ services:
       # SALVANZA_WEBUI_LISTEN: network
       # SALVANZA_WEBUI_AUTH: password
       # SALVANZA_WEBUI_PASSWORD_FILE: /run/salvanza-web-password
-      # Optional: the text window in a web browser, http://<nas>:7681 (plain
-      # HTTP: on the local network only), behind this login. It has full
-      # control of the backups: put the password in a file next to this one
-      # (chmod 600) and uncomment these lines and the ui-password volume.
+      # Optional: the text window in a web browser, http://<nas>:7681, behind
+      # this login. It has full control of the backups, as root, and is plain
+      # HTTP with no limit on wrong passwords: keep it off the internet. Put
+      # the password in a file next to this one (chmod 600) and uncomment
+      # these lines and the ui-password volume. UI_INTERFACE: lo keeps it to
+      # the NAS itself, for the NAS's reverse proxy to serve over HTTPS.
       # UI_USER: admin
       # UI_PASSWORD_FILE: /run/salvanza-ui-password
+      # UI_INTERFACE: lo
     volumes:
       # Settings, Backup Sets, keys, and the logs. Keep them: without them
       # the service starts from nothing (and the encryption key is lost if
