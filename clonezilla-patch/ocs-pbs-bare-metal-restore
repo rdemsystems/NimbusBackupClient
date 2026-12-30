@@ -937,13 +937,33 @@ ATTACH_MAX=120
 # attach_error: pbsnbd has logged a failure: a Go panic, one of its own
 # "pbsnbd: " messages (it exits after those) or a refused sign-in.
 attach_error() { grep -qE '^panic: |^pbsnbd: |^ticket login failed' "$ATTACH_LOG" 2>/dev/null; }
+# pbsnbd_running: the pbsnbd started above is still alive. Checked by the PID
+# kept at the start (kill -0, and not a zombie), with pgrep only as a fallback
+# in case setsid forked. pgrep alone could miss the process while it was still
+# starting, so the wait ended at once and the wizard reported a timeout although
+# pbsnbd attached a moment later (seen 29/12/2026).
+pbsnbd_running() {
+  if kill -0 "$PBSNBD_PID" 2>/dev/null && [ "$(sed -E 's/^.*\) ([A-Za-z]).*$/\1/' "/proc/$PBSNBD_PID/stat" 2>/dev/null)" != Z ]; then
+    return 0
+  fi
+  pgrep -x pbsnbd >/dev/null 2>&1
+}
 T="Connecting to the backup on ${PBS_HOST} ...\n\n${ATTACH_MAX} s so far. A busy server can take a minute or more."
 ATTACH_HW="$(box_hw "$T")"
 ATTACH_T0="$(date +%s)"
 SHOWN=-1
+# GONE: checks in a row that found no pbsnbd. The wait ends on an exit only
+# after 4 of them (2 s), so a process still starting is not taken for one that
+# has ended.
+GONE=0
 while true; do
   [ "$(blockdev --getsize64 "$NBDDEV" 2>/dev/null || echo 0)" -gt 0 ] && break
-  pgrep -x pbsnbd >/dev/null 2>&1 || break
+  if pbsnbd_running; then
+    GONE=0
+  else
+    GONE=$((GONE + 1))
+    [ "$GONE" -ge 4 ] && break
+  fi
   attach_error && break
   WAITED=$(( $(date +%s) - ATTACH_T0 ))
   [ "$WAITED" -ge "$ATTACH_MAX" ] && break
@@ -958,7 +978,7 @@ if [ "$(blockdev --getsize64 "$NBDDEV" 2>/dev/null || echo 0)" -le 0 ]; then
   # A plain explanation, from what pbsnbd logged (never its Go stack trace).
   ERRLINE="$(readable "$ATTACH_LOG" | collapse | grep -iE 'error|fail|cannot|could not|denied|refused|busy|invalid|wrong|timeout|unable' | head -n 1 | cut -c1-200)"
   [ -n "$ERRLINE" ] || ERRLINE="$(readable "$ATTACH_LOG" | collapse | head -n 1 | cut -c1-200)"
-  if pgrep -x pbsnbd >/dev/null 2>&1 && ! attach_error; then
+  if pbsnbd_running && ! attach_error; then
     # Still at it after the whole wait: no error to show.
     ERRLINE=""
     WHY="The backup server at ${PBS_HOST} did not open the backup within $((ATTACH_MAX / 60)) minutes. It may be busy, for example with a backup, verify or garbage collection job.\n\nStart the restore again, or wait until the server is less busy."
