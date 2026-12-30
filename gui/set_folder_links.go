@@ -186,7 +186,10 @@ type setLinkGuard struct {
 // folderID is what tells one folder from another on this computer: the
 // device and inode, or on Windows the volume serial number and the file ID
 // (fileHi its high 64 bits, where the file system has 128 bit IDs).
-type folderID struct{ volume, file, fileHi uint64 }
+type folderID struct {
+	volume, file uint64
+	fileHi       uint64 //nolint:unused // set only on Windows; compared with the rest
+}
 
 // newSetLinkGuard is the setLinkGuard of a run of job by who (place: who's
 // own place guard). The identity of each of the set's folders is read now,
