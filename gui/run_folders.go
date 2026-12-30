@@ -451,15 +451,22 @@ func runFolderLinkProblem(clean string) error {
 // placeholder or a deduplicated file), with mounted set when a volume is
 // mounted in it; "" when there is none. Nothing is followed: each folder is
 // looked at with Lstat. A folder that is not there is passed over; any other
-// answer of the system stops the look there, with that folder and the error.
+// answer of the system stops the look there, with that folder and the error
+// (the caller refuses the folder then). A link strictly above clean that the
+// system placed, where no user can change it (osPlacedLink: Fedora
+// Silverblue's /home, FreeBSD's /home, macOS's /tmp), is passed over too:
+// clean itself, or a folder below it, never is.
 func linkInChain(clean string) (link string, mounted bool, err error) {
 	for p := clean; ; p = filepath.Dir(p) {
 		fi, lerr := os.Lstat(pbscommon.OSPath(p))
-		switch {
-		case lerr != nil && !os.IsNotExist(lerr):
+		if lerr != nil && !os.IsNotExist(lerr) {
 			return p, false, lerr
-		case lerr == nil && pbscommon.IsLinkEntry(p, fi):
-			return p, runFolderMountedVolume(p), nil
+		}
+		if lerr == nil && pbscommon.IsLinkEntry(p, fi) {
+			mounted := runFolderMountedVolume(p)
+			if mounted || p == clean || !osPlacedLink(p, fi) {
+				return p, mounted, nil
+			}
 		}
 		if filepath.Dir(p) == p {
 			return "", false, nil
@@ -474,19 +481,26 @@ func linkInChain(clean string) (link string, mounted bool, err error) {
 // moved or made as a link, never followed. Undelete, Roll back, Undo and
 // Delete kept versions write, move and remove nothing through one.
 func linkOnTheWay(root, p string) string {
+	why, _ := linkOnTheWayOf(root, p)
+	return why
+}
+
+// linkOnTheWayOf is linkOnTheWay, with link set when the reason is a
+// symbolic link or junction, not a folder that cannot be looked at.
+func linkOnTheWayOf(root, p string) (why string, link bool) {
 	if !pathWithin(p, root) || samePath(p, root) {
-		return ""
+		return "", false
 	}
 	for d := filepath.Dir(p); ; d = filepath.Dir(d) {
 		fi, err := os.Lstat(pbscommon.OSPath(d))
 		switch {
 		case err != nil && !os.IsNotExist(err):
-			return fmt.Sprintf("%s cannot be checked (%v), so nothing is changed through it", d, err)
+			return fmt.Sprintf("%s cannot be checked (%v), so nothing is changed through it", d, err), false
 		case err == nil && pbscommon.IsLinkEntry(d, fi):
-			return fmt.Sprintf("%s is a symbolic link or junction, and nothing is written, moved or removed through one in the folders of a Backup Set or of a run", d)
+			return fmt.Sprintf("%s is a symbolic link or junction, and nothing is written, moved or removed through one in the folders of a Backup Set or of a run", d), true
 		}
 		if samePath(d, root) || filepath.Dir(d) == d {
-			return ""
+			return "", false
 		}
 	}
 }

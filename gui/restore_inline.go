@@ -195,6 +195,25 @@ type RestoreOptions struct {
 	// page's restores refuse the service's own folders (actor.placeGuard).
 	PlaceGuard func(fullPath string) string
 
+	// LinkTargetGuard, when set, is asked about the place a restored link
+	// leads to instead of PlaceGuard (pbscommon.LinkTargetRefused), for a
+	// restore from a disk image. Undelete and Roll back in a machine set's
+	// folders give who's own guard there (setLinkGuard.Target): the links of
+	// the backup are made again wherever they lead.
+	LinkTargetGuard func(fullPath string) string
+
+	// NoLinksInPlace: a folder or file a restore from a disk image makes, or
+	// puts details on, that is a symbolic link or junction (one there before,
+	// or swapped in since) is left as it is (linkInPlaceOf), and nothing is
+	// written through it. The links of the backup are made as links. Undelete
+	// and Roll back in a machine set's folders.
+	NoLinksInPlace bool
+
+	// ExpectedSkip, when set, says of the reason an entry was left out
+	// whether it is left out as expected, with a warning, not as failed (a
+	// link or junction on the way: setLinkGuard.Expected).
+	ExpectedSkip func(why string) bool
+
 	// KeepExisting stops Mode original from forcing Overwrite: a file that
 	// exists at its target path is left alone and reported as skipped.
 	KeepExisting bool
@@ -2360,7 +2379,11 @@ func finishExtraction(opts RestoreOptions, extracted pbscommon.RestoredFiles, ex
 	progress func(float64, string), stage func(string, string)) (errorSkipCount int, verifyFailures []string, err error) {
 	// The passes below ask the place guard about each folder and file right
 	// before they change it (a list the reader made has it already).
-	extracted = pbscommon.WithPlaceGuard(extracted, opts.PlaceGuard)
+	guard := opts.PlaceGuard
+	if opts.NoLinksInPlace {
+		guard = noLinksInPlaceGuard(extracted, guard)
+	}
+	extracted = pbscommon.WithPlaceGuard(extracted, guard)
 	if opts.OnExtracted != nil {
 		// Undelete and Roll back keep the list of what they restored (a
 		// selection, so a short one): a copy of it, read from disk if need be.
@@ -2384,7 +2407,7 @@ func finishExtraction(opts RestoreOptions, extracted pbscommon.RestoredFiles, ex
 			writeDebugEntry(opts.Ctx, f.DebugLine())
 		}
 		if f.Skipped {
-			if f.Expected {
+			if f.Expected || opts.ExpectedSkip != nil && opts.ExpectedSkip(f.SkipReason()) {
 				skipCount++
 				writeBackupLog(fmt.Sprintf("SKIPPED (expected): %s - %s", f.Path, f.SkipReason()))
 			} else {

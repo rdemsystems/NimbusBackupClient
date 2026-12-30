@@ -3,11 +3,16 @@
 package main
 
 import (
+	"encoding/binary"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+
+	"golang.org/x/sys/windows"
+	"pbscommon"
 )
 
 // mklinkForTest runs mklink with flag (/J a junction, /D a folder symbolic
@@ -72,23 +77,114 @@ func TestSetFolderJunctions(t *testing.T) {
 			if err := setFolderLinkProblem(docs); err != nil {
 				t.Errorf("a %s inside the set folder refused the folder: %v", kind.name, err)
 			}
-			guard := setLinkPlaceGuard(ScheduledJob{ID: "m", BackupType: "machine", ImageFolders: []string{docs}}, nil)
+			guard := newSetLinkGuard(ScheduledJob{ID: "m", BackupType: "machine", ImageFolders: []string{docs}}, nil).Place()
 			for _, p := range []string{filepath.Join(inside, "kernel32.dll"), `\\?\` + filepath.Join(inside, "x", "y.txt")} {
 				if why := guard(p); !strings.Contains(why, "symbolic link or junction") {
 					t.Errorf("written through a %s: %s: %q", kind.name, p, why)
 				}
 			}
+			// The link itself: the guard lets it be made or removed as a
+			// link; a folder the restore makes there is refused.
 			if why := guard(inside); why != "" {
 				t.Errorf("the %s itself: %q", kind.name, why)
+			}
+			if why := linkInPlaceOf(`\\?\` + inside); !strings.Contains(why, "in the place of what is restored") {
+				t.Errorf("a folder restored in the place of a %s: %q", kind.name, why)
 			}
 		})
 	}
 	// Windows' own attributes on a plain folder: not a link.
-	guard := setLinkPlaceGuard(ScheduledJob{ID: "m", BackupType: "machine", ImageFolders: []string{docs}}, nil)
+	guard := newSetLinkGuard(ScheduledJob{ID: "m", BackupType: "machine", ImageFolders: []string{docs}}, nil).Place()
 	if why := guard(filepath.Join(docs, "Plain", "a.txt")); why != "" {
 		t.Errorf("a hidden, system, read-only folder: %q", why)
 	}
 	if why := linkOnTheWay(docs, filepath.Join(docs, "Plain", "a.txt")); why != "" {
 		t.Errorf("a hidden, system, read-only folder on the way: %q", why)
 	}
+	if why := linkInPlaceOf(filepath.Join(docs, "Plain")); why != "" {
+		t.Errorf("a hidden, system, read-only folder in its own place: %q", why)
+	}
+}
+
+// A reparse point that names no other place (a third party's tag, as a cloud
+// file or a deduplicated file has its own) is not a link: not the set's
+// folder, not a folder on the way, not one in the place of a folder. Skipped
+// where this account may not set one.
+func TestSetFolderOtherReparsePoint(t *testing.T) {
+	base := realTempDir(t)
+	stubRunFolders(t, base, testPlaces(), true)
+	docs := filepath.Join(base, "Docs")
+	tagged := filepath.Join(docs, "Tagged")
+	if err := os.MkdirAll(tagged, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := setTestReparseTag(tagged); err != nil {
+		t.Skipf("no reparse point set here: %v", err)
+	}
+	t.Cleanup(func() { _ = deleteTestReparseTag(tagged) })
+	fi, err := os.Lstat(tagged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, ok := fi.Sys().(*syscall.Win32FileAttributeData); !ok || st.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT == 0 {
+		t.Skip("the folder has no reparse point after all")
+	}
+	if pbscommon.IsLinkEntry(tagged, fi) {
+		t.Fatalf("a reparse point of tag %#x taken as a link", testReparseTag)
+	}
+	if err := setFolderLinkProblem(tagged); err != nil {
+		t.Errorf("as the set's folder: %v", err)
+	}
+	if err := setFolderLinkProblem(filepath.Join(tagged, "Below")); err != nil {
+		t.Errorf("above the set's folder: %v", err)
+	}
+	guard := newSetLinkGuard(ScheduledJob{ID: "m", BackupType: "machine", ImageFolders: []string{docs}}, nil).Place()
+	if why := guard(filepath.Join(tagged, "a.txt")); why != "" {
+		t.Errorf("on the way: %q", why)
+	}
+	if why := linkInPlaceOf(tagged); why != "" {
+		t.Errorf("in the place of a folder: %q", why)
+	}
+}
+
+// testReparseTag is a tag of no Microsoft product (no high bit) that names
+// no other place (no name surrogate bit).
+const testReparseTag = 0x00001234
+
+// testReparseGUID is the GUID a third party's reparse point carries.
+var testReparseGUID = [16]byte{0x5a, 0x1f, 0x7e, 0x2b, 0x9c, 0x44, 0x4d, 0x10, 0x8e, 0x21, 0x6f, 0x03, 0xa7, 0xb2, 0xc4, 0xd9}
+
+// setTestReparseTag puts a reparse point of testReparseTag on the empty
+// folder dir (FSCTL_SET_REPARSE_POINT, a REPARSE_GUID_DATA_BUFFER with 4
+// bytes of data).
+func setTestReparseTag(dir string) error {
+	buf := make([]byte, 28)
+	binary.LittleEndian.PutUint32(buf[0:], testReparseTag)
+	binary.LittleEndian.PutUint16(buf[4:], 4)
+	copy(buf[8:24], testReparseGUID[:])
+	copy(buf[24:], "test")
+	return testReparseIoctl(dir, 0x000900A4, buf)
+}
+
+// deleteTestReparseTag takes it off again (FSCTL_DELETE_REPARSE_POINT).
+func deleteTestReparseTag(dir string) error {
+	buf := make([]byte, 24)
+	binary.LittleEndian.PutUint32(buf[0:], testReparseTag)
+	copy(buf[8:24], testReparseGUID[:])
+	return testReparseIoctl(dir, 0x000900AC, buf)
+}
+
+func testReparseIoctl(dir string, code uint32, buf []byte) error {
+	name, err := windows.UTF16PtrFromString(dir)
+	if err != nil {
+		return err
+	}
+	h, err := windows.CreateFile(name, windows.GENERIC_WRITE, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil,
+		windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(h)
+	var n uint32
+	return windows.DeviceIoControl(h, code, &buf[0], uint32(len(buf)), nil, 0, &n, nil)
 }

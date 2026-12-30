@@ -33,6 +33,10 @@ func TestMain(m *testing.M) {
 	latestWakeEvent = func() (wakeEvent, error) { return wakeEvent{}, errNoWakeRecord }
 	lastUserInput = func() (time.Time, bool) { return time.Time{}, false }
 	signedInSessions = func() (map[string]bool, bool) { return nil, false }
+	// A test run as root or as an administrator makes its links as the system
+	// would: none is taken as one the system placed (linkInChain), except by
+	// the tests of that check (set_folder_links_unix_test.go).
+	osPlacedLink = func(string, os.FileInfo) bool { return false }
 
 	code := m.Run()
 

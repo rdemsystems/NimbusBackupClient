@@ -1,46 +1,63 @@
 package main
 
 // Symbolic links and junctions in the folders of a machine Backup Set, for
-// Undelete and Roll back and for Undo and Delete kept versions of a roll back.
-// They work in the set's folders as an administrator, or as the service
-// (SYSTEM, root), while the folders may belong to someone else, who could put
-// a link in the place of a folder, or of the set's folder itself, between
-// the preview and the run: what the run writes, moves or removes there would
-// then land where the link leads (C:\Windows\System32, /etc). So:
+// Undelete and Roll back and for Undo of a roll back. They work in the set's
+// folders as an administrator, or as the service (SYSTEM, root), while the
+// folders may belong to someone else, who could put a link in the place of a
+// folder, or of the set's folder itself, between the preview and the run:
+// what the run writes, moves or removes there would then land where the link
+// leads (C:\Windows\System32, /etc). So:
 //
 //   - a set's folder that is a link, or is reached through one (a folder above
 //     it), stops the scan, the preview and the run before anything is looked
 //     at or changed (checkSetFolderLinks), and again just before the files are
 //     moved and each restore starts (recheckSetFolders), as the folders chosen
-//     for a run are (run_folders.go);
+//     for a run are (run_folders.go). A link above it that the system placed
+//     where no user can change it is not refused (osPlacedLink);
 //   - below the set's folder, a file or folder with a link on the way
-//     (linkOnTheWay) is left as it is, and named, and the run completes with
-//     warnings: one the roll back would set aside, a file it or an undelete
-//     would restore (narrowThroughLinks, asked again by the restore itself
-//     before it writes each file: setLinkPlaceGuard), and what Undo puts back
-//     or removes (linkCheckedDirs).
+//     (linkOnTheWay), or in its place, is left as it is, and named, and the
+//     run completes with warnings: one the roll back would set aside, a file
+//     or folder it or an undelete would restore (narrowThroughLinks, asked
+//     again by the restore itself before it writes each one: setLinkGuard),
+//     and what Undo puts back or removes (linkCheckedDirs);
+//   - while a restore runs, each set's folder must stay the folder it was when
+//     the run started (setLinkGuard.rootChanged), so a folder above it swapped
+//     for a link meanwhile is seen too.
 //
 // A link that is itself an entry of the backup is made again as a link, as
-// before, never followed: only the folders above it are looked at. The disk
-// image's file list leaves links out, and the walk of a live folder never
-// goes into one (walkLiveFolder). Folder Backup Sets are not changed here.
+// before, never followed: only the folders above it are looked at, and where
+// it leads is not judged here. The disk image's file list leaves links out,
+// and the walk of a live folder never goes into one (walkLiveFolder). Folder
+// Backup Sets are not changed here. Delete kept versions works only in the
+// roll back's safety folders (safetyChainLink), so a set's folder that has
+// become a link does not stop it.
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+
+	"pbscommon"
 )
+
+// osPlacedLink reports whether the symbolic link or junction p (fi its
+// Lstat) was placed by the system where no user can change it
+// (systemPlacedLink, per system). A variable so the tests decide.
+var osPlacedLink = systemPlacedLink
 
 // setFolderLinkProblem refuses the machine set's folder dir when it, or a
 // folder above it, is a symbolic link or junction (linkInChain), or a
-// volume mounted in a folder. A folder that is not there, or one this
-// computer cannot look at, is not refused here: the walk and the restore meet
-// the same answer of the system, and reach nothing through it.
+// volume mounted in a folder, or cannot be looked at. A folder that is not
+// there is not refused: the walk and the restore find nothing there.
 func setFolderLinkProblem(dir string) error {
 	clean := filepath.Clean(dir)
 	p, mounted, err := linkInChain(clean)
 	switch {
-	case err != nil || p == "":
+	case err != nil:
+		return fmt.Errorf("the Backup Set's folder %s cannot be checked, as %s cannot be looked at (%v): Undelete and Roll back do not work in a folder that cannot be checked", quotePath(clean), quotePath(p), err)
+	case p == "":
 		return nil
 	case mounted && p == clean:
 		return fmt.Errorf("the Backup Set's folder %s is a volume mounted in a folder, where Undelete and Roll back do not work: edit the set to give a folder on a drive with a letter", quotePath(clean))
@@ -100,44 +117,215 @@ func setLinkOnTheWay(dirs []string, p string) string {
 	return ""
 }
 
-// plainDrivePath is p without the \\?\ before a drive letter (the long form
-// pbscommon.OSPath gives), as the set's folders are written.
+// plainDrivePath is p without the \\?\ before a drive letter, and with
+// \\?\UNC\ given as \\ (the long forms pbscommon.OSPath gives), as the set's
+// folders are written.
 func plainDrivePath(p string) string {
 	if strings.HasPrefix(p, `\\?\`) && len(p) >= 7 && isDriveLetter(p[4]) && p[5] == ':' && p[6] == '\\' {
 		return p[4:]
 	}
+	if len(p) > 8 && strings.EqualFold(p[:8], `\\?\UNC\`) {
+		return `\\` + p[8:]
+	}
 	return p
 }
 
-// setLinkPlaceGuard is the place guard (RestoreOptions.PlaceGuard) of an
-// Undelete or Roll back of job: for a machine set, a place with a link on the
-// way from one of its folders (setLinkOnTheWay) is refused, then place (who's
-// own, nil for the app) is asked. The restore asks it when it first looks at
-// an entry and again before it writes, so a folder swapped for a link during
-// the run is not written through. It keeps nothing between calls. A folder
-// set's restores get place as it is.
-func setLinkPlaceGuard(job ScheduledJob, place func(string) string) func(string) string {
-	dirs := linkCheckedDirs(job)
-	if job.BackupType != "machine" || len(dirs) == 0 {
-		return place
-	}
-	return func(fullPath string) string {
-		if why := setLinkOnTheWay(dirs, fullPath); why != "" {
-			return why
-		}
-		if place != nil {
-			return place(fullPath)
-		}
+// linkInPlaceTail ends the reason linkInPlaceOf gives, by which the run
+// knows it (setLinkGuard.expected).
+const linkInPlaceTail = ", and nothing is restored through one or over one in the folders of a Backup Set"
+
+// linkInPlaceOf says why nothing is restored at p, a file or folder that a
+// restore in the folders of a machine set makes or has made: a symbolic link
+// or junction is in its place, and what is written there, or the details put
+// on it, would land where that leads. "" when there is none, or p is not
+// there, or cannot be looked at (the change meets that answer itself).
+func linkInPlaceOf(p string) string {
+	fi, err := os.Lstat(pbscommon.OSPath(p))
+	if err != nil || !pbscommon.IsLinkEntry(p, fi) {
 		return ""
+	}
+	return fmt.Sprintf("%s is a symbolic link or junction in the place of what is restored there%s", plainDrivePath(p), linkInPlaceTail)
+}
+
+// noLinksInPlaceGuard is guard (nil: none) for the passes after a restore
+// with NoLinksInPlace (folder times, details, owners): a folder or file of
+// extracted that is a link now (linkInPlaceOf) is refused too, unless it is
+// one the restore made as a link (an entry of the backup that is one).
+func noLinksInPlaceGuard(extracted pbscommon.RestoredFiles, guard func(string) string) func(string) string {
+	if extracted == nil {
+		return guard
+	}
+	made := map[string]bool{}
+	_ = extracted.Each(func(_ int, f *pbscommon.PXARExtractedFile) bool {
+		if !f.Skipped && f.Mode&os.ModeSymlink != 0 {
+			made[pathKey(f.Path)] = true
+		}
+		return true
+	})
+	return func(p string) string {
+		if guard != nil {
+			if why := guard(p); why != "" {
+				return why
+			}
+		}
+		if made[pathKey(p)] {
+			return ""
+		}
+		return linkInPlaceOf(p)
 	}
 }
 
+// setLinkGuard is what an Undelete or Roll back in the folders of a machine
+// set asks before it writes: the place guard (Place), which refuses a place
+// with a link on the way from one of the set's folders, or below a set's
+// folder that is no longer the one the run started with, and then asks who's
+// own guard; which of its answers leave a file out as expected, with a
+// warning, not as failed (Expected); and the guard for where a restored link
+// leads (Target), which is who's own only. For a folder set it adds nothing.
+type setLinkGuard struct {
+	dirs  []string            // the folders, cleaned (linkCheckedDirs)
+	place func(string) string // who's own guard (nil for the app)
+
+	mu sync.Mutex
+	// roots are dirs as they were when the run started, or when the restore
+	// first found them there (nil: not there yet).
+	roots []os.FileInfo
+	// links are the answers given for a link on the way, or a changed folder.
+	links map[string]bool
+}
+
+// newSetLinkGuard is the setLinkGuard of a run of job by who (place: who's
+// own place guard). The set's folders are looked at now: the restore must
+// find each of them the same folder later (rootChanged).
+func newSetLinkGuard(job ScheduledJob, place func(string) string) *setLinkGuard {
+	g := &setLinkGuard{place: place, links: map[string]bool{}}
+	if job.BackupType != "machine" {
+		return g
+	}
+	for _, d := range linkCheckedDirs(job) {
+		clean := filepath.Clean(d)
+		g.dirs = append(g.dirs, clean)
+		g.roots = append(g.roots, folderIdentity(clean))
+	}
+	return g
+}
+
+// folderIdentity is the folder dir as it is now (nil when it is not there, is
+// a link, or cannot be looked at). Its identity is read at once: on Windows
+// os.SameFile reads it from the path when first asked, which later would
+// give the folder then in its place; nil when it cannot be read.
+func folderIdentity(dir string) os.FileInfo {
+	fi, err := os.Lstat(pbscommon.OSPath(dir))
+	if err != nil || pbscommon.IsLinkEntry(dir, fi) || !os.SameFile(fi, fi) {
+		return nil
+	}
+	return fi
+}
+
+// Place is the place guard to give the restore (RestoreOptions.PlaceGuard):
+// place itself for a folder set's restore.
+func (g *setLinkGuard) Place() func(string) string {
+	if len(g.dirs) == 0 {
+		return g.place
+	}
+	return g.refuse
+}
+
+// Target is the guard for where a restored link leads
+// (RestoreOptions.LinkTargetGuard): who's own only, as the links of the
+// backup are made again wherever they lead. nil for a folder set's restore
+// (place is asked there, as before).
+func (g *setLinkGuard) Target() func(string) string {
+	switch {
+	case len(g.dirs) == 0:
+		return nil
+	case g.place == nil:
+		return func(string) string { return "" }
+	}
+	return g.place
+}
+
+// Expected is RestoreOptions.ExpectedSkip: true for an answer of the guard
+// for a link or a changed folder, and for linkInPlaceOf's. nil for a folder
+// set's restore.
+func (g *setLinkGuard) Expected() func(why string) bool {
+	if len(g.dirs) == 0 {
+		return nil
+	}
+	return func(why string) bool {
+		if strings.HasSuffix(why, linkInPlaceTail) {
+			return true
+		}
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		return g.links[why]
+	}
+}
+
+// refuse says why nothing may be written at fullPath (which may be in the
+// \\?\ form): the set's folder that holds it is not the one the run started
+// with (rootChanged), or a folder between that and fullPath is a link or
+// cannot be looked at (linkOnTheWay); then who's own guard is asked. ""
+// lets it be written. The restore asks when it first looks at an entry and
+// again right before it writes, so a folder swapped for a link during the
+// run is not written through. The paths are looked at, not held open: a
+// link swapped in at the very moment between this answer and the change it
+// allows can still be followed, and asking before each change keeps that
+// moment short.
+func (g *setLinkGuard) refuse(fullPath string) string {
+	clean := filepath.Clean(plainDrivePath(fullPath))
+	for i, d := range g.dirs {
+		if !pathWithin(clean, d) {
+			continue
+		}
+		why, link := g.rootChanged(i)
+		if why == "" {
+			why, link = linkOnTheWayOf(d, clean)
+		}
+		if why != "" {
+			if link {
+				g.mu.Lock()
+				g.links[why] = true
+				g.mu.Unlock()
+			}
+			return why
+		}
+	}
+	if g.place != nil {
+		return g.place(fullPath)
+	}
+	return ""
+}
+
+// rootChanged says why nothing may be written below the folder dirs[i]: it
+// is no longer the folder it was when the run started (moved, removed or
+// replaced, perhaps a folder above it by a link), changed true then. A
+// folder that was not there is taken as it is when first found (made by the
+// restore); the walk of linkOnTheWay looks at it each time.
+func (g *setLinkGuard) rootChanged(i int) (why string, changed bool) {
+	d := g.dirs[i]
+	fi, err := os.Lstat(pbscommon.OSPath(d))
+	g.mu.Lock()
+	was := g.roots[i]
+	if was == nil {
+		g.roots[i] = folderIdentity(d)
+	}
+	g.mu.Unlock()
+	if was == nil {
+		return "", false
+	}
+	if err != nil || pbscommon.IsLinkEntry(d, fi) || !os.SameFile(was, fi) {
+		return fmt.Sprintf("%s is not the folder this run started with (it, or a folder above it, has been moved, removed or replaced, perhaps by a symbolic link or junction), so nothing is changed in it", d), true
+	}
+	return "", false
+}
+
 // narrowThroughLinks leaves out of the restore o, which puts files back in
-// the folders of a machine set (o.ArchiveRoots), each file with a link on
-// the way to it from its folder (linkOnTheWay), looked at just before the
-// restore starts; skipped is told of each one with the reason. It reports
-// whether any file is left: a restore of none is not run, as a restore
-// without includes would restore everything.
+// the folders of a machine set (o.ArchiveRoots), each file or folder with a
+// link on the way to it from its folder (linkOnTheWay), or in its place
+// (linkInPlaceOf), looked at just before the restore starts; skipped is told
+// of each one with the reason. It reports whether any is left: a restore of
+// none is not run, as a restore without includes would restore everything.
 func narrowThroughLinks(o *RestoreOptions, skipped func(path, why string)) bool {
 	left := 0
 	out := make(map[string][]string, len(o.ArchiveIncludes))
@@ -147,7 +335,11 @@ func narrowThroughLinks(o *RestoreOptions, skipped func(path, why string)) bool 
 		for _, rel := range rels {
 			if root != "" {
 				full := filepath.Join(root, filepath.FromSlash(rel))
-				if why := linkOnTheWay(root, full); why != "" {
+				why := linkOnTheWay(root, full)
+				if why == "" {
+					why = linkInPlaceOf(full)
+				}
+				if why != "" {
 					skipped(full, why)
 					continue
 				}
@@ -161,6 +353,20 @@ func narrowThroughLinks(o *RestoreOptions, skipped func(path, why string)) bool 
 	}
 	o.ArchiveIncludes = out
 	return left > 0
+}
+
+// eachLinkSkip calls fn with each entry of extracted that the restore left
+// out as the guard expects (setLinkGuard.Expected: a link on the way, or in
+// its place), with the reason.
+func eachLinkSkip(extracted []pbscommon.PXARExtractedFile, expected func(why string) bool, fn func(path, why string)) {
+	if expected == nil {
+		return
+	}
+	for _, f := range extracted {
+		if f.Skipped && expected(f.SkipReason()) {
+			fn(f.Path, f.SkipReason())
+		}
+	}
 }
 
 // linkSkipsLogged is how many of the files one run leaves as they were for a
@@ -180,14 +386,28 @@ func noteLinkSkip(what, path, why string, n int) {
 	}
 }
 
-// notRestoredWarning says how many files a run left as they were because a
-// link or junction is on the way to them ("" for none).
+// notRestoredWarning says how many files and folders a run left as they were
+// because a link or junction is on the way to them, or in their place ("" for
+// none).
 func notRestoredWarning(n int) string {
 	switch n {
 	case 0:
 		return ""
 	case 1:
-		return "1 file was not restored, as a symbolic link or junction is in the place of a folder on the way to it"
+		return "1 file or folder was not restored, as a symbolic link or junction is on the way to it or in its place"
 	}
-	return fmt.Sprintf("%d files were not restored, as a symbolic link or junction is in the place of a folder on the way to them", n)
+	return fmt.Sprintf("%d files or folders were not restored, as a symbolic link or junction is on the way to them or in their place", n)
+}
+
+// linkLeftWarning says how many files a roll back left as they are, not set
+// aside and not rolled back, because a link or junction is on the way to
+// them ("" for none).
+func linkLeftWarning(n int) string {
+	switch n {
+	case 0:
+		return ""
+	case 1:
+		return "1 file was left as it is and not rolled back, as a symbolic link or junction is on the way to it"
+	}
+	return fmt.Sprintf("%d files were left as they are and not rolled back, as a symbolic link or junction is on the way to them", n)
 }

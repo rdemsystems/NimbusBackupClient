@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"pbscommon"
 )
 
 // linkTestFolder makes link lead to the folder target: a junction on
@@ -188,13 +190,17 @@ func TestRollbackMovesSetFolderLinks(t *testing.T) {
 	if len(m.Moved) != 1 || !samePath(m.Moved[0].From, filepath.Join(docs, "Keep", "c.txt")) {
 		t.Errorf("moved %+v", m.Moved)
 	}
-	if len(m.MoveFailed) != 3 {
-		t.Errorf("not set aside %q, want Projects/a.txt, Later/b.txt and Projects/x.txt", m.MoveFailed)
+	// Left for the link, with their own count, not as moves that failed.
+	if len(m.LinkLeft) != 3 || len(m.MoveFailed) != 0 {
+		t.Errorf("left for a link %q, failed %q, want Projects/a.txt, Later/b.txt and Projects/x.txt left", m.LinkLeft, m.MoveFailed)
 	}
-	for _, f := range m.MoveFailed {
+	for _, f := range m.LinkLeft {
 		if !strings.Contains(f, "symbolic link or junction") {
-			t.Errorf("not set aside for another reason: %s", f)
+			t.Errorf("left for another reason: %s", f)
 		}
+	}
+	if w := linkLeftWarning(len(m.LinkLeft)); !strings.Contains(w, "3 files were left as they are") {
+		t.Errorf("warning %q", w)
 	}
 	if len(m.NotRestored) != 1 || !strings.Contains(m.NotRestored[0], filepath.Join("Projects", "m.txt")) {
 		t.Errorf("not restored %q", m.NotRestored)
@@ -211,8 +217,196 @@ func TestRollbackMovesSetFolderLinks(t *testing.T) {
 	}
 	mustExist(t, "behind the links", filepath.Join(outside, "a.txt"), filepath.Join(outside, "x.txt"),
 		filepath.Join(outside, "sub"), filepath.Join(later, "b.txt"))
-	if w := notRestoredWarning(len(m.NotRestored)); !strings.Contains(w, "1 file was not restored") {
+	if w := notRestoredWarning(len(m.NotRestored)); !strings.Contains(w, "1 file or folder was not restored") {
 		t.Errorf("warning %q", w)
+	}
+}
+
+// The roll back's summary counts each file once: one set aside whose new
+// version was then not restored (a link put on the way meanwhile) is not
+// counted as replaced, and what was left undone is said.
+func TestRollbackSummaryCounts(t *testing.T) {
+	dir := filepath.Join(realTempDir(t), "Docs")
+	p := func(name string) string { return filepath.Join(dir, name) }
+	m := &rollbackManifest{
+		Moved: []rollbackMove{
+			{From: p("changed.txt"), Kind: "replaced"},
+			{From: p("dropped.txt"), Kind: "replaced"},
+			{From: p("added.txt"), Kind: "removed"},
+		},
+		Restored:    []string{p("changed.txt"), p("missing.txt")},
+		NotRestored: []string{p("dropped.txt") + ": a link"},
+		LinkLeft:    []string{p("left.txt") + ": a link", p("left2.txt") + ": a link"},
+	}
+	got := rollbackSummary(m, filepath.Join(dir, "safety", "rollback.json"))
+	for _, want := range []string{
+		"Restored 1 files, replaced 1, removed 1",
+		"1 not restored, as a symbolic link or junction is on the way or in the place",
+		"1 set aside and not restored again, which Undo puts back",
+		"2 left as they are",
+		"Previous versions kept in " + filepath.Join(dir, "safety"),
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("summary %q, want %q in it", got, want)
+		}
+	}
+	// Nothing restored at all: never a negative count.
+	m.Restored = nil
+	if got := rollbackSummary(m, filepath.Join(dir, "safety", "rollback.json")); !strings.Contains(got, "Restored 0 files, replaced 0, removed 1") {
+		t.Errorf("summary %q", got)
+	}
+}
+
+// A folder of the restore whose place became a link (a folder of the backup
+// swapped for a junction to another one) is refused, with a reason the run
+// counts as a warning, and the passes after the restore put nothing on where
+// it leads; a link the restore made itself is let be.
+func TestFolderInPlaceOfLink(t *testing.T) {
+	base := realTempDir(t)
+	stubRunFolders(t, base, testPlaces(), true)
+	docs := filepath.Join(base, "Docs")
+	target := filepath.Join(base, "System32-like")
+	for _, d := range []string{filepath.Join(docs, "X"), filepath.Join(docs, "Made"), target} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+	if err := os.Chtimes(target, old, old); err != nil {
+		t.Fatal(err)
+	}
+	swapTestFolder(t, filepath.Join(docs, "X"), target)
+	made := filepath.Join(docs, "MadeLink")
+	linkTestFolder(t, made, filepath.Join(docs, "Made"))
+	x := filepath.Join(docs, "X")
+
+	why := linkInPlaceOf(x)
+	if !strings.Contains(why, "in the place of what is restored there") {
+		t.Fatalf("a folder in the place of a link: %q", why)
+	}
+	links := newSetLinkGuard(ScheduledJob{ID: "m", BackupType: "machine", ImageFolders: []string{docs}}, nil)
+	if !links.Expected()(why) {
+		t.Errorf("not a warning: %q", why)
+	}
+	// Narrowed out before the restore starts.
+	o := RestoreOptions{ArchiveIncludes: map[string][]string{"A": {"X", "Made"}}, ArchiveRoots: map[string]string{"A": docs}}
+	var skipped []string
+	narrowThroughLinks(&o, func(path, why string) { skipped = append(skipped, path) })
+	if len(skipped) != 1 || !samePath(skipped[0], x) || strings.Join(o.ArchiveIncludes["A"], "|") != "Made" {
+		t.Errorf("narrowed: skipped %q, left %q", skipped, o.ArchiveIncludes["A"])
+	}
+	// The folder times pass after the restore: X is left as it is, the link
+	// the restore made is not refused.
+	extracted := pbscommon.FileSlice{
+		{Path: x, IsDir: true, ModTime: time.Now().Unix(), ModTimeSet: true},
+		{Path: made, Mode: os.ModeSymlink | 0o777},
+	}
+	guard := noLinksInPlaceGuard(extracted, links.Place())
+	if why := guard(made); why != "" {
+		t.Errorf("a link the restore made: %q", why)
+	}
+	applied, failed, err := pbscommon.ApplyDirTimesOf(pbscommon.WithPlaceGuard(extracted, guard))
+	if err != nil || applied != 0 || failed != 1 {
+		t.Errorf("folder times: applied %d, failed %d, %v", applied, failed, err)
+	}
+	if fi, err := os.Stat(target); err != nil || !fi.ModTime().Equal(old) {
+		t.Errorf("the time of where the link leads changed: %v, %v", fi.ModTime(), err)
+	}
+}
+
+// A folder above a set's folder swapped for a link while the run goes on is
+// seen by the guard (the set's folder is not the one the run started with),
+// and what it refuses then is a warning.
+func TestSetLinkGuardRootSwapped(t *testing.T) {
+	base := realTempDir(t)
+	stubRunFolders(t, base, testPlaces(), true)
+	up := filepath.Join(base, "up")
+	docs := filepath.Join(up, "Docs")
+	other := filepath.Join(base, "other")
+	for _, d := range []string{docs, filepath.Join(other, "Docs")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	links := newSetLinkGuard(ScheduledJob{ID: "m", BackupType: "machine", ImageFolders: []string{docs}}, nil)
+	guard := links.Place()
+	if why := guard(filepath.Join(docs, "a.txt")); why != "" {
+		t.Fatalf("before the swap: %q", why)
+	}
+	swapTestFolder(t, up, other)
+	why := guard(filepath.Join(docs, "a.txt"))
+	if !strings.Contains(why, "is not the folder this run started with") {
+		t.Fatalf("after the swap: %q", why)
+	}
+	if !links.Expected()(why) {
+		t.Errorf("not a warning: %q", why)
+	}
+	// A set's folder that was not there yet is taken as the restore makes it.
+	gone := filepath.Join(base, "later", "Docs")
+	late := newSetLinkGuard(ScheduledJob{ID: "m", BackupType: "machine", ImageFolders: []string{gone}}, nil).Place()
+	if err := os.MkdirAll(gone, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if why := late(filepath.Join(gone, "a.txt")); why != "" {
+		t.Errorf("a set's folder made by the restore: %q", why)
+	}
+}
+
+// A place the guard refuses for a link leaves the entry out as expected: the
+// restore completes with warnings, not with failed files, so a roll back's
+// record is "done"; another reason still fails it.
+func TestGuardRefusalIsWarning(t *testing.T) {
+	base := realTempDir(t)
+	stubRunFolders(t, base, testPlaces(), true)
+	docs := filepath.Join(base, "Docs")
+	outside := filepath.Join(base, "outside")
+	for _, d := range []string{docs, outside} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	linkTestFolder(t, filepath.Join(docs, "link"), outside)
+	links := newSetLinkGuard(ScheduledJob{ID: "m", BackupType: "machine", ImageFolders: []string{docs}}, nil)
+	through := filepath.Join(docs, "link", "a.txt")
+	why := links.Place()(through)
+	if why == "" {
+		t.Fatal("not refused")
+	}
+	extracted := []pbscommon.PXARExtractedFile{
+		{Path: through, Skipped: true, Ext: &pbscommon.PXARFileExtras{SkipReason: why}},
+	}
+	opts := RestoreOptions{ExpectedSkip: links.Expected()}
+	nop := func(float64, string) {}
+	stage := func(string, string) {}
+	failed, _, err := finishExtraction(opts, pbscommon.FileSlice(extracted), 0.95, nop, stage)
+	if err != nil || failed != 0 {
+		t.Errorf("a link refusal: %d failed, %v", failed, err)
+	}
+	var named []string
+	eachLinkSkip(extracted, links.Expected(), func(path, why string) { named = append(named, path) })
+	if len(named) != 1 || named[0] != through {
+		t.Errorf("counted %q", named)
+	}
+	extracted[0].Ext.SkipReason = "Access is denied."
+	if failed, _, _ := finishExtraction(opts, pbscommon.FileSlice(extracted), 0.95, nop, stage); failed != 1 {
+		t.Errorf("another reason: %d failed, want 1", failed)
+	}
+}
+
+// The long forms of a path are read as the set's folders are written.
+func TestPlainDrivePath(t *testing.T) {
+	for _, c := range [][2]string{
+		{`\\?\C:\Users\a`, `C:\Users\a`},
+		{`\\?\UNC\server\share\a`, `\\server\share\a`},
+		{`\\?\unc\server\share\a`, `\\server\share\a`},
+		{`C:\Users\a`, `C:\Users\a`},
+		{`\\server\share\a`, `\\server\share\a`},
+		{"/home/alice", "/home/alice"},
+		{`\\?\Volume{0123}\Users\a`, `\\?\Volume{0123}\Users\a`},
+	} {
+		if got := plainDrivePath(c[0]); got != c[1] {
+			t.Errorf("plainDrivePath(%s) = %s, want %s", c[0], got, c[1])
+		}
 	}
 }
 
@@ -308,7 +502,28 @@ func TestSetLinkPlaceGuard(t *testing.T) {
 		}
 		return ""
 	}
-	guard := setLinkPlaceGuard(ScheduledJob{ID: "m", BackupType: "machine", ImageFolders: []string{docs}}, inner)
+	links := newSetLinkGuard(ScheduledJob{ID: "m", BackupType: "machine", ImageFolders: []string{docs}}, inner)
+	guard := links.Place()
+	// The link itself is let be here (a link of the backup is made, or
+	// removed, as a link); a folder or file the restore makes in its place is
+	// refused (NoLinksInPlace: linkInPlaceOf).
+	if why := linkInPlaceOf(link); !strings.Contains(why, "in the place of what is restored there") || !links.Expected()(why) {
+		t.Errorf("a folder in the place of the link: %q", why)
+	}
+	if why := linkInPlaceOf(filepath.Join(docs, "plain")); why != "" {
+		t.Errorf("a plain folder in its own place: %q", why)
+	}
+	// Where a restored link leads is not judged by the set's folders, only
+	// by who's own guard.
+	if target := links.Target(); target == nil || target(filepath.Join(link, "a.txt")) != "" || target(filepath.Join(docs, "plain", "inner.txt")) == "" {
+		t.Error("the guard of where a link leads judges the set's folders, or not who's own")
+	}
+	if why := guard(filepath.Join(link, "a.txt")); !links.Expected()(why) {
+		t.Errorf("a link on the way is not a warning: %q", why)
+	}
+	if links.Expected()("refused by its own guard") {
+		t.Error("who's own refusal taken as a warning")
+	}
 	cases := []struct {
 		name, path, want string
 	}{
@@ -328,14 +543,16 @@ func TestSetLinkPlaceGuard(t *testing.T) {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
 	}
-	if g := setLinkPlaceGuard(ScheduledJob{ID: "d", BackupType: "directory", BackupDirs: []string{docs}}, nil); g != nil {
-		t.Error("a folder set's restore got a place guard")
+	folderSet := newSetLinkGuard(ScheduledJob{ID: "d", BackupType: "directory", BackupDirs: []string{docs}}, nil)
+	if folderSet.Place() != nil || folderSet.Target() != nil || folderSet.Expected() != nil {
+		t.Error("a folder set's restore got a guard")
 	}
 }
 
 // Undo of a roll back of a machine set removes and puts back nothing through
-// a link on the way from the set's folder, and does the rest; Undo and
-// Delete kept versions refuse a record whose set folder is now a link.
+// a link on the way from the set's folder, and does the rest; Undo refuses a
+// record whose set folder is now a link, and Delete kept versions, which
+// works only in the safety folders, does not.
 func TestUndoSetFolderLinks(t *testing.T) {
 	deployTestDir(t)
 	base := realTempDir(t)
@@ -372,13 +589,18 @@ func TestUndoSetFolderLinks(t *testing.T) {
 		t.Errorf("a kept version was put back through the link: %v", err)
 	}
 
-	// The set's folder itself now a link: neither undone nor deleted.
+	// The set's folder itself now a link: not undone, but its kept versions
+	// can be deleted, and nothing behind the link is touched.
 	swapTestFolder(t, docs, outside)
 	if _, err := a.undoRollbackFor(appActor, manifest); err == nil || !strings.Contains(err.Error(), "symbolic link or junction") || !strings.Contains(err.Error(), "nothing was changed") {
 		t.Errorf("undo with the set folder a link: %v", err)
 	}
-	if err := a.deleteRollbackCopiesFor(appActor, manifest); err == nil || !strings.Contains(err.Error(), "nothing was deleted") {
+	mustExist(t, "kept versions after the refused undo", kept)
+	if err := a.deleteRollbackCopiesFor(appActor, manifest); err != nil {
 		t.Errorf("delete kept versions with the set folder a link: %v", err)
 	}
-	mustExist(t, "kept versions", kept)
+	if _, err := os.Lstat(kept); !os.IsNotExist(err) {
+		t.Errorf("a kept version is still there: %v", err)
+	}
+	mustExist(t, "behind the link", filepath.Join(outside, "a.txt"))
 }
