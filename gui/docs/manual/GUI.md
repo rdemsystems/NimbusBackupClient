@@ -1194,6 +1194,17 @@ The password is the one of the account you are signed in with, and that account 
 
 A roll back on folders chosen this way is listed with the set's other roll backs (on the web interface to administrators only), and Undo and Delete kept versions work on it as usual, once its folders are checked again for links: if one of them, or a folder above it, is now a symbolic link or junction, nothing is done, and no file is removed or put back through a link or junction inside them: the background service keeps its own note of the folders each such roll back used, one file per roll back in a folder of its settings folder that only administrators can change, and trusts only that note. It takes a note only after checking it against the set and the roll back's own record. The safety folder is placed by the same rule as for the set's own folders.
 
+### Links and junctions in a machine set's folders
+
+Undelete and Roll back of a machine set, and Undo and Delete kept versions of its roll backs, often run as administrator or as the background service, in folders that may belong to someone else. So they never write, move or remove anything through a symbolic link or junction they find there, in the set's own folders as in folders chosen for one run:
+
+* If a folder of the set, or a folder above it, is a symbolic link or junction (on Windows also a volume mounted in a folder), the look, the preview and the run are refused with a message naming the folder: edit the set to give the folder it leads to. The folders are checked again just before files are moved aside and before each restore starts, so a folder swapped for a link in the meantime stops the run. Undo and Delete kept versions of the set's roll backs do nothing while it is so.
+* Inside the set's folders, a symbolic link or junction found where a folder is expected is not gone into. A file below it is left as it is: it is not set aside, removed or restored, and Undo neither removes nor puts back one there. Each such file is named in the log with the reason, and the run completes with warnings saying how many were left. The restore checks again before it writes each file, so a folder swapped for a link during the run is not written through.
+* A symbolic link or junction that is itself in the backup is restored as a link, as before, and never followed.
+* On Windows only junctions and symbolic links count as links: other special files and folders, such as OneDrive placeholders and deduplicated files, are worked on as before.
+
+Runs in folders without links work exactly as before. Folder Backup Sets are not changed by this.
+
 ## 11. Roll back
 
 **Roll back** (side menu, or **More > Roll back to chosen snapshot...** on a Backup Set's card) puts a Backup Set's folders back as they were at a chosen backup. You see what would change first, and everything it replaces or removes is kept, so the roll back can be undone. For a machine set it works on the set's **Folders for Undelete and Roll back**, reading them from the disk images.
