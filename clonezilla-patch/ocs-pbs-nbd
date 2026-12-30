@@ -487,50 +487,87 @@ setsid "$PBSNBD" -baseurl "$PBS_SERVER" "$(auth_opt "$PBS_USER")" "$PBS_USER" \
      -datastore "$PBS_DS" $NS_OPT "${KEY_ARGS[@]}" -nbd "$NBDNUM" -path "$SELECTED" < /dev/null > "$ATTACH_LOG" 2>&1 &
 PBSNBD_PID=$!
 
-# Wait for the device node to appear, then force the kernel to scan its
-# partition table and create /dev/nbd${N}p1, p2, ... — without this,
+# Wait for the NBD connection to be up, then force the kernel to scan its
+# partition table and create /dev/nbd${N}p1, p2, ... Without this,
 # ocs-onthefly refuses the source with "does not have any partition" even
 # though `parted`/fdisk can clearly read the GPT/MBR table on the raw
 # device, because it checks for kernel partition NODES, not the on-disk
 # table itself. Found 2026-09-24 running the very first real restore test
 # against a live NBD-attached PBS machine backup: partprobe alone left the
-# nodes missing, partx -a is what actually created them. Best-effort —
-# a genuinely unpartitioned source (e.g. a single-file/database backup) is
-# expected to fail partx here, which is fine, not fatal.
-ATTACH_NOTE=""
-WAITED=0
-while [ ! -b "$NBDDEV" ] && [ "$WAITED" -lt 20 ]; do
-  sleep 0.5
-  WAITED=$((WAITED + 1))
-done
-if [ -b "$NBDDEV" ]; then
-  partprobe "$NBDDEV" >/dev/null 2>&1
-  if partx -a "$NBDDEV" >/dev/null 2>&1; then
-    # partx -a creates the kernel partition device NODES (nbd0p1, p2, ...)
-    # synchronously, but udev's own database of those nodes is updated
-    # asynchronously — Clonezilla's own restore tooling reads udev's view
-    # (via blkid/lsblk-style lookups), not just the raw device nodes. Found
-    # 2026-09-24 running several real restores back to back: the FIRST
-    # ocs-onthefly attempt right after attach reliably failed with "Source
-    # disk does not have any partition" every single time, and a second,
-    # identical attempt a little later always then worked — the classic
-    # signature of a settle race, not a real problem (the on-disk partition
-    # table was always correct; `parted`'s own diagnostic print, which reads
-    # the raw device directly rather than through udev, always showed it
-    # correctly even on the failing first attempt). udevadm settle blocks
-    # until udev's event queue is drained, i.e. exactly until the partition
-    # nodes it just created are fully catalogued — the right tool for
-    # exactly this race, rather than a guessed fixed sleep.
-    udevadm settle --timeout=10 >/dev/null 2>&1
-    ATTACH_NOTE="\n\nPartition table scanned (partx -a) and udev settled — ${NBDDEV}p1, p2, ... should now be visible to Clonezilla's device-device restore."
-  else
-    ATTACH_NOTE="\n\nNote: partx -a found no partitions on ${NBDDEV} (expected for an unpartitioned source; ocs-onthefly's device-device mode needs at least one partition on a GPT/MBR source)."
+# nodes missing, partx -a is what actually created them. Best effort: a
+# genuinely unpartitioned source (e.g. a single-file/database backup) has no
+# partitions to add, which is fine, not fatal.
+#
+# /dev/nbdN exists as soon as the nbd module is loaded, long before pbsnbd has
+# connected, so the wait is for the device to report a non-zero size. Running
+# partx before that found nothing and showed the "no partitions" note for a
+# disk that did have one (seen 29/12/2026). The wait goes on for up to
+# ATTACH_MAX seconds while pbsnbd runs (a busy server can take a minute or
+# more), and ends early once pbsnbd has truly ended (4 checks in a row, 2 s,
+# so a process still starting is not taken for one that has ended).
+nbd_size() { blockdev --getsize64 "$NBDDEV" 2>/dev/null || echo 0; }
+pbsnbd_running() {
+  if kill -0 "$PBSNBD_PID" 2>/dev/null && [ "$(sed -E 's/^.*\) ([A-Za-z]).*$/\1/' "/proc/$PBSNBD_PID/stat" 2>/dev/null)" != Z ]; then
+    return 0
   fi
+  pgrep -x pbsnbd >/dev/null 2>&1
+}
+ATTACH_NOTE=""
+ATTACH_MAX=120
+ATTACH_T0="$(date +%s)"
+SHOWN=-1
+GONE=0
+while true; do
+  [ "$(nbd_size)" -gt 0 ] && break
+  if pbsnbd_running; then
+    GONE=0
+  else
+    GONE=$((GONE + 1))
+    [ "$GONE" -ge 4 ] && break
+  fi
+  WAITED=$(( $(date +%s) - ATTACH_T0 ))
+  [ "$WAITED" -ge "$ATTACH_MAX" ] && break
+  if [ "$WAITED" != "$SHOWN" ]; then
+    SHOWN="$WAITED"
+    $DIA --backtitle "$msg_nchc_free_software_labs" --title "PBS NBD attach" \
+    --infobox "Connecting ${NBDDEV} to the backup ...\n\n${WAITED} s so far. A busy server can take a minute or more." 7 64
+  fi
+  sleep 0.5
+done
+if [ "$(nbd_size)" -gt 0 ]; then
+  partprobe "$NBDDEV" >/dev/null 2>&1
+  # partx -a fails both when there are no partitions and when the kernel has
+  # already added them, so the device itself is checked afterwards.
+  partx -a "$NBDDEV" >/dev/null 2>&1
+  # partx -a creates the kernel partition device NODES (nbd0p1, p2, ...)
+  # synchronously, but udev's own database of those nodes is updated
+  # asynchronously, and Clonezilla's own restore tooling reads udev's view
+  # (via blkid/lsblk-style lookups), not just the raw device nodes. Found
+  # 2026-09-24 running several real restores back to back: the FIRST
+  # ocs-onthefly attempt right after attach reliably failed with "Source
+  # disk does not have any partition" every single time, and a second,
+  # identical attempt a little later always then worked: the classic
+  # signature of a settle race, not a real problem (the on-disk partition
+  # table was always correct; `parted`'s own diagnostic print, which reads
+  # the raw device directly rather than through udev, always showed it
+  # correctly even on the failing first attempt). udevadm settle blocks
+  # until udev's event queue is drained, i.e. exactly until the partition
+  # nodes it just created are fully catalogued: the right tool for
+  # exactly this race, rather than a guessed fixed sleep.
+  udevadm settle --timeout=10 >/dev/null 2>&1
+  NBDNAME="${NBDDEV#/dev/}"
+  if ls -d "/sys/block/${NBDNAME}/${NBDNAME}p"* >/dev/null 2>&1; then
+    ATTACH_NOTE="\n\n${NBDDEV} is connected and its partitions (${NBDDEV}p1, p2, ...) have been added, so Clonezilla's device-device restore can see them."
+  else
+    ATTACH_NOTE="\n\nNote: ${NBDDEV} is connected but has no partitions (expected for an unpartitioned source; ocs-onthefly's device-device mode needs at least one partition on a GPT/MBR source)."
+  fi
+elif pbsnbd_running; then
+  ATTACH_NOTE="\n\nWarning: ${NBDDEV} was not connected after ${ATTACH_MAX} s, although pbsnbd is still running. The server may be busy. When lsblk shows a size for ${NBDDEV}, add its partitions with:  sudo partx -a ${NBDDEV}"
 else
-  ATTACH_NOTE="\n\nWARNING: ${NBDDEV} did not appear within 10s — check the log below before proceeding."
+  ATTACH_NOTE="\n\nWarning: pbsnbd ended without connecting ${NBDDEV}. Check the log below for the reason."
 fi
 
 $DIA --backtitle "$msg_nchc_free_software_labs" --title "PBS NBD attach" \
---msgbox "pbsnbd forked in background (PID ${PBSNBD_PID}).\n\n${NBDDEV} will appear once the NBD connection is established.\nCheck with:  lsblk\nDetach later with:  nbd-client -d ${NBDDEV}\n\nLog: ${ATTACH_LOG}${ATTACH_NOTE}" 0 0 $DIA_ESC
+--msgbox "pbsnbd forked in background (PID ${PBSNBD_PID}).\n\nCheck with:  lsblk\nDetach later with:  sudo pkill -INT -x pbsnbd\n(pbsnbd then disconnects ${NBDDEV} cleanly; lsblk shows its size as 0.)\n\nLog: ${ATTACH_LOG}${ATTACH_NOTE}" 0 0 $DIA_ESC
 
 exit 0
