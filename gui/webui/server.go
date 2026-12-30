@@ -922,12 +922,15 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 // must be the signed in account's own password. It returns the password,
 // for the call's access log lines to leave out (Caller.Log).
 func (s *Server) confirmPassword(sent, account, ip, ua, method string) (string, error) {
-	return s.confirmPasswordWith(s.o.Auth, sent, account, ip, ua, method)
+	return s.confirmPasswordWith(s.o.Auth, sent, account, ip, ip, ua, method)
 }
 
 // confirmPasswordWith is confirmPassword checked by auth (RecheckPassword
-// gives the settings' own; the page's is Options.Auth).
-func (s *Server) confirmPasswordWith(auth Authenticator, sent, account, ip, ua, method string) (string, error) {
+// gives the settings' own; the page's is Options.Auth), with the checks at a
+// time and the pauses after incorrect passwords counted under from (the
+// page: the address ip; the app: the account, so one account's incorrect
+// passwords never pause another's).
+func (s *Server) confirmPasswordWith(auth Authenticator, sent, account, ip, from, ua, method string) (string, error) {
 	if sent == "" {
 		return "", &ConfirmError{Message: confirmNeeded}
 	}
@@ -963,7 +966,7 @@ func (s *Server) confirmPasswordWith(auth Authenticator, sent, account, ip, ua, 
 	// elsewhere) never holds a password typed again here, but these count
 	// to it as any incorrect password does; the address's count and pause
 	// hold them too.
-	tk, no := s.beginCheck(ip, acctKey(account), false)
+	tk, no := s.beginCheck(from, acctKey(account), false)
 	if no != nil {
 		s.o.Log.Log(EventConfirmFailed, account, ip, ua, method+": "+no.detail)
 		return "", &ConfirmError{Message: no.message}
@@ -990,7 +993,7 @@ func (s *Server) confirmPasswordWith(auth Authenticator, sent, account, ip, ua, 
 			detail = "password accepted, but no longer an administrator"
 		}
 		s.o.Log.Log(EventConfirmFailed, account, ip, ua, method+": "+detail)
-		s.noteFailure(account, ip, err)
+		s.noteFailure(account, from, err)
 		// Not blocked for these: the session goes on from that address
 		// anyway, and the pause holds the next ones; the person is told
 		// before the pause.
@@ -1001,7 +1004,7 @@ func (s *Server) confirmPasswordWith(auth Authenticator, sent, account, ip, ua, 
 		switch {
 		case p.ip > 0:
 			msg += " Too many incorrect passwords: passwords are not checked from this computer for " + minutesText(addressPause) + "."
-		case s.lock.Count(ip) >= lockoutThreshold-1:
+		case s.lock.Count(from) >= lockoutThreshold-1:
 			msg += " If the next password is also incorrect, passwords will not be checked from this computer for " + minutesText(addressPause) + "."
 		case p.account > 0:
 			msg += " Sign-in to this web page is now locked for this account for " + minutesText(accountLock) + ", except from browsers that have signed in to it before."
@@ -1011,7 +1014,7 @@ func (s *Server) confirmPasswordWith(auth Authenticator, sent, account, ip, ua, 
 		return "", &ConfirmError{Message: msg}
 	}
 	tk.end(checkPassed)
-	s.noteSuccess(account, ip)
+	s.noteSuccess(account, from)
 	s.o.Log.Log(EventConfirm, account, ip, ua, method)
 	return string(pw), nil
 }

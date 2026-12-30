@@ -26,8 +26,9 @@ func (c *countingAuth) Check(account, password string) (string, error) {
 func (c *countingAuth) Mode() string { return "system" }
 
 // A password typed again in the app is held to the page's limits: after
-// incorrect ones in a row the next is not checked at all for a while, and a
-// computer where no password can be checked says so.
+// incorrect ones in a row the next of that account is not checked at all for
+// a while (another account's is), and a computer where no password can be
+// checked says so.
 func TestRecheckPasswordLimits(t *testing.T) {
 	auth := &countingAuth{ok: "right"}
 	s := NewRecheck(Options{})
@@ -49,7 +50,11 @@ func TestRecheckPasswordLimits(t *testing.T) {
 		t.Fatal("a password was accepted straight after incorrect ones in a row")
 	}
 	if auth.calls != before {
-		t.Errorf("a password was checked while this computer was paused")
+		t.Errorf("a password was checked while the account was paused")
+	}
+	// Counted per account: another account on this computer is not paused.
+	if err := s.RecheckPassword(auth, "alice", "right", "test"); err != nil {
+		t.Errorf("another account paused by mick's incorrect passwords: %v", err)
 	}
 
 	down := &countingAuth{down: true}
