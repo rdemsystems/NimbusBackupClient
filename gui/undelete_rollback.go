@@ -498,7 +498,10 @@ func (a *App) undeleteRunFor(who actor, jobID string, items []UndeleteItem, dest
 	// Nothing written through a link put on the way since, or in the place
 	// of what is restored (machine sets); what the restore leaves out so is a
 	// warning, counted with those left out above.
-	links := newSetLinkGuard(job, who.placeGuard())
+	links, err := newSetLinkGuard(job, who.placeGuard())
+	if err != nil {
+		return "", err
+	}
 	id := a.runSetRestore(setRestoreOp{
 		Label:      fmt.Sprintf("Undelete: %s (%d files)", job.Name, len(items)),
 		NameKey:    "reportNameUndelete",
@@ -640,6 +643,10 @@ type rollbackPlan struct {
 	// back what recorded kept.
 	recheck func() error
 	forget  func(manifestPath string)
+	// links, when set, is the guard of the run in a machine set's folders
+	// (setLinkGuard): each file is checked with it right before it is set
+	// aside or removed. Without it applyRollbackMoves makes one.
+	links *setLinkGuard
 }
 
 // planRollbackJob compares the snapshot with the folders of the set job as it
@@ -895,6 +902,14 @@ func (a *App) rollbackRunFor(who actor, jobID string, snapshotUnix int64, policy
 	if err != nil {
 		return "", err
 	}
+	// The guard of the set's folders, their identities read now: every
+	// file set aside, removed and restored is checked with it, and what the
+	// restore leaves out for a link is named in the record and makes a
+	// warning, not a failure.
+	links, err := newSetLinkGuard(job, who.placeGuard())
+	if err != nil {
+		return "", err
+	}
 	runningJobsMutex.Lock()
 	busy := runningJobs[job.ID]
 	runningJobsMutex.Unlock()
@@ -934,9 +949,6 @@ func (a *App) rollbackRunFor(who actor, jobID string, snapshotUnix int64, policy
 			return narrowThroughLinks(o, notRestored)
 		}
 	}
-	// What the restore itself leaves out for a link (setLinkGuard) is named
-	// in the record too, and makes a warning, not a failure.
-	links := newSetLinkGuard(job, who.placeGuard())
 	id := a.runSetRestore(setRestoreOp{
 		Label:      label,
 		NameKey:    "reportNameRollback",
@@ -996,6 +1008,7 @@ func (a *App) rollbackRunFor(who actor, jobID string, snapshotUnix int64, policy
 			if job.runFolders || job.BackupType == "machine" {
 				plan.recheck = func() error { return recheckSetFolders(job) }
 			}
+			plan.links = links
 			if job.runFolders {
 				plan.recorded = func(manifestPath string, m *rollbackManifest) error {
 					return a.recordRunFolders(runFolderRecordOf(job, manifestPath, m), ticket)
@@ -1319,12 +1332,26 @@ func (a *App) applyRollbackMoves(ctx context.Context, p *rollbackPlan, policy st
 	}
 	// A machine set's folders: nothing is moved, removed or restored through
 	// a symbolic link or junction between the set's folder and the file, as
-	// it is on disk now (linkOnTheWay); such a file is left as it is.
-	throughLink := func(w folderWork, full string) string {
-		if p.job.BackupType != "machine" {
-			return ""
+	// it is on disk now, nor below a set's folder that is no longer the one
+	// the run started with (setLinkGuard.check); such a file is left as it
+	// is. link: the reason is a link (LinkLeft, NotRestored), not a folder
+	// that cannot be looked at (MoveFailed, or the restore's own failure).
+	links := p.links
+	if links == nil {
+		var lerr error
+		if links, lerr = newSetLinkGuard(p.job, nil); lerr != nil {
+			if p.forget != nil {
+				p.forget(manifestPath)
+			}
+			undo()
+			return nil, "", nil, fmt.Errorf("%w. Nothing was changed", lerr)
 		}
-		return linkOnTheWay(w.f.Dir, full)
+	}
+	throughLink := func(full string) (why string, link bool) {
+		if p.job.BackupType != "machine" {
+			return "", false
+		}
+		return links.check(full)
 	}
 	move := func(w folderWork, rel, kind string) bool {
 		from := filepath.Join(w.f.Dir, filepath.FromSlash(rel))
@@ -1333,7 +1360,10 @@ func (a *App) applyRollbackMoves(ctx context.Context, p *rollbackPlan, policy st
 		if done%200 == 0 || done == total {
 			emit(0.03+0.07*float64(done)/float64(max(total, 1)), fmt.Sprintf("Moving files aside: %d of %d", done, total))
 		}
-		if why := throughLink(w, from); why != "" {
+		if why, link := throughLink(from); why != "" && !link {
+			m.MoveFailed = append(m.MoveFailed, fmt.Sprintf("%s: %s", from, why))
+			return false
+		} else if why != "" {
 			// Its own count and message (linkLeftWarning): left as it is
 			// for the link, not as a move that failed.
 			m.LinkLeft = append(m.LinkLeft, fmt.Sprintf("%s: %s", from, why))
@@ -1372,7 +1402,9 @@ func (a *App) applyRollbackMoves(ctx context.Context, p *rollbackPlan, policy st
 		var restore []string
 		for _, ms := range c.Missing {
 			full := filepath.Join(w.f.Dir, filepath.FromSlash(ms.Path))
-			if why := throughLink(w, full); why != "" {
+			// Not a link (a folder that cannot be looked at): left to the
+			// restore, which meets the same answer and fails the file.
+			if why, link := throughLink(full); link {
 				m.NotRestored = append(m.NotRestored, fmt.Sprintf("%s: %s", full, why))
 				noteLinkSkip("Roll back", full, why, len(m.NotRestored))
 				continue
@@ -1402,7 +1434,7 @@ func (a *App) applyRollbackMoves(ctx context.Context, p *rollbackPlan, policy st
 			sort.Slice(dirs, func(i, j int) bool { return len(dirs[i].Path) > len(dirs[j].Path) })
 			for _, d := range dirs {
 				full := filepath.Join(w.f.Dir, filepath.FromSlash(d.Path))
-				if throughLink(w, full) != "" || refused(filepath.Dir(full)) != "" || place != nil && place(full) != "" {
+				if why, _ := throughLink(full); why != "" || refused(filepath.Dir(full)) != "" || place != nil && place(full) != "" {
 					continue
 				}
 				if os.Remove(pbscommon.OSPath(full)) == nil {
@@ -1744,12 +1776,16 @@ func (a *App) undoRollbackFor(who actor, manifestPath string) (string, error) {
 	guard, guarded, place := who.linkGuard(), map[string]string{}, who.placeGuard()
 	// In the folders of a roll back of folders chosen for it, and in every
 	// folder of a machine set: no link or junction between the folder and
-	// the file (linkOnTheWay), checked just before each removal and each
-	// file put back.
-	linkDirs := linkCheckedDirs(job)
+	// the file, and each folder still the one it was when Undo started
+	// (setLinkGuard.check), checked just before each removal and each file
+	// put back.
+	links, err := newSetLinkGuard(job, nil)
+	if err != nil {
+		return "", fmt.Errorf("%w; nothing was changed", err)
+	}
 	// The link guard first: the place guard looks at where the folder leads.
 	refused := func(p string) string {
-		if why := setLinkOnTheWay(linkDirs, p); why != "" {
+		if why, _ := links.check(p); why != "" {
 			return why
 		}
 		if guard != nil {
@@ -1919,6 +1955,13 @@ func (a *App) deleteRollbackCopiesFor(who actor, manifestPath string) error {
 	for _, r := range m.SafetyRoots {
 		if err := checkManifestPath(filepath.Join(r, "rollback.json")); err != nil {
 			return err
+		}
+		// Nothing removed through a link or junction in the place of the
+		// safety folder or a folder of it (safetyChainLink): that one is kept,
+		// with a warning, and the others go.
+		if why := safetyChainLink(filepath.Join(r, "rollback.json")); why != "" {
+			LogMessage("Restore", "warning", fmt.Sprintf("The copies kept in %s were not deleted: %s", r, why), "", "", nil)
+			continue
 		}
 		// Kept copies can be read-only, which stops Windows deleting them.
 		lr := pbscommon.LongPath(r) // reaches names ending in a dot or space

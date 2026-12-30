@@ -105,18 +105,6 @@ func recheckSetFolders(job ScheduledJob) error {
 	return checkSetFolderLinks(job)
 }
 
-// setLinkOnTheWay is linkOnTheWay for the first of dirs that holds p ("" when
-// none of them has a link on the way to it). p may be in the \\?\ form.
-func setLinkOnTheWay(dirs []string, p string) string {
-	clean := filepath.Clean(plainDrivePath(p))
-	for _, d := range dirs {
-		if why := linkOnTheWay(d, clean); why != "" {
-			return why
-		}
-	}
-	return ""
-}
-
 // plainDrivePath is p without the \\?\ before a drive letter, and with
 // \\?\UNC\ given as \\ (the long forms pbscommon.OSPath gives), as the set's
 // folders are written.
@@ -187,39 +175,46 @@ type setLinkGuard struct {
 	place func(string) string // who's own guard (nil for the app)
 
 	mu sync.Mutex
-	// roots are dirs as they were when the run started, or when the restore
-	// first found them there (nil: not there yet).
-	roots []os.FileInfo
-	// links are the answers given for a link on the way, or a changed folder.
+	// ids are the identities of dirs (readFolderID) when the run started,
+	// or when the restore first found them there (nil: not there yet).
+	ids []*folderID
+	// links are the answers given for a link on the way, or a folder
+	// replaced by another.
 	links map[string]bool
 }
 
+// folderID is what tells one folder from another on this computer: the
+// device and inode, or on Windows the volume serial number and file index.
+type folderID struct{ volume, file uint64 }
+
 // newSetLinkGuard is the setLinkGuard of a run of job by who (place: who's
-// own place guard). The set's folders are looked at now: the restore must
-// find each of them the same folder later (rootChanged).
-func newSetLinkGuard(job ScheduledJob, place func(string) string) *setLinkGuard {
+// own place guard). The identity of each of the set's folders is read now,
+// once for the run: the restore, the moves and Undo must find each the same
+// folder later (rootChanged). A folder whose identity cannot be read, or
+// that is a link, refuses the run; one that is not there is taken when it
+// is first found.
+func newSetLinkGuard(job ScheduledJob, place func(string) string) (*setLinkGuard, error) {
 	g := &setLinkGuard{place: place, links: map[string]bool{}}
 	if job.BackupType != "machine" {
-		return g
+		return g, nil
 	}
 	for _, d := range linkCheckedDirs(job) {
 		clean := filepath.Clean(d)
+		id, link, err := readFolderID(clean)
+		switch {
+		case link:
+			return nil, fmt.Errorf("the Backup Set's folder %s is a symbolic link or junction, and Undelete and Roll back work through none: edit the set to give the folder it leads to", quotePath(clean))
+		case err != nil && !os.IsNotExist(err):
+			return nil, fmt.Errorf("the Backup Set's folder %s cannot be checked (%v): Undelete and Roll back do not work in a folder that cannot be checked", quotePath(clean), err)
+		}
+		var known *folderID
+		if err == nil {
+			known = &id
+		}
 		g.dirs = append(g.dirs, clean)
-		g.roots = append(g.roots, folderIdentity(clean))
+		g.ids = append(g.ids, known)
 	}
-	return g
-}
-
-// folderIdentity is the folder dir as it is now (nil when it is not there, is
-// a link, or cannot be looked at). Its identity is read at once: on Windows
-// os.SameFile reads it from the path when first asked, which later would
-// give the folder then in its place; nil when it cannot be read.
-func folderIdentity(dir string) os.FileInfo {
-	fi, err := os.Lstat(pbscommon.OSPath(dir))
-	if err != nil || pbscommon.IsLinkEntry(dir, fi) || !os.SameFile(fi, fi) {
-		return nil
-	}
-	return fi
+	return g, nil
 }
 
 // Place is the place guard to give the restore (RestoreOptions.PlaceGuard):
@@ -262,23 +257,41 @@ func (g *setLinkGuard) Expected() func(why string) bool {
 	}
 }
 
-// refuse says why nothing may be written at fullPath (which may be in the
-// \\?\ form): the set's folder that holds it is not the one the run started
-// with (rootChanged), or a folder between that and fullPath is a link or
-// cannot be looked at (linkOnTheWay); then who's own guard is asked. ""
-// lets it be written. The restore asks when it first looks at an entry and
-// again right before it writes, so a folder swapped for a link during the
-// run is not written through. The paths are looked at, not held open: a
-// link swapped in at the very moment between this answer and the change it
+// refuse says why nothing may be written at fullPath (check), then asks
+// who's own guard. "" lets it be written. The restore asks when it first
+// looks at an entry and again right before it writes, so a folder swapped
+// for a link during the run is not written through.
+func (g *setLinkGuard) refuse(fullPath string) string {
+	if why, _ := g.check(fullPath); why != "" {
+		return why
+	}
+	if g.place != nil {
+		return g.place(fullPath)
+	}
+	return ""
+}
+
+// check says why nothing may be written, moved or removed at fullPath (which
+// may be in the \\?\ form), with link set when the reason is a symbolic link
+// or junction, or a set's folder replaced by another: the set's folder that
+// holds it is not the one the run started with (rootChanged, its identity
+// read once for this call), or a folder between that and fullPath is a link
+// or cannot be looked at (linkOnTheWayOf). Only a link answer leaves a file
+// out as expected (Expected): a folder that cannot be looked at, or is gone,
+// is an ordinary failure. The paths are looked at, not held open: a link
+// swapped in at the very moment between this answer and the change it
 // allows can still be followed, and asking before each change keeps that
 // moment short.
-func (g *setLinkGuard) refuse(fullPath string) string {
+func (g *setLinkGuard) check(fullPath string) (why string, link bool) {
+	if g == nil {
+		return "", false
+	}
 	clean := filepath.Clean(plainDrivePath(fullPath))
 	for i, d := range g.dirs {
 		if !pathWithin(clean, d) {
 			continue
 		}
-		why, link := g.rootChanged(i)
+		why, link = g.rootChanged(i)
 		if why == "" {
 			why, link = linkOnTheWayOf(d, clean)
 		}
@@ -288,34 +301,38 @@ func (g *setLinkGuard) refuse(fullPath string) string {
 				g.links[why] = true
 				g.mu.Unlock()
 			}
-			return why
+			return why, link
 		}
 	}
-	if g.place != nil {
-		return g.place(fullPath)
-	}
-	return ""
+	return "", false
 }
 
-// rootChanged says why nothing may be written below the folder dirs[i]: it
-// is no longer the folder it was when the run started (moved, removed or
-// replaced, perhaps a folder above it by a link), changed true then. A
-// folder that was not there is taken as it is when first found (made by the
-// restore); the walk of linkOnTheWay looks at it each time.
-func (g *setLinkGuard) rootChanged(i int) (why string, changed bool) {
+// rootChanged says why nothing may be written below the folder dirs[i], its
+// identity read once (readFolderID): it is a link now, or another folder
+// than when the run started (moved or replaced, perhaps a folder above it
+// by a link), link set then; or it is gone, or cannot be looked at, link
+// not set. A folder that was not there is taken as it is when first found
+// (made by the restore).
+func (g *setLinkGuard) rootChanged(i int) (why string, link bool) {
 	d := g.dirs[i]
-	fi, err := os.Lstat(pbscommon.OSPath(d))
+	id, isLink, err := readFolderID(d)
 	g.mu.Lock()
-	was := g.roots[i]
-	if was == nil {
-		g.roots[i] = folderIdentity(d)
-	}
-	g.mu.Unlock()
-	if was == nil {
+	defer g.mu.Unlock()
+	was := g.ids[i]
+	switch {
+	case isLink:
+		return fmt.Sprintf("%s is now a symbolic link or junction, so nothing is changed in it", d), true
+	case err != nil && os.IsNotExist(err) && was == nil:
 		return "", false
-	}
-	if err != nil || pbscommon.IsLinkEntry(d, fi) || !os.SameFile(was, fi) {
-		return fmt.Sprintf("%s is not the folder this run started with (it, or a folder above it, has been moved, removed or replaced, perhaps by a symbolic link or junction), so nothing is changed in it", d), true
+	case err != nil && os.IsNotExist(err):
+		return fmt.Sprintf("%s is gone since this run started, so nothing is changed in it", d), false
+	case err != nil:
+		return fmt.Sprintf("%s cannot be checked (%v), so nothing is changed in it", d, err), false
+	case was == nil:
+		g.ids[i] = &id
+		return "", false
+	case *was != id:
+		return fmt.Sprintf("%s is not the folder this run started with (it, or a folder above it, has been replaced, perhaps by a symbolic link or junction), so nothing is changed in it", d), true
 	}
 	return "", false
 }

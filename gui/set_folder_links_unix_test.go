@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,10 +11,10 @@ import (
 )
 
 // A symbolic link above a set's folder that the system placed (owned by
-// root, in a folder of root's that no one else may write to, or that has the
-// sticky bit), as Fedora Silverblue's /home is, does not refuse the folder;
-// one a user owns, one in a folder others may write to, and the set's folder
-// itself as such a link do. The owners are given by the test, which cannot
+// root, in a folder of root's that no one else may write to), as Fedora
+// Silverblue's /home is, does not refuse the folder; one a user owns, one in
+// a folder others may write to (sticky or not), and the set's folder itself
+// as such a link do. The owners are given by the test, which cannot
 // make files of root's.
 func TestSystemPlacedAncestorLink(t *testing.T) {
 	base := realTempDir(t)
@@ -72,11 +73,11 @@ func TestSystemPlacedAncestorLink(t *testing.T) {
 	if err := setFolderLinkProblem(docs); err == nil || !strings.Contains(err.Error(), "is reached through") {
 		t.Errorf("a link of root's in a folder everyone writes to: %v", err)
 	}
-	// With the sticky bit no one but root removes or replaces root's link.
+	// Nor with the sticky bit: the folder is still open to others.
 	if err := os.Chmod(sys, 0o777|os.ModeSticky); err != nil {
 		t.Fatal(err)
 	}
-	if err := setFolderLinkProblem(docs); err != nil {
+	if err := setFolderLinkProblem(docs); err == nil || !strings.Contains(err.Error(), "is reached through") {
 		t.Errorf("a link of root's in a sticky folder: %v", err)
 	}
 	// Its folder a user's: refused.
@@ -109,5 +110,58 @@ func TestSetFolderUnreadableComponent(t *testing.T) {
 	err := setFolderLinkProblem(docs)
 	if err == nil || !strings.Contains(err.Error(), "cannot be checked") || !strings.Contains(err.Error(), quotePath(docs)) {
 		t.Errorf("a folder on the way that cannot be looked at: %v", err)
+	}
+	// Its identity cannot be read when the run starts: the run is refused,
+	// rather than run without the check.
+	if _, err := newSetLinkGuard(ScheduledJob{ID: "m", BackupType: "machine", ImageFolders: []string{docs}}, nil); err == nil || !strings.Contains(err.Error(), "cannot be checked") {
+		t.Errorf("a guard for a set's folder that cannot be looked at: %v", err)
+	}
+}
+
+// A roll back that cannot look at a folder on the way to a file (no link)
+// does not set it aside, and says so as a failed move with the real
+// reason, not as one left for a link; the restore is not told it is a link
+// either.
+func TestRollbackMoveUnreadableFolder(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root looks into every folder")
+	}
+	deployTestDir(t)
+	base := realTempDir(t)
+	stubRunFolders(t, base, testPlaces(), true)
+	stubRunFolderStore(t, base)
+	docs := filepath.Join(base, "Docs")
+	shut := filepath.Join(docs, "shut")
+	writeTestFiles(t, filepath.Join(shut, "in", "c.txt"), filepath.Join(docs, "d.txt"))
+	job := ScheduledJob{ID: "m", Name: "PC", BackupType: "machine", ImageFolders: []string{docs}}
+	folders := setFoldersOf(job)
+	fb := folders[0].Base
+	links := mustLinkGuard(t, job, nil)
+	plan := &rollbackPlan{
+		job:      job,
+		cfg:      &Config{},
+		snap:     SetSnapshot{ID: "2026-12-19T22:00:00Z", Archives: []string{fb}},
+		folders:  folders,
+		compares: map[string]CompareResult{fb: {Changed: []ChangedFile{{Snap: IndexEntry{Path: "shut/in/c.txt"}}, {Snap: IndexEntry{Path: "d.txt"}}}}},
+		links:    links,
+	}
+	if err := os.Chmod(shut, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(shut, 0o755) })
+	a := &App{config: &Config{}}
+	m, _, _, err := a.applyRollbackMoves(context.Background(), plan, rollbackReplace, false, func(float64, string) {}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.LinkLeft) != 0 || len(m.MoveFailed) != 1 || !strings.Contains(m.MoveFailed[0], "cannot be checked") {
+		t.Errorf("failed %q, left for a link %q", m.MoveFailed, m.LinkLeft)
+	}
+	if len(m.Moved) != 1 {
+		t.Errorf("moved %+v, want d.txt", m.Moved)
+	}
+	why, _ := links.check(filepath.Join(shut, "in", "c.txt"))
+	if why == "" || links.Expected()(why) {
+		t.Errorf("a folder that cannot be looked at: %q, counted as a link", why)
 	}
 }

@@ -52,6 +52,16 @@ func writeTestFiles(t *testing.T, paths ...string) {
 	}
 }
 
+// mustLinkGuard is newSetLinkGuard, failing the test on an error.
+func mustLinkGuard(t *testing.T, job ScheduledJob, place func(string) string) *setLinkGuard {
+	t.Helper()
+	g, err := newSetLinkGuard(job, place)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return g
+}
+
 // mustExist fails the test for each path that is not there (Lstat).
 func mustExist(t *testing.T, what string, paths ...string) {
 	t.Helper()
@@ -284,7 +294,7 @@ func TestFolderInPlaceOfLink(t *testing.T) {
 	if !strings.Contains(why, "in the place of what is restored there") {
 		t.Fatalf("a folder in the place of a link: %q", why)
 	}
-	links := newSetLinkGuard(ScheduledJob{ID: "m", BackupType: "machine", ImageFolders: []string{docs}}, nil)
+	links := mustLinkGuard(t, ScheduledJob{ID: "m", BackupType: "machine", ImageFolders: []string{docs}}, nil)
 	if !links.Expected()(why) {
 		t.Errorf("not a warning: %q", why)
 	}
@@ -328,7 +338,7 @@ func TestSetLinkGuardRootSwapped(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	links := newSetLinkGuard(ScheduledJob{ID: "m", BackupType: "machine", ImageFolders: []string{docs}}, nil)
+	links := mustLinkGuard(t, ScheduledJob{ID: "m", BackupType: "machine", ImageFolders: []string{docs}}, nil)
 	guard := links.Place()
 	if why := guard(filepath.Join(docs, "a.txt")); why != "" {
 		t.Fatalf("before the swap: %q", why)
@@ -343,13 +353,73 @@ func TestSetLinkGuardRootSwapped(t *testing.T) {
 	}
 	// A set's folder that was not there yet is taken as the restore makes it.
 	gone := filepath.Join(base, "later", "Docs")
-	late := newSetLinkGuard(ScheduledJob{ID: "m", BackupType: "machine", ImageFolders: []string{gone}}, nil).Place()
+	lateGuard := mustLinkGuard(t, ScheduledJob{ID: "m", BackupType: "machine", ImageFolders: []string{gone}}, nil)
+	late := lateGuard.Place()
 	if err := os.MkdirAll(gone, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if why := late(filepath.Join(gone, "a.txt")); why != "" {
 		t.Errorf("a set's folder made by the restore: %q", why)
 	}
+	// Removed since (no link): refused, but as a failure, not a warning.
+	if err := os.Rename(gone, gone+"-moved"); err != nil {
+		t.Fatal(err)
+	}
+	why = late(filepath.Join(gone, "a.txt"))
+	if !strings.Contains(why, "is gone since this run started") {
+		t.Fatalf("a set's folder removed since: %q", why)
+	}
+	if lateGuard.Expected()(why) {
+		t.Errorf("a removed folder counted as a link: %q", why)
+	}
+	// A set's folder that is a link when the run starts refuses the run.
+	if _, err := newSetLinkGuard(ScheduledJob{ID: "m", BackupType: "machine", ImageFolders: []string{up}}, nil); err == nil || !strings.Contains(err.Error(), "symbolic link or junction") {
+		t.Errorf("a guard for a set's folder that is a link: %v", err)
+	}
+}
+
+// A folder above a set's folder swapped for a link after the roll back was
+// planned: nothing is set aside or removed, each file is named as left for
+// a link, and nothing behind the link is touched.
+func TestRollbackMovesAfterAncestorSwap(t *testing.T) {
+	deployTestDir(t)
+	base := realTempDir(t)
+	stubRunFolders(t, base, testPlaces(), true)
+	stubRunFolderStore(t, base)
+	up := filepath.Join(base, "up")
+	docs := filepath.Join(up, "Docs")
+	other := filepath.Join(base, "other")
+	writeTestFiles(t, filepath.Join(docs, "c.txt"), filepath.Join(docs, "n.txt"),
+		filepath.Join(other, "Docs", "c.txt"), filepath.Join(other, "Docs", "n.txt"))
+	job := ScheduledJob{ID: "m", Name: "PC", BackupType: "machine", ImageFolders: []string{docs}}
+	folders := setFoldersOf(job)
+	fb := folders[0].Base
+	plan := &rollbackPlan{
+		job:     job,
+		cfg:     &Config{},
+		snap:    SetSnapshot{ID: "2026-12-19T22:00:00Z", Archives: []string{fb}},
+		folders: folders,
+		compares: map[string]CompareResult{fb: {
+			Changed: []ChangedFile{{Snap: IndexEntry{Path: "c.txt"}}},
+			New:     []IndexEntry{{Path: "n.txt"}},
+		}},
+		links: mustLinkGuard(t, job, nil),
+	}
+	swapTestFolder(t, up, other)
+	a := &App{config: &Config{}}
+	m, _, _, err := a.applyRollbackMoves(context.Background(), plan, rollbackExact, false, func(float64, string) {}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Moved) != 0 || len(m.MoveFailed) != 0 || len(m.LinkLeft) != 2 {
+		t.Errorf("moved %+v, failed %q, left for a link %q", m.Moved, m.MoveFailed, m.LinkLeft)
+	}
+	for _, f := range m.LinkLeft {
+		if !strings.Contains(f, "is not the folder this run started with") {
+			t.Errorf("left for another reason: %s", f)
+		}
+	}
+	mustExist(t, "behind the link", filepath.Join(other, "Docs", "c.txt"), filepath.Join(other, "Docs", "n.txt"))
 }
 
 // A place the guard refuses for a link leaves the entry out as expected: the
@@ -366,7 +436,7 @@ func TestGuardRefusalIsWarning(t *testing.T) {
 		}
 	}
 	linkTestFolder(t, filepath.Join(docs, "link"), outside)
-	links := newSetLinkGuard(ScheduledJob{ID: "m", BackupType: "machine", ImageFolders: []string{docs}}, nil)
+	links := mustLinkGuard(t, ScheduledJob{ID: "m", BackupType: "machine", ImageFolders: []string{docs}}, nil)
 	through := filepath.Join(docs, "link", "a.txt")
 	why := links.Place()(through)
 	if why == "" {
@@ -502,7 +572,7 @@ func TestSetLinkPlaceGuard(t *testing.T) {
 		}
 		return ""
 	}
-	links := newSetLinkGuard(ScheduledJob{ID: "m", BackupType: "machine", ImageFolders: []string{docs}}, inner)
+	links := mustLinkGuard(t, ScheduledJob{ID: "m", BackupType: "machine", ImageFolders: []string{docs}}, inner)
 	guard := links.Place()
 	// The link itself is let be here (a link of the backup is made, or
 	// removed, as a link); a folder or file the restore makes in its place is
@@ -543,7 +613,7 @@ func TestSetLinkPlaceGuard(t *testing.T) {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
 	}
-	folderSet := newSetLinkGuard(ScheduledJob{ID: "d", BackupType: "directory", BackupDirs: []string{docs}}, nil)
+	folderSet := mustLinkGuard(t, ScheduledJob{ID: "d", BackupType: "directory", BackupDirs: []string{docs}}, nil)
 	if folderSet.Place() != nil || folderSet.Target() != nil || folderSet.Expected() != nil {
 		t.Error("a folder set's restore got a guard")
 	}

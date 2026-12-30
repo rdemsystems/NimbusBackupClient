@@ -4,44 +4,45 @@ package main
 
 import (
 	"os"
-	"path/filepath"
 
 	"golang.org/x/sys/windows"
 	"pbscommon"
 )
 
-// trustedInstallerSID is NT SERVICE\TrustedInstaller, which owns the
-// system's own files and links.
-const trustedInstallerSID = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
+// systemPlacedLink is false on Windows: no link above a set's folder is
+// accepted. Windows places none above the folders people keep their files
+// in, and the owner of a junction says nothing of who may change it (one an
+// administrator made in a user's folder takes that user's rights, so the
+// user can point it elsewhere, or rename another into its place).
+func systemPlacedLink(string, os.FileInfo) bool { return false }
 
-// systemPlacedLink reports whether the junction or symbolic link p is the
-// system's: owned by SYSTEM, the Administrators group or TrustedInstaller
-// (the link itself, not where it leads), and not in a folder of the user
-// profiles, where a user may make or replace one (C:\Documents and Settings
-// is such a link, at the root of the drive).
-func systemPlacedLink(p string, _ os.FileInfo) bool {
-	if pathWithin(filepath.Dir(p), filepath.Clean(profilesDirectory())) {
-		return false
-	}
-	name, err := windows.UTF16PtrFromString(pbscommon.OSPath(p))
+// readFolderID is the identity of dir itself (never what it leads to): its
+// volume serial number and file index, read from a handle opened on it,
+// with link set, and no identity, when it is a junction or symbolic link.
+func readFolderID(dir string) (id folderID, link bool, err error) {
+	fi, err := os.Lstat(pbscommon.OSPath(dir))
 	if err != nil {
-		return false
+		return folderID{}, false, err
 	}
-	h, err := windows.CreateFile(name, windows.READ_CONTROL,
+	if pbscommon.IsLinkEntry(dir, fi) {
+		return folderID{}, true, nil
+	}
+	name, err := windows.UTF16PtrFromString(pbscommon.OSPath(dir))
+	if err != nil {
+		return folderID{}, false, err
+	}
+	// The reparse point itself if one was put there since the Lstat: its
+	// identity is then not the folder's.
+	h, err := windows.CreateFile(name, 0,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING,
 		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
-		return false
+		return folderID{}, false, err
 	}
 	defer windows.CloseHandle(h)
-	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
-	if err != nil {
-		return false
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
+		return folderID{}, false, err
 	}
-	owner, _, err := sd.Owner()
-	if err != nil || owner == nil {
-		return false
-	}
-	return owner.IsWellKnown(windows.WinLocalSystemSid) || owner.IsWellKnown(windows.WinBuiltinAdministratorsSid) ||
-		owner.String() == trustedInstallerSID
+	return folderID{volume: uint64(info.VolumeSerialNumber), file: uint64(info.FileIndexHigh)<<32 | uint64(info.FileIndexLow)}, false, nil
 }

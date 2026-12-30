@@ -77,7 +77,7 @@ func TestSetFolderJunctions(t *testing.T) {
 			if err := setFolderLinkProblem(docs); err != nil {
 				t.Errorf("a %s inside the set folder refused the folder: %v", kind.name, err)
 			}
-			guard := newSetLinkGuard(ScheduledJob{ID: "m", BackupType: "machine", ImageFolders: []string{docs}}, nil).Place()
+			guard := mustLinkGuard(t, ScheduledJob{ID: "m", BackupType: "machine", ImageFolders: []string{docs}}, nil).Place()
 			for _, p := range []string{filepath.Join(inside, "kernel32.dll"), `\\?\` + filepath.Join(inside, "x", "y.txt")} {
 				if why := guard(p); !strings.Contains(why, "symbolic link or junction") {
 					t.Errorf("written through a %s: %s: %q", kind.name, p, why)
@@ -94,7 +94,7 @@ func TestSetFolderJunctions(t *testing.T) {
 		})
 	}
 	// Windows' own attributes on a plain folder: not a link.
-	guard := newSetLinkGuard(ScheduledJob{ID: "m", BackupType: "machine", ImageFolders: []string{docs}}, nil).Place()
+	guard := mustLinkGuard(t, ScheduledJob{ID: "m", BackupType: "machine", ImageFolders: []string{docs}}, nil).Place()
 	if why := guard(filepath.Join(docs, "Plain", "a.txt")); why != "" {
 		t.Errorf("a hidden, system, read-only folder: %q", why)
 	}
@@ -138,7 +138,7 @@ func TestSetFolderOtherReparsePoint(t *testing.T) {
 	// Nothing below the test's own tag can be opened (no filter driver owns
 	// it, "The file cannot be accessed by the system"), so a set folder below
 	// it is not tried here; a real cloud or dedup driver serves those.
-	guard := newSetLinkGuard(ScheduledJob{ID: "m", BackupType: "machine", ImageFolders: []string{docs}}, nil).Place()
+	guard := mustLinkGuard(t, ScheduledJob{ID: "m", BackupType: "machine", ImageFolders: []string{docs}}, nil).Place()
 	if why := guard(filepath.Join(tagged, "a.txt")); why != "" {
 		t.Errorf("on the way: %q", why)
 	}
