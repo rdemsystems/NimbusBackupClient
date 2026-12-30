@@ -278,9 +278,9 @@ sd_offer_save() {
   local t menu devs fss i c dev fs size disk label pw pw2 savepw="" lbl prot rc mode
   [ -x "$SALVANZA_CLI" ] || return 0
   # What is saved, said for what was typed in: a password or a token's secret.
-  local what="backup server's password" word="password" seen="that user may see"
+  local what="backup server's password" word="password" seen="that user may see" who="user name"
   if [[ "$user" == *'!'* ]]; then
-    what="API token's secret" word="secret" seen="the token may see"
+    what="API token's secret" word="secret" seen="the token may see" who="API token ID"
   fi
   # The same details read from a file: nothing new to save.
   if [ -n "$SD_FROM_DEV" ] && [ "$server" = "$SD_SERVER" ] && [ "$user" = "$SD_USER" ] && \
@@ -337,7 +337,7 @@ sd_offer_save() {
       break
     fi
     mapfile -t lbl < <(yes_no_labels "Choose a password" "No password")
-    t="Without a password, anyone who has this stick can read the file: the server's address, the user name and the datastore.\n\nChoose a password for the file?"
+    t="Without a password, anyone who has this stick can read the file: the server's address, the ${who} and the datastore.\n\nChoose a password for the file?"
     dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - no password" "${lbl[@]}" \
       --yesno "$t" $(box_hw "$t") && continue
     # No password on the file: the server password stays out of it, unless
