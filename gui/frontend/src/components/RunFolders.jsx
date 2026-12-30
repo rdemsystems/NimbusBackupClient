@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import RadioGroup from './RadioGroup'
 import Icon from './Icon'
-import { addFolderLine, folderLines, runGuards, typedAgain } from './runFolders.mjs'
+import { addFolderLine, folderLine, folderLines, runGuards, typedAgain } from './runFolders.mjs'
 import { WEB_NEEDS_ADMIN } from '../webAccess'
 
 // Step 1 of Undelete and Roll back: the folders of the Backup Set, or only
@@ -74,7 +74,7 @@ function RunFolderGuardDialog({ req, done }) {
   const { ui, kind, check, message, title, confirmLabel } = req
   const { tl } = ui
   const win = onWindows(ui)
-  const g = runGuards(kind, check.folders, check.passwordAlways)
+  const g = runGuards(kind, check.folders)
   const [typed, setTyped] = useState(g.typed.map(() => ''))
   const [password, setPassword] = useState('')
   const boxRef = useRef(null)
@@ -84,7 +84,7 @@ function RunFolderGuardDialog({ req, done }) {
   const what = kind === 'rollback'
     ? tl('runFoldersWarnRollback', 'Roll back replaces the files there that have changed since the backup with the backup\'s versions, and restores the missing ones. Replacing system files can stop the system or its programs from working.')
     : tl('runFoldersWarnUndelete', 'Undelete puts back the files the backup has there and that are gone now, anywhere on the drive, with the owners and permissions the backup recorded.')
-  const submit = () => { if (ok) done({ confirm: typed.map((s) => s.trim()), password: askPassword ? password : '' }) }
+  const submit = () => { if (ok) done({ confirm: typed.map(folderLine), password: askPassword ? password : '' }) }
   return (
     <div style={{position: 'fixed', inset: 0, background: 'var(--bg-000000-a50, rgba(0,0,0,0.5))', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1300, padding: '16px'}}
       onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); done(null) } }}>
@@ -129,11 +129,73 @@ function RunFolderGuardDialog({ req, done }) {
   )
 }
 
+// useRunFolderUnlock is step 1's password, for an app that works through the
+// background service (the check's unlock): unlock shows it for the checked
+// folders of set jobId and gives true once the service took the password
+// (UnlockRunFolders), false when cancelled; nothing to ask otherwise.
+export function useRunFolderUnlock() {
+  const [req, setReq] = useState(null)
+  const unlock = (opts) => {
+    if (!opts.check || !opts.check.unlock || opts.check.unlocked) return Promise.resolve(true)
+    return new Promise((resolve) => setReq({ ...opts, resolve }))
+  }
+  const dialog = req && <RunFolderUnlockDialog req={req} done={(v) => { const r = req; setReq(null); r.resolve(v) }} />
+  return [unlock, dialog]
+}
+
+function RunFolderUnlockDialog({ req, done }) {
+  const { ui, check, jobId, folders } = req
+  const { tl } = ui
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const inputRef = useRef(null)
+  useEffect(() => { inputRef.current?.focus() }, [])
+  const submit = async () => {
+    if (password === '' || busy) return
+    setBusy(true); setError('')
+    try {
+      await ui.UnlockRunFolders(jobId, folders, password)
+      done(true)
+    } catch (e) {
+      setError(String(e)); setPassword(''); setBusy(false)
+      inputRef.current?.focus()
+    }
+  }
+  return (
+    <div style={{position: 'fixed', inset: 0, background: 'var(--bg-000000-a50, rgba(0,0,0,0.5))', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1300, padding: '16px'}}
+      onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); done(false) } }}>
+      <div role="dialog" aria-modal="true" aria-labelledby="runfolders-unlock-title"
+        style={{maxWidth: '520px', width: '100%', background: 'var(--bg-ffffff, #fff)', borderRadius: '8px', overflow: 'hidden', boxShadow: '0 12px 44px var(--sh-000000-a35, rgba(0,0,0,.35))'}}>
+        <div id="runfolders-unlock-title" style={{background: 'var(--bg-2b6cb0, #2b6cb0)', color: 'var(--fg-ffffff, #fff)', padding: '12px 18px', fontSize: '16px', fontWeight: 600}}>
+          {tl('runFoldersUnlockTitle', 'Confirm with your password')}
+        </div>
+        <form onSubmit={(e) => { e.preventDefault(); submit() }} style={{padding: '18px', fontSize: '14px', lineHeight: 1.55, overflowWrap: 'anywhere'}}>
+          <p style={{marginTop: 0}}>{tl('runFoldersUnlockText', 'Through the background service, folders other than the Backup Set\'s are looked at and changed only with an administrator\'s password. It is asked once for these folders, for 10 minutes.')}</p>
+          <ul style={{margin: '0 0 12px', paddingLeft: '18px'}}>
+            {(check.folders || []).map((f) => <li key={f.path}><code>{f.path}</code></li>)}
+          </ul>
+          <div className="form-group">
+            <label htmlFor="runfolders-unlock-password">{tl('runFoldersPassword', 'The password of {account}, to confirm').replace('{account}', check.account || '')}</label>
+            <input id="runfolders-unlock-password" ref={inputRef} type="password" autoComplete="current-password" value={password}
+              onChange={(e) => setPassword(e.target.value)} disabled={busy} />
+          </div>
+          {error && <div className="info-box" role="alert" style={{borderColor: 'var(--bd-e53e3e, #e53e3e)', color: 'var(--fg-c53030, #c53030)', margin: '0 0 12px'}}>{error}</div>}
+          <div style={{display: 'flex', justifyContent: 'flex-end', gap: '10px', flexWrap: 'wrap'}}>
+            <button type="button" className="btn btn-secondary" style={{margin: 0}} onClick={() => done(false)} disabled={busy}>{tl('cancel', 'Cancel')}</button>
+            <button type="submit" className="btn" style={{margin: 0}} disabled={password === '' || busy}>{tl('runFoldersUnlockBtn', 'Confirm')}</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  )
+}
+
 // runFoldersAsk asks before a run of kind on the run folders of check: the
 // guard dialog when a folder needs it, else the plain question (askConfirm).
 // It gives the start call's run folders, or null when cancelled.
 export async function runFoldersAsk({ ui, ask, askConfirm, kind, check, folders, title, message, confirmLabel, danger }) {
-  const g = runGuards(kind, check.folders, check.passwordAlways)
+  const g = runGuards(kind, check.folders)
   if (g.warn.length === 0 && g.typed.length === 0 && !(g.password && check.password === 'app')) {
     if (!(await askConfirm({ title, message, confirmLabel, danger }))) return null
     return { folders, confirm: [], password: '' }

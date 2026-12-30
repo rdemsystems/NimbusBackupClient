@@ -8,7 +8,7 @@ import { openSteps, clampStep, undeleteReached, rollbackReached } from './stepRu
 import { ListPagerBar, ListPagerFoot, useListShow } from './ListPager.jsx'
 import { newestFirst, pageSize, pageItems, pageOf, unixFromLocal } from './listPaging.mjs'
 import { WEB_NEEDS_ADMIN } from '../webAccess'
-import { RunFoldersChoice, useRunFolderGuard, runFoldersAsk } from './RunFolders.jsx'
+import { RunFoldersChoice, useRunFolderGuard, useRunFolderUnlock, runFoldersAsk } from './RunFolders.jsx'
 import { folderLines } from './runFolders.mjs'
 
 // Undelete and Roll back pages (side menu) and the Run as Service section of
@@ -248,6 +248,7 @@ export function UndeletePage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
   const [runText, setRunText] = useState('')
   const [runCheck, setRunCheck] = useState(null)
   const [askGuard, guardDialog] = useRunFolderGuard()
+  const [unlock, unlockDialog] = useRunFolderUnlock()
   const job = (jobs || []).find(j => j.id === jobId)
   const runFolders = job && job.backupType === 'machine' && runMode === 'only' ? folderLines(runText) : []
   const runNeedsFolders = runMode === 'only' && !!job && job.backupType === 'machine' && runFolders.length === 0
@@ -273,9 +274,13 @@ export function UndeletePage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
     try {
       let res
       if (runFolders.length > 0) {
-        // What each folder is, for the warnings before the run starts.
-        setRunCheck(await ui.CheckRunFolders(jobId, runFolders))
-        res = await ui.ScanUndeleteIn(jobId, parseInt(days, 10), runFolders)
+        // What each folder is, for the warnings before the run starts, and
+        // through the background service the password for them, once.
+        const chk = await ui.CheckRunFolders(jobId, runFolders)
+        const paths = chk.folders.map(f => f.path)
+        if (!(await unlock({ ui, check: chk, jobId, folders: paths }))) return
+        setRunCheck(chk)
+        res = await ui.ScanUndeleteIn(jobId, parseInt(days, 10), paths)
       } else {
         setRunCheck(null)
         res = await ui.ScanUndelete(jobId, parseInt(days, 10))
@@ -512,6 +517,7 @@ export function UndeletePage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
         </div>
       )}
       {guardDialog}
+      {unlockDialog}
     </div>
   )
 }
@@ -558,11 +564,37 @@ export function RollbackPage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
   const [runText, setRunText] = useState('')
   const [runCheck, setRunCheck] = useState(null)
   const [askGuard, guardDialog] = useRunFolderGuard()
+  const [unlock, unlockDialog] = useRunFolderUnlock()
   const job = (jobs || []).find(j => j.id === jobId)
   const runFolders = isMachineSet && runMode === 'only' ? folderLines(runText) : []
   const runOnly = isMachineSet && runMode === 'only'
   const runNeedsFolders = runOnly && runFolders.length === 0
-  const changeRun = (mode, text) => { setRunMode(mode); setRunText(text); setRunCheck(null); setPreview(null); setConfirmText('') }
+  // The backups listed and the one chosen are for the folders they were
+  // listed for: a change of folders clears them, and back on the set's own
+  // folders they are listed again for those (loadSnaps).
+  const snapsReq = useRef(0)
+  const listedFor = useRef('set') // 'set', 'only' (goBackups) or '' (cleared)
+  const loadSnaps = (id) => {
+    const req = ++snapsReq.current
+    listedFor.current = 'set'
+    setSnaps(null); setSnapUnix(0); setAtTime('')
+    if (!id) return
+    setLoadingSnaps(Date.now())
+    ui.ListSetSnapshots(id)
+      .then(s => { if (snapsReq.current === req) setSnaps(s || []) })
+      .catch(e => { if (snapsReq.current === req) setError(String(e)) })
+      .finally(() => { if (snapsReq.current === req) setLoadingSnaps(null) })
+  }
+  const changeRun = (mode, text) => {
+    setRunMode(mode); setRunText(text); setRunCheck(null); setPreview(null); setConfirmText('')
+    if (mode === 'set') {
+      if (listedFor.current !== 'set') { loadSnaps(jobId); loadRecords(jobId) }
+    } else if (listedFor.current !== '') {
+      snapsReq.current++
+      listedFor.current = ''
+      setSnaps(null); setSnapUnix(0); setAtTime(''); setLoadingSnaps(null)
+    }
+  }
 
   useEffect(() => {
     if (!loadingSnaps && !previewing) return undefined
@@ -580,14 +612,8 @@ export function RollbackPage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
     // roll back itself, so it is not done first unless asked for.
     setBackupFirst(!isMachineSet)
     loadRecords(jobId)
-    if (!jobId) return
-    let cancelled = false
-    setLoadingSnaps(Date.now())
-    ui.ListSetSnapshots(jobId)
-      .then(s => { if (!cancelled) setSnaps(s || []) })
-      .catch(e => { if (!cancelled) setError(String(e)) })
-      .finally(() => { if (!cancelled) setLoadingSnaps(null) })
-    return () => { cancelled = true }
+    loadSnaps(jobId)
+    return () => { snapsReq.current++ }
   }, [jobId])
   useEffect(() => {
     if (!ui.EventsOn) return undefined
@@ -663,15 +689,23 @@ export function RollbackPage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
   // warnings before the run) and the backups that hold their disks.
   const goBackups = async () => {
     if (!runOnly) { setStep(2); return }
+    const req = ++snapsReq.current
     setError(''); setLoadingSnaps(Date.now())
     try {
       const chk = await ui.CheckRunFolders(jobId, runFolders)
-      const s = await ui.ListSetSnapshotsIn(jobId, runFolders)
-      setSnaps(s || []); setRunCheck(chk); setStep(2)
+      const paths = chk.folders.map(f => f.path)
+      // Through the background service: the password for these folders,
+      // once for the run; then the roll backs of them are listed too.
+      if (!(await unlock({ ui, check: chk, jobId, folders: paths }))) return
+      if (chk.unlock) loadRecords(jobId)
+      const s = await ui.ListSetSnapshotsIn(jobId, paths)
+      if (snapsReq.current !== req) return
+      listedFor.current = 'only'
+      setSnaps(s || []); setSnapUnix(0); setRunCheck(chk); setStep(2)
     } catch (e) {
-      setError(String(e))
+      if (snapsReq.current === req) setError(String(e))
     } finally {
-      setLoadingSnaps(null)
+      if (snapsReq.current === req) setLoadingSnaps(null)
     }
   }
   const openKey = open.join()
@@ -962,6 +996,7 @@ export function RollbackPage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
       />
       </>)}
       {guardDialog}
+      {unlockDialog}
     </div>
   )
 }

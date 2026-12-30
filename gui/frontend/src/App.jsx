@@ -84,7 +84,7 @@ let GetPowerActionsInfo, GetAfterBackupPending, CancelAfterBackup
 let InspectEncryptionKeyFile, GenerateEncryptionKeyFile, OpenEncryptionKeyDialog, OpenEncryptionKeySaveDialog
 // Undelete, Roll back, Run as Service
 let ListSetSnapshots, ScanUndelete, StartUndelete, CancelSetScan, PreviewRollback, StartRollback, ListRollbacks, UndoRollback, DeleteRollbackCopies
-let CheckRunFolders, ScanUndeleteIn, ListSetSnapshotsIn, PreviewRollbackIn, StartUndeleteIn, StartRollbackIn
+let CheckRunFolders, UnlockRunFolders, ScanUndeleteIn, ListSetSnapshotsIn, PreviewRollbackIn, StartUndeleteIn, StartRollbackIn
 let GetServiceStatus, InstallService, StartBackgroundService, StopBackgroundService, RemoveService
 let PauseBackup, ResumeBackup, GetBackupPauseState
 // Several backups at once: each run's own Pause, Resume and Stop
@@ -198,6 +198,7 @@ if (window.go) {
   DeleteRollbackCopies = window.go.main.App.DeleteRollbackCopies
   // Only these folders, for one Undelete or Roll back run (gui/run_folders.go)
   CheckRunFolders = window.go.main.App.CheckRunFolders
+  UnlockRunFolders = window.go.main.App.UnlockRunFolders
   ScanUndeleteIn = window.go.main.App.ScanUndeleteIn
   ListSetSnapshotsIn = window.go.main.App.ListSetSnapshotsIn
   PreviewRollbackIn = window.go.main.App.PreviewRollbackIn
@@ -4605,7 +4606,7 @@ function App() {
     t, tl, formatBytesDual, WaitBar, EventsOn, showStatus, restartAsAdmin,
     ListSetSnapshots, ScanUndelete, StartUndelete, CancelSetScan, PreviewRollback, StartRollback,
     ListRollbacks, UndoRollback, DeleteRollbackCopies, OpenRestoreDestDialog,
-    CheckRunFolders, ScanUndeleteIn, ListSetSnapshotsIn, PreviewRollbackIn, StartUndeleteIn, StartRollbackIn,
+    CheckRunFolders, UnlockRunFolders, ScanUndeleteIn, ListSetSnapshotsIn, PreviewRollbackIn, StartUndeleteIn, StartRollbackIn,
     goToBackup: () => setActiveTab('backup'),
     // The web page picks a folder with its own browser (FolderPicker.jsx).
     pickDestFolder: IN_WEB_PAGE

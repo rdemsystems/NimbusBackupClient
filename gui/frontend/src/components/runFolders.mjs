@@ -3,12 +3,20 @@
 // starts, as the backend has it (gui/run_folders.go, runFolderGuardOf). The
 // backend checks all of it again; this only lets the page ask first.
 
+// folderLine is a folder as typed on a line of its own, as the backend takes
+// it (folderLine in gui/run_folders.go): the line's end and the spaces or
+// tabs before the path left out. Spaces at its end stay: on Linux they are
+// part of the name (on Windows the backend refuses such a name).
+export function folderLine(l) {
+  return String(l || '').replace(/[\r\n]+$/, '').replace(/^[ \t]+/, '')
+}
+
 // folderLines are the folders of a text, one per line, blank lines left out.
 export function folderLines(text) {
   return String(text || '')
     .split('\n')
-    .map((l) => l.replace(/\r$/, '').trim())
-    .filter((l) => l !== '')
+    .map(folderLine)
+    .filter((l) => l.trim() !== '')
 }
 
 // addFolderLine adds a picked folder to the text as a line of its own, unless
@@ -19,11 +27,11 @@ export function addFolderLine(text, folder, windows) {
   return [...lines, folder].join('\n')
 }
 
-// cleanPath is a path as the backend cleans it, enough to compare: trimmed,
-// one separator at a time, no "." parts, no separator at the end except at a
-// root ("/", "C:\").
+// cleanPath is a path as the backend cleans it, enough to compare: as a line
+// typed (folderLine), one separator at a time, no "." parts, no separator at
+// the end except at a root ("/", "C:\").
 export function cleanPath(p, windows) {
-  let s = String(p || '').trim()
+  let s = folderLine(p)
   if (windows) s = s.replace(/\//g, '\\')
   const sep = windows ? '\\' : '/'
   const head = windows && s.startsWith('\\\\') ? '\\\\' : (s.startsWith(sep) ? sep : '')
@@ -52,10 +60,10 @@ export function guardFor(kind, cls) {
 
 // runGuards are what a run of kind on the checked folders needs, together:
 // the folders to warn about (with what they are), the folders to type again,
-// and whether the password is asked again. always: the app does not run
-// with an administrator's rights, so it asks the password for every run on
-// folders chosen for it (the check's passwordAlways).
-export function runGuards(kind, folders, always) {
+// and whether the password is asked again. (An app that works through the
+// background service gives the password in step 1 as well: the check's
+// unlock, RunFolders.jsx.)
+export function runGuards(kind, folders) {
   const out = { warn: [], typed: [], password: false }
   for (const f of folders || []) {
     const g = guardFor(kind, f.class)
@@ -63,17 +71,17 @@ export function runGuards(kind, folders, always) {
     if (g.typed) out.typed.push(f.path)
     if (g.password) out.password = true
   }
-  if (always && (folders || []).length > 0) out.password = true
   return out
 }
 
 // sameTyped reports whether t, typed again, is the folder p exactly, as the
-// backend takes it (typedAgain in gui/run_folders.go): spaces round it
-// aside, capitals aside on Windows, and one separator after it (not after a
-// root, which has its own). Nothing is cleaned: C:\. or /etc/./ is not it.
+// backend takes it (typedAgain in gui/run_folders.go): as a line typed
+// (folderLine), capitals aside on Windows, and one separator after it (not
+// after a root, which has its own). Nothing is cleaned: C:\. or /etc/./ is
+// not it, nor is /data with a space after it /data.
 export function sameTyped(p, t, windows) {
   const path = String(p || '')
-  let s = String(t || '').trim()
+  let s = folderLine(t)
   if (s === '') return false
   const isSep = (c) => c === '/' || (windows && c === '\\')
   if (s.length === path.length + 1 && isSep(s[s.length - 1]) && (path === '' || !isSep(path[path.length - 1]))) {

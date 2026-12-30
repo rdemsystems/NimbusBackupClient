@@ -1,11 +1,18 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { folderLines, addFolderLine, cleanPath, samePath, guardFor, runGuards, sameTyped, typedAgain } from './runFolders.mjs'
+import { folderLine, folderLines, addFolderLine, cleanPath, samePath, guardFor, runGuards, sameTyped, typedAgain } from './runFolders.mjs'
 
 test('one folder per line, blank lines left out', () => {
-  assert.deepEqual(folderLines(' C:\\Data \r\n\n  \nD:\\Photos\n'), ['C:\\Data', 'D:\\Photos'])
+  assert.deepEqual(folderLines(' C:\\Data\r\n\n  \n\tD:\\Photos\n'), ['C:\\Data', 'D:\\Photos'])
   assert.deepEqual(folderLines(''), [])
   assert.deepEqual(folderLines(undefined), [])
+})
+
+test('a space at the end of a line is part of the name', () => {
+  assert.equal(folderLine('/data \r'), '/data ')
+  assert.equal(folderLine('  /data'), '/data')
+  assert.equal(folderLine('/my data\r\n'), '/my data')
+  assert.deepEqual(folderLines('/data \n/srv'), ['/data ', '/srv'])
 })
 
 test('a picked folder is added once, on a line of its own', () => {
@@ -19,7 +26,7 @@ test('a picked folder is added once, on a line of its own', () => {
 test('paths are compared cleaned, capitals aside on Windows only', () => {
   assert.equal(cleanPath('C:', true), 'C:\\')
   assert.equal(cleanPath('C:\\', true), 'C:\\')
-  assert.equal(cleanPath(' c:/Users//mick/ ', true), 'c:\\Users\\mick')
+  assert.equal(cleanPath(' c:/Users//mick/', true), 'c:\\Users\\mick')
   assert.equal(cleanPath('\\\\server\\share\\', true), '\\\\server\\share')
   assert.equal(cleanPath('/', false), '/')
   assert.equal(cleanPath('/etc//ssh/./', false), '/etc/ssh')
@@ -45,19 +52,18 @@ test('the guards of a run, together', () => {
     { path: '/etc', class: 'system' },
     { path: '/', class: 'driveRoot' },
   ]
-  const g = runGuards('rollback', folders, false)
+  const g = runGuards('rollback', folders)
   assert.deepEqual(g.warn.map((f) => f.path), ['/etc', '/'])
   assert.deepEqual(g.typed, ['/'])
   assert.equal(g.password, true)
-  const u = runGuards('undelete', folders.slice(0, 2), false)
+  const u = runGuards('undelete', folders.slice(0, 2))
   assert.deepEqual(u, { warn: [], typed: [], password: false })
-  // The app without an administrator's rights: the password every time.
-  assert.deepEqual(runGuards('undelete', folders.slice(0, 1), true), { warn: [], typed: [], password: true })
-  assert.equal(runGuards('rollback', [], true).password, false)
+  assert.equal(runGuards('rollback', []).password, false)
 })
 
 test('a folder typed again is the folder exactly, nothing cleaned', () => {
-  assert.ok(sameTyped('/etc', ' /etc ', false))
+  assert.ok(sameTyped('/etc', ' /etc\r\n', false))
+  assert.ok(!sameTyped('/etc', '/etc ', false))
   assert.ok(sameTyped('/etc', '/etc/', false))
   assert.ok(!sameTyped('/etc', '/etc//', false))
   assert.ok(!sameTyped('/etc', '/etc/.', false))
@@ -75,7 +81,7 @@ test('a folder typed again is the folder exactly, nothing cleaned', () => {
 
 test('the folders typed again must each be there, exactly', () => {
   assert.ok(typedAgain([], [], false))
-  assert.ok(typedAgain(['/'], [' / '], false))
+  assert.ok(typedAgain(['/'], [' /'], false))
   assert.ok(!typedAgain(['/'], ['/etc'], false))
   assert.ok(!typedAgain(['/', '/etc'], ['/'], false))
   assert.ok(typedAgain(['C:\\'], ['c:\\'], true))
