@@ -429,33 +429,50 @@ func checkRunFolder(job ScheduledJob, d string) (string, error) {
 // what it is), or cannot be looked at: only a folder that is not there
 // counts as missing, any other answer of the system refuses it.
 func runFolderLinkProblem(clean string) error {
+	p, mounted, err := linkInChain(clean)
+	switch {
+	case err != nil:
+		return fmt.Errorf("%s cannot be checked: %v. Choose a folder this computer can look at", quotePath(p), err)
+	case p == "":
+		return nil
+	case mounted && p == clean:
+		return fmt.Errorf("%s is a volume mounted in a folder: choose a folder on a drive with a letter", quotePath(clean))
+	case mounted:
+		return fmt.Errorf("%s is on %s, a volume mounted in a folder: choose a folder on a drive with a letter", quotePath(clean), quotePath(p))
+	case p == clean:
+		return fmt.Errorf("%s is a symbolic link or junction: choose the folder it leads to", quotePath(clean))
+	}
+	return fmt.Errorf("%s is reached through %s, a symbolic link or junction: choose the folder it leads to", quotePath(clean), quotePath(p))
+}
+
+// linkInChain is the first folder from clean up to the root of its drive,
+// clean included, that is a symbolic link or junction (pbscommon.IsLinkEntry:
+// on Windows a reparse point that names another place, never a cloud file
+// placeholder or a deduplicated file), with mounted set when a volume is
+// mounted in it; "" when there is none. Nothing is followed: each folder is
+// looked at with Lstat. A folder that is not there is passed over; any other
+// answer of the system stops the look there, with that folder and the error.
+func linkInChain(clean string) (link string, mounted bool, err error) {
 	for p := clean; ; p = filepath.Dir(p) {
-		fi, err := os.Lstat(pbscommon.OSPath(p))
+		fi, lerr := os.Lstat(pbscommon.OSPath(p))
 		switch {
-		case err != nil && !os.IsNotExist(err):
-			return fmt.Errorf("%s cannot be checked: %v. Choose a folder this computer can look at", quotePath(p), err)
-		case err == nil && pbscommon.IsLinkEntry(p, fi):
-			if runFolderMountedVolume(p) {
-				if p == clean {
-					return fmt.Errorf("%s is a volume mounted in a folder: choose a folder on a drive with a letter", quotePath(clean))
-				}
-				return fmt.Errorf("%s is on %s, a volume mounted in a folder: choose a folder on a drive with a letter", quotePath(clean), quotePath(p))
-			}
-			if p == clean {
-				return fmt.Errorf("%s is a symbolic link or junction: choose the folder it leads to", quotePath(clean))
-			}
-			return fmt.Errorf("%s is reached through %s, a symbolic link or junction: choose the folder it leads to", quotePath(clean), quotePath(p))
+		case lerr != nil && !os.IsNotExist(lerr):
+			return p, false, lerr
+		case lerr == nil && pbscommon.IsLinkEntry(p, fi):
+			return p, runFolderMountedVolume(p), nil
 		}
 		if filepath.Dir(p) == p {
-			return nil
+			return "", false, nil
 		}
 	}
 }
 
-// linkOnTheWay says which folder between the run folder root and the file
-// p, root included, is a symbolic link or junction, or cannot be looked at
-// ("" when none, or when p is not in root): Undo and Delete kept versions
-// remove and put back nothing through one in the folders of a run.
+// linkOnTheWay says which folder between the folder root (a folder of a run,
+// or of a machine Backup Set) and the file or folder p, root included, is a
+// symbolic link or junction, or cannot be looked at ("" when none, or when p
+// is not in root). p itself is not looked at: a link there is removed,
+// moved or made as a link, never followed. Undelete, Roll back, Undo and
+// Delete kept versions write, move and remove nothing through one.
 func linkOnTheWay(root, p string) string {
 	if !pathWithin(p, root) || samePath(p, root) {
 		return ""
@@ -466,7 +483,7 @@ func linkOnTheWay(root, p string) string {
 		case err != nil && !os.IsNotExist(err):
 			return fmt.Sprintf("%s cannot be checked (%v), so nothing is changed through it", d, err)
 		case err == nil && pbscommon.IsLinkEntry(d, fi):
-			return fmt.Sprintf("%s is a symbolic link or junction, and nothing is changed through one in the folders of this roll back", d)
+			return fmt.Sprintf("%s is a symbolic link or junction, and nothing is written, moved or removed through one in the folders of a Backup Set or of a run", d)
 		}
 		if samePath(d, root) || filepath.Dir(d) == d {
 			return ""

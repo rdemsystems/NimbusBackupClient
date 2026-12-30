@@ -1,6 +1,7 @@
 package pbscommon
 
 import (
+	"errors"
 	"hash/maphash"
 	"os"
 	"path/filepath"
@@ -112,6 +113,11 @@ func (r *RestoreNames) Claim(archivePath, dest string, overwrite bool) (why stri
 	if err := os.MkdirAll(OSPath(filepath.Dir(dest)), 0o755); err != nil {
 		return err.Error(), false
 	}
+	// Asked again once the folders are there, before the file is made in
+	// them: one on the way may have been swapped for a link meanwhile.
+	if why := r.n.placeAgain(dest); why != "" {
+		return why, false
+	}
 	if why, expected := r.n.inTheWay(archivePath, dest, overwrite); why != "" {
 		return why, expected
 	}
@@ -132,6 +138,11 @@ func (r *RestoreNames) Drop(dest string) {
 }
 
 // Place gives the written temporary file tmp the name dest, which was claimed.
+// The place guard (SetPlaceGuard) is asked again right before, as a folder on
+// the way may have been swapped for a link since the name was claimed.
 func (r *RestoreNames) Place(tmp, dest string) error {
+	if why := r.n.placeAgain(dest); why != "" {
+		return errors.New(why)
+	}
 	return r.n.putInPlace(tmp, OSPath(dest), dest, true)
 }

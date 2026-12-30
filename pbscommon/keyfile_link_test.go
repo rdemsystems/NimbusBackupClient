@@ -86,7 +86,9 @@ func TestPlaceGuard(t *testing.T) {
 	if why, _ := r.Claim("docs/a.txt", filepath.Join(dest, "docs", "a.txt"), false); why != "" {
 		t.Errorf("other file: %q", why)
 	}
-	if len(asked) != 3 {
+	// The file let through is asked about twice: first, and again once its
+	// folder is made (placeAgain).
+	if len(asked) != 4 {
 		t.Errorf("asked %q", asked)
 	}
 }
