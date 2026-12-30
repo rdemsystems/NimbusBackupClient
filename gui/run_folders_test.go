@@ -198,7 +198,9 @@ func TestCheckRunFolders(t *testing.T) {
 		t.Fatal(err)
 	}
 	gone := filepath.Join(base, "Gone", "Altogether")
-	infos, err := checkRunFolders(job, []string{"  " + docs + string(filepath.Separator) + "  ", "", filepath.Join(gone, "x", "..")}, testPlaces())
+	// Leading spaces and the line ending go; spaces at the end are part of
+	// a Linux name, so none are given here.
+	infos, err := checkRunFolders(job, []string{"  " + docs + string(filepath.Separator) + "\r\n", "", filepath.Join(gone, "x", "..")}, testPlaces())
 	if err != nil {
 		t.Fatal(err)
 	}
