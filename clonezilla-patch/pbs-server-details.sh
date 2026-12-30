@@ -292,7 +292,9 @@ sd_offer_save() {
   [ "${PBS_SD_DONE:-}" = "$server|$user|$dsns" ] && return 0
   export PBS_SD_DONE="$server|$user|$dsns"
   mapfile -t lbl < <(yes_no_labels "Save" "Do not save")
-  t="Save these server details to a USB stick, so they need not be typed in next time?\n\nServer    : ${server}\nUser      : ${user}\nDatastore : ${dsns}\n\nThe file is protected by a password you choose."
+  local ulabel="User     "
+  [[ "$user" == *'!'* ]] && ulabel="API token"
+  t="Save these server details to a USB stick, so they need not be typed in next time?\n\nServer    : ${server}\n${ulabel} : ${user}\nDatastore : ${dsns}\n\nThe file is protected by a password you choose."
   dia --backtitle "$msg_nchc_free_software_labs" --title "$TITLE - save the server details" "${lbl[@]}" \
     --defaultno --yesno "$t" $(box_hw "$t") || return 0
   while true; do
