@@ -147,6 +147,44 @@ func TestSetFolderOtherReparsePoint(t *testing.T) {
 	}
 }
 
+// A set's folder's identity: a junction is a link both by name and on the
+// handle opened on it (as when one is put there after the name was looked
+// at); a plain folder has the same identity each time it is read, and
+// another folder another one.
+func TestReadFolderIDJunction(t *testing.T) {
+	base := realTempDir(t)
+	plain := filepath.Join(base, "plain")
+	other := filepath.Join(base, "other")
+	for _, d := range []string{plain, other} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	junction := filepath.Join(base, "junction")
+	if !mklinkForTest(t, "/J", junction, plain) {
+		t.Fatal("no junction made")
+	}
+	if _, link, err := readFolderID(junction); err != nil || !link {
+		t.Errorf("readFolderID of a junction: link %v, %v", link, err)
+	}
+	if _, link, err := openedFolderID(junction); err != nil || !link {
+		t.Errorf("the handle of a junction: link %v, %v", link, err)
+	}
+	first, link, err := readFolderID(plain)
+	if err != nil || link || first == (folderID{}) {
+		t.Fatalf("a plain folder: %+v, link %v, %v", first, link, err)
+	}
+	if again, _, _ := readFolderID(plain); again != first {
+		t.Errorf("read again: %+v, then %+v", first, again)
+	}
+	if o, _, _ := readFolderID(other); o == first {
+		t.Errorf("another folder has the same identity %+v", o)
+	}
+	if _, _, err := readFolderID(filepath.Join(base, "missing")); !os.IsNotExist(err) {
+		t.Errorf("a folder that is not there: %v", err)
+	}
+}
+
 // testReparseTag is a tag of no Microsoft product (no high bit) that names
 // no other place (no name surrogate bit).
 const testReparseTag = 0x00001234

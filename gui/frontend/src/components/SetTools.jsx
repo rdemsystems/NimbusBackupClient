@@ -764,7 +764,14 @@ export function RollbackPage({ ui, jobs, jobId, setJobId, restoreLoading, onStar
       confirmLabel: tl('delete', 'Delete'), danger: true,
     }))) return
     setBusyRecord(r.path)
-    try { await ui.DeleteRollbackCopies(r.path) } catch (e) { ui.showStatus('❌ ' + e, 'error') }
+    try {
+      await ui.DeleteRollbackCopies(r.path)
+    } catch (e) {
+      // Copies kept because a link was in the way: amber, and the record
+      // stays so it can be asked again.
+      if (String(e).includes('completed with warnings')) ui.showStatus('⚠️ ' + e, 'warning')
+      else ui.showStatus('❌ ' + e, 'error')
+    }
     setBusyRecord('')
     loadRecords(jobId)
   }

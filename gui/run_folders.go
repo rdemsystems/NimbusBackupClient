@@ -454,9 +454,22 @@ func runFolderLinkProblem(clean string) error {
 // answer of the system stops the look there, with that folder and the error
 // (the caller refuses the folder then). A link strictly above clean that the
 // system placed, where no user can change it (osPlacedLink: Fedora
-// Silverblue's /home, FreeBSD's /home, macOS's /tmp), is passed over too:
-// clean itself, or a folder below it, never is.
+// Silverblue's /home, FreeBSD's /home, macOS's /tmp), is passed over too,
+// once where it leads has been looked at the same way (it may lead into a
+// user's folder, where a link of the user's is on the way): clean itself,
+// or a folder below it, never is.
 func linkInChain(clean string) (link string, mounted bool, err error) {
+	return linkChain(clean, true, 0)
+}
+
+// placedLinksFollowed is how many links the system placed linkChain follows
+// one after the other before it takes the next as a loop and refuses it.
+const placedLinksFollowed = 8
+
+// linkChain is linkInChain from clean up; self: clean itself is refused as a
+// link even when the system placed it (the folder asked about, never one a
+// placed link leads to). depth counts the placed links followed to get here.
+func linkChain(clean string, self bool, depth int) (link string, mounted bool, err error) {
 	for p := clean; ; p = filepath.Dir(p) {
 		fi, lerr := os.Lstat(pbscommon.OSPath(p))
 		if lerr != nil && !os.IsNotExist(lerr) {
@@ -464,8 +477,21 @@ func linkInChain(clean string) (link string, mounted bool, err error) {
 		}
 		if lerr == nil && pbscommon.IsLinkEntry(p, fi) {
 			mounted := runFolderMountedVolume(p)
-			if mounted || p == clean || !osPlacedLink(p, fi) {
+			if mounted || (self && p == clean) || depth >= placedLinksFollowed || !osPlacedLink(p, fi) {
 				return p, mounted, nil
+			}
+			// Every program follows it: where it leads, and each folder
+			// above that, must hold no link of a user's either.
+			target, rerr := os.Readlink(pbscommon.OSPath(p))
+			if rerr != nil {
+				return p, false, rerr
+			}
+			target = filepath.FromSlash(target)
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(filepath.Dir(p), target)
+			}
+			if l, m, e := linkChain(filepath.Clean(target), false, depth+1); l != "" || e != nil {
+				return l, m, e
 			}
 		}
 		if filepath.Dir(p) == p {

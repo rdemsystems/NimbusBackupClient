@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -673,4 +674,154 @@ func TestUndoSetFolderLinks(t *testing.T) {
 		t.Errorf("a kept version is still there: %v", err)
 	}
 	mustExist(t, "behind the link", filepath.Join(outside, "a.txt"))
+}
+
+// A set's folder that was not there when the run started is not taken as
+// found, nor made, through a link put in the place of a folder above it:
+// Docs swapped for a link to another folder that holds a Work (found there)
+// or not (it would be made there) refuses both, as a link, and takes
+// neither.
+func TestMissingSetFolderBehindLink(t *testing.T) {
+	base := realTempDir(t)
+	stubRunFolders(t, base, testPlaces(), true)
+	docs := filepath.Join(base, "Docs")
+	work := filepath.Join(docs, "Work")
+	work2 := filepath.Join(docs, "Work2")
+	win := filepath.Join(base, "Windows")
+	for _, d := range []string{docs, filepath.Join(win, "Work")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	links := mustLinkGuard(t, ScheduledJob{ID: "m", BackupType: "machine", ImageFolders: []string{work, work2}}, nil)
+	place := links.Place()
+	swapTestFolder(t, docs, win)
+	for _, p := range []string{filepath.Join(work, "a.txt"), filepath.Join(work2, "a.txt")} {
+		why := place(p)
+		if !strings.Contains(why, "is reached through") || !links.Expected()(why) {
+			t.Errorf("%s: %q, want a link refusal", p, why)
+		}
+	}
+	links.mu.Lock()
+	taken := links.ids[0] != nil || links.ids[1] != nil
+	links.mu.Unlock()
+	if taken {
+		t.Error("a set's folder behind a link was taken as the run's")
+	}
+	if _, err := os.Lstat(filepath.Join(win, "Work2")); !os.IsNotExist(err) {
+		t.Errorf("a folder was made behind the link: %v", err)
+	}
+	// Asked again after the restore made it there (as the restore asks once
+	// a folder is made): still refused.
+	if err := os.MkdirAll(filepath.Join(win, "Work2"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if why := place(filepath.Join(work2, "a.txt")); !strings.Contains(why, "is reached through") {
+		t.Errorf("made behind the link, asked again: %q", why)
+	}
+}
+
+// Undo of a roll back whose set folder is gone makes it again and puts the
+// kept version back; with a folder above it swapped for a link it is
+// refused, and nothing is made where the link leads.
+func TestUndoMissingSetFolder(t *testing.T) {
+	deployTestDir(t)
+	base := realTempDir(t)
+	stubRunFolders(t, base, testPlaces(), true)
+	stubRunFolderStore(t, base)
+	docs := filepath.Join(base, "Docs")
+	work := filepath.Join(docs, "Work")
+	win := filepath.Join(base, "Windows")
+	for _, d := range []string{docs, win} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set := ScheduledJob{ID: "m", Name: "PC", BackupType: "machine", ImageFolders: []string{work}}
+	writeTestJobs(t, set)
+	a := &App{config: &Config{}}
+	record := func(stamp string) (manifest, kept string) {
+		safety := filepath.Join(rollbackSafetyRoot(work), "PC", stamp)
+		kept = filepath.Join(safety, "Work", "b.txt")
+		writeTestFiles(t, kept)
+		manifest = filepath.Join(safety, "rollback.json")
+		m := &rollbackManifest{
+			JobID: "m", SetName: "PC", Created: time.Date(2026, 12, 29, 10, 15, 0, 0, time.UTC), Status: "done",
+			Moved:       []rollbackMove{{From: filepath.Join(work, "b.txt"), To: kept, Kind: "replaced"}},
+			SafetyRoots: []string{safety},
+		}
+		if err := writeRollbackManifest(manifest, m); err != nil {
+			t.Fatal(err)
+		}
+		return manifest, kept
+	}
+	manifest, _ := record("20261229-101500")
+	if msg, err := a.undoRollbackFor(appActor, manifest); err != nil || strings.Contains(msg, "completed with warnings") {
+		t.Fatalf("undo with the set's folder gone: %q, %v", msg, err)
+	}
+	mustExist(t, "put back in the folder made again", filepath.Join(work, "b.txt"))
+
+	if err := os.RemoveAll(work); err != nil {
+		t.Fatal(err)
+	}
+	manifest, kept := record("20261229-111500")
+	swapTestFolder(t, docs, win)
+	if _, err := a.undoRollbackFor(appActor, manifest); err == nil || !strings.Contains(err.Error(), "symbolic link or junction") {
+		t.Errorf("undo with a folder above the gone set folder a link: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(win, "Work")); !os.IsNotExist(err) {
+		t.Errorf("the set's folder was made where the link leads: %v", err)
+	}
+	mustExist(t, "the kept version", kept)
+}
+
+// Delete kept versions keeps a safety folder that is a link, says so as
+// completed with warnings, and keeps the record (and its own safety folder)
+// so it can be asked again; asked again once the link is gone, it deletes
+// the rest.
+func TestDeleteKeptLinkedSafetyRoot(t *testing.T) {
+	deployTestDir(t)
+	base := realTempDir(t)
+	stubRunFolders(t, base, testPlaces(), true)
+	stubRunFolderStore(t, base)
+	docs := filepath.Join(base, "Docs")
+	pics := filepath.Join(base, "Pics")
+	elsewhere := filepath.Join(base, "elsewhere")
+	set := ScheduledJob{ID: "m", Name: "PC", BackupType: "machine", ImageFolders: []string{docs, pics}}
+	writeTestJobs(t, set)
+	stamp := "20261229-101500"
+	own := filepath.Join(rollbackSafetyRoot(docs), "PC", stamp)
+	second := filepath.Join(rollbackSafetyRoot(pics), "PC", stamp)
+	kept := filepath.Join(own, "Docs", "b.txt")
+	writeTestFiles(t, filepath.Join(docs, "b.txt"), filepath.Join(pics, "p.txt"), kept, filepath.Join(elsewhere, "x.txt"))
+	if err := os.MkdirAll(filepath.Dir(second), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	linkTestFolder(t, second, elsewhere)
+	manifest := filepath.Join(own, "rollback.json")
+	m := &rollbackManifest{
+		JobID: "m", SetName: "PC", Created: time.Date(2026, 12, 29, 10, 15, 0, 0, time.UTC), Status: "done",
+		Moved:       []rollbackMove{{From: filepath.Join(docs, "b.txt"), To: kept, Kind: "replaced"}},
+		SafetyRoots: []string{own, second},
+	}
+	if err := writeRollbackManifest(manifest, m); err != nil {
+		t.Fatal(err)
+	}
+	a := &App{config: &Config{}}
+	err := a.deleteRollbackCopiesFor(appActor, manifest)
+	var warn *keptCopiesWarning
+	if !errors.As(err, &warn) || !strings.Contains(err.Error(), "completed with warnings") || !strings.Contains(err.Error(), second) {
+		t.Fatalf("delete with a safety folder a link: %v", err)
+	}
+	mustExist(t, "kept for the next try", manifest, kept, filepath.Join(elsewhere, "x.txt"))
+	if err := os.Remove(second); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.deleteRollbackCopiesFor(appActor, manifest); err != nil {
+		t.Fatalf("asked again: %v", err)
+	}
+	if _, err := os.Lstat(own); !os.IsNotExist(err) {
+		t.Errorf("the record's safety folder is still there: %v", err)
+	}
+	mustExist(t, "behind the link", filepath.Join(elsewhere, "x.txt"))
 }

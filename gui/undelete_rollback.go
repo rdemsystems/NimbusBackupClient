@@ -902,14 +902,13 @@ func (a *App) rollbackRunFor(who actor, jobID string, snapshotUnix int64, policy
 	if err != nil {
 		return "", err
 	}
-	// The guard of the set's folders, their identities read now: every
-	// file set aside, removed and restored is checked with it, and what the
-	// restore leaves out for a link is named in the record and makes a
-	// warning, not a failure.
-	links, err := newSetLinkGuard(job, who.placeGuard())
-	if err != nil {
-		return "", err
-	}
+	// The guard of the set's folders: every file set aside, removed and
+	// restored is checked with it, and what the restore leaves out for a link
+	// is named in the record and makes a warning, not a failure. It is made
+	// in Prepare, after the backup first and the folders' recheck, so a folder
+	// made again during a long backup is the one taken; Prepare runs before
+	// the restore, so the restore's guards below always find it set.
+	var links *setLinkGuard
 	runningJobsMutex.Lock()
 	busy := runningJobs[job.ID]
 	runningJobsMutex.Unlock()
@@ -944,9 +943,26 @@ func (a *App) rollbackRunFor(who actor, jobID string, snapshotUnix int64, policy
 		manifest.NotRestored = append(manifest.NotRestored, fmt.Sprintf("%s: %s", path, why))
 		noteLinkSkip("Roll back", path, why, len(manifest.NotRestored))
 	}
+	// The restore's guards: who's own for a folder set, as before; for a
+	// machine set the guard made in Prepare, asked through links when the
+	// restore runs.
+	placeGuard := who.placeGuard()
+	var targetGuard func(string) string
+	var expectedSkip func(string) bool
 	if job.BackupType == "machine" {
 		narrow = func(o *RestoreOptions) bool {
 			return narrowThroughLinks(o, notRestored)
+		}
+		placeGuard = func(p string) string { return links.refuse(p) }
+		targetGuard = func(p string) string {
+			if f := links.Target(); f != nil {
+				return f(p)
+			}
+			return ""
+		}
+		expectedSkip = func(why string) bool {
+			f := links.Expected()
+			return f != nil && f(why)
 		}
 	}
 	id := a.runSetRestore(setRestoreOp{
@@ -962,10 +978,10 @@ func (a *App) rollbackRunFor(who actor, jobID string, snapshotUnix int64, policy
 		LinkGuard:  who.linkGuard(),
 		// Nothing written through a link put on the way since, or in the
 		// place of what is restored (machine sets: setLinkGuard).
-		PlaceGuard:      links.Place(),
-		LinkTargetGuard: links.Target(),
+		PlaceGuard:      placeGuard,
+		LinkTargetGuard: targetGuard,
 		NoLinksInPlace:  job.BackupType == "machine",
-		ExpectedSkip:    links.Expected(),
+		ExpectedSkip:    expectedSkip,
 		// The folders chosen for the run, and a machine set's own folders,
 		// once more before the restore writes into them (the files already
 		// set aside stay, for Undo).
@@ -1000,6 +1016,13 @@ func (a *App) rollbackRunFor(who actor, jobID string, snapshotUnix int64, policy
 			if err := recheckSetFolders(job); err != nil {
 				return nil, fmt.Errorf("%w. Nothing was changed", err)
 			}
+			// The set's folders' identities, read now: what the moves and
+			// the restore below change is in these folders.
+			g, err := newSetLinkGuard(job, who.placeGuard())
+			if err != nil {
+				return nil, fmt.Errorf("%w. Nothing was changed", err)
+			}
+			links = g
 			// The set as checked above (mayWriteSet), not read again.
 			plan, err := a.planRollbackJob(job, snapshotUnix, cancel)
 			if err != nil {
@@ -1835,6 +1858,13 @@ func (a *App) undoRollbackFor(who actor, manifestPath string) (string, error) {
 			problems = append(problems, fmt.Sprintf("%s: %v", mv.From, err))
 			continue
 		}
+		// Asked again now that the folders are there: a set's folder made
+		// just now is taken as the one of this Undo only if nothing above it
+		// is a link (setLinkGuard.rootChanged).
+		if why := refused(mv.From); why != "" {
+			problems = append(problems, fmt.Sprintf("%s: %s", mv.From, why))
+			continue
+		}
 		if err := removeFileForce(mv.From); err != nil && !os.IsNotExist(err) {
 			problems = append(problems, fmt.Sprintf("%s: %v", mv.From, err))
 			continue
@@ -1930,6 +1960,14 @@ func (a *App) DeleteRollbackCopies(manifestPath string) error {
 	return a.deleteRollbackCopiesFor(appActor, manifestPath)
 }
 
+// keptCopiesWarning is what Delete kept versions answers when it deleted
+// some of the copies but kept others, as a link or junction was in the way:
+// it says "completed with warnings", so the app shows it in amber, and the
+// record stays.
+type keptCopiesWarning struct{ msg string }
+
+func (w *keptCopiesWarning) Error() string { return w.msg }
+
 // deleteRollbackCopiesFor is DeleteRollbackCopies for who (actor.go).
 func (a *App) deleteRollbackCopiesFor(who actor, manifestPath string) error {
 	if err := who.mayChange(); err != nil {
@@ -1956,11 +1994,32 @@ func (a *App) deleteRollbackCopiesFor(who actor, manifestPath string) error {
 		if err := checkManifestPath(filepath.Join(r, "rollback.json")); err != nil {
 			return err
 		}
+	}
+	// The record's own safety folder last: it goes only once every other one
+	// has, so a record whose copies were not all deleted stays, and Delete
+	// kept versions can be asked again.
+	own := filepath.Dir(manifestPath)
+	roots := make([]string, 0, len(m.SafetyRoots))
+	for _, r := range m.SafetyRoots {
+		if !samePath(r, own) {
+			roots = append(roots, r)
+		}
+	}
+	if len(roots) < len(m.SafetyRoots) {
+		roots = append(roots, own)
+	}
+	var kept []string
+	for _, r := range roots {
+		if samePath(r, own) && len(kept) > 0 {
+			break
+		}
 		// Nothing removed through a link or junction in the place of the
-		// safety folder or a folder of it (safetyChainLink): that one is kept,
-		// with a warning, and the others go.
+		// safety folder or a folder of it (safetyChainLink): that one is
+		// kept, with a warning, and the others go. (RemoveAll works by path:
+		// a link swapped in at the very moment it runs can still be followed.)
 		if why := safetyChainLink(filepath.Join(r, "rollback.json")); why != "" {
 			LogMessage("Restore", "warning", fmt.Sprintf("The copies kept in %s were not deleted: %s", r, why), "", "", nil)
+			kept = append(kept, fmt.Sprintf("the copies kept in %s were not deleted: %s", r, why))
 			continue
 		}
 		// Kept copies can be read-only, which stops Windows deleting them.
@@ -1976,6 +2035,10 @@ func (a *App) deleteRollbackCopiesFor(who actor, manifestPath string) error {
 		if err := os.RemoveAll(lr); err != nil {
 			return err
 		}
+	}
+	if len(kept) > 0 {
+		// Not all done: the record and what the store keeps for it stay.
+		return &keptCopiesWarning{msg: completedWithWarnings("Delete kept versions", append(kept, "the roll back's record is kept, so Delete kept versions can be asked again"))}
 	}
 	// The record is gone: so is what the store kept for it.
 	a.forgetRunFolders(job.ID, manifestPath)

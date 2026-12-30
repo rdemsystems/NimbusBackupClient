@@ -184,8 +184,9 @@ type setLinkGuard struct {
 }
 
 // folderID is what tells one folder from another on this computer: the
-// device and inode, or on Windows the volume serial number and file index.
-type folderID struct{ volume, file uint64 }
+// device and inode, or on Windows the volume serial number and the file ID
+// (fileHi its high 64 bits, where the file system has 128 bit IDs).
+type folderID struct{ volume, file, fileHi uint64 }
 
 // newSetLinkGuard is the setLinkGuard of a run of job by who (place: who's
 // own place guard). The identity of each of the set's folders is read now,
@@ -218,9 +219,13 @@ func newSetLinkGuard(job ScheduledJob, place func(string) string) (*setLinkGuard
 }
 
 // Place is the place guard to give the restore (RestoreOptions.PlaceGuard):
-// place itself for a folder set's restore.
+// place itself for a folder set's restore. nil for a nil guard (not made
+// yet), as Target and Expected.
 func (g *setLinkGuard) Place() func(string) string {
-	if len(g.dirs) == 0 {
+	switch {
+	case g == nil:
+		return nil
+	case len(g.dirs) == 0:
 		return g.place
 	}
 	return g.refuse
@@ -232,7 +237,7 @@ func (g *setLinkGuard) Place() func(string) string {
 // (place is asked there, as before).
 func (g *setLinkGuard) Target() func(string) string {
 	switch {
-	case len(g.dirs) == 0:
+	case g == nil || len(g.dirs) == 0:
 		return nil
 	case g.place == nil:
 		return func(string) string { return "" }
@@ -244,7 +249,7 @@ func (g *setLinkGuard) Target() func(string) string {
 // for a link or a changed folder, and for linkInPlaceOf's. nil for a folder
 // set's restore.
 func (g *setLinkGuard) Expected() func(why string) bool {
-	if len(g.dirs) == 0 {
+	if g == nil || len(g.dirs) == 0 {
 		return nil
 	}
 	return func(why string) bool {
@@ -265,7 +270,7 @@ func (g *setLinkGuard) refuse(fullPath string) string {
 	if why, _ := g.check(fullPath); why != "" {
 		return why
 	}
-	if g.place != nil {
+	if g != nil && g.place != nil {
 		return g.place(fullPath)
 	}
 	return ""
@@ -311,10 +316,23 @@ func (g *setLinkGuard) check(fullPath string) (why string, link bool) {
 // identity read once (readFolderID): it is a link now, or another folder
 // than when the run started (moved or replaced, perhaps a folder above it
 // by a link), link set then; or it is gone, or cannot be looked at, link
-// not set. A folder that was not there is taken as it is when first found
-// (made by the restore).
+// not set. A folder that was not there when the run started is looked at
+// whole, up to the root of its drive, each time until it is found
+// (setFolderChain): a link put in the place of a folder above it would have
+// it made, or found, where that leads. When it is found (made by the
+// restore or by Undo) its identity is taken, and the folders above it are
+// looked at once more after that, so what is taken is the folder in its
+// own place.
 func (g *setLinkGuard) rootChanged(i int) (why string, link bool) {
 	d := g.dirs[i]
+	g.mu.Lock()
+	unseen := g.ids[i] == nil
+	g.mu.Unlock()
+	if unseen {
+		if why, link := setFolderChain(d); why != "" {
+			return why, link
+		}
+	}
 	id, isLink, err := readFolderID(d)
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -329,12 +347,34 @@ func (g *setLinkGuard) rootChanged(i int) (why string, link bool) {
 	case err != nil:
 		return fmt.Sprintf("%s cannot be checked (%v), so nothing is changed in it", d, err), false
 	case was == nil:
+		if why, link := setFolderChain(d); why != "" {
+			return why, link
+		}
 		g.ids[i] = &id
 		return "", false
 	case *was != id:
 		return fmt.Sprintf("%s is not the folder this run started with (it, or a folder above it, has been replaced, perhaps by a symbolic link or junction), so nothing is changed in it", d), true
 	}
 	return "", false
+}
+
+// setFolderChain says why nothing may be changed in the set's folder dir,
+// looked at with the folders above it up to the root of its drive
+// (linkInChain): it or one of them is a link or a volume mounted in a
+// folder, link set then, or one cannot be looked at. "" when none.
+func setFolderChain(dir string) (why string, link bool) {
+	p, mounted, err := linkInChain(dir)
+	switch {
+	case err != nil:
+		return fmt.Sprintf("%s cannot be checked (%v), so nothing is changed in the Backup Set's folder %s", p, err, dir), false
+	case p == "":
+		return "", false
+	case mounted:
+		return fmt.Sprintf("the Backup Set's folder %s is reached through %s, a volume mounted in a folder, so nothing is changed in it", dir, p), true
+	case p == dir:
+		return fmt.Sprintf("the Backup Set's folder %s is a symbolic link or junction, so nothing is changed in it", dir), true
+	}
+	return fmt.Sprintf("the Backup Set's folder %s is reached through %s, a symbolic link or junction, so nothing is changed in it", dir, p), true
 }
 
 // narrowThroughLinks leaves out of the restore o, which puts files back in

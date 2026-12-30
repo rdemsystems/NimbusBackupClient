@@ -722,7 +722,15 @@ func webDeleteKeptCall(a *App, c *webui.Caller, args []json.RawMessage) error {
 	if err := c.ConfirmFor(webWhyDeleteKept); err != nil {
 		return err
 	}
-	if err := webDeleteKept(a, webActorOf(c), path); err != nil {
+	err = webDeleteKept(a, webActorOf(c), path)
+	var kept *keptCopiesWarning
+	if errors.As(err, &kept) {
+		// Some deleted, some kept: logged, and answered as a warning.
+		c.Log(webui.EventRollbackDeleted, fmt.Sprintf("Versions kept by the roll back of Backup Set %s (%s) partly deleted", job.Name, job.ID),
+			"backup", setBackupID(job), "snapshot", m.SnapshotID, "record", path, "result", kept.Error())
+		return err
+	}
+	if err != nil {
 		return err
 	}
 	c.Log(webui.EventRollbackDeleted, fmt.Sprintf("Versions kept by the roll back of Backup Set %s (%s) deleted", job.Name, job.ID),
