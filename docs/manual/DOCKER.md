@@ -109,9 +109,9 @@ What else to know:
 * **Your own accounts**: with an Active Directory or LDAP server,
   `SALVANZA_WEBUI_AUTH: directory` lets the members of one group sign in with
   their own accounts instead ([WEB.md, section 5](WEB.md#5-signing-in)).
-* **Greyed out**: a few items are not in the page yet, each with a note on
-  why ([WEB.md, section 10](WEB.md#10-what-the-page-greys-out-and-why)): the
-  text window does them.
+* **Greyed out**: the web interface's own settings (who may reach it, its
+  password) cannot be changed from the page: use the text window or
+  `salvanza-cli webui` ([WEB.md, section 10](WEB.md#10-what-the-page-greys-out-and-why)).
 
 ## 3. Set it up with the text window
 

@@ -2,7 +2,7 @@ package main
 
 import (
 	"fmt"
-	"os"
+	"pbscommon"
 )
 
 // applyConfiguredSplit overrides analysis.ShouldSplit / SuggestedJobs using the
@@ -81,7 +81,9 @@ func (a *App) CreateBackupSplitPlan(backupDirs []string, backupID string, exclud
 		return nil, err
 	}
 
-	hostname, _ := os.Hostname()
+	// Each part's backup ID starts with this name: SALVANZA_BACKUP_ID when it is
+	// set, as a container's own hostname can change with each new container.
+	hostname := pbscommon.DefaultBackupID()
 	if hostname == "" {
 		hostname = "unknown"
 	}

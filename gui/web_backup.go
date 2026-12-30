@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
+	"pbscommon"
 	"strings"
 
 	"github.com/salvanza/salvanza_client/gui/webui"
@@ -142,7 +142,7 @@ func webStartOneOff(a *App, c *webui.Caller, b webOneOff, compression, key strin
 	if s, ok := a.runReporter.(interface{ SetRunBackupID(jobID, backupID string) }); ok {
 		id := b.backupID
 		if id == "" {
-			id, _ = os.Hostname()
+			id = pbscommon.DefaultBackupID() // as StartBackup does
 		}
 		s.SetRunBackupID(runID, id)
 	}

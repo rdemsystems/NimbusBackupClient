@@ -188,3 +188,42 @@ func TestWebOneOffBackup(t *testing.T) {
 		t.Fatalf("with no run list: %v", err)
 	}
 }
+
+// A one-off with no backup ID is listed under the ID its run uses:
+// SALVANZA_BACKUP_ID when it is set (a container), not the hostname.
+func TestWebOneOffBackupDefaultID(t *testing.T) {
+	t.Setenv("SALVANZA_BACKUP_ID", "my-nas")
+	r := newWebRig(t)
+	r.a.config = &Config{PBSServers: map[string]*PBSServer{
+		"pbs1": {ID: "pbs1", Name: "Main", BaseURL: "https://pbs.example:8007", AuthID: "backup@pbs!t", Secret: "stored-token-secret", Datastore: "store"},
+	}}
+	runs := &fakeRuns{}
+	r.a.runReporter = runs
+	saved := webRunOneOff
+	t.Cleanup(func() { webRunOneOff = saved })
+	ran := make(chan struct{}, 1)
+	webRunOneOff = func(*App, webOneOff, string) error {
+		ran <- struct{}{}
+		return nil
+	}
+	d, err := webui.NewDispatcher(r.a, []string{"StartBackup", "StartMachineBackup"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := webBackupCalls(r.a, d); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.CallAs(r.none, "StartBackup", args(t, "directory", []string{"/volume1/photos"}, []string{}, []string{}, "", false, "", "pbs1", "nas", "")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ran:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the run did not start")
+	}
+	runs.mu.Lock()
+	defer runs.mu.Unlock()
+	if got := runs.backupIDs["run-nas"]; got != "my-nas" {
+		t.Fatalf("run entry's backup ID %q, want SALVANZA_BACKUP_ID's", got)
+	}
+}
