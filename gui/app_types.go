@@ -78,6 +78,9 @@ type App struct {
 	ownSettings      atomic.Bool // the user chose their own settings over the service's (UseOwnSettings)
 	autoConnectTried atomic.Bool
 	tokenFetchMu     sync.Mutex
+	// runTickets are the service's tickets this app holds for folders chosen
+	// for a run, by Backup Set (run_folder_tickets.go): appRunTicket values.
+	runTickets sync.Map
 
 	// The window in the tray (token_drop.go): hidden, the app lets go of the
 	// service's token after a grace period. startedHidden: it started in the

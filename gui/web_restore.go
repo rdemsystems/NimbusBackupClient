@@ -558,7 +558,7 @@ func webRunFoldersStart(a *App, c *webui.Caller, kind, jobID string, sent RunFol
 	// is asked; the password itself is the call's (the start checks both).
 	asked := webActorOf(c)
 	asked.Reconfirmed = true
-	if err := checkRunFolderGuards(a, asked, kind, infos, run); err != nil {
+	if err := checkRunFolderGuards(a, asked, kind, jobID, infos, run); err != nil {
 		return ScheduledJob{}, nil, RunFolders{}, err
 	}
 	return job, infos, run, nil

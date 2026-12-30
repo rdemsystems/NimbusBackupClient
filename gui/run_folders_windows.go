@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,32 +12,49 @@ import (
 	"pbscommon"
 )
 
-// runFolderPlaces are the system's folders on Windows: %SystemRoot%, the
-// Program Files folders and ProgramData, and the profiles folder (where only
-// who's own profile is not a system folder). A drive's root is found by its
-// path alone: a volume mounted in a folder is not taken as a run's folder
-// (checkRunFolder), so it is never a root to find.
+// runFolderPlaces are the system's folders on Windows: the Windows folder,
+// the Program Files folders and ProgramData, and the profiles folder (where
+// only who's own profile is not a system folder). They are asked of Windows
+// itself (systemFolders), never taken from the environment, which the
+// caller sets. A drive's root is found by its path alone: a volume mounted
+// in a folder is not taken as a run's folder (checkRunFolder), so it is
+// never a root to find.
 func runFolderPlaces(who actor) systemPlaces {
-	drive := os.Getenv("SystemDrive")
-	if drive == "" {
-		drive = "C:"
-	}
-	sys := []string{
-		filepath.Join(drive+`\`, "Windows"),
-		filepath.Join(drive+`\`, "Program Files"),
-		filepath.Join(drive+`\`, "Program Files (x86)"),
-		filepath.Join(drive+`\`, "ProgramData"),
-	}
-	for _, k := range []string{"SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData"} {
-		if v := os.Getenv(k); v != "" {
-			sys = append(sys, v)
-		}
-	}
 	return systemPlaces{
-		system: sys,
+		system: systemFolders(),
 		homes:  []string{profilesDirectory()},
 		own:    ownHomeOf(who),
 	}
+}
+
+// systemFolders are the Windows folder (GetWindowsDirectory) and the known
+// folders Windows, Program Files (each kind) and ProgramData
+// (SHGetKnownFolderPath), and on the Windows folder's drive the usual
+// Program Files, Program Files (x86) and ProgramData, as a 32-bit process
+// is not told of the 64-bit Program Files. A folder Windows does not give
+// is left out.
+func systemFolders() []string {
+	var sys []string
+	if dir, err := windows.GetWindowsDirectory(); err == nil && dir != "" {
+		sys = append(sys, dir)
+		if vol := filepath.VolumeName(dir); vol != "" {
+			for _, name := range []string{"Program Files", "Program Files (x86)", "ProgramData"} {
+				sys = append(sys, filepath.Join(vol+`\`, name))
+			}
+		}
+	}
+	for _, id := range []*windows.KNOWNFOLDERID{
+		windows.FOLDERID_Windows,
+		windows.FOLDERID_ProgramFiles,
+		windows.FOLDERID_ProgramFilesX86,
+		windows.FOLDERID_ProgramFilesX64,
+		windows.FOLDERID_ProgramData,
+	} {
+		if p, err := windows.KnownFolderPath(id, windows.KF_FLAG_DONT_VERIFY); err == nil && p != "" {
+			sys = append(sys, p)
+		}
+	}
+	return sys
 }
 
 // runFolderMountedVolume reports whether dir, a reparse point, is a folder
@@ -58,12 +76,17 @@ func runFolderMountedVolume(dir string) bool {
 // runFolderLongPath is clean, a cleaned path on a drive, as Windows names
 // it: each short (8.3) name of the folders that exist in its long form
 // (GetLongPathName), the part that does not exist (a folder deleted
-// altogether) as it is.
+// altogether) as it is. Only a folder that is not there counts as missing:
+// any other answer of the system refuses the path.
 func runFolderLongPath(clean string) (string, error) {
 	exist, rest := clean, ""
 	for {
-		if _, err := os.Lstat(pbscommon.OSPath(exist)); err == nil {
+		_, err := os.Lstat(pbscommon.OSPath(exist))
+		if err == nil {
 			break
+		}
+		if !os.IsNotExist(err) {
+			return "", fmt.Errorf("%s cannot be checked: %v", quotePath(exist), err)
 		}
 		parent := filepath.Dir(exist)
 		if parent == exist {

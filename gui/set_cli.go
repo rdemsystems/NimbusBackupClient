@@ -154,7 +154,7 @@ func cliRunFolderWarnings(kind string, folders []RunFolderInfo) []string {
 // anything: a system folder or root without its -confirm-folder ("" to go
 // on). The start checks the same (checkRunFolderGuards with cliActor).
 func cliRunFolderStop(kind string, folders []RunFolderInfo, confirms []string) string {
-	if err := checkRunFolderGuards(nil, cliActor, kind, folders, RunFolders{Confirm: confirms}); err != nil {
+	if err := checkRunFolderGuards(nil, cliActor, kind, "", folders, RunFolders{Confirm: confirms}); err != nil {
 		return err.Error()
 	}
 	return ""

@@ -74,7 +74,7 @@ func TestRollbackRunFolderStore(t *testing.T) {
 		t.Fatalf("folders %+v", infos)
 	}
 	// The store takes the folders only once the record is there.
-	if err := a.recordRunFolders(runFolderRecordOf(job, manifest, record(run))); err == nil {
+	if err := a.recordRunFolders(runFolderRecordOf(job, manifest, record(run)), ""); err == nil {
 		t.Fatal("stored before the roll back's record was written")
 	}
 	if err := os.MkdirAll(safety, 0o700); err != nil {
@@ -83,7 +83,7 @@ func TestRollbackRunFolderStore(t *testing.T) {
 	if err := writeRollbackManifest(manifest, record(run)); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.recordRunFolders(runFolderRecordOf(job, manifest, record(run))); err != nil {
+	if err := a.recordRunFolders(runFolderRecordOf(job, manifest, record(run)), ""); err != nil {
 		t.Fatal(err)
 	}
 	stored := a.runFolderRecords("m")
@@ -132,6 +132,33 @@ func TestRollbackRunFolderStore(t *testing.T) {
 	if len(j.ImageFolders) != 2 || j.ImageFolders[0] != own || j.ImageFolders[1] != run {
 		t.Errorf("opened with folders %q", j.ImageFolders)
 	}
+	if len(j.runDirs) != 1 || j.runDirs[0] != run {
+		t.Errorf("opened with run folders %q", j.runDirs)
+	}
+	// A web page user who is not an administrator: never the roll backs of
+	// folders chosen for a run.
+	if list, _ := a.listRollbacksFor(actor{Web: true, Account: "alice"}, "m"); len(list) != 0 {
+		t.Errorf("listed to a web page user who is not an administrator: %+v", list)
+	}
+	// The run's folder swapped for a link since: not opened (Undo, Delete
+	// kept versions).
+	moved := run + "-moved"
+	if err := os.Rename(run, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(moved, run); err != nil {
+		t.Logf("no symbolic links here (%v): swap check skipped", err)
+	} else {
+		if _, _, err := a.openRollbackRecord(manifest, "changed"); err == nil || !strings.Contains(err.Error(), "symbolic link") {
+			t.Errorf("opened through a link put in the run folder's place: %v", err)
+		}
+		if err := os.Remove(run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Rename(moved, run); err != nil {
+		t.Fatal(err)
+	}
 	// Edited on disk to another folder: not listed, not opened.
 	if err := writeRollbackManifest(manifest, record(other)); err != nil {
 		t.Fatal(err)
@@ -163,6 +190,67 @@ func TestRollbackRunFolderStore(t *testing.T) {
 	}
 }
 
+// The link checks of a run's folders: none above the folder, none between
+// the folder and a file Undo or Delete kept versions changes, and a folder
+// this computer cannot look at is refused, not taken as missing.
+func TestRunFolderLinkChecks(t *testing.T) {
+	base := realTempDir(t)
+	run := filepath.Join(base, "Chosen")
+	deep := filepath.Join(run, "a", "b")
+	if err := os.MkdirAll(deep, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := runFolderLinkProblem(run); err != nil {
+		t.Errorf("a plain folder: %v", err)
+	}
+	if err := runFolderLinkProblem(filepath.Join(run, "gone", "too")); err != nil {
+		t.Errorf("a folder that is not there: %v", err)
+	}
+	if why := linkOnTheWay(run, filepath.Join(deep, "f.txt")); why != "" {
+		t.Errorf("plain folders on the way: %s", why)
+	}
+	if why := linkOnTheWay(run, filepath.Join(base, "Other", "f.txt")); why != "" {
+		t.Errorf("a file outside the run folder: %s", why)
+	}
+	if why := linkOnTheWay(run, filepath.Join(run, "gone", "f.txt")); why != "" {
+		t.Errorf("a folder on the way that is not there: %s", why)
+	}
+
+	link := filepath.Join(run, "link")
+	if err := os.Symlink(filepath.Join(base, "elsewhere"), link); err != nil {
+		t.Logf("no symbolic links here (%v): link checks skipped", err)
+	} else {
+		if why := linkOnTheWay(run, filepath.Join(link, "x", "f.txt")); !strings.Contains(why, "symbolic link") {
+			t.Errorf("a link on the way: %q", why)
+		}
+		if why := linkOnTheWay(run, link); why != "" {
+			t.Errorf("the link itself (removed, never followed): %q", why)
+		}
+		if err := runFolderLinkProblem(filepath.Join(link, "x")); err == nil || !strings.Contains(err.Error(), "reached through") {
+			t.Errorf("a folder reached through a link: %v", err)
+		}
+	}
+
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Log("no folder this test cannot look at here: that check skipped")
+		return
+	}
+	shut := filepath.Join(run, "shut")
+	if err := os.MkdirAll(filepath.Join(shut, "in"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(shut, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(shut, 0o755) })
+	if err := runFolderLinkProblem(filepath.Join(shut, "in")); err == nil || !strings.Contains(err.Error(), "cannot be checked") {
+		t.Errorf("a folder that cannot be looked at: %v", err)
+	}
+	if why := linkOnTheWay(run, filepath.Join(shut, "in", "f.txt")); !strings.Contains(why, "cannot be checked") {
+		t.Errorf("a folder on the way that cannot be looked at: %q", why)
+	}
+}
+
 // A set saved with no folders of its own (its default ones): a roll back of
 // folders chosen for it keeps the defaults when it is opened again.
 func TestOpenRollbackRecordKeepsDefaultFolders(t *testing.T) {
@@ -190,7 +278,7 @@ func TestOpenRollbackRecordKeepsDefaultFolders(t *testing.T) {
 	if err := writeRollbackManifest(manifest, m); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.recordRunFolders(runFolderRecordOf(job, manifest, m)); err != nil {
+	if err := a.recordRunFolders(runFolderRecordOf(job, manifest, m), ""); err != nil {
 		t.Fatal(err)
 	}
 	_, j, err := a.openRollbackRecord(manifest, "changed")
@@ -269,12 +357,17 @@ func TestStoreRunFolderRecordChecks(t *testing.T) {
 	if err := a.storeRunFolderRecord(good); err != nil {
 		t.Fatal(err)
 	}
-	// The service's API takes it the same way.
+	// The service's API takes it the same way, with a ticket for the folders.
 	raw, err := json.Marshal(with(func(r *runFolderRecord) { r.Manifest = notTheirs }))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := apiCalls["RecordRollbackRunFolders"](a, []json.RawMessage{raw}); err == nil {
+	ticket, err := runFolderTickets.issue("m", []string{run})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk, _ := json.Marshal(ticket)
+	if _, err := apiCalls["RecordRollbackRunFolders"](a, []json.RawMessage{raw, tk}); err == nil {
 		t.Error("the API stored an entry for another folder's record")
 	}
 }
@@ -312,6 +405,10 @@ func TestRunFolderStoreEntries(t *testing.T) {
 	}
 	if err := addRunFolderEntry(runFolderRecord{JobID: "m", Manifest: mp("a"), Stamp: "a", Created: created.Add(time.Second), Folders: []string{base, filepath.Join(base, "x")}}); err == nil {
 		t.Error("another entry for the same record was taken")
+	}
+	// The same record and time with other folders is another entry too.
+	if err := addRunFolderEntry(runFolderRecord{JobID: "m", Manifest: mp("a"), Stamp: "a", Created: created, Folders: []string{filepath.Join(base, "x")}}); err == nil {
+		t.Error("an entry with other folders was taken as a retry")
 	}
 	if err := addRunFolderEntry(runFolderRecord{JobID: "n", Manifest: mp("a"), Stamp: "a", Created: created, Folders: []string{base}}); err != nil {
 		t.Fatal(err)

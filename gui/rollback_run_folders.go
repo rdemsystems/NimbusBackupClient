@@ -174,7 +174,9 @@ func addRunFolderEntry(r runFolderRecord) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) // #nosec G304 -- a hashed name in the store's own folder
 	if err != nil {
 		if os.IsExist(err) {
-			if old, rerr := readRunFolderEntry(path); rerr == nil && old.JobID == r.JobID && samePath(old.Manifest, r.Manifest) && old.Created.Equal(r.Created) {
+			// The same entry again (a retry), the same folders included.
+			if old, rerr := readRunFolderEntry(path); rerr == nil && old.JobID == r.JobID && samePath(old.Manifest, r.Manifest) &&
+				old.Stamp == r.Stamp && old.Created.Equal(r.Created) && sameFolderList(old.Folders, r.Folders) {
 				return nil
 			}
 			return fmt.Errorf("the folders of the roll back recorded in %s are kept already", r.Manifest)
@@ -310,21 +312,28 @@ func (a *App) storeRunFolderRecord(r runFolderRecord) error {
 }
 
 // recordRunFolders stores r: in the service's store, through the service
-// when this app works on its settings.
-func (a *App) recordRunFolders(r runFolderRecord) error {
+// when this app works on its settings, with the ticket the run was started
+// with (run_folder_tickets.go).
+func (a *App) recordRunFolders(r runFolderRecord, ticket string) error {
 	if a.delegated() {
-		return a.apiClient.Call("RecordRollbackRunFolders", nil, r)
+		return a.apiClient.Call("RecordRollbackRunFolders", nil, r, ticket)
 	}
 	return a.storeRunFolderRecord(r)
 }
 
 // runFolderRecords is the stored entries of set jobID (none when the store
 // cannot be read: then only the set's own folders count, as before).
+// Through the service only those of the folders this app holds a ticket
+// for, and none without one.
 func (a *App) runFolderRecords(jobID string) []runFolderRecord {
 	var recs []runFolderRecord
 	var err error
 	if a.delegated() {
-		err = a.apiClient.Call("RollbackRunFolderRecords", &recs, jobID)
+		ticket := a.heldRunTicket(jobID)
+		if ticket == "" {
+			return nil
+		}
+		err = a.apiClient.Call("RollbackRunFolderRecords", &recs, jobID, ticket)
 	} else {
 		recs, err = runFolderRecordsOf(jobID)
 	}
@@ -335,15 +344,65 @@ func (a *App) runFolderRecords(jobID string) []runFolderRecord {
 	return recs
 }
 
-// forgetRunFolders removes the stored entry of set jobID's record manifest.
+// forgetRunFolders removes the stored entry of set jobID's record manifest
+// (through the service with the ticket this app holds for the set).
 func (a *App) forgetRunFolders(jobID, manifest string) {
+	a.forgetRunFoldersWith(jobID, manifest, a.heldRunTicket(jobID))
+}
+
+// forgetRunFoldersWith is forgetRunFolders with ticket.
+func (a *App) forgetRunFoldersWith(jobID, manifest, ticket string) {
 	var err error
 	if a.delegated() {
-		err = a.apiClient.Call("ForgetRollbackRunFolders", nil, jobID, manifest)
+		err = a.apiClient.Call("ForgetRollbackRunFolders", nil, jobID, manifest, ticket)
 	} else {
 		err = forgetRunFolderRecord(jobID, manifest)
 	}
 	if err != nil {
 		writeDebugLog(fmt.Sprintf("Roll back run folders of %s: the entry of %s not removed: %v", jobID, manifest, err))
 	}
+}
+
+// recordsForTicket is the service's answer to RollbackRunFolderRecords: the
+// entries of set jobID for the folders ticket is good for.
+func recordsForTicket(jobID, ticket string) ([]runFolderRecord, error) {
+	folders, err := runFolderTickets.folders(ticket, jobID, false)
+	if err != nil {
+		return nil, err
+	}
+	recs, err := runFolderRecordsOf(jobID)
+	if err != nil {
+		return nil, err
+	}
+	out := []runFolderRecord{}
+	for _, r := range recs {
+		if sameFolderList(r.Folders, folders) {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+// forgetForTicket is the service's answer to ForgetRollbackRunFolders: the
+// entry of set jobID's record manifest goes only for a ticket good for its
+// folders (one a run was started with too, for that run's own entry).
+func forgetForTicket(jobID, manifest, ticket string) error {
+	folders, err := runFolderTickets.folders(ticket, jobID, true)
+	if err != nil {
+		return err
+	}
+	recs, err := runFolderRecordsOf(jobID)
+	if err != nil {
+		return err
+	}
+	stamp := filepath.Base(filepath.Dir(filepath.Clean(manifest)))
+	for _, r := range recs {
+		if samePath(r.Manifest, manifest) && r.Stamp == stamp {
+			if !sameFolderList(r.Folders, folders) {
+				return errRunFolderTicket
+			}
+			return forgetRunFolderRecord(jobID, manifest)
+		}
+	}
+	return nil
 }

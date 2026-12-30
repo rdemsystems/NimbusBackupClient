@@ -682,53 +682,77 @@ var apiCalls = map[string]func(a *App, args []json.RawMessage) (interface{}, err
 	// The folders of a roll back done in the app with folders chosen for it
 	// (rollback_run_folders.go): kept in the service's own folder, which the
 	// app may not write itself, once the service has checked them against
-	// the set and the roll back's own record (checkRunFolderEntry).
+	// the set and the roll back's own record (checkRunFolderEntry). Each of
+	// these calls needs a ticket for the folders (run_folder_tickets.go).
 	"RecordRollbackRunFolders": func(a *App, args []json.RawMessage) (interface{}, error) {
 		var r runFolderRecord
+		var ticket string
 		if err := arg(args, 0, &r); err != nil {
+			return nil, err
+		}
+		if err := arg(args, 1, &ticket); err != nil {
+			return nil, err
+		}
+		if err := runFolderTickets.check(ticket, r.JobID, r.Folders, true); err != nil {
 			return nil, err
 		}
 		return nil, a.storeRunFolderRecord(r)
 	},
 	"RollbackRunFolderRecords": func(a *App, args []json.RawMessage) (interface{}, error) {
-		var jobID string
+		var jobID, ticket string
 		if err := arg(args, 0, &jobID); err != nil {
 			return nil, err
 		}
-		recs, err := runFolderRecordsOf(jobID)
-		if recs == nil {
-			recs = []runFolderRecord{}
+		if err := arg(args, 1, &ticket); err != nil {
+			return nil, err
 		}
-		return recs, err
+		return recordsForTicket(jobID, ticket)
 	},
 	"ForgetRollbackRunFolders": func(a *App, args []json.RawMessage) (interface{}, error) {
-		var jobID, manifest string
+		var jobID, manifest, ticket string
 		if err := arg(args, 0, &jobID); err != nil {
 			return nil, err
 		}
 		if err := arg(args, 1, &manifest); err != nil {
 			return nil, err
 		}
-		return nil, forgetRunFolderRecord(jobID, manifest)
+		if err := arg(args, 2, &ticket); err != nil {
+			return nil, err
+		}
+		return nil, forgetForTicket(jobID, manifest, ticket)
 	},
-	// The password of the account signed in to the app, typed again for a
-	// run on folders chosen for it (checkRunFolderGuards): checked as the web
-	// interface's sign-in checks it, with the limits of a password typed
-	// again on its page (checkAdminPassword), which the service can always
-	// do (an app need not run as an administrator).
-	"CheckAdminPassword": func(a *App, args []json.RawMessage) (interface{}, error) {
-		var account, password string
-		if err := arg(args, 0, &account); err != nil {
-			return nil, err
+	// The password of the account signed in to the app, typed for folders
+	// chosen for a run (step 1, or a start that needs it again): checked as
+	// the web interface's sign-in checks it, with the limits of a password
+	// typed again on its page (checkAdminPassword), which the service can
+	// always do (an app need not run as an administrator). The answer is a
+	// ticket for those folders of that set.
+	"RunFolderTicket": func(a *App, args []json.RawMessage) (interface{}, error) {
+		var account, password, jobID string
+		var folders []string
+		for i, v := range []interface{}{&account, &password, &jobID, &folders} {
+			if err := arg(args, i, v); err != nil {
+				return nil, err
+			}
 		}
-		if err := arg(args, 1, &password); err != nil {
-			return nil, err
+		return a.issueRunFolderTicket(account, password, jobID, folders)
+	},
+	// Whether the app may look at or start a run on these folders: a ticket
+	// for exactly them (starting: the start, after which the ticket keeps
+	// and forgets that run's roll back folders).
+	"CheckRunFolderTicket": func(a *App, args []json.RawMessage) (interface{}, error) {
+		var ticket, jobID string
+		var folders []string
+		var starting bool
+		for i, v := range []interface{}{&ticket, &jobID, &folders, &starting} {
+			if err := arg(args, i, v); err != nil {
+				return nil, err
+			}
 		}
-		if err := checkAdminPassword(a, account, password); err != nil {
-			writeDebugLog(fmt.Sprintf("Run folders: the password of %s typed again in the app was refused: %v", account, err))
-			return nil, adminPasswordRefusal(err)
+		if starting {
+			return nil, runFolderTickets.startRun(ticket, jobID, folders)
 		}
-		return nil, nil
+		return nil, runFolderTickets.check(ticket, jobID, folders, false)
 	},
 	"DeleteScheduledJob": func(a *App, args []json.RawMessage) (interface{}, error) {
 		var id string

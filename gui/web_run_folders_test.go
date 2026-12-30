@@ -180,7 +180,7 @@ func TestWebCheckRunFolders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if chk.Password != "page" || chk.Account != "" || chk.PasswordAlways || len(chk.Folders) != 2 ||
+	if chk.Password != "page" || chk.Account != "" || chk.Unlock || len(chk.Folders) != 2 ||
 		chk.Folders[0].Class != folderOrdinary || chk.Folders[1].Class != folderSystem {
 		t.Fatalf("check %+v", chk)
 	}

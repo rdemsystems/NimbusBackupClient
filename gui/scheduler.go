@@ -203,6 +203,10 @@ type ScheduledJob struct {
 	// ImageFolders are the folders chosen for that run (run_folders.go). It
 	// is never saved, nor sent anywhere.
 	runFolders bool
+	// runDirs: in a copy for Undo or Delete kept versions of a roll back of
+	// folders chosen for it, those folders (beside the set's own), through
+	// which nothing is changed via a link (openRollbackRecord).
+	runDirs []string
 
 	// ==================== POST-BACKUP ACTIONS ====================
 	// Modelled on Backup for Workgroups' "Special Items" wizard step. All

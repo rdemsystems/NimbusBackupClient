@@ -11,6 +11,31 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// The system's folders are asked of Windows: the Windows folder is there
+// even with the environment's names for it pointing elsewhere.
+func TestSystemFoldersFromWindows(t *testing.T) {
+	fake := t.TempDir()
+	for _, k := range []string{"SystemRoot", "windir", "ProgramFiles", "ProgramW6432"} {
+		t.Setenv(k, fake)
+	}
+	win, err := windows.GetWindowsDirectory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sys := systemFolders()
+	if len(sys) == 0 || !strings.EqualFold(sys[0], win) {
+		t.Fatalf("system folders %q, want the Windows folder %s first", sys, win)
+	}
+	if strings.EqualFold(win, fake) {
+		t.Fatalf("the Windows folder was taken from the environment")
+	}
+	for _, d := range []string{filepath.Join(win, "System32"), filepath.Join(filepath.VolumeName(win)+`\`, "Program Files", "x")} {
+		if classifyFolder(d, systemPlaces{system: sys}) != folderSystem {
+			t.Errorf("%s is not a system folder", d)
+		}
+	}
+}
+
 // A folder typed in another form than its own (a short 8.3 name, a stream
 // of it) is refused, so it is never classed by a name it does not have.
 func TestCheckRunFolderWindowsForms(t *testing.T) {

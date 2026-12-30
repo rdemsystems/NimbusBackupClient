@@ -65,10 +65,12 @@ type RunFoldersCheck struct {
 	// "page" (the web page's own password box) or "app" (the signed-in
 	// account's password typed in the warning).
 	Password string `json:"password"`
-	// PasswordAlways: the app does not run with an administrator's rights,
-	// so every run on these folders asks for the password, whatever they
-	// are (appPasswordAlways).
-	PasswordAlways bool `json:"passwordAlways,omitempty"`
+	// Unlock: the app works through the service, which lets it look at or
+	// work on these folders only with a ticket given for the password, asked
+	// in step 1 (UnlockRunFolders); Unlocked: the app holds one for exactly
+	// these folders now.
+	Unlock   bool `json:"unlock,omitempty"`
+	Unlocked bool `json:"unlocked,omitempty"`
 	// Account is the account signed in to this computer, whose password the
 	// warning asks for.
 	Account string `json:"account,omitempty"`
@@ -80,7 +82,7 @@ var errRunFoldersMachineOnly = errors.New("Only these folders is for machine Bac
 
 var errRunFoldersNone = errors.New("Give at least one folder, one per line.") //nolint:staticcheck // ST1005: a sentence shown to the user as it is
 
-var errRunFoldersPasswordNeeded = errors.New("Type your password again: this run works on a system folder or the root of a drive, or the app does not run as an administrator.") //nolint:staticcheck // ST1005: a sentence shown to the user as it is
+var errRunFoldersPasswordNeeded = errors.New("Type your password again: this run works on a system folder or the root of a drive, or on folders chosen for it through the background service.") //nolint:staticcheck // ST1005: a sentence shown to the user as it is
 
 var errRunFoldersPasswordRefused = errors.New("The password is incorrect, or the account is not an administrator of this computer.") //nolint:staticcheck // ST1005: a sentence shown to the user as it is
 
@@ -98,14 +100,12 @@ func (e *passwordRefusal) Is(target error) bool { return target == errRunFolders
 // a password (webui.SystemAuth, with its administrator groups, and its
 // limits: checkAdminPassword): the account must be an administrator by the
 // same rule. An app that works on the service's settings asks the service,
-// which can always check it; the service and an app on its own check it
-// here. A variable so tests can stand in for it.
-var appPasswordCheck = func(a *App, account, password string) error {
+// which can always check it, and keeps the ticket it then gives for the
+// folders of set jobID (askRunFolderTicket); the service and an app on its
+// own check it here. A variable so tests can stand in for it.
+var appPasswordCheck = func(a *App, account, password, jobID string, folders []string) error {
 	if a != nil && a.delegated() {
-		if err := a.apiClient.Call("CheckAdminPassword", nil, account, password); err != nil {
-			return &passwordRefusal{msg: err.Error()}
-		}
-		return nil
+		return a.askRunFolderTicket(account, password, jobID, folders)
 	}
 	return checkAdminPassword(a, account, password)
 }
@@ -178,20 +178,13 @@ var appRunFoldersAdmin = func(a *App) bool {
 	return a.isServiceProcess || jobsAdmin()
 }
 
-// appPasswordAlways reports whether a run of who on folders chosen for it
-// asks for the password whatever the folders are: in the app without an
-// administrator's rights, the password is how the account shows it is an
-// administrator (checked by the service, by the web interface's rule).
-func appPasswordAlways(a *App, who actor) bool {
-	return !who.Web && !who.CLI && !appRunFoldersAdmin(a)
-}
-
 // mayChooseRunFolders checks that who may choose folders other than the
 // set's: from the web page an administrator's sign-in; on the command line
 // an administrator's rights; in the app those rights, or an app connected
-// to the service (it holds the service's token), whose every run on them
-// then needs the password of an administrator, which the service checks
-// (appPasswordAlways). An app not connected is neither.
+// to the service (it holds the service's token). An app that works through
+// the service then looks at and works on them only with a ticket the
+// service gives for an administrator's password (requireRunFolderTicket).
+// An app not connected is neither.
 func (a *App) mayChooseRunFolders(who actor) error {
 	switch {
 	case who.Web:
@@ -235,8 +228,16 @@ func (a *App) findSetJob(jobID string) (ScheduledJob, error) {
 // setJobForRun is the Backup Set jobID for one run of who: with no folders
 // the set as saved (loadSetJob); with folders, once who may choose them, a
 // copy of the set with them in place of its own (withRunFolders), and the
-// folders as checked. The copy is never saved.
+// folders as checked. The copy is never saved. In an app that works through
+// the service it needs the ticket for those folders (requireRunFolderTicket).
 func (a *App) setJobForRun(who actor, jobID string, folders []string) (ScheduledJob, []RunFolderInfo, error) {
+	return a.setJobForRunAs(who, jobID, folders, true)
+}
+
+// setJobForRunAs is setJobForRun, asking for the ticket only when
+// needTicket (the check of step 1 needs none, and a start asks for it once
+// its own password, if it needs one, has been checked).
+func (a *App) setJobForRunAs(who actor, jobID string, folders []string, needTicket bool) (ScheduledJob, []RunFolderInfo, error) {
 	if !hasRunFolders(folders) {
 		job, err := a.loadSetJob(jobID)
 		return job, nil, err
@@ -252,7 +253,13 @@ func (a *App) setJobForRun(who actor, jobID string, folders []string) (Scheduled
 	if err != nil {
 		return ScheduledJob{}, nil, err
 	}
-	return withRunFolders(job, infos), infos, nil
+	run := withRunFolders(job, infos)
+	if needTicket {
+		if err := a.requireRunFolderTicket(who, run); err != nil {
+			return ScheduledJob{}, nil, err
+		}
+	}
+	return run, infos, nil
 }
 
 // hasRunFolders reports whether folders names any folder (blank lines aside).
@@ -312,10 +319,10 @@ func checkRunFolders(job ScheduledJob, folders []string, places systemPlaces) ([
 	// disks only: elsewhere imageFolderBase refuses every folder.
 	var out []RunFolderInfo
 	for _, raw := range folders {
-		d := strings.TrimSpace(raw)
-		if d == "" {
+		if strings.TrimSpace(raw) == "" {
 			continue
 		}
+		d := folderLine(raw)
 		clean, err := checkRunFolder(job, d)
 		if err != nil {
 			return nil, err
@@ -336,6 +343,15 @@ func checkRunFolders(job ScheduledJob, folders []string, places systemPlaces) ([
 		return nil, errRunFoldersNone
 	}
 	return out, nil
+}
+
+// folderLine is a folder as typed on a line of its own: the line's end
+// (a carriage return, a new line) and spaces or tabs before the path left
+// out, as a full path never starts with them. Spaces at its end stay: on
+// Linux they are part of the name (on Windows such a name is refused,
+// windowsFolderProblem).
+func folderLine(s string) string {
+	return strings.TrimLeft(strings.TrimRight(s, "\r\n"), " \t")
 }
 
 // windowsFolderProblem says what keeps p, a cleaned Windows path, from being
@@ -392,24 +408,8 @@ func checkRunFolder(job ScheduledJob, d string) (string, error) {
 	if fi, err := os.Stat(pbscommon.OSPath(clean)); err == nil && !fi.IsDir() {
 		return "", fmt.Errorf("%s is a file, not a folder", quotePath(clean))
 	}
-	for p := clean; ; p = filepath.Dir(p) {
-		if fi, err := os.Lstat(pbscommon.OSPath(p)); err == nil && pbscommon.IsLinkEntry(p, fi) {
-			// A volume mounted in a folder is one too (Windows): said as what
-			// it is, as it is not taken either.
-			if runFolderMountedVolume(p) {
-				if p == clean {
-					return "", fmt.Errorf("%s is a volume mounted in a folder: choose a folder on a drive with a letter", quotePath(clean))
-				}
-				return "", fmt.Errorf("%s is on %s, a volume mounted in a folder: choose a folder on a drive with a letter", quotePath(clean), quotePath(p))
-			}
-			if p == clean {
-				return "", fmt.Errorf("%s is a symbolic link or junction: choose the folder it leads to", quotePath(clean))
-			}
-			return "", fmt.Errorf("%s is reached through %s, a symbolic link or junction: choose the folder it leads to", quotePath(clean), quotePath(p))
-		}
-		if filepath.Dir(p) == p {
-			break
-		}
+	if err := runFolderLinkProblem(clean); err != nil {
+		return "", err
 	}
 	long, err := runFolderLongPath(clean)
 	if err != nil {
@@ -422,6 +422,56 @@ func checkRunFolder(job ScheduledJob, d string) (string, error) {
 		return "", fmt.Errorf("%s cannot be used: %v", quotePath(long), err)
 	}
 	return long, nil
+}
+
+// runFolderLinkProblem refuses the folder clean when it, or a folder above
+// it, is a symbolic link or junction (a volume mounted in a folder said as
+// what it is), or cannot be looked at: only a folder that is not there
+// counts as missing, any other answer of the system refuses it.
+func runFolderLinkProblem(clean string) error {
+	for p := clean; ; p = filepath.Dir(p) {
+		fi, err := os.Lstat(pbscommon.OSPath(p))
+		switch {
+		case err != nil && !os.IsNotExist(err):
+			return fmt.Errorf("%s cannot be checked: %v. Choose a folder this computer can look at", quotePath(p), err)
+		case err == nil && pbscommon.IsLinkEntry(p, fi):
+			if runFolderMountedVolume(p) {
+				if p == clean {
+					return fmt.Errorf("%s is a volume mounted in a folder: choose a folder on a drive with a letter", quotePath(clean))
+				}
+				return fmt.Errorf("%s is on %s, a volume mounted in a folder: choose a folder on a drive with a letter", quotePath(clean), quotePath(p))
+			}
+			if p == clean {
+				return fmt.Errorf("%s is a symbolic link or junction: choose the folder it leads to", quotePath(clean))
+			}
+			return fmt.Errorf("%s is reached through %s, a symbolic link or junction: choose the folder it leads to", quotePath(clean), quotePath(p))
+		}
+		if filepath.Dir(p) == p {
+			return nil
+		}
+	}
+}
+
+// linkOnTheWay says which folder between the run folder root and the file
+// p, root included, is a symbolic link or junction, or cannot be looked at
+// ("" when none, or when p is not in root): Undo and Delete kept versions
+// remove and put back nothing through one in the folders of a run.
+func linkOnTheWay(root, p string) string {
+	if !pathWithin(p, root) || samePath(p, root) {
+		return ""
+	}
+	for d := filepath.Dir(p); ; d = filepath.Dir(d) {
+		fi, err := os.Lstat(pbscommon.OSPath(d))
+		switch {
+		case err != nil && !os.IsNotExist(err):
+			return fmt.Sprintf("%s cannot be checked (%v), so nothing is changed through it", d, err)
+		case err == nil && pbscommon.IsLinkEntry(d, fi):
+			return fmt.Sprintf("%s is a symbolic link or junction, and nothing is changed through one in the folders of this roll back", d)
+		}
+		if samePath(d, root) || filepath.Dir(d) == d {
+			return ""
+		}
+	}
 }
 
 // recheckRunFolders checks the folders of the run copy job again
@@ -567,12 +617,13 @@ func runFolderMode(who actor) string {
 	return "app"
 }
 
-// typedAgain reports whether one of typed is path exactly, spaces round it
-// aside: only capitals may differ (Windows), and one separator may follow.
-// Nothing is cleaned, so C:\. or /etc/./ is not the folder typed again.
+// typedAgain reports whether one of typed is path exactly, as a line typed
+// (folderLine): only capitals may differ (Windows), and one separator may
+// follow. Nothing is cleaned, so C:\. or /etc/./ is not the folder typed
+// again, nor is /data with a space after it /data.
 func typedAgain(path string, typed []string) bool {
 	for _, t := range typed {
-		if sameTyped(path, strings.TrimSpace(t)) {
+		if sameTyped(path, folderLine(t)) {
 			return true
 		}
 	}
@@ -610,12 +661,12 @@ func classWords(class string) string {
 // without what their guards need (runFolderGuardOf): each folder to be typed
 // again among run.Confirm, and the password again: from the web page asked
 // by the call itself (who.Reconfirmed), in the app a's signed-in account's
-// password in run, checked as the web interface's sign-in checks it, for
-// every run of an app without an administrator's rights
-// (appPasswordAlways).
-func checkRunFolderGuards(a *App, who actor, kind string, folders []RunFolderInfo, run RunFolders) error {
+// password in run, checked as the web interface's sign-in checks it (by
+// the service, for an app that works through it, which then gives a fresh
+// ticket for the folders of set jobID).
+func checkRunFolderGuards(a *App, who actor, kind, jobID string, folders []RunFolderInfo, run RunFolders) error {
 	mode := runFolderMode(who)
-	needPassword := mode == "app" && len(folders) > 0 && appPasswordAlways(a, who)
+	needPassword := false
 	for _, f := range folders {
 		g := runFolderGuardOf(kind, f.Class, mode)
 		if g.typed && !typedAgain(f.Path, run.Confirm) {
@@ -643,7 +694,7 @@ func checkRunFolderGuards(a *App, who actor, kind string, folders []RunFolderInf
 			return errRunFoldersPasswordNeeded
 		}
 		account := signedInAccount()
-		if err := appPasswordCheck(a, account, run.Password); err != nil {
+		if err := appPasswordCheck(a, account, run.Password, jobID, runFolderPaths(folders)); err != nil {
 			writeDebugLog(fmt.Sprintf("Run folders: the password of %s typed again was refused: %v", account, err))
 			return adminPasswordRefusal(err)
 		}
@@ -666,14 +717,18 @@ func (a *App) checkRunFoldersFor(who actor, jobID string, folders []string) (*Ru
 	if !hasRunFolders(folders) {
 		return nil, errRunFoldersNone
 	}
-	_, infos, err := a.setJobForRun(who, jobID, folders)
+	job, infos, err := a.setJobForRunAs(who, jobID, folders, false)
 	if err != nil {
 		return nil, err
 	}
 	out := &RunFoldersCheck{Folders: infos, Password: runFolderMode(who)}
 	if out.Password == "app" {
 		out.Account = signedInAccount()
-		out.PasswordAlways = appPasswordAlways(a, who)
+		if a.runTicketNeeded(who, job) {
+			out.Unlock = true
+			t, ok := a.runTicketFor(job.ID)
+			out.Unlocked = ok && sameFolderList(t.folders, job.ImageFolders)
+		}
 	}
 	return out, nil
 }

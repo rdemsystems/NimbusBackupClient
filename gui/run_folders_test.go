@@ -320,7 +320,9 @@ func TestTypedAgain(t *testing.T) {
 		want        bool
 	}{
 		{dir, dir, true},
-		{dir, " " + dir + " ", true},
+		{dir, " " + dir + "\r\n", true},
+		{dir, "\t" + dir + "\n", true},
+		{dir, dir + " ", false}, // a space at the end is part of a name
 		{dir, dir + sep, true},
 		{dir, dir + sep + sep, false},
 		{dir, dir + sep + ".", false},
@@ -435,15 +437,16 @@ func TestCheckRunFolderGuards(t *testing.T) {
 	root := RunFolderInfo{Path: filepath.VolumeName(os.TempDir()) + string(filepath.Separator), Class: folderDriveRoot}
 	sys := RunFolderInfo{Path: filepath.Join(root.Path, "etc"), Class: folderSystem}
 	plain := RunFolderInfo{Path: filepath.Join(root.Path, "data"), Class: folderOrdinary}
-	oldCheck, oldAdmin := appPasswordCheck, appRunFoldersAdmin
-	t.Cleanup(func() { appPasswordCheck, appRunFoldersAdmin = oldCheck, oldAdmin })
-	// The app run as an administrator first; without, at the end.
-	appRunFoldersAdmin = func(*App) bool { return true }
+	oldCheck := appPasswordCheck
+	t.Cleanup(func() { appPasswordCheck = oldCheck })
 	var checked []string
 	a := &App{config: &Config{}}
-	appPasswordCheck = func(got *App, account, password string) error {
+	appPasswordCheck = func(got *App, account, password, jobID string, folders []string) error {
 		if got != a {
 			t.Errorf("checked for another app")
+		}
+		if jobID != "m" || len(folders) == 0 {
+			t.Errorf("checked for set %q, folders %q", jobID, folders)
 		}
 		checked = append(checked, account)
 		switch password {
@@ -455,7 +458,7 @@ func TestCheckRunFolderGuards(t *testing.T) {
 		return errors.New("refused")
 	}
 	guard := func(who actor, kind string, f []RunFolderInfo, run RunFolders) error {
-		return checkRunFolderGuards(a, who, kind, f, run)
+		return checkRunFolderGuards(a, who, kind, "m", f, run)
 	}
 
 	// Ordinary folders: nothing more, anywhere.
@@ -505,7 +508,7 @@ func TestCheckRunFolderGuards(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		typed = strings.ToLower(typed)
 	}
-	run.Confirm = []string{" " + typed + " "}
+	run.Confirm = []string{" " + typed + "\r\n"}
 	if err := guard(appActor, "rollback", []RunFolderInfo{root}, run); err != nil {
 		t.Errorf("root typed: %v", err)
 	}
@@ -542,39 +545,26 @@ func TestCheckRunFolderGuards(t *testing.T) {
 		t.Errorf("cli, root confirmed: %v", err)
 	}
 
-	// The app without an administrator's rights (connected to the service):
-	// the password for every run on folders chosen for it, ordinary ones
-	// too; the web page and the command line are not changed by it.
-	appRunFoldersAdmin = func(*App) bool { return false }
+	// Ordinary folders ask no password at the start (an app that works
+	// through the service has given it in step 1: its ticket, checked by
+	// requireRunFolderTicket); the set's own folders neither.
 	checked = nil
 	for _, kind := range []string{"undelete", "rollback"} {
-		if err := guard(appActor, kind, []RunFolderInfo{plain}, RunFolders{}); !errors.Is(err, errRunFoldersPasswordNeeded) {
-			t.Errorf("not elevated, %s ordinary without the password: %v", kind, err)
+		if err := guard(appActor, kind, []RunFolderInfo{plain}, RunFolders{}); err != nil {
+			t.Errorf("%s ordinary: %v", kind, err)
 		}
-		if err := guard(appActor, kind, []RunFolderInfo{plain}, RunFolders{Password: "incorrect"}); !errors.Is(err, errRunFoldersPasswordRefused) {
-			t.Errorf("not elevated, %s ordinary, incorrect password: %v", kind, err)
-		}
-		if err := guard(appActor, kind, []RunFolderInfo{plain}, RunFolders{Password: "right"}); err != nil {
-			t.Errorf("not elevated, %s ordinary, right password: %v", kind, err)
-		}
-	}
-	if len(checked) != 4 {
-		t.Errorf("checked %d passwords, want 4", len(checked))
 	}
 	if err := guard(appActor, "undelete", nil, RunFolders{}); err != nil {
-		t.Errorf("not elevated, the set's own folders: %v", err)
+		t.Errorf("the set's own folders: %v", err)
 	}
-	if err := guard(page, "rollback", []RunFolderInfo{plain}, RunFolders{}); err != nil {
-		t.Errorf("not elevated app, web page ordinary: %v", err)
-	}
-	if err := guard(cliActor, "rollback", []RunFolderInfo{plain}, RunFolders{}); err != nil {
-		t.Errorf("not elevated app, cli ordinary: %v", err)
+	if len(checked) != 0 {
+		t.Errorf("checked %d passwords, want none", len(checked))
 	}
 }
 
 // Who may choose a run's folders, by the real rule (appRunFoldersAdmin as
-// it is): this process's own rights; an app connected to the service, with
-// the password always; never an app that is not connected, nor the command
+// it is): this process's own rights; an app connected to the service (which
+// then needs its ticket); never an app that is not connected, nor the command
 // line without the rights.
 func TestAppRunFoldersAdminRule(t *testing.T) {
 	plain := &App{config: &Config{}}
@@ -602,9 +592,6 @@ func TestAppRunFoldersAdminRule(t *testing.T) {
 			if err := a.mayChooseRunFolders(appActor); err != nil {
 				t.Errorf("%s, elevated: %v", name, err)
 			}
-			if appPasswordAlways(a, appActor) {
-				t.Errorf("%s, elevated: the password for every run", name)
-			}
 		}
 		if err := plain.mayChooseRunFolders(cliActor); err != nil {
 			t.Errorf("cli, elevated: %v", err)
@@ -621,15 +608,9 @@ func TestAppRunFoldersAdminRule(t *testing.T) {
 	if err := connected.mayChooseRunFolders(appActor); err != nil {
 		t.Errorf("app connected to the service: %v", err)
 	}
-	if !appPasswordAlways(connected, appActor) {
-		t.Errorf("app connected to the service, not elevated: the password is not asked for every run")
-	}
 	for name, a := range map[string]*App{"plain": plain, "connected": connected} {
 		if err := a.mayChooseRunFolders(cliActor); !errors.Is(err, errRunFoldersNeedAdmin) {
 			t.Errorf("cli (%s), not elevated: %v", name, err)
 		}
-	}
-	if appPasswordAlways(connected, webActor("mick")) || appPasswordAlways(connected, cliActor) {
-		t.Errorf("the web page or the command line asked for the app's password")
 	}
 }

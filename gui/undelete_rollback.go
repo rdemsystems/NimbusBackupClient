@@ -426,7 +426,7 @@ func (a *App) undeleteRunFor(who actor, jobID string, items []UndeleteItem, dest
 	if err := who.mayChange(); err != nil {
 		return "", err
 	}
-	job, infos, err := a.setJobForRun(who, jobID, run.Folders)
+	job, infos, err := a.setJobForRunAs(who, jobID, run.Folders, false)
 	if err != nil {
 		return "", err
 	}
@@ -436,7 +436,12 @@ func (a *App) undeleteRunFor(who actor, jobID string, items []UndeleteItem, dest
 	if err := who.mayWriteSet(job, dest); err != nil {
 		return "", err
 	}
-	if err := checkRunFolderGuards(a, who, "undelete", infos, run); err != nil {
+	if err := checkRunFolderGuards(a, who, "undelete", jobID, infos, run); err != nil {
+		return "", err
+	}
+	// Through the service: the ticket for these folders (step 1's, or the
+	// one the password just checked gave).
+	if err := a.requireRunFolderTicket(who, job); err != nil {
 		return "", err
 	}
 	cfg, err := a.resolveRestorePBS(job.PBSServerID)
@@ -829,14 +834,21 @@ func (a *App) rollbackRunFor(who actor, jobID string, snapshotUnix int64, policy
 	default:
 		return "", fmt.Errorf("unknown roll back policy %q", policy)
 	}
-	job, infos, err := a.setJobForRun(who, jobID, run.Folders)
+	job, infos, err := a.setJobForRunAs(who, jobID, run.Folders, false)
 	if err != nil {
 		return "", err
 	}
 	if err := who.mayWriteSet(job, ""); err != nil {
 		return "", err
 	}
-	if err := checkRunFolderGuards(a, who, "rollback", infos, run); err != nil {
+	if err := checkRunFolderGuards(a, who, "rollback", jobID, infos, run); err != nil {
+		return "", err
+	}
+	// Through the service: the ticket for these folders (step 1's, or the
+	// one the password just checked gave), which then keeps and forgets this
+	// roll back's folders in the service's store.
+	ticket, err := a.checkRunTicket(who, job, true)
+	if err != nil {
 		return "", err
 	}
 	runningJobsMutex.Lock()
@@ -911,10 +923,10 @@ func (a *App) rollbackRunFor(who actor, jobID string, snapshotUnix int64, policy
 			}
 			if job.runFolders {
 				plan.recorded = func(manifestPath string, m *rollbackManifest) error {
-					return a.recordRunFolders(runFolderRecordOf(job, manifestPath, m))
+					return a.recordRunFolders(runFolderRecordOf(job, manifestPath, m), ticket)
 				}
 				plan.recheck = func() error { return recheckRunFolders(job) }
-				plan.forget = func(manifestPath string) { a.forgetRunFolders(job.ID, manifestPath) }
+				plan.forget = func(manifestPath string) { a.forgetRunFoldersWith(job.ID, manifestPath, ticket) }
 			}
 			if policy == rollbackExact && plan.preview.NewCount != confirmRemove {
 				return nil, fmt.Errorf("the folders have changed since the preview: %d files would now be removed, not %d. Nothing was changed; preview again", plan.preview.NewCount, confirmRemove)
@@ -1395,7 +1407,12 @@ func (a *App) listRollbacksFor(who actor, jobID string) ([]RollbackRecord, error
 	var bases []string
 	// The set's folders, and those of its roll backs done with folders chosen
 	// for them (in the service's own store, not taken from any record).
-	stored := a.runFolderRecords(job.ID)
+	// Only these folders is an administrator's: a web page user who is not
+	// one sees the set's own roll backs only.
+	var stored []runFolderRecord
+	if !who.Web || who.Admin {
+		stored = a.runFolderRecords(job.ID)
+	}
 	dirs := setWriteDirs(job, "")
 	for _, r := range stored {
 		dirs = append(dirs, r.Folders...)
@@ -1525,12 +1542,20 @@ func (a *App) openRollbackRecord(manifestPath, what string) (*rollbackManifest, 
 	// The set's own folders stay: none saved means its default ones
 	// (imageSetFolders), which are given by name before the others join.
 	if run := runFoldersOfRecord(stored, job.ID, manifestPath, m); len(run) > 0 && job.BackupType == "machine" {
+		// Nothing is done through a link or junction put in place of one
+		// of them, or of a folder above it, since the roll back.
+		for _, d := range run {
+			if err := runFolderLinkProblem(filepath.Clean(d)); err != nil {
+				return nil, ScheduledJob{}, fmt.Errorf("a folder of this roll back has changed: %w; nothing was %s", err, what)
+			}
+		}
 		base := job.ImageFolders
 		if len(base) == 0 {
 			base = defaultImageFolders()
 		}
 		job.ImageFolders = append(append([]string(nil), base...), run...)
 		job.runFolders = true
+		job.runDirs = append([]string(nil), run...)
 	}
 	return m, job, nil
 }
@@ -1576,6 +1601,14 @@ func (a *App) undoRollbackFor(who actor, manifestPath string) (string, error) {
 	guard, guarded, place := who.linkGuard(), map[string]string{}, who.placeGuard()
 	// The link guard first: the place guard looks at where the folder leads.
 	refused := func(p string) string {
+		// In the folders of a roll back of folders chosen for it: no link or
+		// junction between the folder and the file (linkOnTheWay), checked
+		// just before each removal and each file put back.
+		for _, d := range job.runDirs {
+			if why := linkOnTheWay(d, p); why != "" {
+				return why
+			}
+		}
 		if guard != nil {
 			dir := filepath.Dir(p)
 			why, ok := guarded[dir]
