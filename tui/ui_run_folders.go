@@ -50,13 +50,17 @@ func (c runFolderChoice) label() string {
 	return fmt.Sprintf("Folders: only %d", len(c.folders))
 }
 
-// folderLines are the folders of a text, one per line, blank lines left out.
+// folderLines are the folders of a text, one per line, blank lines left out:
+// each without the line's end and the spaces or tabs before the path, but
+// with any space at its end, which on Linux is part of a name (the service
+// program refuses one on Windows).
 func folderLines(s string) []string {
 	var out []string
 	for _, l := range strings.Split(s, "\n") {
-		if l = strings.TrimSpace(strings.TrimSuffix(l, "\r")); l != "" {
-			out = append(out, l)
+		if strings.TrimSpace(l) == "" {
+			continue
 		}
+		out = append(out, strings.TrimLeft(strings.TrimRight(l, "\r"), " \t"))
 	}
 	return out
 }
@@ -105,8 +109,15 @@ func (a *App) runFoldersForm(s Set, kind string, c *runFolderChoice, done func()
 	}
 	form.AddButton("OK", func() {
 		i, _ := which.GetCurrentOption()
-		c.folders, c.confirm = folderLines(list.GetText()), folderLines(again.GetText())
-		c.only = i == 1 && len(c.folders) > 0
+		folders, confirm := folderLines(list.GetText()), folderLines(again.GetText())
+		// Only these folders with none given is refused, never taken as the
+		// set's own folders.
+		if i == 1 && len(folders) == 0 {
+			a.errorBox("Give at least one folder, one per line, or choose Folders of the Backup Set.")
+			return
+		}
+		c.folders, c.confirm = folders, confirm
+		c.only = i == 1
 		back()
 	})
 	form.AddButton("Cancel", back)
